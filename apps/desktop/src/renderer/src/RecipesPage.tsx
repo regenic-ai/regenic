@@ -8,6 +8,15 @@ import {
 import { ChatIcon, ClockIcon, ConnectIcon, FlowIcon, PlusIcon } from "./Icons";
 import { useLocale } from "./LocaleContext";
 import { MenuSelect } from "./MenuSelect";
+import { RecipeListFind } from "./RecipeListFind";
+import {
+  EMPTY_RECIPE_LIST_QUERY,
+  filterRecipes,
+  pruneRecipeListQuery,
+  recipeListFacets,
+  recipeListQueryActive,
+  recipeSourceKey,
+} from "./recipe-list-query";
 import {
   MatchPreview,
   MoreOptions,
@@ -115,6 +124,7 @@ export function RecipesPage({
   const [draft, setDraft] = useState<RecipeDraft>(() =>
     seed ? applySeed(emptyDraft(), seed, "") : emptyDraft(),
   );
+  const [listQueryDraft, setListQueryDraft] = useState(EMPTY_RECIPE_LIST_QUERY);
 
   const reload = async () => {
     const [nextRecipes, nextExecutors] = await Promise.all([
@@ -215,6 +225,43 @@ export function RecipesPage({
     editing,
     `${locale}\n${pinnedConversations.join("\n")}`,
     pinnedConversations,
+  );
+  const listFacets = useMemo(
+    () => recipeListFacets(recipes, (recipe) => recipeSourceKey(recipe, conversations)),
+    [recipes, conversations],
+  );
+  const listQuery = useMemo(
+    () => pruneRecipeListQuery(listQueryDraft, listFacets),
+    [listQueryDraft, listFacets],
+  );
+  const recipeSearchText = useMemo(() => {
+    const text = new Map<string, string>();
+    for (const recipe of recipes) {
+      const executor = executorByType.get(recipe.executor_type)?.label ?? recipe.executor_type;
+      const summary = recipeChain(recipe, sources, conversations, executor, t)
+        .map((step) => step.label)
+        .filter(Boolean)
+        .join(" ");
+      const state = recipe.enabled ? t("recipes.on") : t("recipes.off");
+      text.set(recipe.id, `${recipe.name}\n${summary}\n${state}`);
+    }
+    return text;
+  }, [recipes, sources, conversations, executorByType, t]);
+  const visibleRecipes = useMemo(
+    () =>
+      filterRecipes(recipes, listQuery, {
+        haystack: (recipe) => recipeSearchText.get(recipe.id) ?? recipe.name,
+        sourceKey: (recipe) => recipeSourceKey(recipe, conversations),
+      }),
+    [recipes, listQuery, recipeSearchText, conversations],
+  );
+  const sourceLabels = useMemo(
+    () => new Map(sources.map((item) => [item.id, item.label])),
+    [sources],
+  );
+  const executorLabels = useMemo(
+    () => new Map(executors.map((item) => [item.executor_type, item.label])),
+    [executors],
   );
   const awaitingStart = catalogReady && recipes.length === 0 && !editing;
   const conversationOptions = useMemo(
@@ -610,8 +657,32 @@ export function RecipesPage({
             </button>
           </div>
         </div>
+        {recipes.length >= 2 || recipeListQueryActive(listQuery) ? (
+          <RecipeListFind
+            query={listQuery}
+            onChange={(patch) => setListQueryDraft((current) => ({ ...current, ...patch }))}
+            onClear={() => setListQueryDraft(EMPTY_RECIPE_LIST_QUERY)}
+            facets={listFacets}
+            sourceLabels={sourceLabels}
+            executorLabels={executorLabels}
+            shown={visibleRecipes.length}
+            total={recipes.length}
+          />
+        ) : null}
+        {visibleRecipes.length === 0 ? (
+          <p className="recipe-find-empty" role="status">
+            {t("recipes.findNone")}
+            <button
+              type="button"
+              className="list-refine-clear"
+              onClick={() => setListQueryDraft(EMPTY_RECIPE_LIST_QUERY)}
+            >
+              {t("recipes.findClear")}
+            </button>
+          </p>
+        ) : (
         <ul className="recipe-list">
-          {recipes.map((recipe) => {
+          {visibleRecipes.map((recipe) => {
             const next = nextRunCopy(recipe, t);
             const last = lastRunCopy(recipe, t);
             const conflict = conflictCopy(recipe, recipes, t);
@@ -723,6 +794,7 @@ export function RecipesPage({
             );
           })}
         </ul>
+        )}
       </section>
     );
 

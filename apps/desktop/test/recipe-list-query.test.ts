@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  EMPTY_RECIPE_LIST_QUERY,
+  filterRecipes,
+  pruneRecipeListQuery,
+  recipeListFacets,
+  recipeListQueryActive,
+  recipeSourceKey,
+} from "../src/renderer/src/recipe-list-query.ts";
+import type { RecipeView } from "../src/renderer/src/types.ts";
+
+function flow(patch: Partial<RecipeView> & Pick<RecipeView, "id" | "name">): RecipeView {
+  return {
+    org_id: "local",
+    match: {},
+    trigger: { kind: "push" },
+    executor_type: "agent",
+    executor_config: {},
+    can_write_back: false,
+    include_context: false,
+    enabled: true,
+    created_at: "",
+    updated_at: "",
+    ...patch,
+  };
+}
+
+const conversations = [
+  { id: "feishu:eval", source: "feishu" },
+  { id: "slack:growth", source: "slack" },
+];
+
+function sourceKey(recipe: RecipeView): string {
+  return recipeSourceKey(recipe, conversations);
+}
+
+describe("recipe list query", () => {
+  const rules = [
+    flow({ id: "brief", name: "Weekly brief", executor_type: "dsh", trigger: { kind: "pull" } }),
+    flow({
+      id: "eval",
+      name: "Creator review",
+      enabled: false,
+      match: { thread_id: "feishu:eval" },
+    }),
+    flow({
+      id: "mail",
+      name: "Inbox digest",
+      executor_type: "mailer",
+      match: { source: "gmail" },
+      trigger: { kind: "manual" },
+    }),
+    flow({ id: "slack", name: "Growth ping", match: { thread_id: "slack:growth" } }),
+  ];
+
+  it("keeps the loaded order and requires every word", () => {
+    const haystack = (recipe: RecipeView) =>
+      recipe.id === "brief" ? "Weekly brief On a schedule DSH" : recipe.name;
+    const matched = filterRecipes(rules, { ...EMPTY_RECIPE_LIST_QUERY, text: "  WEEKLY   brief " }, {
+      haystack,
+      sourceKey,
+    });
+    assert.deepEqual(matched.map((item) => item.id), ["brief"]);
+    const loose = filterRecipes(rules, { ...EMPTY_RECIPE_LIST_QUERY, text: "brief missing" }, {
+      haystack,
+      sourceKey,
+    });
+    assert.deepEqual(loose, []);
+    const untouched = filterRecipes(rules, EMPTY_RECIPE_LIST_QUERY, { haystack, sourceKey });
+    assert.deepEqual(untouched.map((item) => item.id), ["brief", "eval", "mail", "slack"]);
+  });
+
+  it("combines status, trigger, source, and agent", () => {
+    const haystack = (recipe: RecipeView) => recipe.name;
+    assert.deepEqual(
+      filterRecipes(rules, { ...EMPTY_RECIPE_LIST_QUERY, enabled: "off" }, { haystack, sourceKey })
+        .map((item) => item.id),
+      ["eval"],
+    );
+    assert.deepEqual(
+      filterRecipes(rules, { ...EMPTY_RECIPE_LIST_QUERY, trigger: "pull" }, { haystack, sourceKey })
+        .map((item) => item.id),
+      ["brief"],
+    );
+    assert.deepEqual(
+      filterRecipes(rules, { ...EMPTY_RECIPE_LIST_QUERY, source: "feishu" }, { haystack, sourceKey })
+        .map((item) => item.id),
+      ["eval"],
+    );
+    assert.deepEqual(
+      filterRecipes(rules, { ...EMPTY_RECIPE_LIST_QUERY, executor: "mailer" }, { haystack, sourceKey })
+        .map((item) => item.id),
+      ["mail"],
+    );
+    assert.deepEqual(
+      filterRecipes(
+        rules,
+        { ...EMPTY_RECIPE_LIST_QUERY, enabled: "on", source: "slack", text: "growth" },
+        { haystack, sourceKey },
+      ).map((item) => item.id),
+      ["slack"],
+    );
+  });
+
+  it("reads a channel from the conversation when the rule only names a thread", () => {
+    assert.equal(sourceKey(rules[1]), "feishu");
+    assert.equal(sourceKey(rules[2]), "gmail");
+    assert.equal(recipeSourceKey(flow({ id: "open", name: "Open" }), conversations), "");
+  });
+
+  it("counts only values that can narrow the list, in a stable order", () => {
+    const facets = recipeListFacets(rules, sourceKey);
+    assert.equal(facets.on, 3);
+    assert.equal(facets.off, 1);
+    assert.deepEqual(facets.triggers.map((item) => item.id), ["push", "pull", "manual"]);
+    assert.deepEqual(facets.sources.map((item) => item.id), ["feishu", "gmail", "slack"]);
+    assert.deepEqual(facets.executors.map((item) => [item.id, item.count]), [
+      ["agent", 2],
+      ["dsh", 1],
+      ["mailer", 1],
+    ]);
+    assert.equal(recipeListQueryActive(EMPTY_RECIPE_LIST_QUERY), false);
+    assert.equal(recipeListQueryActive({ ...EMPTY_RECIPE_LIST_QUERY, text: " " }), false);
+    assert.equal(recipeListQueryActive({ ...EMPTY_RECIPE_LIST_QUERY, source: "feishu" }), true);
+  });
+
+  it("drops a filter whose value is no longer in the list", () => {
+    const facets = recipeListFacets(rules.slice(0, 1), sourceKey);
+    const pruned = pruneRecipeListQuery(
+      { text: "weekly", enabled: "off", trigger: "manual", source: "gmail", executor: "mailer" },
+      facets,
+    );
+    assert.deepEqual(pruned, {
+      text: "weekly",
+      enabled: "all",
+      trigger: "all",
+      source: "",
+      executor: "",
+    });
+    assert.equal(pruneRecipeListQuery(EMPTY_RECIPE_LIST_QUERY, facets), EMPTY_RECIPE_LIST_QUERY);
+  });
+});

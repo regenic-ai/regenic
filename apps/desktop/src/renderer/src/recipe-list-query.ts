@@ -1,0 +1,149 @@
+import type { RecipeTriggerKind, RecipeView } from "./types";
+
+/**
+ * View over an automation list the page already loaded.
+ * It narrows that list in place and does not rank matches or call the context engine.
+ */
+export interface RecipeListQuery {
+  text: string;
+  enabled: "all" | "on" | "off";
+  trigger: "all" | RecipeTriggerKind;
+  source: string;
+  executor: string;
+}
+
+export const EMPTY_RECIPE_LIST_QUERY: RecipeListQuery = {
+  text: "",
+  enabled: "all",
+  trigger: "all",
+  source: "",
+  executor: "",
+};
+
+export interface RecipeListFacet {
+  id: string;
+  count: number;
+}
+
+export interface RecipeListFacets {
+  on: number;
+  off: number;
+  triggers: RecipeListFacet[];
+  sources: RecipeListFacet[];
+  executors: RecipeListFacet[];
+}
+
+const TRIGGER_ORDER: readonly RecipeTriggerKind[] = ["push", "pull", "manual"];
+
+export function recipeListQueryActive(query: RecipeListQuery): boolean {
+  return Boolean(
+    query.text.trim() ||
+      query.enabled !== "all" ||
+      query.trigger !== "all" ||
+      query.source ||
+      query.executor,
+  );
+}
+
+export function recipeSourceKey(
+  recipe: RecipeView,
+  conversations: readonly { id: string; source?: string | null }[],
+): string {
+  const direct = recipe.match?.source?.trim() ?? "";
+  if (direct) return direct;
+  const thread = recipe.match?.thread_id?.trim() ?? "";
+  if (!thread) return "";
+  return conversations.find((item) => item.id === thread)?.source?.trim() ?? "";
+}
+
+export function recipeListFacets(
+  recipes: readonly RecipeView[],
+  sourceKey: (recipe: RecipeView) => string,
+): RecipeListFacets {
+  let on = 0;
+  let off = 0;
+  const triggers = new Map<string, number>();
+  const sources = new Map<string, number>();
+  const executors = new Map<string, number>();
+  for (const recipe of recipes) {
+    if (recipe.enabled) on += 1;
+    else off += 1;
+    const kind = recipe.trigger?.kind ?? "push";
+    triggers.set(kind, (triggers.get(kind) ?? 0) + 1);
+    const source = sourceKey(recipe);
+    if (source) sources.set(source, (sources.get(source) ?? 0) + 1);
+    if (recipe.executor_type) {
+      executors.set(recipe.executor_type, (executors.get(recipe.executor_type) ?? 0) + 1);
+    }
+  }
+  const known = TRIGGER_ORDER.filter((kind) => triggers.has(kind));
+  const extra = [...triggers.keys()]
+    .filter((kind) => !TRIGGER_ORDER.includes(kind as RecipeTriggerKind))
+    .sort((a, b) => a.localeCompare(b));
+  return {
+    on,
+    off,
+    triggers: [...known, ...extra].map((id) => ({ id, count: triggers.get(id) ?? 0 })),
+    sources: ranked(sources),
+    executors: ranked(executors),
+  };
+}
+
+export function pruneRecipeListQuery(
+  query: RecipeListQuery,
+  facets: RecipeListFacets,
+): RecipeListQuery {
+  const trigger =
+    query.trigger !== "all" && !facets.triggers.some((item) => item.id === query.trigger)
+      ? "all"
+      : query.trigger;
+  const source =
+    query.source && !facets.sources.some((item) => item.id === query.source) ? "" : query.source;
+  const executor =
+    query.executor && !facets.executors.some((item) => item.id === query.executor)
+      ? ""
+      : query.executor;
+  let enabled = query.enabled;
+  if (enabled === "on" && facets.on === 0) enabled = "all";
+  if (enabled === "off" && facets.off === 0) enabled = "all";
+  if (
+    trigger === query.trigger &&
+    source === query.source &&
+    executor === query.executor &&
+    enabled === query.enabled
+  ) {
+    return query;
+  }
+  return { ...query, trigger, source, executor, enabled };
+}
+
+export function filterRecipes(
+  recipes: readonly RecipeView[],
+  query: RecipeListQuery,
+  input: {
+    haystack: (recipe: RecipeView) => string;
+    sourceKey: (recipe: RecipeView) => string;
+  },
+): RecipeView[] {
+  const tokens = query.text
+    .trim()
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  return recipes.filter((recipe) => {
+    if (query.enabled === "on" && !recipe.enabled) return false;
+    if (query.enabled === "off" && recipe.enabled) return false;
+    if (query.trigger !== "all" && (recipe.trigger?.kind ?? "push") !== query.trigger) return false;
+    if (query.source && input.sourceKey(recipe) !== query.source) return false;
+    if (query.executor && recipe.executor_type !== query.executor) return false;
+    if (tokens.length === 0) return true;
+    const hay = input.haystack(recipe).toLocaleLowerCase();
+    return tokens.every((token) => hay.includes(token));
+  });
+}
+
+function ranked(counts: Map<string, number>): RecipeListFacet[] {
+  return [...counts.entries()]
+    .map(([id, count]) => ({ id, count }))
+    .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+}
