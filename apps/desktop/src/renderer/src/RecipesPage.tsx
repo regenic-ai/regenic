@@ -14,7 +14,6 @@ import {
   filterRecipes,
   pruneRecipeListQuery,
   recipeListFacets,
-  recipeListQueryActive,
   recipeSourceKey,
 } from "./recipe-list-query";
 import {
@@ -234,6 +233,11 @@ export function RecipesPage({
     () => pruneRecipeListQuery(listQueryDraft, listFacets),
     [listQueryDraft, listFacets],
   );
+  useEffect(() => {
+    if (listQuery !== listQueryDraft) {
+      setListQueryDraft(listQuery);
+    }
+  }, [listQuery, listQueryDraft]);
   const recipeSearchText = useMemo(() => {
     const text = new Map<string, string>();
     for (const recipe of recipes) {
@@ -657,18 +661,16 @@ export function RecipesPage({
             </button>
           </div>
         </div>
-        {recipes.length >= 2 || recipeListQueryActive(listQuery) ? (
-          <RecipeListFind
-            query={listQuery}
-            onChange={(patch) => setListQueryDraft((current) => ({ ...current, ...patch }))}
-            onClear={() => setListQueryDraft(EMPTY_RECIPE_LIST_QUERY)}
-            facets={listFacets}
-            sourceLabels={sourceLabels}
-            executorLabels={executorLabels}
-            shown={visibleRecipes.length}
-            total={recipes.length}
-          />
-        ) : null}
+        <RecipeListFind
+          query={listQuery}
+          onChange={(patch) => setListQueryDraft((current) => ({ ...current, ...patch }))}
+          onClear={() => setListQueryDraft(EMPTY_RECIPE_LIST_QUERY)}
+          facets={listFacets}
+          sourceLabels={sourceLabels}
+          executorLabels={executorLabels}
+          shown={visibleRecipes.length}
+          total={recipes.length}
+        />
         {visibleRecipes.length === 0 ? (
           <p className="recipe-find-empty" role="status">
             {t("recipes.findNone")}

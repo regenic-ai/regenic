@@ -53,7 +53,12 @@ export function recipeSourceKey(
   if (direct) return direct;
   const thread = recipe.match?.thread_id?.trim() ?? "";
   if (!thread) return "";
-  return conversations.find((item) => item.id === thread)?.source?.trim() ?? "";
+  const known = conversations.find((item) => item.id === thread)?.source?.trim();
+  if (known) return known;
+  // A thread id is source:target, including when that conversation is not in the loaded inbox.
+  const colon = thread.indexOf(":");
+  if (colon <= 0 || colon === thread.length - 1) return "";
+  return thread.slice(0, colon);
 }
 
 export function recipeListFacets(

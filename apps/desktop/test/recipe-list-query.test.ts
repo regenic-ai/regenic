@@ -107,6 +107,17 @@ describe("recipe list query", () => {
     assert.equal(sourceKey(rules[1]), "feishu");
     assert.equal(sourceKey(rules[2]), "gmail");
     assert.equal(recipeSourceKey(flow({ id: "open", name: "Open" }), conversations), "");
+    assert.equal(
+      recipeSourceKey(
+        flow({ id: "quiet", name: "Quiet", match: { thread_id: "feishu:quiet-chat" } }),
+        [],
+      ),
+      "feishu",
+    );
+    assert.equal(
+      recipeSourceKey(flow({ id: "bad", name: "Bad", match: { thread_id: "nocolon" } }), []),
+      "",
+    );
   });
 
   it("counts only values that can narrow the list, in a stable order", () => {
