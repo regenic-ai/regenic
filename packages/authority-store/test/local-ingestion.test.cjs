@@ -2190,4 +2190,183 @@ describe("local ingestion persistence", () => {
       harness.authorityStore.close();
     }
   });
+
+  it("refreshes each thread once after an ingest batch and keeps its display name", async () => {
+    const root = await createRoot();
+    const path = join(root, "authority.db");
+    const store = new SqliteAuthorityStore(path);
+    const db = new Database(path);
+    const orgId = "local-owner";
+    const threadId = "batch-face";
+    const at = "2026-08-24T00:00:00.000Z";
+    const decision = (id, disposition, decidedAt = at) => ({
+      event_id: id,
+      org_id: orgId,
+      disposition,
+      layer: "L1_event",
+      reason_codes: [],
+      score: 1,
+      decided_at: decidedAt,
+    });
+    const message = (id, externalId, occurredAt, thread = threadId) => ({
+      id,
+      org_id: orgId,
+      source: "synthetic",
+      external_id: externalId,
+      thread_id: thread,
+      content_hash: "a".repeat(64),
+      content_media_type: "text/plain",
+      content_byte_size: 1,
+      occurred_at: occurredAt,
+      expected_head_id: null,
+    });
+    const face = (thread) => db.prepare(
+      `SELECT face_event_id, has_current_work, display_name
+       FROM thread_heads WHERE org_id = ? AND thread_id = ?`,
+    ).get(orgId, thread);
+    try {
+      const seed = message("batch-seed", "batch-seed", "2026-08-24T00:00:00.000Z");
+      await store.commitIngest({
+        appends: [seed],
+        dispositions: [decision(seed.id, "outside_current_work")],
+      });
+      db.prepare(
+        `UPDATE thread_heads SET display_name = ? WHERE org_id = ? AND thread_id = ?`,
+      ).run("Kept name", orgId, threadId);
+      db.exec(`
+        CREATE TABLE thread_head_writes (n INTEGER NOT NULL);
+        INSERT INTO thread_head_writes (n) VALUES (0);
+        CREATE TRIGGER count_thread_head_insert AFTER INSERT ON thread_heads
+        BEGIN UPDATE thread_head_writes SET n = n + 1; END;
+        CREATE TRIGGER count_thread_head_update AFTER UPDATE ON thread_heads
+        BEGIN UPDATE thread_head_writes SET n = n + 1; END;
+        CREATE TRIGGER count_thread_head_delete AFTER DELETE ON thread_heads
+        BEGIN UPDATE thread_head_writes SET n = n + 1; END;
+      `);
+      const writes = () => db.prepare("SELECT n FROM thread_head_writes").get().n;
+      const resetWrites = () => db.prepare("UPDATE thread_head_writes SET n = 0").run();
+
+      const older = message("batch-older", "batch-older", "2026-08-24T01:00:00.000Z");
+      const current = message("batch-current", "batch-current", "2026-08-24T02:00:00.000Z");
+      const newest = message("batch-newest", "batch-newest", "2026-08-24T03:00:00.000Z");
+      await store.commitIngest({
+        appends: [older, current, newest],
+        dispositions: [
+          decision(older.id, "outside_current_work", older.occurred_at),
+          decision(current.id, "current_work", current.occurred_at),
+          decision(newest.id, "outside_current_work", newest.occurred_at),
+        ],
+      });
+      assert.equal(writes(), 1);
+      assert.deepEqual(face(threadId), {
+        face_event_id: newest.id,
+        has_current_work: 1,
+        display_name: "Kept name",
+      });
+
+      resetWrites();
+      const kept = message("batch-kept", "batch-kept", "2026-08-24T04:00:00.000Z", "batch-old-thread");
+      const moving = message("batch-moving", "batch-moving", "2026-08-24T05:00:00.000Z", "batch-old-thread");
+      await store.commitIngest({
+        appends: [kept, moving],
+        dispositions: [
+          decision(kept.id, "outside_current_work", kept.occurred_at),
+          decision(moving.id, "outside_current_work", moving.occurred_at),
+        ],
+      });
+      const moved = {
+        ...moving,
+        id: "batch-moved",
+        thread_id: "batch-new-thread",
+        operation: "revise",
+        parent_event_id: moving.id,
+        expected_head_id: moving.id,
+        occurred_at: "2026-08-24T06:00:00.000Z",
+      };
+      const replacement = message(
+        "batch-replacement",
+        "batch-replacement",
+        "2026-08-24T07:00:00.000Z",
+        "batch-old-thread",
+      );
+      db.prepare(
+        `UPDATE thread_heads SET display_name = ? WHERE org_id = ? AND thread_id = ?`,
+      ).run("Old thread", orgId, "batch-old-thread");
+      resetWrites();
+      await store.commitIngest({
+        appends: [moved, replacement],
+        dispositions: [
+          decision(moved.id, "outside_current_work", moved.occurred_at),
+          decision(replacement.id, "current_work", replacement.occurred_at),
+        ],
+      });
+      assert.equal(writes(), 2);
+      assert.deepEqual(face("batch-old-thread"), {
+        face_event_id: replacement.id,
+        has_current_work: 1,
+        display_name: "Old thread",
+      });
+      assert.deepEqual(face("batch-new-thread"), {
+        face_event_id: moved.id,
+        has_current_work: 0,
+        display_name: null,
+      });
+
+      resetWrites();
+      const only = message("batch-only", "batch-only", "2026-08-24T08:00:00.000Z", "batch-named");
+      await store.commitIngest({
+        appends: [only],
+        dispositions: [decision(only.id, "outside_current_work", only.occurred_at)],
+      });
+      db.prepare(
+        `UPDATE thread_heads SET display_name = ? WHERE org_id = ? AND thread_id = ?`,
+      ).run("Named thread", orgId, "batch-named");
+      resetWrites();
+      const removed = {
+        id: "batch-only-tombstone",
+        org_id: orgId,
+        source: "synthetic",
+        external_id: only.external_id,
+        thread_id: "batch-named",
+        operation: "tombstone",
+        expected_head_id: only.id,
+        occurred_at: "2026-08-24T09:00:00.000Z",
+      };
+      const successor = message(
+        "batch-successor",
+        "batch-successor",
+        "2026-08-24T10:00:00.000Z",
+        "batch-named",
+      );
+      await store.commitIngest({
+        appends: [removed, successor],
+        dispositions: [
+          decision(removed.id, "outside_current_work", removed.occurred_at),
+          decision(successor.id, "current_work", successor.occurred_at),
+        ],
+      });
+      assert.equal(writes(), 1);
+      assert.deepEqual(face("batch-named"), {
+        face_event_id: successor.id,
+        has_current_work: 1,
+        display_name: "Named thread",
+      });
+
+      resetWrites();
+      await store.appendRevision({
+        ...newest,
+        id: "batch-newest-revised",
+        parent_event_id: newest.id,
+        expected_head_id: newest.id,
+        occurred_at: "2026-08-24T11:00:00.000Z",
+        disposition: decision("batch-newest-revised", "outside_current_work", "2026-08-24T11:00:00.000Z"),
+      });
+      assert.equal(writes(), 2);
+      assert.equal(face(threadId).face_event_id, "batch-newest-revised");
+      assert.equal(face(threadId).display_name, "Kept name");
+    } finally {
+      db.close();
+      store.close();
+    }
+  });
 });
