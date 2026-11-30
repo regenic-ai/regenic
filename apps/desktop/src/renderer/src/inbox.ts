@@ -667,6 +667,52 @@ export function resolveSelectedThread(
   );
 }
 
+/**
+ * A listed conversation opens by its id. The current-work head wins when
+ * the list already has it. Otherwise the pane is the thread built from
+ * the thread_id page. The search row only covers the gap before that
+ * page arrives, and never replaces a head the list already shows.
+ */
+export function threadOpenedById(
+  selectedId: string,
+  catalog: readonly InboxThread[],
+  page: readonly InboxViewItem[] | undefined,
+  listRow: InboxThread | null,
+): InboxThread | null {
+  const listed = catalog.find((thread) => thread.id === selectedId);
+  if (listed) {
+    return listed;
+  }
+  if (page && page.length > 0) {
+    const previous = listRow?.id === selectedId ? [listRow] : [];
+    const built =
+      groupInboxThreads([...page], previous).find((thread) => thread.id === selectedId) ??
+      null;
+    if (!built) {
+      return listRow?.id === selectedId ? listRow : null;
+    }
+    if (!built.title?.trim() && listRow?.id === selectedId && listRow.title?.trim()) {
+      return { ...built, title: listRow.title };
+    }
+    return built;
+  }
+  return listRow?.id === selectedId ? listRow : null;
+}
+
+/**
+ * The search row covers the pane until the thread_id page arrives.
+ * Leave the ref alone when the catalog already has the thread.
+ */
+export function heldFaceForSelection(
+  catalog: readonly { id: string }[],
+  face: InboxThread | undefined,
+): InboxThread | null {
+  if (!face || catalog.some((thread) => thread.id === face.id)) {
+    return null;
+  }
+  return face;
+}
+
 export function latestMessage(thread: InboxThread): InboxViewItem | undefined {
   return thread.messages[thread.messages.length - 1];
 }

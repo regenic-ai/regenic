@@ -44,13 +44,14 @@ import { buildShellStatus } from "./shell-status";
 import {
   evictThreadCache,
   groupInboxThreads,
+  heldFaceForSelection,
+  threadOpenedById,
   holdOpenedThread,
   keepSelectedThreadId,
   latestInboundOf,
   markInboxThreadRead,
   messagesForAttentionAck,
   orderThreadMessages,
-  resolveSelectedThread,
   sortInboxThreads,
   type InboxThread,
 } from "./inbox";
@@ -1335,10 +1336,11 @@ export function ConsoleApp() {
       selectedThreadRef.current = null;
       return null;
     }
-    const hit = catalogThreads.find((thread) => thread.id === selectedId);
-    const thread = resolveSelectedThread(
+    const page = messagesByThread[selectedId];
+    const thread = threadOpenedById(
       selectedId,
-      hit ? [hit] : [],
+      catalogThreads,
+      page,
       selectedThreadRef.current,
     );
     if (!thread) {
@@ -1881,8 +1883,12 @@ export function ConsoleApp() {
             creating={creating}
             onCreate={startConversation}
             onCommitDraft={commitDraft}
-            onSelect={(id) => {
+            onSelect={(id, face) => {
               setLocatedEvent(null);
+              const outside = heldFaceForSelection(catalogThreads, face);
+              if (outside) {
+                selectedThreadRef.current = outside;
+              }
               const unloaded = !loadedThreadsRef.current.has(id);
               if (unloaded && (messagesRef.current[id]?.length ?? 0) === 0) {
                 setOpeningId(id);

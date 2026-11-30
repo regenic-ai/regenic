@@ -132,7 +132,7 @@ export function InboxWorkspace({
     draft: ComposerDraft,
     draftId: string,
   ) => Promise<CreatedConversation | undefined>;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, face?: InboxThread) => void;
   onRefresh: () => Promise<void>;
   onApplyOutbound?: (threadId: string, item: InboxViewItem, clientRequestId?: string) => void;
   onRefreshThread?: (threadId: string) => Promise<void>;
@@ -293,7 +293,7 @@ export function InboxWorkspace({
       if (next && next.hidden !== (listView === "hidden")) {
         onListView(next.hidden ? "hidden" : "shown");
       }
-      onSelect(nextId);
+      onSelect(nextId, next);
     },
     [visible, visibleIds, selected, listView, onListView, onSelect],
   );
@@ -301,7 +301,7 @@ export function InboxWorkspace({
     if (thread.hidden !== (listView === "hidden")) {
       onListView(thread.hidden ? "hidden" : "shown");
     }
-    onSelect(thread.id);
+    onSelect(thread.id, thread);
     if (focus) {
       requestAnimationFrame(() => {
         paneRef.current?.focus({ preventScroll: true });
@@ -625,7 +625,7 @@ export function InboxWorkspace({
                     if (thread.hidden !== (listView === "hidden")) {
                       onListView(thread.hidden ? "hidden" : "shown");
                     }
-                    onSelect(thread.id);
+                    onSelect(thread.id, thread);
                     setRenamingId(thread.id);
                   }}
                   onEditingChange={(editing) =>
