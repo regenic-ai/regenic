@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   groupInboxThreads,
   groupThreadsByAttention,
+  threadOpenedById,
   evictThreadCache,
   keepSelectedThreadId,
   latestInboundOf,
@@ -27,6 +28,7 @@ import {
   inboxListNavDelta,
   applyPrefOverlay,
   resolveSelectedThread,
+  heldFaceForSelection,
   resolveThreadAttention,
   sortInboxThreads,
   threadStatusFilterKey,
@@ -175,6 +177,53 @@ describe("opened conversation identity", () => {
     assert.equal(
       resolveSelectedThread("feishu:open", [other], other),
       null,
+    );
+  });
+
+  it("holds a directory row only when the current catalog does not have it", () => {
+    const listed = thread({ id: "feishu:open" });
+    const directory = directoryInboxThread({
+      id: "crm-delivery:order-1",
+      label: "交付订单-1",
+      source: "crm-delivery",
+      can_send: false,
+      hidden: false,
+      conversation_name: "交付订单-1",
+    });
+    assert.equal(heldFaceForSelection([listed], directory), directory);
+    assert.equal(heldFaceForSelection([listed, directory], directory), null);
+    assert.equal(heldFaceForSelection([listed], undefined), null);
+  });
+
+  it("opens a search hit from the thread id page", () => {
+    const directory = directoryInboxThread({
+      id: "crm-delivery:order-1",
+      label: "交付订单-1",
+      source: "crm-delivery",
+      can_send: false,
+      hidden: false,
+      conversation_name: "交付订单-1",
+    });
+    const detail = {
+      ...message("m1", "2026-08-23T10:00:00.000Z", directory.id),
+      channel: "crm-delivery",
+      channel_label: "CRM 交付",
+      body_text: "订单已交付",
+    };
+    assert.equal(
+      threadOpenedById(directory.id, [], undefined, directory),
+      directory,
+    );
+    const opened = threadOpenedById(directory.id, [], [detail], directory);
+    assert.notEqual(opened, directory);
+    assert.equal(opened?.id, directory.id);
+    assert.equal(opened?.title, "交付订单-1");
+    assert.equal(opened?.channel_label, "CRM 交付");
+    assert.equal(opened?.messages[0]?.body_text, "订单已交付");
+    const listed = thread({ id: directory.id });
+    assert.equal(
+      threadOpenedById(directory.id, [listed], [detail], directory),
+      listed,
     );
   });
 });
