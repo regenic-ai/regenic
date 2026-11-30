@@ -375,8 +375,21 @@ export class InboxListStore {
       added.push(id);
     }
     this.historyIds = [...this.historyIds, ...added];
-    this.nextBefore = fact.nextBefore ?? this.nextBefore;
-    this.hasOlder = fact.hasOlder;
+    // An empty page must carry a new cursor. Keeping the previous one repeats
+    // the same request while the list is shorter than the window.
+    const next = fact.nextBefore;
+    const advanced =
+      next !== null &&
+      (this.nextBefore === null ||
+        next.before !== this.nextBefore.before ||
+        next.before_id !== this.nextBefore.before_id);
+    if (next && (advanced || added.length > 0)) {
+      this.nextBefore = next;
+      this.hasOlder = advanced ? fact.hasOlder : false;
+    } else {
+      this.nextBefore = null;
+      this.hasOlder = false;
+    }
   }
 
   private applyHeadPatch(items: InboxViewItem[]) {

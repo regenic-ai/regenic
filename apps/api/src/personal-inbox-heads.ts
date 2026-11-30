@@ -317,6 +317,10 @@ export function splitInboxHeadViews(
     liveCount: number;
     limit?: number;
     hasOlder?: boolean;
+    consumed?: ReadonlyArray<{
+      thread_id?: string;
+      event: { occurred_at: string; id: string };
+    }>;
   },
 ): InboxHeadsPage {
   const byId = new Map<string, InboxViewItem>();
@@ -347,6 +351,9 @@ export function splitInboxHeadViews(
       );
     }),
   );
+  const hasOlder =
+    input.hasOlder ??
+    (typeof input.limit === "number" && input.liveCount >= input.limit);
   return {
     pinned,
     live,
@@ -356,11 +363,62 @@ export function splitInboxHeadViews(
         (item) => !item.pinned && workSet.has(item.thread_id ?? ""),
       ),
     ]),
-    next_before: headsNextBefore(live),
-    has_older:
-      input.hasOlder ??
-      (typeof input.limit === "number" && input.liveCount >= input.limit),
+    next_before: headsCursorPastDrops({
+      returned: live,
+      consumed: input.consumed ?? [],
+      byId,
+      pinnedKeys,
+      workIds: workSet,
+      hasOlder,
+    }),
+    has_older: hasOlder,
   };
+}
+
+/**
+ * A full SQL page can be mostly agent sessions. Those rows are removed before
+ * the response, so the cursor has to move past them or the client repeats the
+ * page. Pinned and active-work faces stay off the cursor: they can be older
+ * than the live rows this page still has to return.
+ */
+function headsCursorPastDrops(input: {
+  returned: Array<{ thread_id?: string; event: { occurred_at: string; id: string } }>;
+  consumed: ReadonlyArray<{
+    thread_id?: string;
+    event: { occurred_at: string; id: string };
+  }>;
+  byId: ReadonlyMap<string, {
+    thread_id?: string;
+    pinned?: boolean;
+    event?: { source?: string; external_id?: string; id?: string };
+  }>;
+  pinnedKeys: ReadonlySet<string | undefined>;
+  workIds: ReadonlySet<string>;
+  hasOlder: boolean;
+}): InboxHeadsCursor | null {
+  const returnedCursor = headsNextBefore(input.returned);
+  if (!input.hasOlder) {
+    return returnedCursor;
+  }
+  const returnedIds = new Set(
+    input.returned.flatMap((item) => (item.thread_id ? [item.thread_id] : [])),
+  );
+  const passed = input.consumed.filter((item) => {
+    const id = item.thread_id?.trim();
+    if (!id || returnedIds.has(id)) {
+      return false;
+    }
+    const view = input.byId.get(id);
+    if (!view) {
+      return true;
+    }
+    if (view.pinned || input.workIds.has(id)) {
+      return false;
+    }
+    const key = headConversationKey(view);
+    return Boolean(key && input.pinnedKeys.has(key));
+  });
+  return headsNextBefore([...input.returned, ...passed]) ?? returnedCursor;
 }
 
 function takeRecentHeads<T extends { event: { occurred_at: string; id: string } }>(
