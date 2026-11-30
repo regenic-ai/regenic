@@ -42,7 +42,9 @@ import {
 import {
   putDispositionWithinTransaction,
   refreshThreadHeadWithinTransaction,
+  rememberDeferredThreadHead,
   unfoldCurrentWorkWithinTransaction,
+  type DeferredThreadHeads,
 } from "./inbox";
 import { contextReadScope } from "../context-read-scope";
 
@@ -1040,6 +1042,7 @@ export function commitIngestUnlocked(db: Database.Database, request: IngestCommi
         ...(append.extra_blobs ?? []).map((blob) => blob.content_hash),
       ])),
     );
+    const deferredThreads: DeferredThreadHeads = new Map();
     const events = request.appends.map((input) => {
       const operation = input.operation ?? "create";
       if (operation === "tombstone") {
@@ -1052,7 +1055,7 @@ export function commitIngestUnlocked(db: Database.Database, request: IngestCommi
           operation,
           content_hash: current?.content_hash ?? input.content_hash,
           parent_event_id: current?.id,
-        });
+        }, deferredThreads);
       }
       return insertWithinTransaction(db, {
         ...input,
@@ -1060,7 +1063,7 @@ export function commitIngestUnlocked(db: Database.Database, request: IngestCommi
         ...(operation === "revise" && input.parent_event_id
           ? { parent_event_id: input.parent_event_id }
           : {}),
-      });
+      }, deferredThreads);
     });
     const eventsById = new Map(events.map((event) => [event.id, event]));
     const appendsByEventId = new Map(
@@ -1077,7 +1080,11 @@ export function commitIngestUnlocked(db: Database.Database, request: IngestCommi
         event,
         decision,
         append?.parent_event_id,
+        deferredThreads,
       );
+    }
+    for (const thread of deferredThreads.values()) {
+      refreshThreadHeadWithinTransaction(db, thread.orgId, thread.threadId);
     }
     return events;
   }
@@ -1147,7 +1154,11 @@ function insert(db: Database.Database, input: InsertEventInput): EventRecord {
     ).immediate();
   }
 
-function insertWithinTransaction(db: Database.Database, input: InsertEventInput): EventRecord {
+function insertWithinTransaction(
+  db: Database.Database,
+  input: InsertEventInput,
+  deferredThreads?: DeferredThreadHeads,
+): EventRecord {
     const event: EventRecord = {
       id: input.id ?? randomUUID(),
       org_id: input.org_id,
@@ -1261,21 +1272,33 @@ function insertWithinTransaction(db: Database.Database, input: InsertEventInput)
         const previousThreadId = previous.thread_id ??
           conversationId(previous.source, previous.external_id, input.expected_head_id);
         if (previousThreadId !== threadId) {
-          refreshThreadHeadWithinTransaction(db, event.org_id, previousThreadId);
+          settleThreadHead(db, deferredThreads, event.org_id, previousThreadId);
         }
       }
     }
-    refreshThreadHeadWithinTransaction(db, event.org_id, threadId);
+    settleThreadHead(db, deferredThreads, event.org_id, threadId);
     return event;
   }
+
+function settleThreadHead(
+  db: Database.Database,
+  deferredThreads: DeferredThreadHeads | undefined,
+  orgId: string,
+  threadId: string,
+): void {
+  if (!rememberDeferredThreadHead(deferredThreads, orgId, threadId)) {
+    refreshThreadHeadWithinTransaction(db, orgId, threadId);
+  }
+}
 
 function persistIngestionDisposition(
   db: Database.Database,
   event: EventRecord,
   decision: ArrangementDecision,
   previousEventId?: string,
+  deferredThreads?: DeferredThreadHeads,
 ): void {
-  const saved = putDispositionWithinTransaction(db, decision);
+  const saved = putDispositionWithinTransaction(db, decision, deferredThreads);
   const previous = previousEventId
     ? db.prepare(`SELECT disposition FROM message_dispositions WHERE event_id = ?`)
         .get(previousEventId) as { disposition: ArrangementDecision["disposition"] } | undefined

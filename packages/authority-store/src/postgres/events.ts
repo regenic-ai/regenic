@@ -51,7 +51,9 @@ import {
 import {
   putDispositionWithinTransaction,
   refreshThreadHeadWithinTransaction,
+  rememberDeferredThreadHead,
   unfoldCurrentWorkWithinTransaction,
+  type DeferredThreadHeads,
 } from "./inbox";
 import {
   lockConversationThreads,
@@ -1094,6 +1096,7 @@ export async function commitIngestOn(
       if (previous) conversations.push(previous);
     }
     await lockConversationThreads(db, client, conversations);
+    const deferredThreads: DeferredThreadHeads = new Map();
     const events: EventRecord[] = [];
     for (const input of appends) {
       const operation = input.operation ?? "create";
@@ -1107,7 +1110,7 @@ export async function commitIngestOn(
           operation,
           content_hash: current?.content_hash ?? input.content_hash,
           parent_event_id: current?.id,
-        }, client));
+        }, client, deferredThreads));
         continue;
       }
       events.push(
@@ -1120,6 +1123,7 @@ export async function commitIngestOn(
               : {}),
           },
           client,
+          deferredThreads,
         ),
       );
     }
@@ -1138,7 +1142,11 @@ export async function commitIngestOn(
         decision,
         appendsByEventId.get(event.id)?.parent_event_id,
         client,
+        deferredThreads,
       );
+    }
+    for (const thread of deferredThreads.values()) {
+      await refreshThreadHeadWithinTransaction(db, thread.orgId, thread.threadId, client);
     }
     return events;
   }
@@ -1266,7 +1274,10 @@ async function previousConversationLock(
 }
 
 async function insertWithinTransaction(
-  db: PgSql, input: InsertEventInput & { id: string }, client: PoolClient,
+  db: PgSql,
+  input: InsertEventInput & { id: string },
+  client: PoolClient,
+  deferredThreads?: DeferredThreadHeads,
 ): Promise<EventRecord> {
     const event: EventRecord = {
       id: input.id,
@@ -1405,11 +1416,23 @@ async function insertWithinTransaction(
     const threadId = event.thread_id ?? conversationId(event.source, event.external_id, event.id);
     const previous = await previousConversationLock(db, client, event.org_id, input.expected_head_id);
     if (previous && previous.thread_id !== threadId) {
-      await refreshThreadHeadWithinTransaction(db, event.org_id, previous.thread_id, client);
+      await settleThreadHead(db, client, deferredThreads, event.org_id, previous.thread_id);
     }
-    await refreshThreadHeadWithinTransaction(db, event.org_id, threadId, client);
+    await settleThreadHead(db, client, deferredThreads, event.org_id, threadId);
     return event;
   }
+
+async function settleThreadHead(
+  db: PgSql,
+  client: PoolClient,
+  deferredThreads: DeferredThreadHeads | undefined,
+  orgId: string,
+  threadId: string,
+): Promise<void> {
+  if (!rememberDeferredThreadHead(deferredThreads, orgId, threadId)) {
+    await refreshThreadHeadWithinTransaction(db, orgId, threadId, client);
+  }
+}
 
 async function persistIngestionDisposition(
   db: PgSql,
@@ -1417,8 +1440,9 @@ async function persistIngestionDisposition(
   decision: ArrangementDecision,
   previousEventId: string | undefined,
   client: PoolClient,
+  deferredThreads?: DeferredThreadHeads,
 ): Promise<void> {
-  const saved = await putDispositionWithinTransaction(db, decision, client);
+  const saved = await putDispositionWithinTransaction(db, decision, client, deferredThreads);
   const previous = previousEventId
     ? await db.queryOne<{ disposition: ArrangementDecision["disposition"] }>(
         `SELECT disposition FROM message_dispositions WHERE event_id = $1`,

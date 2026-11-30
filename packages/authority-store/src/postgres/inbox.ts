@@ -322,7 +322,12 @@ async function recordPolicyVisibilityChanged(
   ], client);
 }
 
-export async function putDispositionWithinTransaction(db: PgSql, decision: ArrangementDecision, client?: PoolClient): Promise<ArrangementDecision> {
+export async function putDispositionWithinTransaction(
+  db: PgSql,
+  decision: ArrangementDecision,
+  client?: PoolClient,
+  deferredThreads?: DeferredThreadHeads,
+): Promise<ArrangementDecision> {
     const saved = await db.queryOne<DispositionRow>(
       `
         INSERT INTO message_dispositions (
@@ -362,11 +367,13 @@ export async function putDispositionWithinTransaction(db: PgSql, decision: Arran
       [decision.event_id],
       client,
     );
-    await refreshThreadHeadWithinTransaction(db,
-      decision.org_id,
-      row?.thread_id,
-      client,
-    );
+    if (!rememberDeferredThreadHead(deferredThreads, decision.org_id, row?.thread_id)) {
+      await refreshThreadHeadWithinTransaction(db,
+        decision.org_id,
+        row?.thread_id,
+        client,
+      );
+    }
     return toDisposition(db, saved);
   }
 
@@ -916,6 +923,29 @@ async function findCurrentTombstoneForThread(
 
 async function lockConversationPref(db: PgSql, client: PoolClient, orgId: string, threadId: string): Promise<void> {
   await lockConversationThreads(db, client, [{ org_id: orgId, thread_id: threadId }]);
+}
+
+export interface DeferredThreadHead {
+  orgId: string;
+  threadId: string;
+}
+
+/** Threads whose list face is recomputed once after an ingest batch. */
+export type DeferredThreadHeads = Map<string, DeferredThreadHead>;
+
+/**
+ * Record a thread for a later face refresh. Returns true when the caller
+ * must not refresh now, including when the id is blank.
+ */
+export function rememberDeferredThreadHead(
+  threads: DeferredThreadHeads | undefined,
+  orgId: string,
+  threadId: string | null | undefined,
+): boolean {
+  if (!threads) return false;
+  const id = threadId?.trim();
+  if (id) threads.set(`${orgId}\0${id}`, { orgId, threadId: id });
+  return true;
 }
 
 export async function refreshThreadHeadWithinTransaction(db: PgSql, orgId: string, threadId: string | null | undefined, client?: PoolClient): Promise<void> {

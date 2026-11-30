@@ -263,7 +263,11 @@ function recordPolicyVisibilityChanged(
     );
 }
 
-export function putDispositionWithinTransaction(db: Database.Database, decision: ArrangementDecision): ArrangementDecision {
+export function putDispositionWithinTransaction(
+  db: Database.Database,
+  decision: ArrangementDecision,
+  deferredThreads?: DeferredThreadHeads,
+): ArrangementDecision {
     const saved = db
       .prepare(
         `
@@ -301,7 +305,9 @@ export function putDispositionWithinTransaction(db: Database.Database, decision:
     const row = db
       .prepare(`SELECT thread_id FROM events WHERE id = ?`)
       .get(decision.event_id) as { thread_id: string | null } | undefined;
-    refreshThreadHeadWithinTransaction(db, decision.org_id, row?.thread_id);
+    if (!rememberDeferredThreadHead(deferredThreads, decision.org_id, row?.thread_id)) {
+      refreshThreadHeadWithinTransaction(db, decision.org_id, row?.thread_id);
+    }
     return toDisposition(db, saved);
   }
 
@@ -852,6 +858,29 @@ export function setConversationPolicyVisibilityUnlocked(
     });
   }
   return { outcome: "applied", pref };
+}
+
+export interface DeferredThreadHead {
+  orgId: string;
+  threadId: string;
+}
+
+/** Threads whose list face is recomputed once after an ingest batch. */
+export type DeferredThreadHeads = Map<string, DeferredThreadHead>;
+
+/**
+ * Record a thread for a later face refresh. Returns true when the caller
+ * must not refresh now, including when the id is blank.
+ */
+export function rememberDeferredThreadHead(
+  threads: DeferredThreadHeads | undefined,
+  orgId: string,
+  threadId: string | null | undefined,
+): boolean {
+  if (!threads) return false;
+  const id = threadId?.trim();
+  if (id) threads.set(`${orgId}\0${id}`, { orgId, threadId: id });
+  return true;
 }
 
 /** Keep the list face in sync after ingest/disposition without a full-table scan. */
