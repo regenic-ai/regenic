@@ -96,6 +96,62 @@ async function rendererSmoke() {
           (await window.webContents.capturePage()).toPNG());
         assert.deepEqual(layout, [], `Saved automation layout at ${locale} ${width}x${height}`);
       }
+      if (locale === "en") {
+        const setFind = async (value) => {
+          await window.webContents.executeJavaScript(`(() => {
+            const input = document.querySelector(".recipe-find-search input");
+            const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+            set.call(input, ${JSON.stringify(value)});
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          })()`);
+        };
+        const waitFor = async (expression, message) => {
+          for (let attempt = 0; ; attempt++) {
+            if (await window.webContents.executeJavaScript(expression)) return;
+            assert.ok(attempt < 50, message);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        };
+        await setFind("weekly brief");
+        await waitFor(
+          '[...document.querySelectorAll(".recipe-card-title strong")].map((node) => node.textContent).join("\\n").includes("Weekly creator") && document.querySelectorAll(".recipe-card").length === 1',
+          "Search did not keep the matching automation",
+        );
+        const searched = await window.webContents.executeJavaScript(`({
+          count: document.querySelector(".recipe-find-count")?.textContent ?? "",
+          schedule: [...document.querySelectorAll(".recipe-find .filter-chip")].some((button) => button.textContent.trim() === "Schedule"),
+        })`);
+        assert.match(searched.count, /1 of 2/);
+        assert.equal(searched.schedule, false, "A single shared trigger should stay hidden");
+        await window.webContents.executeJavaScript('document.querySelector(".recipe-find-dismiss").click()');
+        await waitFor('document.querySelectorAll(".recipe-card").length === 2', "Clearing search did not restore the list");
+        await window.webContents.executeJavaScript(`
+          [...document.querySelectorAll(".recipe-find .filter-chip")].find((button) => button.textContent.trim() === "Off").click()
+        `);
+        await waitFor(
+          'document.querySelectorAll(".recipe-card").length === 1 && document.querySelector(".recipe-pill:not(.is-on)") !== null',
+          "Off filter did not keep the disabled automation",
+        );
+        await setFind("no-such-automation");
+        await waitFor(
+          '[...document.querySelectorAll(".recipe-find .filter-chip")].find((button) => button.textContent.trim() === "Off")?.getAttribute("aria-pressed") === "true"',
+          "Typing in search cleared the status filter",
+        );
+        await waitFor(
+          'document.querySelectorAll(".recipe-card").length === 0 && Boolean(document.querySelector(".recipe-find-empty"))',
+          "A miss did not show the empty state",
+        );
+        await window.webContents.executeJavaScript(
+          "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+        );
+        writeFileSync(join(process.env.REGENIC_SMOKE_OUTPUT, "saved-en-filtered.png"),
+          (await window.webContents.capturePage()).toPNG());
+        await window.webContents.executeJavaScript('document.querySelector(".recipe-find-empty .list-refine-clear").click()');
+        await waitFor(
+          'document.querySelectorAll(".recipe-card").length === 2 && !document.querySelector(".recipe-find-count")',
+          "Clear did not restore the full list",
+        );
+      }
       if (locale === "zh") {
         window.setContentSize(1350, 800);
         await window.webContents.executeJavaScript('document.querySelector(".recipe-card-hit").click()');
