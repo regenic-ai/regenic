@@ -172,6 +172,54 @@ describe("InboxListStore", () => {
     assert.equal(store.cursor?.before_id, "n9");
   });
 
+  it("walks past an older page that adds no rows when the cursor moves", () => {
+    const recent = at(item("n2", "new", "crm:order-2"), "2026-08-23T00:02:00.000Z");
+    const store = new InboxListStore();
+    store.reduce({
+      kind: "liveLoaded",
+      list: "shown",
+      pinned: [],
+      live: [recent],
+      activeWork: [],
+      nextBefore: { before: recent.event.occurred_at, before_id: recent.event.id },
+      hasOlder: true,
+    });
+    const snap = store.reduce({
+      kind: "olderLoaded",
+      items: [],
+      nextBefore: { before: "2026-08-23T00:00:00.000Z", before_id: "agent" },
+      hasOlder: true,
+    });
+    assert.deepEqual(
+      snap.items.map((row) => row.thread_id),
+      ["crm:order-2"],
+    );
+    assert.equal(snap.hasOlder, true);
+    assert.equal(store.cursor?.before_id, "agent");
+  });
+
+  it("stops when an older page repeats the cursor", () => {
+    const recent = at(item("n2", "new", "crm:order-2"), "2026-08-23T00:02:00.000Z");
+    const store = new InboxListStore();
+    store.reduce({
+      kind: "liveLoaded",
+      list: "shown",
+      pinned: [],
+      live: [recent],
+      activeWork: [],
+      nextBefore: { before: recent.event.occurred_at, before_id: recent.event.id },
+      hasOlder: true,
+    });
+    const snap = store.reduce({
+      kind: "olderLoaded",
+      items: [],
+      nextBefore: { before: recent.event.occurred_at, before_id: recent.event.id },
+      hasOlder: true,
+    });
+    assert.equal(snap.hasOlder, false);
+    assert.equal(store.cursor, null);
+  });
+
   it("still uses the first-page cursor when a live refresh has no older rows yet", () => {
     const recent = at(item("n2", "new", "crm:order-2"), "2026-08-23T00:02:00.000Z");
     const mid = at(item("n1", "mid", "crm:order-1"), "2026-08-23T00:01:00.000Z");

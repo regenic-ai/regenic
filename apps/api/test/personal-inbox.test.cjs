@@ -437,4 +437,83 @@ describe("split inbox heads", () => {
     );
     assert.equal(ended.hasOlder, false);
   });
+
+  it("advances the cursor past agent sessions dropped from a short page", () => {
+    const project = {
+      thread_id: "crm:project",
+      event: { id: "project", occurred_at: "2026-08-23T03:33:00.000Z" },
+    };
+    const agent = {
+      thread_id: "dsh:agent",
+      event: { id: "agent", occurred_at: "2026-08-23T03:00:00.000Z" },
+    };
+    const page = splitInboxHeadViews([project], {
+      liveIds: ["crm:project"],
+      pinnedIds: [],
+      workIds: [],
+      liveCount: 1,
+      limit: 40,
+      hasOlder: true,
+      consumed: [project, agent],
+    });
+    assert.deepEqual(
+      page.live.map((item) => item.thread_id),
+      ["crm:project"],
+    );
+    assert.equal(page.has_older, true);
+    assert.deepEqual(page.next_before, {
+      before: "2026-08-23T03:00:00.000Z",
+      before_id: "agent",
+    });
+  });
+
+  it("keeps a cursor when every live row on a full page was dropped", () => {
+    const newer = {
+      thread_id: "dsh:agent-new",
+      event: { id: "agent-new", occurred_at: "2026-08-23T03:40:00.000Z" },
+    };
+    const older = {
+      thread_id: "dsh:agent-old",
+      event: { id: "agent-old", occurred_at: "2026-08-23T03:00:00.000Z" },
+    };
+    const page = splitInboxHeadViews([], {
+      liveIds: [],
+      pinnedIds: [],
+      workIds: [],
+      liveCount: 0,
+      limit: 40,
+      hasOlder: true,
+      consumed: [newer, older],
+    });
+    assert.deepEqual(page.live, []);
+    assert.equal(page.has_older, true);
+    assert.deepEqual(page.next_before, {
+      before: "2026-08-23T03:00:00.000Z",
+      before_id: "agent-old",
+    });
+  });
+
+  it("does not pull the cursor back to a work face on the same page", () => {
+    const live = {
+      thread_id: "crm:a",
+      event: { id: "n2", occurred_at: "2026-08-23T00:02:00.000Z" },
+    };
+    const work = {
+      thread_id: "dsh:job",
+      event: { id: "job", occurred_at: "2026-08-23T00:01:00.000Z" },
+    };
+    const page = splitInboxHeadViews([live, work], {
+      liveIds: ["crm:a", "dsh:job"],
+      pinnedIds: [],
+      workIds: ["dsh:job"],
+      liveCount: 2,
+      limit: 40,
+      hasOlder: true,
+      consumed: [live, work],
+    });
+    assert.deepEqual(page.next_before, {
+      before: "2026-08-23T00:02:00.000Z",
+      before_id: "n2",
+    });
+  });
 });

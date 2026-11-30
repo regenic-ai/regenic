@@ -1434,6 +1434,8 @@ export class PersonalInboxService {
     const jobSessionsP = loadWorkIds
       ? this.work.activeSessionIds()
       : Promise.resolve(new Set<string>());
+    const hiddenIdsP = this.work.hiddenThreadIds();
+    const boundPromptsP = this.work.boundPromptThreads();
     let records: InboxItem[];
     let installations: ConnectorInstallation[];
     let prefs: ConversationPref[];
@@ -1559,6 +1561,40 @@ export class PersonalInboxService {
         }
       }
     }
+    let consumedLive = liveSelected;
+    if (query.heads === true) {
+      const hiddenIds = await hiddenIdsP;
+      if (
+        wantSplitLive &&
+        typeof query.limit === "number" &&
+        liveHasOlder === true
+      ) {
+        const exclude = splitHeadExcludeIds({
+          prefs,
+          workIds: [...jobSessions],
+          list: query.list,
+        });
+        const walked = await walkLiveInboxHeads({
+          authority,
+          orgId,
+          query,
+          thread,
+          live: consumedLive,
+          hasOlder: true,
+          fetchLimit: liveFetchLimit,
+          pinnedIds: exclude.pinnedIds,
+          workIds: exclude.workIds,
+          hiddenIds,
+        });
+        consumedLive = walked.live;
+        liveHasOlder = walked.hasOlder;
+      }
+      const visible = (item: InboxItem) =>
+        !hiddenIds.has(inboxItemThreadId(item));
+      liveSelected = consumedLive.filter(visible);
+      pinnedSelected = pinnedSelected.filter(visible);
+      workSelected = workSelected.filter(visible);
+    }
     const selected = [...pinnedSelected, ...liveSelected, ...workSelected];
     const liveIds = liveSelected.map(inboxItemThreadId);
     const pinnedIds = pinnedSelected.map(inboxItemThreadId);
@@ -1680,10 +1716,7 @@ export class PersonalInboxService {
     );
     const prompts = promptPage.labels;
     const includeReceipts = query.heads !== true;
-    const [hiddenIds, bound] = await Promise.all([
-      this.work.hiddenThreadIds(),
-      this.work.boundPromptThreads(),
-    ]);
+    const [hiddenIds, bound] = await Promise.all([hiddenIdsP, boundPromptsP]);
     const hidden = new Set([...hiddenIds, ...promptPage.hide]);
     const agentThreads = [...new Set(bound.values())].flatMap((id) => {
       try {
@@ -1750,6 +1783,13 @@ export class PersonalInboxService {
         liveCount: liveSelected.length,
         limit: query.limit,
         hasOlder: liveHasOlder,
+        consumed: consumedLive.map((item) => ({
+          thread_id: inboxItemThreadId(item),
+          event: {
+            occurred_at: item.event.occurred_at,
+            id: item.event.id,
+          },
+        })),
       });
     }
     return projected;
@@ -2319,8 +2359,103 @@ async function pinnedInboxHeadExtras(
   return extras.length === 0 ? [] : headsByThread(extras);
 }
 
+/** Extra indexed head pages read when hidden agent sessions eat a page. */
+const INBOX_HEADS_WALK_CAP = 4;
+
 function inboxItemThreadId(item: InboxItem): string {
   return conversationId(item.event.source, item.event.external_id, item.event.id);
+}
+
+function visibleHeadCount(
+  items: readonly InboxItem[],
+  hiddenIds: ReadonlySet<string>,
+): number {
+  let count = 0;
+  for (const item of items) {
+    if (!hiddenIds.has(inboxItemThreadId(item))) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Keep the indexed LIMIT scan. When a page is full of agent sessions, read the
+ * next few pages in this request so the window can fill without a new plan.
+ */
+async function walkLiveInboxHeads(input: {
+  authority: AuthorityStore;
+  orgId: string;
+  query: InboxListQuery;
+  thread: ConversationThread | undefined;
+  live: InboxItem[];
+  hasOlder: boolean;
+  fetchLimit: number | undefined;
+  pinnedIds: readonly string[];
+  workIds: readonly string[];
+  hiddenIds: ReadonlySet<string>;
+}): Promise<{ live: InboxItem[]; hasOlder: boolean }> {
+  const limit = input.query.limit;
+  if (typeof limit !== "number") {
+    return { live: input.live, hasOlder: input.hasOlder };
+  }
+  const live = [...input.live];
+  let hasOlder = input.hasOlder;
+  for (let walks = 0; walks < INBOX_HEADS_WALK_CAP && hasOlder; walks += 1) {
+    if (visibleHeadCount(live, input.hiddenIds) >= limit) {
+      break;
+    }
+    const boundary = headsNextBefore(live);
+    if (!boundary) {
+      break;
+    }
+    const pageLimit = input.fetchLimit ?? limit;
+    const nextQuery: InboxListQuery = {
+      ...input.query,
+      before: boundary.before,
+      before_id: boundary.before_id,
+      limit: pageLimit,
+    };
+    const nextRecords = await input.authority.listInbox(
+      input.orgId,
+      inboxStoreQuery(nextQuery, input.thread),
+    );
+    const nextScanned = selectInboxRecords(nextRecords, nextQuery);
+    if (nextScanned.length === 0) {
+      hasOlder = false;
+      break;
+    }
+    const part = partitionLiveInboxHeads({
+      items: nextScanned,
+      pinnedIds: input.pinnedIds,
+      workIds: input.workIds,
+      limit,
+      fetchedCount: nextScanned.length,
+      fetchLimit: input.fetchLimit,
+    });
+    const seen = new Set(live.map((item) => inboxItemThreadId(item)));
+    let added = 0;
+    for (const item of part.live) {
+      const id = inboxItemThreadId(item);
+      if (!id || seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      live.push(item);
+      added += 1;
+    }
+    const nextBoundary = headsNextBefore(live);
+    if (
+      added === 0 ||
+      !nextBoundary ||
+      (nextBoundary.before === boundary.before &&
+        nextBoundary.before_id === boundary.before_id)
+    ) {
+      break;
+    }
+    hasOlder = part.hasOlder;
+  }
+  return { live, hasOlder };
 }
 
 function inboxItemIdentities(item: InboxItem): string[] {
