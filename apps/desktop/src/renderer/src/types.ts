@@ -450,7 +450,7 @@ export interface RecipeConversationOption {
   unit_kind?: string;
   /** True when Current work already has a work face. */
   has_work?: boolean;
-  /** Current job status. A schedule covers open, running, and waiting only. */
+  /** Current job status. A schedule skips a dismissed job and waits out one that is still running. */
   work_status?: WorkItemStatus;
   body_text?: string;
   /** Name the kernel filters on: a workbench rename, or the app's conversation name. */

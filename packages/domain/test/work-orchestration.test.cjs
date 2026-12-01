@@ -25,6 +25,8 @@ const {
   matchRecipe,
   recipeConversationTitle,
   recipeCoversConversation,
+  recipeSweepWaits,
+  rememberedTaskStamp,
   recipeMatches,
   recipeTextMatches,
   recipeTitleMatches,
@@ -86,8 +88,6 @@ const {
   deliveryNeedsAttention,
   deliveryFaceOf,
   WORK_DELIVERY_MAX_ATTEMPTS,
-  WORK_ITEM_STATUSES,
-  isActiveWorkStatus,
 } = require("../dist");
 
 describe("recordClassFromType", () => {
@@ -324,12 +324,39 @@ describe("recipe auto-start specification", () => {
       kind: "pull",
       interval_ms: 60 * 60 * 1000,
     })), true);
-    for (const status of WORK_ITEM_STATUSES) {
+    for (const status of ["done", "failed", "open", "running", "waiting_human", undefined]) {
       assert.equal(
         recipeCoversConversation({ trigger: "pull", workStatus: status, matched: true }),
-        isActiveWorkStatus(status),
+        true,
+        status,
       );
     }
+    assert.equal(recipeCoversConversation({
+      trigger: "pull", workStatus: "skipped", matched: true,
+    }), false);
+    assert.equal(recipeCoversConversation({
+      trigger: "pull", workStatus: "done", matched: true, closed: true,
+    }), false);
+    assert.equal(recipeSweepWaits("running"), true);
+    assert.equal(recipeSweepWaits("done"), false);
+    assert.deepEqual(rememberedTaskStamp([
+      {
+        direction: "inbound",
+        type: "task",
+        unit_kind: "crm.order",
+        conversation_label: "交付订单",
+        occurred_at: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        direction: "outbound",
+        type: "message",
+        occurred_at: "2026-01-01T01:00:00.000Z",
+      },
+    ]), {
+      unit_kind: "crm.order",
+      type: "task",
+      conversation_label: "交付订单",
+    });
     assert.equal(recipeCoversConversation({
       trigger: "pull", workStatus: "done", matched: false,
     }), false);

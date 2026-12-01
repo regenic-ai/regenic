@@ -1028,6 +1028,25 @@ function inboxSql(db: PgSql, orgId: string, query?: InboxQuery): { sql: string; 
     const scoped = inboxScoped(query);
     if (query?.heads) {
       const inner = headsScanQuery(query);
+      if (query.sweep) {
+        const visible = inboxClauses(db, orgId, inner, "any", {}, p);
+        visible.push(`e.operation <> 'tombstone'`);
+        visible.push(notHiddenSql(p(orgId), "e", true));
+        visible.push(userConversationSql("th"));
+        const page = materialHeadsPageTail(query, p);
+        return {
+          sql: `
+            SELECT ${INBOX_COLUMNS}
+            FROM thread_heads th
+            JOIN events e ON e.id = th.face_event_id
+            JOIN message_dispositions d ON d.event_id = e.id
+            WHERE ${visible.join(" AND ")}
+            ${page.whereSql}
+            ${page.orderSql}
+          `,
+          params,
+        };
+      }
       if (hiddenList) {
         return hiddenHeadsSql(db, orgId, query, inner, p, params);
       }

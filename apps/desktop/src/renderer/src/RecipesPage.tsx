@@ -1,6 +1,7 @@
 import {
   deleteRecipe,
   fetchExecutors,
+  fetchInbox,
   fetchRecipes,
   saveRecipe,
   tryRecipe,
@@ -28,6 +29,7 @@ import { RecipeParams } from "./RecipeParams";
 import { RecipeRow } from "./RecipeRow";
 import { RecipeRunHistory } from "./RecipeRunHistory";
 import { formatNextRunWhen } from "./format";
+import { groupInboxThreads } from "./inbox";
 import { ScheduleField } from "./ScheduleField";
 import {
   applySeed,
@@ -87,6 +89,10 @@ import type {
   RecipeSourceOption,
   RecipeView,
 } from "./types";
+import {
+  mergeRecipeConversationOptions,
+  recipeConversationOptions,
+} from "./recipe-conversations";
 import { useRecipeConversationCatalog } from "./use-recipe-conversations";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -225,6 +231,30 @@ export function RecipesPage({
     `${locale}\n${pinnedConversations.join("\n")}`,
     pinnedConversations,
   );
+  const [sweepConversations, setSweepConversations] = useState<RecipeConversationOption[]>([]);
+  useEffect(() => {
+    if (!editing || draft.trigger_kind !== "pull" || draft.scope === "thread") {
+      setSweepConversations([]);
+      return;
+    }
+    const controller = new AbortController();
+    fetchInbox({ heads: true, sweep: true }, { signal: controller.signal })
+      .then((items) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setSweepConversations(recipeConversationOptions(groupInboxThreads(items)));
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [editing, draft.trigger_kind, draft.scope]);
+  const audienceConversations = useMemo(
+    () =>
+      draft.trigger_kind === "pull" && draft.scope !== "thread"
+        ? mergeRecipeConversationOptions(initialConversations, sweepConversations)
+        : initialConversations,
+    [draft.trigger_kind, draft.scope, initialConversations, sweepConversations],
+  );
   const listFacets = useMemo(
     () => recipeListFacets(recipes, (recipe) => recipeSourceKey(recipe, conversations)),
     [recipes, conversations],
@@ -297,10 +327,10 @@ export function RecipesPage({
         match: draftMatch(draft),
         draftId: draft.id,
         triggerKind: draft.trigger_kind,
-        conversations: initialConversations,
+        conversations: audienceConversations,
         recipes,
       }),
-    [initialConversations, draft, recipes],
+    [audienceConversations, draft, recipes],
   );
   const priorityGroup = useMemo(() => {
     const match = draftMatch(draft);
@@ -325,8 +355,8 @@ export function RecipesPage({
     if (bound) {
       return [{ id: bound, label: draft.thread_title || bound }];
     }
-    return matchingConversations(match, initialConversations, draft.trigger_kind) ?? [];
-  }, [draft, initialConversations]);
+    return matchingConversations(match, audienceConversations, draft.trigger_kind) ?? [];
+  }, [draft, audienceConversations]);
   const unsendableCount = draft.trigger_kind === "pull" &&
     draft.can_write_back &&
     !draft.write_back_thread_id &&

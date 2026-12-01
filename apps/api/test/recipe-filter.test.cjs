@@ -72,8 +72,11 @@ async function fixture(t, options = {}) {
       connector_id: "fixture", org_id: ORG, delivery_id: `delivery-${sequence}`,
       received_at: now,
       records: [channelRecord({
-        channel: "test-chat", kind: "user", direction: "inbound",
+        channel: "test-chat",
+        kind: options.kind ?? "user",
+        direction: options.direction ?? "inbound",
         external_id: `${scopeId}:message-${sequence}`, scope_id: scopeId,
+        ...(options.unit_kind ? { unit_kind: options.unit_kind } : {}),
         ...(options.scopeName ? { scope_name: options.scopeName } : {}),
         occurred_at: new Date(Date.parse(now) + sequence * 1000).toISOString(),
         actor_id: "person", type: options.type ?? "task", text,
@@ -603,6 +606,56 @@ describe("recipe text filters", () => {
     await f.dispatch.fillOpenSlots();
     assert.equal(f.starts(), 2);
     assert.equal((await f.authority.getWorkItem(ORG, lagging.id)).status, "running");
+  });
+
+  it("sweeps an order again after the reply leaves current work", async (t) => {
+    const f = await fixture(t, {
+      match: { source: "test-chat", unit_kind: "crm.order" },
+      trigger: { kind: "pull", interval_ms: 60_000 },
+      can_write_back: false,
+      include_context: false,
+    });
+    const inbound = await f.ingest("交付订单", {
+      scopeId: "order",
+      type: "task",
+      unit_kind: "crm.order",
+    });
+    const outbound = await f.ingest("已回复", {
+      scopeId: "order",
+      type: "message",
+      direction: "outbound",
+    });
+    for (const [eventId, commandId] of [[inbound, "sweep-inbound"], [outbound, "sweep-outbound"]]) {
+      const event = await f.authority.getEvent(ORG, eventId);
+      const decision = await f.authority.getDisposition(event.id);
+      assert.ok(decision);
+      const decidedAt = new Date().toISOString();
+      const transition = await f.authority.transitionDisposition({
+        expected: decision,
+        decision: {
+          ...decision,
+          disposition: "outside_current_work",
+          reason_codes: ["manual_triage"],
+          score: 0,
+          decided_at: decidedAt,
+        },
+        command: {
+          org_id: ORG,
+          event_id: event.id,
+          action: "triage",
+          disposition: "outside_current_work",
+          command_id: commandId,
+          issued_at: decidedAt,
+        },
+      });
+      assert.equal(transition.outcome, "applied");
+    }
+    await f.dispatch.dispatchPullRecipes();
+    const opened = (await f.authority.listWorkItems(ORG)).filter(
+      (item) => item.recipe_id === f.recipe.id && item.thread_id.endsWith(":order"),
+    );
+    assert.equal(opened.length, 1);
+    assert.ok(f.starts() >= 1);
   });
 
   it("does not sweep a finished task again", async (t) => {

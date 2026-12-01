@@ -129,6 +129,7 @@ export class PersonalController {
     @Query("thread_id") threadId?: string,
     @Query("limit") limit?: string,
     @Query("list") list?: string,
+    @Query("sweep") sweep?: string,
     @Query("membership") membership?: string,
     @Query("disposition") disposition?: string,
     @Query("locale") locale?: string,
@@ -147,6 +148,7 @@ export class PersonalController {
       thread_id: threadId?.trim() || undefined,
       limit: limit?.trim() ? Number(limit) : undefined,
       list: list?.trim() || membership?.trim() || undefined,
+      sweep: sweep === "1" || sweep === "true",
       disposition: disposition === "pending" ? ("pending" as const) : undefined,
       locale: requestLocale(locale, acceptLanguage),
     };

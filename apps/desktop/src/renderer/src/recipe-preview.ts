@@ -1,4 +1,7 @@
-import { recipeCoversConversation } from "../../../../../packages/domain/src/recipe-audience.ts";
+import {
+  recipeCoversConversation,
+  recipeSweepWaits,
+} from "../../../../../packages/domain/src/recipe-audience.ts";
 import { visibleScopeMatch } from "../../../../../packages/domain/src/recipe-match.ts";
 import type {
   RecipeConversationOption,
@@ -33,6 +36,8 @@ export interface RecipeMatchPreview {
   count: number;
   samples: string[];
   sample_ids: string[];
+  /** Pull only: still running this period, so the next open waits. */
+  busy?: number;
   preempted_by?: string;
 }
 
@@ -250,6 +255,12 @@ export function previewRecipeMatch(input: {
   if (!hits) {
     return { ready: false, count: 0, samples: [], sample_ids: [] };
   }
+  const busy = triggerKind === "pull"
+    ? hits.filter((item) => recipeSweepWaits(item.work_status)).length
+    : 0;
+  const readyHits = triggerKind === "pull"
+    ? hits.filter((item) => !recipeSweepWaits(item.work_status))
+    : hits;
 
   const draftFace = {
     id: input.draftId ?? "~draft",
@@ -267,12 +278,13 @@ export function previewRecipeMatch(input: {
       )
     : undefined;
 
-  const limited = hits.slice(0, sampleLimit);
+  const limited = readyHits.slice(0, sampleLimit);
   return {
     ready: true,
-    count: hits.length,
+    count: readyHits.length,
     samples: limited.map((item) => item.label),
     sample_ids: limited.map((item) => item.id),
+    ...(busy > 0 ? { busy } : {}),
     ...(preempted ? { preempted_by: preempted.name } : {}),
   };
 }

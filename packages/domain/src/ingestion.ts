@@ -687,6 +687,12 @@ export interface InboxQuery extends EventListQuery {
   push_candidates?: boolean;
   /** Default `shown`. `hidden` is the folded list, not deleted Events. */
   list?: "shown" | "hidden";
+  /**
+   * Scheduled sweep heads. Every user conversation, including ones with no
+   * current-work message and ones folded after a finished run. A conversation
+   * the user hid is left out. Tombstones are left out.
+   */
+  sweep?: boolean;
 }
 
 export interface InboxSummary {

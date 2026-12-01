@@ -22,6 +22,8 @@ export interface InboxListQuery {
   thread_ids?: string[];
   limit?: number;
   list?: string;
+  /** Scheduled audience: conversations still in scope, not only current work. */
+  sweep?: boolean;
   disposition?: "current_work" | "pending";
   locale?: CopyLocale;
 }

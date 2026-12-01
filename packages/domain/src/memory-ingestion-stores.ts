@@ -1147,7 +1147,14 @@ export class MemoryAuthorityStore
     const scoped = Boolean(query?.source || query?.target || query?.thread_ids);
     const hiddenList = normalizeInboxListView(query?.list) === "hidden";
     const hidden = this.hiddenThreadIds(orgId);
-    const allowed = query?.heads && !hiddenList
+    const humanHidden = this.hiddenThreadIds(orgId, true);
+    const allowed = query?.heads && query?.sweep
+      ? new Set(this.events
+          .filter((event) => event.org_id === orgId && event.operation !== "tombstone"
+            && this.dispositions.has(event.id)
+            && !humanHidden.has(eventThreadId(event)))
+          .map(eventThreadId))
+      : query?.heads && !hiddenList
       ? new Set([...this.currentBySource.values()]
           .filter((event) => event.org_id === orgId && event.operation !== "tombstone"
             && this.dispositions.get(event.id)?.disposition === "current_work"

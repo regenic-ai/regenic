@@ -54,6 +54,9 @@ export function saveCoverageCopy(
     return t("recipes.scopeThread");
   }
   if (preview.count === 0) {
+    if ((preview.busy ?? 0) > 0) {
+      return t("recipes.previewBusy", { count: preview.busy ?? 0 });
+    }
     return t("recipes.previewNone");
   }
   if (preview.count === 1) {

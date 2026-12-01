@@ -285,6 +285,7 @@ export async function fetchInbox(
     before?: string;
     before_id?: string;
     heads?: boolean;
+    sweep?: boolean;
     live?: boolean;
     thread_id?: string;
     limit?: number;
@@ -415,6 +416,7 @@ async function fetchInboxResponse(
     before?: string;
     before_id?: string;
     heads?: boolean;
+    sweep?: boolean;
     live?: boolean;
     split?: boolean;
     changed?: boolean;
@@ -440,6 +442,9 @@ async function fetchInboxResponse(
   }
   if (query.heads) {
     params.set("heads", "1");
+  }
+  if (query.sweep) {
+    params.set("sweep", "1");
   }
   if (query.live) {
     params.set("live", "1");

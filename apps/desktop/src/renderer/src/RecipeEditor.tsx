@@ -289,6 +289,8 @@ export function MatchPreview({
     } else {
       body = t("recipes.previewIncomplete");
     }
+  } else if (preview.count === 0 && (preview.busy ?? 0) > 0) {
+    body = t("recipes.previewBusy", { count: preview.busy ?? 0 });
   } else if (preview.count === 0) {
     body = t("recipes.previewNone");
   } else if (preview.count === 1) {
@@ -308,6 +310,11 @@ export function MatchPreview({
         </InfoTip></> : null}
       </p>
       {samples ? <p className="recipe-preview-samples">{samples}</p> : null}
+      {(preview.busy ?? 0) > 0 && preview.count > 0 ? (
+        <p className="recipe-preview-samples">
+          {t("recipes.previewBusy", { count: preview.busy ?? 0 })}
+        </p>
+      ) : null}
       {preview.preempted_by ? (
         <p className="recipe-preview-conflict">
           {t("recipes.previewConflict", { name: preview.preempted_by })}
