@@ -79,14 +79,16 @@ export class PersonalWorkDispatch {
       const host = this.runtime.requireHost();
       const orgId = this.runtime.orgId();
       const authority = host.get("authority");
-      const [recipes, items, hiddenIds] = await Promise.all([
+      const [recipes, items, hiddenIds, stops] = await Promise.all([
         authority.listRecipes(orgId),
         authority.listWorkItems(orgId, {
           statuses: [...WORK_OBSERVE_AGAIN_STATUSES],
         }),
         authority.listHiddenExecutorThreadIds(orgId),
+        authority.listRecipeStops(orgId),
       ]);
       const hidden = new Set(hiddenIds);
+      const stopped = new Set(stops.map((stop) => `${stop.recipe_id}\0${stop.thread_id}`));
       const open: WorkItem[] = [];
       const failed: WorkItem[] = [];
       for (const item of items) {
@@ -98,12 +100,12 @@ export class PersonalWorkDispatch {
         }
       }
       for (const item of interleaveByRecipe(open)) {
-        await this.resumeListedItem(item, recipes, hidden);
+        await this.resumeListedItem(item, recipes, hidden, stopped);
       }
       const failedPage = takeRingPage(failed, this.failedScan, FAILED_RETRY_PAGE);
       this.failedScan = failedPage.next;
       for (const item of failedPage.page) {
-        await this.resumeListedItem(item, recipes, hidden);
+        await this.resumeListedItem(item, recipes, hidden, stopped);
       }
     } finally {
       await this.drainAutoWork();
@@ -114,8 +116,12 @@ export class PersonalWorkDispatch {
     item: WorkItem,
     recipes: Recipe[],
     hidden: Set<string>,
+    stopped: ReadonlySet<string>,
   ): Promise<void> {
     if (hidden.has(item.thread_id) || !item.recipe_id) {
+      return;
+    }
+    if (stopped.has(`${item.recipe_id}\0${item.thread_id}`)) {
       return;
     }
     const recipe = recipes.find((row) => row.id === item.recipe_id);
@@ -173,7 +179,8 @@ export class PersonalWorkDispatch {
       if (!isPullDue(recipe, nowIso)) {
         continue;
       }
-      const targets = await this.pullTargets(recipe);
+      const stoppedThreads = await this.stoppedThreadsFor(recipe.id);
+      const targets = await this.pullTargets(recipe, stoppedThreads);
       const explicitThread = Boolean(recipe.match.thread_id?.trim());
       if (explicitThread && targets.length === 0) {
         continue;
@@ -182,6 +189,9 @@ export class PersonalWorkDispatch {
       const unit_key = pullUnitKey(recipe.id, fireAt);
       let conflict = false;
       for (const target of targets) {
+        if (stoppedThreads.has(target.threadId)) {
+          continue;
+        }
         if (
           items.some(
             (item) =>
@@ -301,11 +311,14 @@ export class PersonalWorkDispatch {
   /**
    * Conversations this tick should open. A saved chat is that conversation.
    * A wider match is every conversation still in scope: app, task type, and
-   * name. A finished run stays in. A conversation the user hid, or one whose
-   * current job was dismissed, stays out. A saved chat is not dropped because
-   * an earlier job already settled.
+   * name. A finished run stays in. A conversation the user hid, or one this
+   * rule stopped following, stays out. A saved chat is still returned when
+   * stopped, so the caller can skip it and move the clock.
    */
-  private async pullTargets(recipe: Recipe): Promise<Array<{
+  private async pullTargets(
+    recipe: Recipe,
+    stoppedThreads: ReadonlySet<string>,
+  ): Promise<Array<{
     threadId: string;
     subject: NonNullable<ReturnType<typeof workSubjectFromEvent>>;
   }>> {
@@ -417,7 +430,7 @@ export class PersonalWorkDispatch {
         !subject ||
         !recipeCoversConversation({
           trigger: "pull",
-          workStatus: job?.status,
+          dismissed: stoppedThreads.has(id),
           closed: pref?.hidden === true && pref.hidden_reason !== "policy",
           matched: recipeMatches(recipe.match, subject, "pull"),
         })
@@ -430,9 +443,21 @@ export class PersonalWorkDispatch {
     return targets;
   }
 
+  private async stoppedThreadsFor(recipeId: string): Promise<Set<string>> {
+    const stops = await this.runtime.requireHost().get("authority").listRecipeStops(
+      this.runtime.orgId(),
+    );
+    return new Set(
+      stops
+        .filter((stop) => stop.recipe_id === recipeId)
+        .map((stop) => stop.thread_id),
+    );
+  }
+
   /**
    * The chat named on the form. When it already has a head, class and task
    * type come from that head. Fields stored beside the chat id are not used.
+   * A stop is applied by the caller so this beat can still move the clock.
    */
   private async pullThreadTarget(
     recipe: Recipe,

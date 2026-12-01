@@ -43,6 +43,7 @@ export interface InboxThread {
   thread_facet?: ThreadFacet;
   attention?: AttentionClass;
   work?: WorkFace;
+  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean }>;
 }
 
 export type PinFilter = "all" | "pinned" | "unpinned";
@@ -1289,8 +1290,10 @@ function usableConversationName(
 
 function threadWork(
   messages: InboxViewItem[],
-  fallback?: Pick<InboxThread, "record_class" | "thread_facet" | "attention" | "work">,
-): Pick<InboxThread, "record_class" | "thread_facet" | "attention" | "work"> {
+  fallback?: Pick<InboxThread, "record_class" | "thread_facet" | "attention" | "work" | "pull_follows">,
+): Pick<InboxThread, "record_class" | "thread_facet" | "attention" | "work" | "pull_follows"> {
+  const follows = [...messages].reverse().find((item) => item.pull_follows?.length)?.pull_follows
+    ?? fallback?.pull_follows;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const item = messages[index];
     if (item.work || item.attention || item.record_class || item.thread_facet) {
@@ -1299,6 +1302,7 @@ function threadWork(
         thread_facet: item.thread_facet,
         attention: item.attention,
         work: item.work,
+        ...(follows?.length ? { pull_follows: follows } : {}),
       };
     }
   }
@@ -1307,6 +1311,7 @@ function threadWork(
     thread_facet: fallback?.thread_facet,
     attention: fallback?.attention,
     work: fallback?.work,
+    ...(follows?.length ? { pull_follows: follows } : {}),
   };
 }
 

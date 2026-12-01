@@ -1,7 +1,8 @@
 /**
  * Whether a conversation stays in a rule's audience after its subject matches.
- * A scheduled sweep keeps a task that is still in scope. A finished run does
- * not close it. The user dismissing it, hiding it, or the source removing it does.
+ * A scheduled sweep keeps a task that is still in scope. Finishing a run,
+ * setting the card aside, or cancelling a run does not close it. Hiding it,
+ * the source removing it, or stopping follow on this rule does.
  * A saved thread is not decided here.
  *
  * This file has no imports so the desktop renderer can load it directly.
@@ -10,8 +11,8 @@ export function recipeCoversConversation(input: {
   trigger: "push" | "pull" | "manual";
   /** Result of the kernel match for this conversation. False when there is no subject. */
   matched: boolean;
-  /** Absent when the conversation has no current job. */
-  workStatus?: string;
+  /** This rule was told to stop following the conversation. */
+  dismissed?: boolean;
   /** User hid the conversation, or the source removed it. */
   closed?: boolean;
 }): boolean {
@@ -21,10 +22,28 @@ export function recipeCoversConversation(input: {
   if (input.trigger !== "pull") {
     return true;
   }
-  if (input.closed || input.workStatus === "skipped") {
+  if (input.closed || input.dismissed) {
     return false;
   }
   return true;
+}
+
+/**
+ * Which rules still have an open run on this conversation.
+ * Putting a card aside, or cancelling a run, does not close the audience.
+ * An intake card with no rule does not count as this rule running.
+ */
+export function recipeSweepPolicy(
+  jobs: readonly { status?: string; recipe_id?: string }[],
+): { active_recipe_ids: string[] } {
+  const active = new Set<string>();
+  for (const job of jobs) {
+    const recipeId = job.recipe_id?.trim();
+    if (recipeId && recipeSweepWaits(job.status)) {
+      active.add(recipeId);
+    }
+  }
+  return { active_recipe_ids: [...active] };
 }
 
 /** This period should not open a second run. The task stays in the audience. */

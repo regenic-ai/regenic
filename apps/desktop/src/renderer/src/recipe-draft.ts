@@ -53,16 +53,22 @@ export function saveCoverageCopy(
     }
     return t("recipes.scopeThread");
   }
+  const pull = draft.trigger_kind === "pull" && draft.scope !== "thread";
   if (preview.count === 0) {
     if ((preview.busy ?? 0) > 0) {
       return t("recipes.previewBusy", { count: preview.busy ?? 0 });
     }
-    return t("recipes.previewNone");
+    if (pull && (preview.stopped ?? 0) > 0) {
+      return t("recipes.previewStopped", { count: preview.stopped ?? 0 });
+    }
+    return t(pull ? "recipes.previewPullNone" : "recipes.previewNone");
   }
   if (preview.count === 1) {
-    return t("recipes.previewOne", { name: preview.samples[0] ?? "" });
+    return t(pull ? "recipes.previewPullOne" : "recipes.previewOne", {
+      name: preview.samples[0] ?? "",
+    });
   }
-  return t("recipes.previewMany", { count: preview.count });
+  return t(pull ? "recipes.previewPullMany" : "recipes.previewMany", { count: preview.count });
 }
 
 export function importErrorKey(code: string): MessageKey {

@@ -243,12 +243,54 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
   }
 
 export async function deleteRecipe(db: Database.Database, orgId: string, id: string): Promise<boolean> {
-    
-    const result = db
-      .prepare(`DELETE FROM recipes WHERE org_id = ? AND id = ?`)
-      .run(orgId, id);
+    const result = db.transaction(() => {
+      db.prepare(`DELETE FROM recipe_thread_stops WHERE org_id = ? AND recipe_id = ?`).run(orgId, id);
+      return db.prepare(`DELETE FROM recipes WHERE org_id = ? AND id = ?`).run(orgId, id);
+    })();
     return result.changes > 0;
   }
+
+export function listRecipeStops(db: Database.Database, orgId: string): {
+  org_id: string;
+  recipe_id: string;
+  thread_id: string;
+  stopped_at: string;
+}[] {
+  return db.prepare(
+    `SELECT org_id, recipe_id, thread_id, stopped_at
+     FROM recipe_thread_stops WHERE org_id = ? ORDER BY stopped_at, thread_id`,
+  ).all(orgId) as {
+    org_id: string;
+    recipe_id: string;
+    thread_id: string;
+    stopped_at: string;
+  }[];
+}
+
+export function stopRecipeThread(
+  db: Database.Database,
+  orgId: string,
+  recipeId: string,
+  threadId: string,
+  now: string,
+): void {
+  db.prepare(
+    `INSERT INTO recipe_thread_stops (org_id, recipe_id, thread_id, stopped_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(org_id, recipe_id, thread_id) DO UPDATE SET stopped_at = excluded.stopped_at`,
+  ).run(orgId, recipeId, threadId, now);
+}
+
+export function resumeRecipeThread(
+  db: Database.Database,
+  orgId: string,
+  recipeId: string,
+  threadId: string,
+): void {
+  db.prepare(
+    `DELETE FROM recipe_thread_stops WHERE org_id = ? AND recipe_id = ? AND thread_id = ?`,
+  ).run(orgId, recipeId, threadId);
+}
 
 export async function listWorkItems(db: Database.Database, orgId: string, options?: { statuses?: readonly WorkItemStatus[] }): Promise<WorkItem[]> {
     const statuses = options?.statuses;

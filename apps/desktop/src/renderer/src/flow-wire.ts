@@ -30,6 +30,7 @@ export interface FlowWireRecord {
   next_run_at?: string;
   last_run?: RecipeView["last_run"];
   recent_runs?: RecipeView["recent_runs"];
+  stopped_thread_ids?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -116,6 +117,9 @@ export function recipeFromFlowRecord(flow: FlowWireRecord): RecipeView {
     ...(flow.next_run_at ? { next_run_at: flow.next_run_at } : {}),
     ...(flow.last_run ? { last_run: flow.last_run } : {}),
     ...(flow.recent_runs ? { recent_runs: flow.recent_runs } : {}),
+    ...(flow.stopped_thread_ids?.length
+      ? { stopped_thread_ids: flow.stopped_thread_ids }
+      : {}),
     created_at: flow.created_at,
     updated_at: flow.updated_at,
   };

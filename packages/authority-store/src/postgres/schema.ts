@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 90;
+export const PG_SCHEMA_VERSION = 91;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1037,6 +1037,18 @@ ON CONFLICT DO NOTHING;
     version: 90,
     sql: `ALTER TABLE thread_heads ADD COLUMN IF NOT EXISTS display_name TEXT`,
   },
+  {
+    version: 91,
+    sql: `
+      CREATE TABLE IF NOT EXISTS recipe_thread_stops (
+        org_id TEXT NOT NULL,
+        recipe_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        stopped_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, recipe_id, thread_id)
+      )
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1282,6 +1294,14 @@ CREATE TABLE recipes (
 );
 
 CREATE INDEX recipes_org_idx ON recipes (org_id, updated_at);
+
+CREATE TABLE recipe_thread_stops (
+  org_id TEXT NOT NULL,
+  recipe_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  stopped_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, recipe_id, thread_id)
+);
 
 CREATE TABLE work_items (
   id TEXT PRIMARY KEY,

@@ -90,6 +90,7 @@ export const ThreadPane = memo(function ThreadPane({
   onRunWork,
   onReconcileDelivery,
   onDismissWork,
+  onSetFollow,
   onAcknowledgeWork,
   onBindRecipe,
   forwardTargets = [],
@@ -126,6 +127,7 @@ export const ThreadPane = memo(function ThreadPane({
   onRunWork?: () => Promise<void>;
   onReconcileDelivery?: (resolution: "sent" | "not_sent") => Promise<void>;
   onDismissWork?: () => Promise<void>;
+  onSetFollow?: (recipeId: string, stopped: boolean) => Promise<void>;
   onAcknowledgeWork?: () => Promise<void>;
   onBindRecipe?: () => void;
   forwardTargets?: InboxThread[];
@@ -495,6 +497,8 @@ export const ThreadPane = memo(function ThreadPane({
     (thread.work?.status === "open" ||
       thread.work?.status === "running" ||
       thread.work?.status === "waiting_human");
+  const follows = thread.pull_follows ?? [];
+  const canFollow = Boolean(onSetFollow) && follows.length > 0;
   const canAcknowledge = Boolean(onAcknowledgeWork)
     && Boolean(resultSummary)
     && workCanAcknowledge(thread.work, "done");
@@ -642,7 +646,7 @@ export const ThreadPane = memo(function ThreadPane({
                 ) : null}
               </p>
             </div>
-            {canForwardConversation || canRun || canDismiss || canAcknowledge || canAcknowledgeFailure || canBind || canReconcileDelivery ? (
+            {canForwardConversation || canRun || canDismiss || canFollow || canAcknowledge || canAcknowledgeFailure || canBind || canReconcileDelivery ? (
               <div className="thread-actions">
                 {canForwardConversation ? (
                   <button
@@ -676,6 +680,23 @@ export const ThreadPane = memo(function ThreadPane({
                     {t("thread.dismiss")}
                   </button>
                 ) : null}
+                {follows.map((follow) => (
+                  <button
+                    key={follow.recipe_id}
+                    type="button"
+                    className="ghost thread-run"
+                    title={t(follow.stopped
+                      ? "thread.resumeFollowRuleTitle"
+                      : "thread.stopFollowRuleTitle", { name: follow.name })}
+                    onClick={() => {
+                      void onSetFollow?.(follow.recipe_id, !follow.stopped);
+                    }}
+                  >
+                    {t(follow.stopped ? "thread.resumeFollowRule" : "thread.stopFollowRule", {
+                      name: follow.name,
+                    })}
+                  </button>
+                ))}
                 {canAcknowledge ? (
                   <button
                     type="button"

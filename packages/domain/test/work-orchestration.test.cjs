@@ -25,6 +25,7 @@ const {
   matchRecipe,
   recipeConversationTitle,
   recipeCoversConversation,
+  recipeSweepPolicy,
   recipeSweepWaits,
   rememberedTaskStamp,
   recipeMatches,
@@ -324,19 +325,27 @@ describe("recipe auto-start specification", () => {
       kind: "pull",
       interval_ms: 60 * 60 * 1000,
     })), true);
-    for (const status of ["done", "failed", "open", "running", "waiting_human", undefined]) {
+    for (const status of ["done", "failed", "open", "running", "waiting_human"]) {
       assert.equal(
-        recipeCoversConversation({ trigger: "pull", workStatus: status, matched: true }),
+        recipeCoversConversation({ trigger: "pull", matched: true }),
         true,
         status,
       );
     }
     assert.equal(recipeCoversConversation({
-      trigger: "pull", workStatus: "skipped", matched: true,
+      trigger: "pull", dismissed: true, matched: true,
     }), false);
     assert.equal(recipeCoversConversation({
-      trigger: "pull", workStatus: "done", matched: true, closed: true,
+      trigger: "pull", matched: true, closed: true,
     }), false);
+    assert.deepEqual(recipeSweepPolicy([
+      { status: "open" },
+      { status: "done", recipe_id: "rule" },
+    ]), { active_recipe_ids: [] });
+    assert.deepEqual(recipeSweepPolicy([
+      { status: "running", recipe_id: "rule" },
+      { status: "skipped", recipe_id: "other" },
+    ]), { active_recipe_ids: ["rule"] });
     assert.equal(recipeSweepWaits("running"), true);
     assert.equal(recipeSweepWaits("done"), false);
     assert.deepEqual(rememberedTaskStamp([
@@ -358,10 +367,10 @@ describe("recipe auto-start specification", () => {
       conversation_label: "交付订单",
     });
     assert.equal(recipeCoversConversation({
-      trigger: "pull", workStatus: "done", matched: false,
+      trigger: "pull", matched: false,
     }), false);
     assert.equal(recipeCoversConversation({
-      trigger: "push", workStatus: "done", matched: true,
+      trigger: "push", dismissed: true, matched: true,
     }), true);
     assert.equal(recipeCoversConversation({
       trigger: "pull", matched: true,

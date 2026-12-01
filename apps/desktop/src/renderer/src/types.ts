@@ -265,6 +265,10 @@ export interface InboxViewItem {
   thread_facet?: ThreadFacet;
   attention?: AttentionClass;
   work?: WorkFace;
+  /** Scheduled rules this conversation can stop or resume, one entry each. */
+  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean }>;
+  /** Rules that still have an open run on this conversation. */
+  sweep_active_recipe_ids?: string[];
   forwarded_from?: {
     thread_id: string;
     event_ids: string[];
@@ -419,6 +423,8 @@ export interface RecipeView {
   next_run_at?: string;
   last_run?: RecipeLastRun;
   recent_runs?: RecipeLastRun[];
+  /** Conversations this scheduled rule was told to skip. */
+  stopped_thread_ids?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -450,8 +456,12 @@ export interface RecipeConversationOption {
   unit_kind?: string;
   /** True when Current work already has a work face. */
   has_work?: boolean;
-  /** Current job status. A schedule skips a dismissed job and waits out one that is still running. */
+  /** Foreground job status. A schedule does not read this for membership. */
   work_status?: WorkItemStatus;
+  /** This rule was told to stop following the conversation. */
+  sweep_stopped?: boolean;
+  /** Rules with an open run here. An intake card is not one of them. */
+  sweep_active_recipe_ids?: string[];
   body_text?: string;
   /** Name the kernel filters on: a workbench rename, or the app's conversation name. */
   conversation_name?: string;

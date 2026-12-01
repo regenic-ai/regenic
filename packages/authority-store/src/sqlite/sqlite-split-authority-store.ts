@@ -97,6 +97,7 @@ import type {
   SourceIdentityAliasBind,
   TombstoneEvent,
   Recipe,
+  RecipeThreadStop,
   StoreClearResult,
   StoreFootprint,
   CancellationJob,
@@ -853,6 +854,23 @@ export class SqliteSplitAuthorityStore
 
   async listRecipes(orgId: string): Promise<Recipe[]> {
     return this.reader.call("listRecipes", [orgId]);
+  }
+
+  async listRecipeStops(orgId: string): Promise<RecipeThreadStop[]> {
+    return this.reader.call("listRecipeStops", [orgId]);
+  }
+
+  async stopRecipeThread(input: {
+    org_id: string;
+    recipe_id: string;
+    thread_id: string;
+    now: string;
+  }): Promise<void> {
+    await this.writer.call("stopRecipeThread", [input]);
+  }
+
+  async resumeRecipeThread(orgId: string, recipeId: string, threadId: string): Promise<void> {
+    await this.writer.call("resumeRecipeThread", [orgId, recipeId, threadId]);
   }
 
   async getRecipe(orgId: string, id: string): Promise<Recipe | null> {

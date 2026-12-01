@@ -24,6 +24,8 @@ export interface InboxListQuery {
   list?: string;
   /** Scheduled audience: conversations still in scope, not only current work. */
   sweep?: boolean;
+  /** Limit a sweep to one app. */
+  source?: string;
   disposition?: "current_work" | "pending";
   locale?: CopyLocale;
 }

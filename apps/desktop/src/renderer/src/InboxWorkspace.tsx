@@ -104,6 +104,7 @@ export function InboxWorkspace({
   onRunWork,
   onReconcileDelivery,
   onDismissWork,
+  onSetFollow,
   onAcknowledgeWork,
   onBindRecipe,
   onForwardCreated,
@@ -151,6 +152,7 @@ export function InboxWorkspace({
   onRunWork: (thread: InboxThread) => Promise<void>;
   onReconcileDelivery: (thread: InboxThread, resolution: "sent" | "not_sent") => Promise<void>;
   onDismissWork: (thread: InboxThread) => Promise<void>;
+  onSetFollow: (thread: InboxThread, recipeId: string, stopped: boolean) => Promise<void>;
   onAcknowledgeWork: (thread: InboxThread) => Promise<void>;
   onBindRecipe: (thread: InboxThread) => void;
   onForwardCreated: (result: ForwardView) => Promise<void>;
@@ -689,6 +691,7 @@ export function InboxWorkspace({
             onRunWork={() => onRunWork(selected)}
             onReconcileDelivery={(resolution) => onReconcileDelivery(selected, resolution)}
             onDismissWork={() => onDismissWork(selected)}
+            onSetFollow={(recipeId, stopped) => onSetFollow(selected, recipeId, stopped)}
             onAcknowledgeWork={() => onAcknowledgeWork(selected)}
             onBindRecipe={() => onBindRecipe(selected)}
             forwardTargets={threads}

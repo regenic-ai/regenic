@@ -658,7 +658,63 @@ describe("recipe text filters", () => {
     assert.ok(f.starts() >= 1);
   });
 
-  it("does not sweep a finished task again", async (t) => {
+  it("sweeps a finished order again after it is set aside", async (t) => {
+    const f = await fixture(t, {
+      match: { record_class: "task", source: "test-chat" },
+      trigger: { kind: "pull", interval_ms: 60_000 },
+      can_write_back: false,
+      include_context: false,
+    });
+    await f.ingest("交付订单", { scopeId: "order" });
+    const pullItems = async () => (await f.authority.listWorkItems(ORG)).filter(
+      (item) => item.recipe_id === f.recipe.id,
+    );
+    const finish = async (item) => {
+      const run = await f.authority.getActiveWorkRun(ORG, item.id);
+      const observed = await f.authority.commitWorkObservation({
+        expected_item: item,
+        expected_run: run,
+        handle: {
+          external_run_id: run.external_run_id,
+          status: "completed",
+          result: { summary: "Done" },
+        },
+        can_write_back: false,
+        trigger_kind: "pull",
+        now: new Date().toISOString(),
+      });
+      assert.equal(observed.outcome, "applied");
+    };
+    const again = async (offsetMs = 1000) => {
+      const scheduled = await f.authority.getRecipe(ORG, f.recipe.id);
+      await f.authority.putRecipe({
+        ...scheduled,
+        next_run_at: new Date(Date.parse(f.now) - offsetMs).toISOString(),
+        updated_at: new Date().toISOString(),
+      });
+      await f.dispatch.dispatchPullRecipes();
+    };
+    await f.dispatch.dispatchPullRecipes();
+    let opened = await pullItems();
+    assert.equal(opened.length, 1);
+    await finish(opened[0]);
+    await again();
+    opened = await pullItems();
+    assert.equal(opened.length, 2);
+    await finish(opened.find((item) => item.status !== "done"));
+    const intake = (await f.authority.listWorkItems(ORG)).find((item) =>
+      item.thread_id.endsWith(":order") && item.recipe_id !== f.recipe.id);
+    assert.ok(intake);
+    const dismissed = await f.authority.dismissWorkItem({
+      expected_item: intake,
+      now: new Date().toISOString(),
+    });
+    assert.equal(dismissed.outcome, "applied");
+    await again(2000);
+    assert.equal((await pullItems()).length, 3);
+  });
+
+  it("still sweeps a task that was set aside", async (t) => {
     const f = await fixture(t, {
       match: { record_class: "task", source: "test-chat" },
       trigger: { kind: "pull", interval_ms: 60_000 },
@@ -678,10 +734,81 @@ describe("recipe text filters", () => {
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
-    assert.equal(opened.length, 1);
-    assert.equal(opened[0].thread_id.endsWith(":open"), true);
-    assert.equal(f.starts(), 1);
+    assert.equal(opened.length, 2);
+    assert.equal(opened.some((item) => item.thread_id.endsWith(":open")), true);
+    assert.equal(opened.some((item) => item.thread_id.endsWith(":closed")), true);
+    assert.equal(f.starts(), 2);
     assert.ok((await f.authority.getRecipe(ORG, f.recipe.id)).next_run_at > f.now);
+  });
+
+  it("stops following one conversation until that rule resumes it", async (t) => {
+    const f = await fixture(t, {
+      match: { record_class: "task", source: "test-chat" },
+      trigger: { kind: "pull", interval_ms: 60_000 },
+      can_write_back: false,
+      include_context: false,
+    });
+    await f.ingest("one", { scopeId: "room" });
+    await f.ingest("two", { scopeId: "other" });
+    const room = (await f.authority.listWorkItems(ORG)).find((item) =>
+      item.thread_id.endsWith(":room"));
+    assert.ok(room);
+    await f.authority.stopRecipeThread({
+      org_id: ORG,
+      recipe_id: f.recipe.id,
+      thread_id: room.thread_id,
+      now: f.now,
+    });
+    await f.dispatch.dispatchPullRecipes();
+    const first = (await f.authority.listWorkItems(ORG)).filter(
+      (item) => item.recipe_id === f.recipe.id,
+    );
+    assert.equal(first.length, 1);
+    assert.equal(first[0].thread_id.endsWith(":other"), true);
+    await f.authority.resumeRecipeThread(ORG, f.recipe.id, room.thread_id);
+    const scheduled = await f.authority.getRecipe(ORG, f.recipe.id);
+    await f.authority.putRecipe({
+      ...scheduled,
+      next_run_at: new Date(Date.parse(f.now) - 1000).toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    await f.dispatch.dispatchPullRecipes();
+    const opened = (await f.authority.listWorkItems(ORG)).filter(
+      (item) => item.recipe_id === f.recipe.id,
+    );
+    assert.equal(opened.length, 2);
+    assert.equal(opened.some((item) => item.thread_id.endsWith(":room")), true);
+  });
+
+  it("skips a saved chat this rule stopped following and still moves the clock", async (t) => {
+    const f = await fixture(t, {
+      match: { thread_id: "test-chat:room" },
+      trigger: { kind: "pull", interval_ms: 60_000 },
+      can_write_back: false,
+      include_context: false,
+    });
+    await f.authority.stopRecipeThread({
+      org_id: ORG,
+      recipe_id: f.recipe.id,
+      thread_id: "test-chat:room",
+      now: f.now,
+    });
+    await f.dispatch.dispatchPullRecipes();
+    const opened = (await f.authority.listWorkItems(ORG)).filter(
+      (item) => item.recipe_id === f.recipe.id,
+    );
+    assert.equal(opened.length, 0);
+    assert.equal(f.starts(), 0);
+    const scheduled = await f.authority.getRecipe(ORG, f.recipe.id);
+    assert.ok(scheduled.next_run_at > f.now);
+    await f.authority.resumeRecipeThread(ORG, f.recipe.id, "test-chat:room");
+    await f.authority.putRecipe({
+      ...scheduled,
+      next_run_at: new Date(Date.parse(f.now) - 1000).toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    await f.dispatch.dispatchPullRecipes();
+    assert.equal(f.starts(), 1);
   });
 
   it("advances a scheduled rule when nothing matches", async (t) => {

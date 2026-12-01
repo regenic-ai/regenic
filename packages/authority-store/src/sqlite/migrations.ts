@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 90;
+export const LATEST_SCHEMA_VERSION = 91;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -1710,5 +1710,17 @@ export const MIGRATIONS = [
   {
     version: 90,
     sql: "ALTER TABLE thread_heads ADD COLUMN display_name TEXT",
+  },
+  {
+    version: 91,
+    sql: `
+      CREATE TABLE recipe_thread_stops (
+        org_id TEXT NOT NULL,
+        recipe_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        stopped_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, recipe_id, thread_id)
+      );
+    `,
   },
 ] as const;

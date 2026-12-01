@@ -1,6 +1,7 @@
 import {
   currentJobOnSession,
   deliveryNeedsAttention,
+  recipeSweepPolicy,
   workFaceOf,
   type AttentionClass,
   type RecordClass,
@@ -20,6 +21,10 @@ export interface WorkInboxFace {
   work?: WorkFace;
   agent_thread_id?: string;
   extra_prompts?: ThreadPrompt[];
+  /** Every job on the conversation, not the card currently in front. */
+  sweep: ReturnType<typeof recipeSweepPolicy>;
+  /** Scheduled rules that have run here, or were told to stop. One entry each. */
+  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean }>;
 }
 
 export function workInboxFaces(input: {
@@ -29,6 +34,8 @@ export function workInboxFaces(input: {
   recipes: Recipe[];
   deliveries: WorkDelivery[];
   extraPrompts?: ReadonlyMap<string, ThreadPrompt[]>;
+  /** Keys are `recipeId` + NUL + `threadId`. */
+  stops?: ReadonlySet<string>;
 }): Map<string, WorkInboxFace> {
   const recipesById = new Map(input.recipes.map((recipe) => [recipe.id, recipe]));
   const runsById = new Map(input.runs.map((run) => [run.id, run]));
@@ -37,6 +44,15 @@ export function workInboxFaces(input: {
     const rows = deliveriesByItem.get(delivery.work_item_id) ?? [];
     rows.push(delivery);
     deliveriesByItem.set(delivery.work_item_id, rows);
+  }
+  const jobsByThread = new Map<string, WorkItem[]>();
+  for (const item of input.items) {
+    const list = jobsByThread.get(item.thread_id);
+    if (list) {
+      list.push(item);
+    } else {
+      jobsByThread.set(item.thread_id, [item]);
+    }
   }
   const faces = new Map<string, WorkInboxFace>();
   for (const threadId of new Set(input.threadIds)) {
@@ -51,6 +67,8 @@ export function workInboxFaces(input: {
       ? row.run_id === item.current_run_id : run?.write_back_required === undefined);
     const work = workFaceOf(item, recipe, run, delivery);
     const unresolvedHistory = deliveries.some((row) => row !== delivery && row.status !== "acked");
+    const jobs = jobsByThread.get(threadId) ?? [];
+    const follows = pullFollowsOf(threadId, jobs, recipesById, input.stops);
     faces.set(threadId, {
       record_class: item.record_class,
       thread_facet: item.thread_facet,
@@ -58,9 +76,42 @@ export function workInboxFaces(input: {
         : attentionForWork(work, input.extraPrompts?.get(threadId)?.length ?? 0),
       work,
       agent_thread_id: run?.agent_thread_id,
+      sweep: recipeSweepPolicy(jobs),
+      ...(follows.length > 0 ? { pull_follows: follows } : {}),
     });
   }
   return faces;
+}
+
+function pullFollowsOf(
+  threadId: string,
+  jobs: readonly WorkItem[],
+  recipesById: Map<string, Recipe>,
+  stops?: ReadonlySet<string>,
+): Array<{ recipe_id: string; name: string; stopped: boolean }> {
+  const ids = new Set<string>();
+  for (const job of jobs) {
+    const recipeId = job.recipe_id?.trim();
+    const bound = recipeId ? recipesById.get(recipeId) : undefined;
+    if (recipeId && bound?.trigger.kind === "pull") {
+      ids.add(recipeId);
+    }
+  }
+  for (const recipe of recipesById.values()) {
+    if (recipe.trigger.kind === "pull" && stops?.has(`${recipe.id}\0${threadId}`)) {
+      ids.add(recipe.id);
+    }
+  }
+  return [...ids].map((recipeId) => ({
+    recipe_id: recipeId,
+    name: recipesById.get(recipeId)?.name.trim() || recipeId,
+    stopped: stops?.has(`${recipeId}\0${threadId}`) === true,
+  })).sort((left, right) => {
+    if (left.name !== right.name) {
+      return left.name < right.name ? -1 : 1;
+    }
+    return left.recipe_id < right.recipe_id ? -1 : 1;
+  });
 }
 
 export function attentionForWork(

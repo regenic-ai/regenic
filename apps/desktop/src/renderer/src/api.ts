@@ -286,6 +286,7 @@ export async function fetchInbox(
     before_id?: string;
     heads?: boolean;
     sweep?: boolean;
+    source?: string;
     live?: boolean;
     thread_id?: string;
     limit?: number;
@@ -417,6 +418,7 @@ async function fetchInboxResponse(
     before_id?: string;
     heads?: boolean;
     sweep?: boolean;
+    source?: string;
     live?: boolean;
     split?: boolean;
     changed?: boolean;
@@ -445,6 +447,9 @@ async function fetchInboxResponse(
   }
   if (query.sweep) {
     params.set("sweep", "1");
+  }
+  if (query.source) {
+    params.set("source", query.source);
   }
   if (query.live) {
     params.set("live", "1");
@@ -1384,6 +1389,22 @@ function replyErrorMessage(
     return "This reply is too large. Use a smaller image or fewer attachments.";
   }
   return `reply ${status}`;
+}
+
+export async function setRecipeFollow(
+  id: string,
+  threadId: string,
+  stopped: boolean,
+): Promise<void> {
+  const response = await fetch(`${origin()}/v1/me/flows/${encodeURIComponent(id)}/follow`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ thread_id: threadId, stopped }),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(body.error?.message ?? `follow ${response.status}`);
+  }
 }
 
 export async function fetchRecipes(): Promise<RecipeView[]> {
