@@ -266,7 +266,7 @@ export interface InboxViewItem {
   attention?: AttentionClass;
   work?: WorkFace;
   /** Scheduled rules this conversation can stop or resume, one entry each. */
-  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean }>;
+  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean; running?: boolean }>;
   /** Rules that still have an open run on this conversation. */
   sweep_active_recipe_ids?: string[];
   forwarded_from?: {

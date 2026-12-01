@@ -2,6 +2,7 @@ import {
   currentJobOnSession,
   deliveryNeedsAttention,
   recipeSweepPolicy,
+  recipeSweepWaits,
   workFaceOf,
   type AttentionClass,
   type RecordClass,
@@ -24,7 +25,13 @@ export interface WorkInboxFace {
   /** Every job on the conversation, not the card currently in front. */
   sweep: ReturnType<typeof recipeSweepPolicy>;
   /** Scheduled rules that have run here, or were told to stop. One entry each. */
-  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean }>;
+  pull_follows?: Array<{
+    recipe_id: string;
+    name: string;
+    stopped: boolean;
+    /** This rule already has a run on this conversation, so this beat waits. */
+    running: boolean;
+  }>;
 }
 
 export function workInboxFaces(input: {
@@ -88,7 +95,7 @@ function pullFollowsOf(
   jobs: readonly WorkItem[],
   recipesById: Map<string, Recipe>,
   stops?: ReadonlySet<string>,
-): Array<{ recipe_id: string; name: string; stopped: boolean }> {
+): Array<{ recipe_id: string; name: string; stopped: boolean; running: boolean }> {
   const ids = new Set<string>();
   for (const job of jobs) {
     const recipeId = job.recipe_id?.trim();
@@ -106,6 +113,8 @@ function pullFollowsOf(
     recipe_id: recipeId,
     name: recipesById.get(recipeId)?.name.trim() || recipeId,
     stopped: stops?.has(`${recipeId}\0${threadId}`) === true,
+    running: jobs.some((job) =>
+      job.recipe_id?.trim() === recipeId && recipeSweepWaits(job.status)),
   })).sort((left, right) => {
     if (left.name !== right.name) {
       return left.name < right.name ? -1 : 1;

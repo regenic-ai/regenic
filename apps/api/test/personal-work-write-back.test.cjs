@@ -455,7 +455,8 @@ describe("personal work write-back", () => {
       record_class: "task", thread_facet: "ticket",
     };
     const newer = {
-      ...older, id: "new", recipe_id: "newer", created_at: "2026-02-01T00:00:00.000Z",
+      ...older, id: "new", status: "running", recipe_id: "newer",
+      created_at: "2026-02-01T00:00:00.000Z",
     };
     const face = workInboxFaces({
       threadIds: [threadId],
@@ -470,8 +471,8 @@ describe("personal work write-back", () => {
       stops: new Set(["older\0source:room"]),
     }).get(threadId);
     assert.deepEqual(face.pull_follows, [
-      { recipe_id: "older", name: "交付", stopped: true },
-      { recipe_id: "newer", name: "催办", stopped: false },
+      { recipe_id: "older", name: "交付", stopped: true, running: false },
+      { recipe_id: "newer", name: "催办", stopped: false, running: true },
     ]);
   });
 

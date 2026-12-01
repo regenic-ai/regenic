@@ -672,7 +672,7 @@ export const ThreadPane = memo(function ThreadPane({
                   <button
                     type="button"
                     className="ghost thread-run"
-                    title={t("thread.dismissTitle")}
+                    title={t(follows.length > 0 ? "thread.dismissScheduledTitle" : "thread.dismissTitle")}
                     onClick={() => {
                       void onDismissWork?.();
                     }}
@@ -687,7 +687,9 @@ export const ThreadPane = memo(function ThreadPane({
                     className="ghost thread-run"
                     title={t(follow.stopped
                       ? "thread.resumeFollowRuleTitle"
-                      : "thread.stopFollowRuleTitle", { name: follow.name })}
+                      : follow.running
+                        ? "thread.followRunningTitle"
+                        : "thread.stopFollowRuleTitle", { name: follow.name })}
                     onClick={() => {
                       void onSetFollow?.(follow.recipe_id, !follow.stopped);
                     }}

@@ -75,7 +75,7 @@ export interface InboxViewItem {
   attention: AttentionClass;
   work?: WorkFace;
   /** Scheduled rules whose follow state this conversation can change. */
-  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean }>;
+  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean; running: boolean }>;
   /** Pull occurrence: rules that still have an open run here. */
   sweep_active_recipe_ids?: string[];
   forwarded_from?: ForwardedFrom;

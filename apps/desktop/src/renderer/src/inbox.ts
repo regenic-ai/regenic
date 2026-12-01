@@ -43,7 +43,7 @@ export interface InboxThread {
   thread_facet?: ThreadFacet;
   attention?: AttentionClass;
   work?: WorkFace;
-  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean }>;
+  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean; running?: boolean }>;
 }
 
 export type PinFilter = "all" | "pinned" | "unpinned";

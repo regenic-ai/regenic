@@ -484,10 +484,14 @@ export const en = {
   "thread.acknowledgeFailureTitle": "Stop automatic retries for this reviewed failure",
   "thread.dismissTitle":
     "Remove it from current work. The run may continue; the result will not be sent back.",
+  "thread.dismissScheduledTitle":
+    "Remove it from current work. The next scheduled check still includes it. This does not stop following.",
   "thread.stopFollow": "Stop following",
   "thread.stopFollowTitle": "This rule skips this conversation until you resume it.",
   "thread.stopFollowRule": "Stop following “{name}”",
   "thread.stopFollowRuleTitle": "“{name}” skips this conversation until you resume it.",
+  "thread.followRunningTitle":
+    "“{name}” is still running, so this beat is skipped. The run already started finishes. Stopping follow takes effect on the next start.",
   "thread.resumeFollow": "Resume",
   "thread.resumeFollowTitle": "This rule checks this conversation again next time.",
   "thread.resumeFollowRule": "Resume “{name}”",
@@ -977,7 +981,7 @@ export const en = {
   "recipes.pullScopeHint":
     "Each occurrence checks again. Nothing new means no message. Conversations you stopped following stay out.",
   "recipes.pullScopeBeat":
-    "At each occurrence, a conversation still running skips that beat, one still syncing waits and then starts, and one that cannot take a reply is skipped.",
+    "A conversation still running skips that beat, and the run already started finishes. One still syncing waits, then starts. One that cannot take a reply is skipped.",
   "recipes.pullThreadHint":
     "If this conversation is still running, this beat is skipped. If its history is still syncing, the run waits, then starts. If it cannot take a reply, this beat is skipped.",
   "recipes.previewPullSkip": "{count} can't take a reply and will be skipped.",
@@ -2194,10 +2198,12 @@ export const zh: Record<MessageKey, string> = {
   "thread.acknowledgeFailure": "确认已查看失败",
   "thread.acknowledgeFailureTitle": "确认后停止自动重试这次失败",
   "thread.dismissTitle": "先从待处理拿掉。后台任务还会继续，结果不会发回去。",
+  "thread.dismissScheduledTitle": "先从待处理拿掉。下个周期还会再检查。这不是停止跟进。",
   "thread.stopFollow": "停止跟进",
   "thread.stopFollowTitle": "这条规则不再检查这条会话，直到你恢复。",
   "thread.stopFollowRule": "停止跟进「{name}」",
   "thread.stopFollowRuleTitle": "「{name}」不再检查这条会话，直到你恢复。",
+  "thread.followRunningTitle": "「{name}」这一轮还在处理，所以先跳过。已经开始的会走完。停止跟进从下一次启动生效。",
   "thread.resumeFollow": "恢复跟进",
   "thread.resumeFollowTitle": "下个周期这条规则会再检查这条会话。",
   "thread.resumeFollowRule": "恢复跟进「{name}」",
@@ -2678,7 +2684,7 @@ export const zh: Record<MessageKey, string> = {
   "recipes.pullScopeHint":
     "每个周期再检查一次。没有新情况就不发消息。停止跟进的不再进入。",
   "recipes.pullScopeBeat":
-    "到点时，还在进行的跳过这一拍，还在同步的等完再开始，发不回结果的会跳过。",
+    "这一轮还在处理的先跳过，已经开始的会走完。还在同步的等完再开始，发不回的会跳过。",
   "recipes.pullThreadHint":
     "这条会话如果还在进行，就跳过这一拍。历史还在同步时，会等同步完再开始。发不回结果时，这一拍会跳过。",
   "recipes.previewPullSkip": "{count} 条目前发不回，到点会跳过。",
