@@ -335,6 +335,9 @@ import {
   getAggregateFactCache,
   deleteExecutorInstallation,
   deleteRecipe,
+  listRecipeStops,
+  stopRecipeThread,
+  resumeRecipeThread,
   getActiveWorkRun,
   getExecutorInstallation,
   getRecipe,
@@ -1289,6 +1292,25 @@ export class SqliteAuthorityStore
   ): Promise<boolean> {
     this.assertWritable();
     return advanceRecipePullSchedule(this.database, input);
+  }
+
+  async listRecipeStops(orgId: string) {
+    return listRecipeStops(this.database, orgId);
+  }
+
+  async stopRecipeThread(input: {
+    org_id: string;
+    recipe_id: string;
+    thread_id: string;
+    now: string;
+  }): Promise<void> {
+    this.assertWritable();
+    stopRecipeThread(this.database, input.org_id, input.recipe_id, input.thread_id, input.now);
+  }
+
+  async resumeRecipeThread(orgId: string, recipeId: string, threadId: string): Promise<void> {
+    this.assertWritable();
+    resumeRecipeThread(this.database, orgId, recipeId, threadId);
   }
 
   async deleteRecipe(orgId: string, id: string): Promise<boolean> {

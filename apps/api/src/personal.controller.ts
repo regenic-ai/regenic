@@ -129,6 +129,8 @@ export class PersonalController {
     @Query("thread_id") threadId?: string,
     @Query("limit") limit?: string,
     @Query("list") list?: string,
+    @Query("sweep") sweep?: string,
+    @Query("source") source?: string,
     @Query("membership") membership?: string,
     @Query("disposition") disposition?: string,
     @Query("locale") locale?: string,
@@ -147,6 +149,8 @@ export class PersonalController {
       thread_id: threadId?.trim() || undefined,
       limit: limit?.trim() ? Number(limit) : undefined,
       list: list?.trim() || membership?.trim() || undefined,
+      sweep: sweep === "1" || sweep === "true",
+      source: source?.trim() || undefined,
       disposition: disposition === "pending" ? ("pending" as const) : undefined,
       locale: requestLocale(locale, acceptLanguage),
     };
@@ -602,6 +606,15 @@ export class PersonalController {
   @Delete("flows/:id")
   deleteFlow(@Param("id") id: string) {
     return this.guard(() => this.work.deleteRecipe(id));
+  }
+
+  @Post("flows/:id/follow")
+  setRecipeFollow(
+    @Param("id") id: string,
+    @Body() body: { thread_id?: string; stopped?: boolean } | undefined,
+  ) {
+    return this.guard(() =>
+      this.work.setRecipeFollow(id, body?.thread_id ?? "", body?.stopped === true));
   }
 
   @Post("flows/:id/try")

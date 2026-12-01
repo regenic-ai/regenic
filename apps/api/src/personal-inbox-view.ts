@@ -74,6 +74,10 @@ export interface InboxViewItem {
   thread_facet: ThreadFacet;
   attention: AttentionClass;
   work?: WorkFace;
+  /** Scheduled rules whose follow state this conversation can change. */
+  pull_follows?: Array<{ recipe_id: string; name: string; stopped: boolean; running: boolean }>;
+  /** Pull occurrence: rules that still have an open run here. */
+  sweep_active_recipe_ids?: string[];
   forwarded_from?: ForwardedFrom;
   forwarded_to?: ForwardedFrom;
 }
@@ -165,6 +169,7 @@ export function decorateInboxItem(
       activity: surface.activity,
     }),
     work: workFace?.work,
+    ...(workFace?.pull_follows?.length ? { pull_follows: workFace.pull_follows } : {}),
     ...(surface.forwarded_from
       ? { forwarded_from: labeledForwardTrace(surface.forwarded_from, drivers, locale) }
       : {}),

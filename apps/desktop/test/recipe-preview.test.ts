@@ -304,17 +304,60 @@ describe("recipe match preview", () => {
     assert.equal(rows[1]?.is_self, true);
   });
 
-  it("a schedule covers open tasks and leaves finished ones out", () => {
-    const open = { ...task, id: "feishu:open", work_status: "open" as const };
-    const finished = { ...task, id: "feishu:done", work_status: "done" as const };
+  it("a schedule keeps finished tasks and leaves stopped ones out", () => {
+    const finished = {
+      ...task,
+      id: "feishu:done",
+      work_status: "done" as const,
+      sweep_active_recipe_ids: [],
+    };
+    const running = {
+      ...task,
+      id: "feishu:open",
+      work_status: "running" as const,
+      sweep_active_recipe_ids: ["rule"],
+    };
+    const intake = {
+      ...task,
+      id: "feishu:intake",
+      work_status: "open" as const,
+      sweep_active_recipe_ids: [],
+    };
+    const stopped = {
+      ...task,
+      id: "feishu:stopped",
+      work_status: "done" as const,
+      sweep_stopped: true,
+    };
     assert.deepEqual(
-      matchingConversations({ record_class: "task" }, [finished, open, chat], "pull")?.map(
-        (item) => item.id,
-      ),
-      ["feishu:open"],
+      matchingConversations(
+        { record_class: "task" },
+        [finished, running, intake, stopped, chat],
+        "pull",
+      )?.map((item) => item.id),
+      ["feishu:done", "feishu:open", "feishu:intake"],
+    );
+    const preview = previewRecipeMatch({
+      match: { record_class: "task" },
+      draftId: "rule",
+      triggerKind: "pull",
+      conversations: [finished, running, intake, stopped],
+      recipes: [],
+    });
+    assert.equal(preview.count, 2);
+    assert.equal(preview.busy, 1);
+    assert.equal(preview.stopped, 1);
+    assert.deepEqual(preview.sample_ids, ["feishu:done", "feishu:intake"]);
+    assert.equal(
+      matchingConversations(
+        { record_class: "task" },
+        [{ ...task, id: "feishu:legacy", work_status: "skipped" }],
+        "pull",
+      )?.length,
+      1,
     );
     assert.deepEqual(
-      matchingConversations({ record_class: "task" }, [finished, open], "push")?.map(
+      matchingConversations({ record_class: "task" }, [finished, running], "push")?.map(
         (item) => item.id,
       ),
       ["feishu:done", "feishu:open"],

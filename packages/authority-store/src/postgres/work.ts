@@ -261,12 +261,67 @@ async function writeRecipe(db: PgSql, recipe: Recipe, client?: PoolClient, inser
   }
 
 export async function deleteRecipe(db: PgSql, orgId: string, id: string): Promise<boolean> {
+    await db.execute(
+      `DELETE FROM recipe_thread_stops WHERE org_id = $1 AND recipe_id = $2`,
+      [orgId, id],
+    );
     const rowCount = await db.execute(
       `DELETE FROM recipes WHERE org_id = $1 AND id = $2`,
       [orgId, id],
     );
     return rowCount > 0;
   }
+
+export async function listRecipeStops(db: PgSql, orgId: string): Promise<{
+  org_id: string;
+  recipe_id: string;
+  thread_id: string;
+  stopped_at: string;
+}[]> {
+  const rows = await db.query<{
+    org_id: string;
+    recipe_id: string;
+    thread_id: string;
+    stopped_at: Date | string;
+  }>(
+    `SELECT org_id, recipe_id, thread_id, stopped_at
+     FROM recipe_thread_stops WHERE org_id = $1 ORDER BY stopped_at, thread_id`,
+    [orgId],
+  );
+  return rows.map((row) => ({
+    org_id: row.org_id,
+    recipe_id: row.recipe_id,
+    thread_id: row.thread_id,
+    stopped_at: row.stopped_at instanceof Date ? row.stopped_at.toISOString() : String(row.stopped_at),
+  }));
+}
+
+export async function stopRecipeThread(
+  db: PgSql,
+  orgId: string,
+  recipeId: string,
+  threadId: string,
+  now: string,
+): Promise<void> {
+  await db.execute(
+    `INSERT INTO recipe_thread_stops (org_id, recipe_id, thread_id, stopped_at)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (org_id, recipe_id, thread_id) DO UPDATE SET stopped_at = EXCLUDED.stopped_at`,
+    [orgId, recipeId, threadId, now],
+  );
+}
+
+export async function resumeRecipeThread(
+  db: PgSql,
+  orgId: string,
+  recipeId: string,
+  threadId: string,
+): Promise<void> {
+  await db.execute(
+    `DELETE FROM recipe_thread_stops WHERE org_id = $1 AND recipe_id = $2 AND thread_id = $3`,
+    [orgId, recipeId, threadId],
+  );
+}
 
 export async function listWorkItems(db: PgSql, orgId: string, options?: { statuses?: readonly WorkItemStatus[] }): Promise<WorkItem[]> {
     const statuses = options?.statuses;

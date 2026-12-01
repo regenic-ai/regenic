@@ -467,7 +467,7 @@ export function selectInboxItems(
     );
   }
   if (query?.heads) {
-    if (normalizeInboxListView(query.list) === "hidden") {
+    if (query.sweep || normalizeInboxListView(query.list) === "hidden") {
       selected = headsByThread(selected);
     } else {
       const openThreads = new Set(

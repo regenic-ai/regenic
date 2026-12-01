@@ -262,7 +262,10 @@ export function SwitchRow({
   );
 }
 
-function previewHintKey(draft: RecipeDraft): "recipes.filterPreviewHint" | "recipes.filterTitlePreviewHint" | "recipes.filterBothPreviewHint" | "recipes.previewPartial" {
+function previewHintKey(draft: RecipeDraft): "recipes.filterPreviewHint" | "recipes.filterTitlePreviewHint" | "recipes.filterBothPreviewHint" | "recipes.previewPartial" | "recipes.previewPullPartial" {
+  if (draft.trigger_kind === "pull" && draft.scope !== "thread") {
+    return "recipes.previewPullPartial";
+  }
   const text = draft.trigger_kind === "push" && Boolean(draft.text_contains.trim() || draft.text_excludes.trim());
   const title = draft.scope === "source" && Boolean(draft.title_contains.trim() || draft.title_excludes.trim());
   if (text && title) return "recipes.filterBothPreviewHint";
@@ -280,6 +283,7 @@ export function MatchPreview({
   draft: RecipeDraft;
   t: Translate;
 }) {
+  const pull = draft.trigger_kind === "pull" && draft.scope !== "thread";
   let body: string;
   if (!preview.ready) {
     if (draft.scope === "thread") {
@@ -289,12 +293,18 @@ export function MatchPreview({
     } else {
       body = t("recipes.previewIncomplete");
     }
+  } else if (preview.count === 0 && (preview.busy ?? 0) > 0) {
+    body = t("recipes.previewBusy", { count: preview.busy ?? 0 });
+  } else if (preview.count === 0 && pull && (preview.stopped ?? 0) > 0) {
+    body = t("recipes.previewStopped", { count: preview.stopped ?? 0 });
   } else if (preview.count === 0) {
-    body = t("recipes.previewNone");
+    body = t(pull ? "recipes.previewPullNone" : "recipes.previewNone");
   } else if (preview.count === 1) {
-    body = t("recipes.previewOne", { name: preview.samples[0] ?? "" });
+    body = t(pull ? "recipes.previewPullOne" : "recipes.previewOne", {
+      name: preview.samples[0] ?? "",
+    });
   } else {
-    body = t("recipes.previewMany", { count: preview.count });
+    body = t(pull ? "recipes.previewPullMany" : "recipes.previewMany", { count: preview.count });
   }
   const samples =
     preview.ready && preview.count > 1 && preview.samples.length > 0
@@ -303,11 +313,21 @@ export function MatchPreview({
   return (
     <div className={`recipe-preview${preview.ready ? "" : " is-pending"}`}>
       <p className="recipe-preview-body">{body}
-        {preview.ready ? <>{" "}<InfoTip label={t("recipes.previewTitle")}>
+        {preview.ready ? <>{" "}<InfoTip label={t(pull ? "recipes.previewPullTitle" : "recipes.previewTitle")}>
           {t(previewHintKey(draft))}
         </InfoTip></> : null}
       </p>
       {samples ? <p className="recipe-preview-samples">{samples}</p> : null}
+      {pull && (preview.stopped ?? 0) > 0 && !(preview.count === 0 && (preview.busy ?? 0) === 0) ? (
+        <p className="recipe-preview-samples">
+          {t("recipes.previewStopped", { count: preview.stopped ?? 0 })}
+        </p>
+      ) : null}
+      {(preview.busy ?? 0) > 0 && preview.count > 0 ? (
+        <p className="recipe-preview-samples">
+          {t("recipes.previewBusy", { count: preview.busy ?? 0 })}
+        </p>
+      ) : null}
       {preview.preempted_by ? (
         <p className="recipe-preview-conflict">
           {t("recipes.previewConflict", { name: preview.preempted_by })}

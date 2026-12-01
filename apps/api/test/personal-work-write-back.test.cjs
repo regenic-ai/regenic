@@ -447,6 +447,35 @@ describe("personal work write-back", () => {
     assert.equal(unknown.work.run_id, undefined);
   });
 
+  it("lists every scheduled rule on a conversation instead of the newest one", () => {
+    const threadId = "source:room";
+    const older = {
+      id: "old", org_id: "owner", thread_id: threadId, status: "done",
+      recipe_id: "older", created_at: "2026-01-01T00:00:00.000Z",
+      record_class: "task", thread_facet: "ticket",
+    };
+    const newer = {
+      ...older, id: "new", status: "running", recipe_id: "newer",
+      created_at: "2026-02-01T00:00:00.000Z",
+    };
+    const face = workInboxFaces({
+      threadIds: [threadId],
+      items: [older, newer],
+      runs: [],
+      recipes: [
+        { id: "older", name: "交付", trigger: { kind: "pull" } },
+        { id: "newer", name: "催办", trigger: { kind: "pull" } },
+        { id: "push", name: "来信", trigger: { kind: "push" } },
+      ],
+      deliveries: [],
+      stops: new Set(["older\0source:room"]),
+    }).get(threadId);
+    assert.deepEqual(face.pull_follows, [
+      { recipe_id: "older", name: "交付", stopped: true, running: false },
+      { recipe_id: "newer", name: "催办", stopped: false, running: true },
+    ]);
+  });
+
   it("uses the configured destination and otherwise keeps the triggering conversation", async () => {
     for (const [writeBackThreadId, expectedTarget] of [
       ["feishu:results", "results"],

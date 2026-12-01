@@ -386,6 +386,9 @@ import {
   getAggregateFactCache,
   deleteExecutorInstallation,
   deleteRecipe,
+  listRecipeStops,
+  stopRecipeThread,
+  resumeRecipeThread,
   getActiveWorkRun,
   getExecutorInstallation,
   getRecipe,
@@ -1255,6 +1258,23 @@ export class PostgresAuthorityStore
     input: import("@regenic/domain").RecipePullScheduleAdvance,
   ): Promise<boolean> {
     return advanceRecipePullSchedule(this.sql, input);
+  }
+
+  async listRecipeStops(orgId: string) {
+    return listRecipeStops(this.sql, orgId);
+  }
+
+  async stopRecipeThread(input: {
+    org_id: string;
+    recipe_id: string;
+    thread_id: string;
+    now: string;
+  }): Promise<void> {
+    await stopRecipeThread(this.sql, input.org_id, input.recipe_id, input.thread_id, input.now);
+  }
+
+  async resumeRecipeThread(orgId: string, recipeId: string, threadId: string): Promise<void> {
+    await resumeRecipeThread(this.sql, orgId, recipeId, threadId);
   }
 
   async deleteRecipe(orgId: string, id: string): Promise<boolean> {

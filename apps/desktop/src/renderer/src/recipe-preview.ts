@@ -33,6 +33,10 @@ export interface RecipeMatchPreview {
   count: number;
   samples: string[];
   sample_ids: string[];
+  /** Pull only: still running this period, so the next open waits. */
+  busy?: number;
+  /** Pull only: this rule was told to stop following them. */
+  stopped?: number;
   preempted_by?: string;
 }
 
@@ -246,10 +250,27 @@ export function previewRecipeMatch(input: {
 }): RecipeMatchPreview {
   const sampleLimit = input.sampleLimit ?? 3;
   const triggerKind = input.triggerKind ?? "push";
-  const hits = matchingConversations(input.match, input.conversations, triggerKind);
+  const hits = matchingConversations(
+    input.match,
+    input.conversations,
+    triggerKind,
+  );
   if (!hits) {
     return { ready: false, count: 0, samples: [], sample_ids: [] };
   }
+  const waits = (item: RecipeConversationOption) =>
+    triggerKind === "pull" && sweepWaitsForRecipe(item, input.draftId);
+  const busy = hits.filter(waits).length;
+  const readyHits = triggerKind === "pull" ? hits.filter((item) => !waits(item)) : hits;
+  const stopped = triggerKind === "pull"
+    ? input.conversations.filter((conversation) => {
+        if (conversation.sweep_stopped !== true) {
+          return false;
+        }
+        const subject = subjectFromConversation(conversation);
+        return subject !== null && recipeMatches(input.match, subject, triggerKind);
+      }).length
+    : 0;
 
   const draftFace = {
     id: input.draftId ?? "~draft",
@@ -267,14 +288,33 @@ export function previewRecipeMatch(input: {
       )
     : undefined;
 
-  const limited = hits.slice(0, sampleLimit);
+  const limited = readyHits.slice(0, sampleLimit);
   return {
     ready: true,
-    count: hits.length,
+    count: readyHits.length,
     samples: limited.map((item) => item.label),
     sample_ids: limited.map((item) => item.id),
+    ...(busy > 0 ? { busy } : {}),
+    ...(stopped > 0 ? { stopped } : {}),
     ...(preempted ? { preempted_by: preempted.name } : {}),
   };
+}
+
+/** This rule was told to stop following the conversation. Setting a card aside does not. */
+function conversationDismissed(conversation: RecipeConversationOption): boolean {
+  return conversation.sweep_stopped === true;
+}
+
+/** This rule's own open run. An intake card with no rule does not wait. */
+function sweepWaitsForRecipe(
+  conversation: RecipeConversationOption,
+  recipeId?: string,
+): boolean {
+  const id = recipeId?.trim();
+  if (!id) {
+    return false;
+  }
+  return (conversation.sweep_active_recipe_ids ?? []).includes(id);
 }
 
 /** Every known chat the match covers; null when the match is not usable yet. */
@@ -296,7 +336,7 @@ export function matchingConversations(
     const subject = subjectFromConversation(conversation);
     return recipeCoversConversation({
       trigger: triggerKind,
-      workStatus: conversation.work_status,
+      dismissed: conversationDismissed(conversation),
       matched: subject !== null && recipeMatches(match, subject, triggerKind),
     });
   });

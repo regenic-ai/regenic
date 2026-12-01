@@ -67,6 +67,7 @@ import {
 import { catalogMembersFromStreams } from "./connector-sync-members";
 import { CatalogProbeCache } from "./catalog-probe-cache";
 import { PersonalConnectorError } from "./personal-errors";
+import { loadRememberedTaskStamps } from "./personal-task-stamp";
 import { wrapDriverError } from "./personal-connector-poll";
 import {
   connectorCatalog,
@@ -1626,6 +1627,30 @@ export class PersonalInboxService {
         body: query.heads === true ? listFaceBody(raw) : raw,
       };
     });
+    if (query.sweep) {
+      const missing = resolved.flatMap((row) =>
+        row.body.surface?.unit_kind?.trim() ? [] : [row.threadId],
+      );
+      const stamps = await loadRememberedTaskStamps(authority, blobs, orgId, missing);
+      for (const row of resolved) {
+        const stamp = stamps.get(row.threadId);
+        const surface = row.body.surface;
+        if (!stamp?.unit_kind || !surface || surface.unit_kind?.trim()) {
+          continue;
+        }
+        row.body = {
+          ...row.body,
+          surface: {
+            ...surface,
+            unit_kind: stamp.unit_kind,
+            ...(surface.type === "task" || stamp.type !== "task" ? {} : { type: "task" }),
+            ...(surface.conversation_label || !stamp.conversation_label
+              ? {}
+              : { conversation_label: stamp.conversation_label }),
+          },
+        };
+      }
+    }
     const labels = await conversationLabelsFor(
       resolved,
       installations,
@@ -1765,10 +1790,17 @@ export class PersonalInboxService {
           view.list_title === "prompt" && prompt
             ? { ...view, conversation_label: prompt }
             : view;
+        const sweep = query.sweep ? faces.get(threadId)?.sweep : undefined;
+        const stamped = sweep
+          ? {
+              ...titled,
+              sweep_active_recipe_ids: sweep.active_recipe_ids,
+            }
+          : titled;
         if (query.heads === true) {
-          return trimInboxHead(titled);
+          return trimInboxHead(stamped);
         }
-        return titled;
+        return stamped;
       },
     );
     const projected =
@@ -2513,6 +2545,8 @@ export function inboxStoreQuery(
         : undefined;
     return {
       heads: true,
+      ...(query.sweep ? { sweep: true } : {}),
+      ...(query.source ? { source: query.source } : {}),
       list: normalizeInboxListView(query.list),
       before: threadIds ? undefined : query.before,
       before_id: threadIds ? undefined : query.before_id,

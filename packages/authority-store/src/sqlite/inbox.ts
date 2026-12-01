@@ -958,6 +958,26 @@ function inboxSql(db: Database.Database, orgId: string, query?: InboxQuery): { s
     const scoped = inboxScoped(query);
     if (query?.heads) {
       const inner = headsScanQuery(query);
+      if (query.sweep) {
+        const visible = inboxClauses(db, orgId, inner, "any");
+        visible.clauses.push("e.operation <> 'tombstone'");
+        visible.clauses.push(notHiddenSql("e", true));
+        visible.params.push(orgId);
+        visible.clauses.push(userConversationSql("th"));
+        const page = materialHeadsPageTail(query);
+        return {
+          sql: `
+            SELECT ${INBOX_COLUMNS}
+            FROM thread_heads th
+            JOIN events e ON e.id = th.face_event_id
+            JOIN message_dispositions d ON d.event_id = e.id
+            WHERE ${visible.clauses.join(" AND ")}
+            ${page.whereSql}
+            ${page.orderSql}
+          `,
+          params: [...visible.params, ...page.params],
+        };
+      }
       if (hiddenList) {
         return hiddenHeadsSql(db, orgId, query, inner);
       }

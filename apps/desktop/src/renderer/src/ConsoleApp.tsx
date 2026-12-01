@@ -22,6 +22,7 @@ import {
   fetchUiPrefs,
   focusConversation,
   dismissWorkItem,
+  setRecipeFollow,
   acknowledgeWorkResult,
   isInboxAbortError,
   isKernelTimeoutError,
@@ -1721,6 +1722,21 @@ export function ConsoleApp() {
     },
     [refresh],
   );
+  const setSelectedFollow = useCallback(
+    async (thread: InboxThread, recipeId: string, stopped: boolean) => {
+      if (!recipeId) {
+        return;
+      }
+      try {
+        await setRecipeFollow(recipeId, thread.id, stopped);
+        await refresh();
+        setError(null);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : translate("error.cannotStopFollow"));
+      }
+    },
+    [refresh],
+  );
   const acknowledgeSelectedWork = useCallback(
     async (thread: InboxThread) => {
       const work = thread.work;
@@ -1925,6 +1941,7 @@ export function ConsoleApp() {
             onRunWork={runSelectedWork}
             onReconcileDelivery={reconcileSelectedDelivery}
             onDismissWork={dismissSelectedWork}
+            onSetFollow={setSelectedFollow}
             onAcknowledgeWork={acknowledgeSelectedWork}
             onBindRecipe={bindSelectedRecipe}
             onForwardCreated={openForwardedConversation}

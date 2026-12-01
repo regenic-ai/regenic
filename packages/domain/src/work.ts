@@ -143,6 +143,13 @@ export interface Recipe {
   updated_at: string;
 }
 
+export interface RecipeThreadStop {
+  org_id: string;
+  recipe_id: string;
+  thread_id: string;
+  stopped_at: string;
+}
+
 export interface RecipePullScheduleAdvance {
   expected_recipe: Recipe;
   next_run_at: string;
@@ -427,6 +434,15 @@ export interface WorkStore {
   putRecipeIfUnchanged(input: RecipeWrite): Promise<RecipeWriteResult>;
   advanceRecipePullSchedule(input: RecipePullScheduleAdvance): Promise<boolean>;
   deleteRecipe(orgId: string, id: string): Promise<boolean>;
+  /** Conversations a scheduled rule was told to stop following. */
+  listRecipeStops(orgId: string): Promise<RecipeThreadStop[]>;
+  stopRecipeThread(input: {
+    org_id: string;
+    recipe_id: string;
+    thread_id: string;
+    now: string;
+  }): Promise<void>;
+  resumeRecipeThread(orgId: string, recipeId: string, threadId: string): Promise<void>;
   listWorkItems(
     orgId: string,
     options?: { statuses?: readonly WorkItemStatus[] },

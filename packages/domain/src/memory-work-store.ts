@@ -21,6 +21,7 @@ import type {
   WorkRunStartCommand,
   WorkRunStartReplay,
   WorkStore,
+  RecipeThreadStop,
   WorkDeliveryCommand,
   WorkDeliveryCommandResult,
 } from "./work";
@@ -98,6 +99,7 @@ function aggregateFactCacheKey(
 
 export class MemoryWorkStore implements WorkStore, ExecutorStore {
   private readonly recipes = new Map<string, Recipe>();
+  private readonly recipeStops = new Map<string, RecipeThreadStop>();
   private readonly items = new Map<string, WorkItem>();
   private readonly runs = new Map<string, WorkRun>();
   private readonly deliveries = new Map<string, WorkDelivery>();
@@ -218,7 +220,40 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       return false;
     }
     this.recipes.delete(id);
+    for (const key of this.recipeStops.keys()) {
+      if (key.startsWith(`${orgId}\0${id}\0`)) {
+        this.recipeStops.delete(key);
+      }
+    }
     return true;
+  }
+
+  async listRecipeStops(orgId: string) {
+    return [...this.recipeStops.values()]
+      .filter((row) => row.org_id === orgId)
+      .map((row) => ({ ...row }));
+  }
+
+  async stopRecipeThread(input: {
+    org_id: string;
+    recipe_id: string;
+    thread_id: string;
+    now: string;
+  }): Promise<void> {
+    const threadId = input.thread_id.trim();
+    if (!threadId) {
+      return;
+    }
+    this.recipeStops.set(`${input.org_id}\0${input.recipe_id}\0${threadId}`, {
+      org_id: input.org_id,
+      recipe_id: input.recipe_id,
+      thread_id: threadId,
+      stopped_at: input.now,
+    });
+  }
+
+  async resumeRecipeThread(orgId: string, recipeId: string, threadId: string): Promise<void> {
+    this.recipeStops.delete(`${orgId}\0${recipeId}\0${threadId.trim()}`);
   }
 
   async listWorkItems(

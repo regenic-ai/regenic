@@ -14,9 +14,21 @@ export function recipeConversationOptions(threads: InboxThread[]): RecipeConvers
     unit_kind: thread.unit_kind ?? undefined,
     has_work: Boolean(thread.work),
     work_status: thread.work?.status,
+    ...sweepAudience(thread),
     body_text: thread.messages[thread.messages.length - 1]?.body_text,
     conversation_name: conversationMatchName(thread),
   }));
+}
+
+function sweepAudience(thread: InboxThread): Pick<
+  RecipeConversationOption,
+  "sweep_active_recipe_ids"
+> {
+  const head = thread.messages[thread.messages.length - 1];
+  if (!head?.sweep_active_recipe_ids) {
+    return {};
+  }
+  return { sweep_active_recipe_ids: head.sweep_active_recipe_ids };
 }
 
 /** The name a recipe filter sees. Display fallbacks, such as a message excerpt, are not names. */

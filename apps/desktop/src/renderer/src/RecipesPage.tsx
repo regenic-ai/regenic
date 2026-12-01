@@ -1,8 +1,10 @@
 import {
   deleteRecipe,
   fetchExecutors,
+  fetchInbox,
   fetchRecipes,
   saveRecipe,
+  setRecipeFollow,
   tryRecipe,
 } from "./api";
 import { ChatIcon, ClockIcon, ConnectIcon, FlowIcon, PlusIcon } from "./Icons";
@@ -28,6 +30,7 @@ import { RecipeParams } from "./RecipeParams";
 import { RecipeRow } from "./RecipeRow";
 import { RecipeRunHistory } from "./RecipeRunHistory";
 import { formatNextRunWhen } from "./format";
+import { groupInboxThreads } from "./inbox";
 import { ScheduleField } from "./ScheduleField";
 import {
   applySeed,
@@ -87,6 +90,10 @@ import type {
   RecipeSourceOption,
   RecipeView,
 } from "./types";
+import {
+  mergeRecipeConversationOptions,
+  recipeConversationOptions,
+} from "./recipe-conversations";
 import { useRecipeConversationCatalog } from "./use-recipe-conversations";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -225,6 +232,49 @@ export function RecipesPage({
     `${locale}\n${pinnedConversations.join("\n")}`,
     pinnedConversations,
   );
+  const sweepSource = draft.scope === "source" ? draft.source.trim() : "";
+  const [sweepConversations, setSweepConversations] = useState<RecipeConversationOption[]>([]);
+  useEffect(() => {
+    if (!editing || draft.trigger_kind !== "pull" || draft.scope === "thread") {
+      setSweepConversations([]);
+      return;
+    }
+    if (draft.scope === "source" && !sweepSource) {
+      setSweepConversations([]);
+      return;
+    }
+    const controller = new AbortController();
+    fetchInbox({
+      heads: true,
+      sweep: true,
+      ...(sweepSource ? { source: sweepSource } : {}),
+    }, { signal: controller.signal })
+      .then((items) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setSweepConversations(recipeConversationOptions(groupInboxThreads(items)));
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [editing, draft.trigger_kind, draft.scope, sweepSource]);
+  const audienceConversations = useMemo(
+    () =>
+      draft.trigger_kind === "pull" && draft.scope !== "thread"
+        ? mergeRecipeConversationOptions(initialConversations, sweepConversations)
+        : initialConversations,
+    [draft.trigger_kind, draft.scope, initialConversations, sweepConversations],
+  );
+  const stoppedIds = useMemo(
+    () => new Set(draft.trigger_kind === "pull" ? savedRecipe?.stopped_thread_ids ?? [] : []),
+    [draft.trigger_kind, savedRecipe],
+  );
+  const previewConversations = useMemo(
+    () => audienceConversations.map((item) => (
+      stoppedIds.has(item.id) ? { ...item, sweep_stopped: true } : item
+    )),
+    [audienceConversations, stoppedIds],
+  );
   const listFacets = useMemo(
     () => recipeListFacets(recipes, (recipe) => recipeSourceKey(recipe, conversations)),
     [recipes, conversations],
@@ -297,10 +347,10 @@ export function RecipesPage({
         match: draftMatch(draft),
         draftId: draft.id,
         triggerKind: draft.trigger_kind,
-        conversations: initialConversations,
+        conversations: previewConversations,
         recipes,
       }),
-    [initialConversations, draft, recipes],
+    [previewConversations, draft, recipes],
   );
   const priorityGroup = useMemo(() => {
     const match = draftMatch(draft);
@@ -325,8 +375,8 @@ export function RecipesPage({
     if (bound) {
       return [{ id: bound, label: draft.thread_title || bound }];
     }
-    return matchingConversations(match, initialConversations, draft.trigger_kind) ?? [];
-  }, [draft, initialConversations]);
+    return matchingConversations(match, previewConversations, draft.trigger_kind) ?? [];
+  }, [draft, previewConversations]);
   const unsendableCount = draft.trigger_kind === "pull" &&
     draft.can_write_back &&
     !draft.write_back_thread_id &&
@@ -999,7 +1049,7 @@ export function RecipesPage({
                   </RecipeRow>
                 ) : null}
                 <TextFilterConditions key={`${draft.id ?? "new"}:${filterEditorVersion}`} draft={draft} setDraft={setDraft} t={t} />
-                <RecipeRow label={t("recipes.previewTitle")}>
+                <RecipeRow label={t(draft.trigger_kind === "pull" && draft.scope !== "thread" ? "recipes.previewPullTitle" : "recipes.previewTitle")}>
                   <MatchPreview
                     preview={matchPreview}
                     draft={draft}
@@ -1007,6 +1057,44 @@ export function RecipesPage({
                   />
                   {draft.trigger_kind === "pull" && draft.scope !== "thread" ? (
                     <p className="recipe-hint">{t("recipes.pullScopeBeat")}</p>
+                  ) : null}
+                  {draft.trigger_kind === "pull" && draft.id && draft.scope !== "thread"
+                    && (savedRecipe?.stopped_thread_ids?.length ?? 0) > 0 ? (
+                    <ul className="recipe-preview-samples">
+                      {savedRecipe?.stopped_thread_ids?.map((threadId) => {
+                        const label = previewConversations.find((item) => item.id === threadId)?.label
+                          ?? threadId;
+                        return (
+                          <li key={threadId}>
+                            {label}
+                            {" "}
+                            <button
+                              type="button"
+                              className="ghost"
+                              disabled={busy}
+                              onClick={() => {
+                                const recipeId = draft.id;
+                                if (!recipeId) {
+                                  return;
+                                }
+                                setBusy(true);
+                                setError(null);
+                                void setRecipeFollow(recipeId, threadId, false)
+                                  .then(() => reload())
+                                  .catch((caught: unknown) => {
+                                    setError(caught instanceof Error
+                                      ? caught.message
+                                      : t("error.cannotStopFollow"));
+                                  })
+                                  .finally(() => setBusy(false));
+                              }}
+                            >
+                              {t("thread.resumeFollow")}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   ) : null}
                   {unsendableCount > 0 ? (
                     <p className="recipe-hint">{t("recipes.previewPullSkip", { count: unsendableCount })}</p>
