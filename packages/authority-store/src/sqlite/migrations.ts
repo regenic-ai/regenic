@@ -1714,7 +1714,7 @@ export const MIGRATIONS = [
   {
     version: 91,
     sql: `
-      CREATE TABLE recipe_thread_stops (
+      CREATE TABLE IF NOT EXISTS recipe_thread_stops (
         org_id TEXT NOT NULL,
         recipe_id TEXT NOT NULL,
         thread_id TEXT NOT NULL,
