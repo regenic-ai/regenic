@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const {
   conversationDirectoryLabel,
+  conversationDirectoryStatement,
   conversationNamesFromRecords,
   opaqueConversationName,
   shouldRememberConversationName,
@@ -75,5 +76,15 @@ describe("conversation directory names", () => {
       display_name: "项目群",
       kind: "conversation",
     }, "feishu:oc_abc"), true);
+  });
+
+  it("looks up named conversations without the page cap", () => {
+    const statement = conversationDirectoryStatement("org", {
+      thread_ids: ["crm:a", "crm:b"],
+    }, "1 = 1");
+    assert.match(statement.sql, /th\.thread_id IN \(\?, \?\)/);
+    assert.equal(statement.params.at(-1), 2);
+    assert.equal(statement.params[1], "crm:a");
+    assert.equal(statement.params[2], "crm:b");
   });
 });

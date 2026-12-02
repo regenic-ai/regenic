@@ -5,6 +5,11 @@ export interface ConversationDirectoryQuery {
   q?: string;
   /** Exact conversation. Ignores `q` and the shown/hidden filter. */
   thread_id?: string;
+  /**
+   * Exact conversations. Ignores the shown/hidden filter and the page cap.
+   * Leaving current work does not drop a name.
+   */
+  thread_ids?: readonly string[];
   /** Default `all`. */
   list?: "shown" | "hidden" | "all";
   limit?: number;
@@ -145,12 +150,32 @@ export function conversationDirectoryLike(text: string): { contains: string; pre
   return { contains: `%${escaped}%`, prefix: `${escaped}%` };
 }
 
+function directoryLookupIds(query?: ConversationDirectoryQuery): string[] {
+  const ids = new Set<string>();
+  const exact = query?.thread_id?.trim();
+  if (exact) {
+    ids.add(exact);
+  }
+  for (const id of query?.thread_ids ?? []) {
+    const trimmed = id.trim();
+    if (trimmed) {
+      ids.add(trimmed);
+    }
+  }
+  return [...ids];
+}
+
 export function rankConversationDirectory(
   rows: readonly ConversationDirectoryEntry[],
   query?: ConversationDirectoryQuery,
 ): ConversationDirectoryEntry[] {
   const exact = query?.thread_id?.trim();
+  const lookupIds = directoryLookupIds(query);
   const needle = exact ? "" : query?.q?.trim().toLowerCase() ?? "";
+  if (lookupIds.length > 0 && !needle) {
+    const wanted = new Set(lookupIds);
+    return rows.filter((row) => wanted.has(row.thread_id));
+  }
   const matched = rows.filter((row) => {
     if (exact) {
       return row.thread_id === exact;
@@ -205,11 +230,15 @@ export function conversationDirectoryStatement(
   const params: unknown[] = [orgId];
   const where = ["th.org_id = ?", userConversation];
   const exact = query?.thread_id?.trim();
+  const lookupIds = exact ? [] : directoryLookupIds(query);
   const needle = exact ? "" : query?.q?.trim() ?? "";
   const like = needle ? conversationDirectoryLike(needle) : null;
   if (exact) {
     where.push("th.thread_id = ?");
     params.push(exact);
+  } else if (lookupIds.length > 0) {
+    where.push(`th.thread_id IN (${lookupIds.map(() => "?").join(", ")})`);
+    params.push(...lookupIds);
   } else if (query?.list === "hidden") {
     where.push(hidden.isHidden);
   } else if (query?.list === "shown") {
@@ -237,7 +266,9 @@ export function conversationDirectoryStatement(
   if (like) {
     params.push(like.prefix, like.prefix, like.prefix, like.prefix);
   }
-  params.push(conversationDirectoryLimit(query?.limit));
+  params.push(lookupIds.length > 0 && !like
+    ? lookupIds.length
+    : conversationDirectoryLimit(query?.limit));
   return {
     sql: `
       SELECT

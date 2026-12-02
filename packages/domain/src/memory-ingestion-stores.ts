@@ -1031,30 +1031,47 @@ export class MemoryAuthorityStore
       ? (["shown", "hidden"] as const)
       : ([query.list] as const);
     const seen = new Map<string, ConversationDirectoryEntry>();
+    const remember = (item: InboxItem) => {
+      const threadId = item.event.thread_id?.trim();
+      if (!threadId || seen.has(threadId)) {
+        return;
+      }
+      const pref = this.prefs.get(prefKey(orgId, threadId));
+      seen.set(threadId, {
+        thread_id: threadId,
+        source: item.event.source,
+        pref_title: pref?.title ?? null,
+        display_name: this.conversationNames.get(prefKey(orgId, threadId)) ?? null,
+        catalog_label: null,
+        hidden: pref?.hidden === true,
+        pinned: pref?.pinned === true,
+        has_current_work: item.decision.disposition === "current_work",
+        face_occurred_at: item.event.occurred_at,
+        face_event_id: item.event.id,
+        face_content_hash: item.event.content_hash ?? null,
+      });
+    };
     for (const list of lists) {
       const items = await this.listInbox(orgId, {
         heads: true,
         ...(list === "hidden" ? { list: "hidden" as const } : {}),
       });
       for (const item of items) {
-        const threadId = item.event.thread_id?.trim();
-        if (!threadId || seen.has(threadId)) {
-          continue;
-        }
-        const pref = this.prefs.get(prefKey(orgId, threadId));
-        seen.set(threadId, {
-          thread_id: threadId,
-          source: item.event.source,
-          pref_title: pref?.title ?? null,
-          display_name: this.conversationNames.get(prefKey(orgId, threadId)) ?? null,
-          catalog_label: null,
-          hidden: pref?.hidden === true,
-          pinned: pref?.pinned === true,
-          has_current_work: item.decision.disposition === "current_work",
-          face_occurred_at: item.event.occurred_at,
-          face_event_id: item.event.id,
-          face_content_hash: item.event.content_hash ?? null,
-        });
+        remember(item);
+      }
+    }
+    const lookupIds = [
+      ...(exact ? [exact] : []),
+      ...(query?.thread_ids ?? []).map((id) => id.trim()).filter((id) => id.length > 0),
+    ];
+    if (lookupIds.length > 0) {
+      const swept = await this.listInbox(orgId, {
+        heads: true,
+        sweep: true,
+        thread_ids: lookupIds,
+      });
+      for (const item of swept) {
+        remember(item);
       }
     }
     return rankConversationDirectory([...seen.values()], query);

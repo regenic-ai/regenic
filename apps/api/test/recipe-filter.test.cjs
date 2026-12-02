@@ -608,6 +608,59 @@ describe("recipe text filters", () => {
     assert.equal((await f.authority.getWorkItem(ORG, lagging.id)).status, "running");
   });
 
+  it("sweeps a named order after its messages leave current work", async (t) => {
+    const f = await fixture(t, {
+      match: { source: "test-chat", title_contains: "交付订单" },
+      trigger: { kind: "pull", interval_ms: 60_000 },
+      can_write_back: false,
+      include_context: false,
+    });
+    const eventId = await f.ingest("跟进这张订单", {
+      scopeId: "order",
+      type: "task",
+      unit_kind: "crm.order",
+    });
+    const event = await f.authority.getEvent(ORG, eventId);
+    await f.authority.rememberConversationNames(ORG, [{
+      thread_id: event.thread_id,
+      display_name: "交付订单-Tiara",
+      kind: "conversation",
+    }]);
+    const decision = await f.authority.getDisposition(event.id);
+    assert.ok(decision);
+    const decidedAt = new Date().toISOString();
+    const transition = await f.authority.transitionDisposition({
+      expected: decision,
+      decision: {
+        ...decision,
+        disposition: "outside_current_work",
+        reason_codes: ["manual_triage"],
+        score: 0,
+        decided_at: decidedAt,
+      },
+      command: {
+        org_id: ORG,
+        event_id: event.id,
+        action: "triage",
+        disposition: "outside_current_work",
+        command_id: "named-order-aside",
+        issued_at: decidedAt,
+      },
+    });
+    assert.equal(transition.outcome, "applied");
+    const named = await f.authority.searchConversationDirectory(ORG, {
+      thread_id: event.thread_id,
+    });
+    assert.equal(named[0].has_current_work, false);
+    assert.equal(named[0].display_name, "交付订单-Tiara");
+    await f.dispatch.dispatchPullRecipes();
+    const opened = (await f.authority.listWorkItems(ORG)).filter(
+      (item) => item.recipe_id === f.recipe.id && item.thread_id === event.thread_id,
+    );
+    assert.equal(opened.length, 1);
+    assert.ok(f.starts() >= 1);
+  });
+
   it("sweeps an order again after the reply leaves current work", async (t) => {
     const f = await fixture(t, {
       match: { source: "test-chat", unit_kind: "crm.order" },
