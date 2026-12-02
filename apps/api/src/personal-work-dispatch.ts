@@ -22,6 +22,7 @@ import {
   recipeHasStartCapacity,
   recipeStartInflight,
   recipeWantsContext,
+  conversationDirectoryLabel,
   recipeConversationTitle,
   recipeCoversConversation,
   recipeMatches,
@@ -311,9 +312,10 @@ export class PersonalWorkDispatch {
   /**
    * Conversations this tick should open. A saved chat is that conversation.
    * A wider match is every conversation still in scope: app, task type, and
-   * name. A finished run stays in. A conversation the user hid, or one this
-   * rule stopped following, stays out. A saved chat is still returned when
-   * stopped, so the caller can skip it and move the clock.
+   * name. Leaving current work does not remove it. A finished run stays in.
+   * A conversation the user hid, or one this rule stopped following, stays out.
+   * A saved chat is still returned when stopped, so the caller can skip it
+   * and move the clock.
    */
   private async pullTargets(
     recipe: Recipe,
@@ -364,13 +366,18 @@ export class PersonalWorkDispatch {
       ),
       authority.listWorkItems(orgId),
     ]);
-    const missingKind = [...heads.entries()].flatMap(([id, item]) => {
+    const wantsTitle = Boolean(
+      recipe.match.title_contains || recipe.match.title_excludes,
+    );
+    const needsStamp = [...heads.entries()].flatMap(([id, item]) => {
       const surface = item.event.content_hash
         ? bodies.get(item.event.content_hash)?.surface
         : undefined;
-      return surface?.unit_kind?.trim() ? [] : [id];
+      const missingKind = !surface?.unit_kind?.trim();
+      const missingLabel = wantsTitle && !surface?.conversation_label?.trim();
+      return missingKind || missingLabel ? [id] : [];
     });
-    const stamps = await loadRememberedTaskStamps(authority, blobs, orgId, missingKind);
+    const stamps = await loadRememberedTaskStamps(authority, blobs, orgId, needsStamp);
     const jobsByThread = new Map<string, WorkItem[]>();
     for (const job of jobs) {
       if (isSystemRecipeId(job.recipe_id)) {
@@ -390,6 +397,19 @@ export class PersonalWorkDispatch {
         faces.set(id, job);
       }
     }
+    const unnamed = wantsTitle
+      ? [...heads.keys()].filter((id) => {
+          const item = heads.get(id);
+          const surface = item?.event.content_hash
+            ? bodies.get(item.event.content_hash)?.surface
+            : undefined;
+          return !recipeConversationTitle({
+            customTitle: prefByThread.get(id)?.title,
+            conversationLabel: surface?.conversation_label ?? stamps.get(id)?.conversation_label,
+          });
+        })
+      : [];
+    const rememberedNames = await this.directoryNames(unnamed);
     const targets: Array<{
       threadId: string;
       subject: NonNullable<ReturnType<typeof workSubjectFromEvent>>;
@@ -412,7 +432,10 @@ export class PersonalWorkDispatch {
         unit_kind: unitKind,
         title: recipeConversationTitle({
           customTitle: pref?.title,
-          conversationLabel: surface?.conversation_label ?? stamp?.conversation_label,
+          conversationLabel:
+            surface?.conversation_label ??
+            stamp?.conversation_label ??
+            rememberedNames.get(id),
         }),
         hint: surface?.thread_facet,
       });
@@ -1169,21 +1192,58 @@ export class PersonalWorkDispatch {
     const host = this.runtime.requireHost();
     const authority = host.get("authority");
     const orgId = this.runtime.orgId();
-    const [pref, heads] = await Promise.all([
+    const [pref, listed] = await Promise.all([
       authority.getConversationPref(orgId, threadId),
-      authority.listInbox(orgId, { heads: true, thread_ids: [threadId] }),
+      authority.listInbox(orgId, { heads: true, sweep: true, thread_ids: [threadId] }),
     ]);
-    const currentLabel = await this.eventConversationLabel(heads[0]?.event, threadId);
-    if (pref?.title?.trim() || currentLabel) {
+    const face = listed.find((row) => row.event.thread_id?.trim() === threadId);
+    const faceLabel = await this.eventConversationLabel(face?.event, threadId);
+    const event = !faceLabel && eventId ? await authority.getEvent(orgId, eventId) : null;
+    const eventLabel = faceLabel ?? await this.eventConversationLabel(event, threadId);
+    if (pref?.title?.trim() || eventLabel) {
       return recipeConversationTitle({
         customTitle: pref?.title,
-        conversationLabel: currentLabel,
+        conversationLabel: eventLabel,
       });
     }
-    const event = eventId ? await authority.getEvent(orgId, eventId) : null;
+    const stamps = await loadRememberedTaskStamps(
+      authority,
+      host.get("blobs"),
+      orgId,
+      [threadId],
+    );
+    const stampLabel = stamps.get(threadId)?.conversation_label;
+    if (stampLabel) {
+      return recipeConversationTitle({ conversationLabel: stampLabel });
+    }
+    const names = await this.directoryNames([threadId]);
     return recipeConversationTitle({
-      conversationLabel: await this.eventConversationLabel(event, threadId),
+      customTitle: pref?.title,
+      conversationLabel: names.get(threadId),
     });
+  }
+
+  /** Names the preview uses. Current work is not required. */
+  private async directoryNames(threadIds: readonly string[]): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    const ids = [...new Set(threadIds.map((id) => id.trim()).filter((id) => id.length > 0))];
+    if (ids.length === 0) {
+      return names;
+    }
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    for (let index = 0; index < ids.length; index += 200) {
+      const rows = await authority.searchConversationDirectory(orgId, {
+        thread_ids: ids.slice(index, index + 200),
+      });
+      for (const row of rows) {
+        const label = conversationDirectoryLabel(row).conversation_name;
+        if (label) {
+          names.set(row.thread_id, label);
+        }
+      }
+    }
+    return names;
   }
 
   private async eventConversationLabel(
