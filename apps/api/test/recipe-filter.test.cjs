@@ -101,7 +101,7 @@ async function fixture(t, options = {}) {
 }
 
 describe("recipe text filters", () => {
-  it("defaults new rules to visible results and keeps the legacy default when editing", () => {
+  it("defaults new rules to visible results and does not invent hiding when the field is missing", () => {
     const created = normalizeRecipe({
       name: "Keep visible", executor_type: "test",
       match: { thread_id: "test-chat:room" },
@@ -112,7 +112,7 @@ describe("recipe text filters", () => {
 
     const legacy = { ...created };
     delete legacy.hide_on_success;
-    assert.equal(normalizeRecipe({ name: "Legacy edit" }, ORG, "later", legacy).hide_on_success, true);
+    assert.equal(normalizeRecipe({ name: "Legacy edit" }, ORG, "later", legacy).hide_on_success, false);
     assert.throws(() => normalizeRecipe({
       name: "Invalid", executor_type: "test",
       match: { thread_id: "test-chat:room" },

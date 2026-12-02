@@ -684,8 +684,8 @@ export function prepareWorkItemCreation(input: WorkItemCreation, facts: {
   }
   const current = facts.recipe;
   const equivalent = current && sameJson(
-    { ...current, hide_on_success: current.hide_on_success ?? true, created_at: undefined, updated_at: undefined },
-    { ...recipe, hide_on_success: recipe.hide_on_success ?? true, created_at: undefined, updated_at: undefined },
+    { ...current, hide_on_success: current.hide_on_success === true, created_at: undefined, updated_at: undefined },
+    { ...recipe, hide_on_success: recipe.hide_on_success === true, created_at: undefined, updated_at: undefined },
   );
   if (!equivalent && !sameJson(current, expected)) return { outcome: "conflict", reason: "stale_recipe" };
   return structuredClone({
@@ -709,7 +709,7 @@ export function sameWorkDismissalCommand(
   const command = saved as Record<string, unknown>;
   return command.work_item_id === input.expected_item.id &&
     command.expected_version === (input.expected_version ?? input.expected_item.version ?? 0) &&
-    command.fold_visibility === (input.fold_visibility !== false) &&
+    command.fold_visibility === (input.fold_visibility === true) &&
     command.issued_at === input.issued_at &&
     input.search_answer_timeout === undefined &&
     Object.keys(command).length === 4;

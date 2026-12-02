@@ -101,7 +101,7 @@ export function normalizeRecipe(
     hide_on_success:
       input.hide_on_success ??
       existing?.hide_on_success ??
-      Boolean(existing),
+      false,
     include_context: input.include_context ?? existing?.include_context ?? pull,
     enabled: input.enabled ?? existing?.enabled ?? true,
     ...(max_concurrent ? { max_concurrent } : {}),

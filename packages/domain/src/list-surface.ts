@@ -62,9 +62,10 @@ export function foldByPolicy(input: {
 }
 
 /**
- * Ingest-time fold. Connectors never call this.
+ * Ingest-time visibility. Connectors never call this.
+ * Hiding only happens when a person sets it on the automation or the conversation.
+ * A removed message does not hide the conversation.
  * Human folds stay put. Policy folds reopen when new desk work arrives.
- * A tombstone that leaves the thread off the desk folds it by policy.
  */
 export function nextHiddenPref(input: {
   hidden: boolean;
@@ -79,9 +80,6 @@ export function nextHiddenPref(input: {
   }
   if (input.acceptedCurrentWork && input.hidden && reason === "policy") {
     return unfold();
-  }
-  if (!input.hidden && !input.onDesk && input.acceptedTombstone) {
-    return { hidden: true, reason: "policy" };
   }
   return undefined;
 }

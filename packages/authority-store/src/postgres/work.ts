@@ -123,7 +123,16 @@ export async function getRecipe(db: PgSql, orgId: string, id: string): Promise<R
   }
 
 export async function putRecipe(db: PgSql, recipe: Recipe): Promise<Recipe> {
-    await writeRecipe(db, recipe);
+    await db.withTx(async (client) => {
+      const row = await db.queryOne<RecipeRow>(
+        `SELECT * FROM recipes WHERE id = $1 FOR UPDATE`,
+        [recipe.id],
+        client,
+      );
+      const previous = row ? toRecipe(row) : null;
+      await writeRecipe(db, recipe, client);
+      if (previous) await rewriteRecipeHideOnSuccess(db, client, recipe);
+    });
     return recipe;
   }
 
@@ -166,6 +175,7 @@ export async function putRecipeIfUnchanged(
     if (written === 0) {
       return { outcome: "conflict" };
     }
+    if (current) await rewriteRecipeHideOnSuccess(db, client, input.recipe);
     return { outcome: "applied", recipe: input.recipe };
   });
 }
@@ -195,6 +205,85 @@ export async function advanceRecipePullSchedule(
     );
     return true;
   });
+}
+
+async function rewriteRecipeHideOnSuccess(db: PgSql, client: PoolClient, recipe: Recipe): Promise<void> {
+  const hide = recipe.hide_on_success === true;
+  await db.execute(
+    `UPDATE work_runs SET hide_on_success = $1
+     WHERE org_id = $2 AND recipe_id = $3
+       AND hide_on_success IS DISTINCT FROM $1`,
+    [hide, recipe.org_id, recipe.id],
+    client,
+  );
+  const threads = await db.query<{ thread_id: string }>(
+    `SELECT DISTINCT thread_id FROM work_items WHERE org_id = $1 AND recipe_id = $2`,
+    [recipe.org_id, recipe.id],
+    client,
+  );
+  for (const thread of threads) {
+    const owned = await db.queryOne<{ version: unknown }>(
+      `SELECT i.visibility_intent_version AS version
+       FROM work_items i
+       JOIN work_runs r ON r.org_id = i.org_id AND r.id = i.current_run_id AND r.work_item_id = i.id
+       WHERE i.org_id = $1 AND i.thread_id = $2 AND i.recipe_id = $3
+         AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success IS TRUE
+       ORDER BY i.updated_at DESC, i.id DESC
+       LIMIT 1`,
+      [recipe.org_id, thread.thread_id, recipe.id],
+      client,
+    );
+    const current = await db.queryOne<{
+      visibility_version: unknown; hidden: unknown; hidden_reason: string | null;
+    }>(
+      `SELECT visibility_version, hidden, hidden_reason FROM conversation_prefs
+       WHERE org_id = $1 AND thread_id = $2`,
+      [recipe.org_id, thread.thread_id],
+      client,
+    );
+    if (owned) {
+      await setConversationPolicyVisibilityOn(db, client, {
+        org_id: recipe.org_id,
+        thread_id: thread.thread_id,
+        hidden: true,
+        expected_visibility_version: asNumber(owned.version ?? 0),
+        updated_at: recipe.updated_at,
+      });
+      continue;
+    }
+    const latest = await db.queryOne<{ status: string }>(
+      `SELECT status FROM work_items WHERE org_id = $1 AND thread_id = $2
+       ORDER BY updated_at DESC, id DESC LIMIT 1`,
+      [recipe.org_id, thread.thread_id],
+      client,
+    );
+    const removed = await db.queryOne(
+      `SELECT 1 FROM source_heads h
+       JOIN events e ON e.id = h.current_event_id AND e.org_id = h.org_id
+       WHERE h.org_id = $1 AND e.thread_id = $2 AND e.operation = 'tombstone' LIMIT 1`,
+      [recipe.org_id, thread.thread_id],
+      client,
+    );
+    const releasedRun = await db.queryOne(
+      `SELECT 1 FROM work_items i
+       JOIN work_runs r ON r.org_id = i.org_id AND r.id = i.current_run_id AND r.work_item_id = i.id
+       WHERE i.org_id = $1 AND i.thread_id = $2 AND i.recipe_id = $3
+         AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success IS NOT TRUE
+       LIMIT 1`,
+      [recipe.org_id, thread.thread_id, recipe.id],
+      client,
+    );
+    if (!releasedRun || latest?.status === "skipped" || removed || !asBool(current?.hidden) || current?.hidden_reason !== "policy") {
+      continue;
+    }
+    await setConversationPolicyVisibilityOn(db, client, {
+      org_id: recipe.org_id,
+      thread_id: thread.thread_id,
+      hidden: false,
+      expected_visibility_version: asNumber(current?.visibility_version ?? 0),
+      updated_at: recipe.updated_at,
+    });
+  }
 }
 
 async function writeRecipe(db: PgSql, recipe: Recipe, client?: PoolClient, insertOnly = false): Promise<number> {
@@ -253,7 +342,7 @@ async function writeRecipe(db: PgSql, recipe: Recipe, client?: PoolClient, inser
         recipe.created_at,
         recipe.updated_at,
         recipe.write_back_thread_id ?? null,
-        recipe.hide_on_success !== false,
+        recipe.hide_on_success === true,
         jsonb(flowConfigFromRecipe(recipe)),
       ],
       client,
@@ -1006,7 +1095,7 @@ export async function dismissWorkItem(db: PgSql, input: WorkDismissal): Promise<
           command: {
             work_item_id: id,
             expected_version: input.expected_version ?? input.expected_item.version ?? 0,
-            fold_visibility: input.fold_visibility !== false,
+            fold_visibility: input.fold_visibility === true,
             issued_at: input.issued_at,
           },
           before_status: input.expected_item.status,
@@ -1027,7 +1116,7 @@ export async function dismissWorkItem(db: PgSql, input: WorkDismissal): Promise<
     if (result.run) {
       await enqueueCancellationJob(db, result.run, savedWorkItem.thread_id, input.now, client);
     }
-    if (input.fold_visibility !== false) {
+    if (input.fold_visibility === true) {
       await setConversationPolicyVisibilityOn(db, client, {
         org_id: orgId,
         thread_id: savedWorkItem.thread_id,
@@ -1545,7 +1634,9 @@ export async function acknowledgeWorkResult(
         "SELECT hide_on_success FROM recipes WHERE org_id = $1 AND id = $2",
         [orgId, item.recipe_id], client)
       : undefined;
-    const hideOnSuccess = runRow?.hide_on_success ?? recipeVisibility?.hide_on_success ?? true;
+    const hideOnSuccess = runRow?.hide_on_success == null
+      ? recipeVisibility?.hide_on_success === true
+      : asBool(runRow.hide_on_success);
     if (!remainingCurrentWork && !unfinishedWork && !unresolvedDelivery
       && hideOnSuccess
       && visibilityVersion === (item!.visibility_intent_version ?? 0)

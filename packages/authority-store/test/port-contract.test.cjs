@@ -784,7 +784,7 @@ for (const driver of drivers) {
       assert.equal(pref.visibility_version, 2);
     });
 
-    it("policy-hides a thread in the same commit that dismisses its last work item", async () => {
+    it("does not hide a thread when its last work item is dismissed", async () => {
       const { store, orgId } = await openBoundStore();
       const threadId = `source:pending-${randomUUID()}`;
       const triggerEvent = await store.append({
@@ -841,9 +841,7 @@ for (const driver of drivers) {
         expected_item: item,
         now: "2026-08-30T00:00:02.000Z",
       });
-      const folded = await store.getConversationPref(orgId, threadId);
-      assert.equal(folded.hidden, true);
-      assert.equal(folded.hidden_reason, "policy");
+      assert.notEqual((await store.getConversationPref(orgId, threadId))?.hidden, true);
       assert.equal((await store.getDisposition(triggerEvent.id)).disposition, "current_work");
       assert.deepEqual(await store.setConversationPolicyHidden({
         org_id: orgId,

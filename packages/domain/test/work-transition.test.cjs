@@ -157,6 +157,7 @@ describe("work item creation transitions", () => {
   });
   it("reuses equivalent configuration without changing timestamps, even for simultaneous creates", () => {
     const input = creation();
+    input.recipe.hide_on_success = true;
     const current = { ...input.recipe, hide_on_success: true, created_at: NOW, updated_at: NOW };
     const result = prepareWorkItemCreation(input, { item_exists: false, recipe: current });
     assert.equal(result.outcome, "applied");

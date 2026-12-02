@@ -363,7 +363,7 @@ describe("fillOpenSlots ordinary push observation", () => {
     assert.equal(f.starts.length, 2);
   });
 
-  it("automatically completes an explicitly matched pending message without hiding an opted-out result", async (t) => {
+  it("rewrites earlier runs and visibility when hide-on-success changes on save", async (t) => {
     const f = await fixture(t, {
       match: { thread_id: "chat:room", text_contains: "[给客户]" },
       hide_on_success: false,
@@ -374,9 +374,15 @@ describe("fillOpenSlots ordinary push observation", () => {
     const [run] = await f.authority.listWorkRuns(ORG);
     assert.equal(run.hide_on_success, false);
     await f.authority.putRecipe({ ...f.recipe, hide_on_success: true });
+    assert.equal((await f.authority.getWorkRun(ORG, run.id)).hide_on_success, true);
     await f.settle();
     assert.equal((await f.authority.getDisposition(id)).disposition, "outside_current_work");
-    assert.equal(await f.authority.getConversationPref(ORG, "chat:room"), null);
+    const hidden = await f.authority.getConversationPref(ORG, "chat:room");
+    assert.equal(hidden.hidden, true);
+    assert.equal(hidden.hidden_reason, "policy");
+    await f.authority.putRecipe({ ...f.recipe, hide_on_success: false });
+    assert.equal((await f.authority.getWorkRun(ORG, run.id)).hide_on_success, false);
+    assert.equal((await f.authority.getConversationPref(ORG, "chat:room"))?.hidden ?? false, false);
     const shown = await f.authority.listInbox(ORG, { list: "shown", heads: true });
     assert.ok(shown.some((item) => item.event.id === id));
   });
@@ -459,16 +465,14 @@ describe("fillOpenSlots ordinary push observation", () => {
     assert.equal(pref.hidden_reason, "human");
   });
 
-  it("treats a stored recipe without the new field as a legacy hide-on-success rule", async (t) => {
+  it("does not hide when a saved recipe omits hide-on-success", async (t) => {
     const f = await fixture(t);
     const legacy = { ...f.recipe };
     delete legacy.hide_on_success;
     await f.authority.putRecipe(legacy);
-    assert.equal((await f.authority.getRecipe(ORG, f.recipe.id)).hide_on_success, true);
+    assert.equal((await f.authority.getRecipe(ORG, f.recipe.id)).hide_on_success, false);
     await f.ingest("approve legacy release");
-    const pref = await finishStartedWork(f, f.dispatch, "completed");
-    assert.equal(pref.hidden, true);
-    assert.equal(pref.hidden_reason, "policy");
+    assert.equal(await finishStartedWork(f, f.dispatch, "completed"), null);
   });
 
   it("does not trigger again when the completed rule's queued result returns as an outbound echo", async (t) => {

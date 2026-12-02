@@ -287,7 +287,7 @@ describe("conversation prefs", () => {
     assert.deepEqual(store.listPolicyVisibilityEvents().map((entry) => entry.org_id), ["other-org"]);
   });
 
-  it("only folds a tombstone that is still a current head", async () => {
+  it("does not hide a conversation because its message was removed", async () => {
     const store = new MemoryAuthorityStore();
     const now = "2026-08-22T00:00:00.000Z";
     const base = { org_id: "org", source: "synthetic", external_id: "source",
@@ -295,27 +295,8 @@ describe("conversation prefs", () => {
       content_byte_size: 1, occurred_at: now };
     await store.append({ ...base, id: "original", expected_head_id: null });
     const deleted = await store.markTombstone({ ...base, id: "deleted", expected_head_id: "original" });
-    const [stale] = await collectListSurfacePatches(store, "org", [deleted.id], { now });
-    assert.deepEqual(stale.fold_current_tombstone_event_ids, [deleted.id]);
-    await store.appendRevision({
-      ...base, id: "replacement", parent_event_id: deleted.id, expected_head_id: deleted.id,
-      disposition: { event_id: "replacement", org_id: "org", disposition: "outside_current_work",
-        layer: "L1_event", reason_codes: [], score: 1, decided_at: now },
-    });
-    assert.deepEqual(await store.setConversationPolicyVisibility(stale), { outcome: "unchanged" });
+    assert.deepEqual(await collectListSurfacePatches(store, "org", [deleted.id], { now }), []);
     assert.notEqual((await store.getConversationPref("org", "thread"))?.hidden, true);
-    const current = await store.markTombstone({ ...base, id: "deleted-again", expected_head_id: "replacement" });
-    const [valid] = await collectListSurfacePatches(store, "org", [current.id], { now });
-    assert.equal((await store.setConversationPolicyVisibility(valid)).outcome, "applied");
-    assert.deepEqual(await store.setConversationPolicyVisibility(valid), { outcome: "unchanged" });
-    assert.deepEqual(store.listTombstoneVisibilityEvents().map((entry) => entry.payload), [{
-      hidden: true, hidden_reason: "policy", cause: "tombstone_visibility_reconciled", event_id: current.id,
-    }]);
-    const snapshot = store.listTombstoneVisibilityEvents();
-    snapshot[0].payload.event_id = "modified";
-    assert.equal(store.listTombstoneVisibilityEvents()[0].payload.event_id, current.id);
-    await store.clearOperationalData("org", now);
-    assert.deepEqual(store.listTombstoneVisibilityEvents(), []);
   });
 
   it("serializes in-memory tombstones against the same source head", async () => {
@@ -729,16 +710,7 @@ describe("conversation prefs", () => {
       now: "2026-08-22T00:00:03.500Z",
     });
     assert.equal(dismissed.outcome, "applied");
-    const folded = await store.setConversationPolicyHidden({
-      org_id: "local-owner",
-      thread_id: threadId,
-      expected_visibility_version: 1,
-      updated_at: "2026-08-22T00:00:04.000Z",
-    });
-    assert.deepEqual(folded, { outcome: "unchanged" });
-    const pref = await store.getConversationPref("local-owner", threadId);
-    assert.equal(pref.hidden, true);
-    assert.equal(pref.hidden_reason, "policy");
+    assert.notEqual((await store.getConversationPref("local-owner", threadId))?.hidden, true);
   });
 
   it("does not policy-hide a thread before the current completed run is acknowledged", async () => {

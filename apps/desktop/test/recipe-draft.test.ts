@@ -109,13 +109,13 @@ describe("recipe draft", () => {
     assert.equal(draftFromRecipe(rule).include_context, false);
   });
 
-  it("defaults new rules to keeping conversations visible and preserves legacy rule behavior", () => {
+  it("defaults new rules to keeping conversations visible and does not invent hiding", () => {
     assert.equal(emptyDraft().hide_on_success, false);
     assert.equal(draftFromRecipe(rule).hide_on_success, false);
     assert.equal(draftFromRecipe({ ...rule, hide_on_success: true }).hide_on_success, true);
     const legacy = { ...rule };
     delete legacy.hide_on_success;
-    assert.equal(draftFromRecipe(legacy).hide_on_success, true);
+    assert.equal(draftFromRecipe(legacy).hide_on_success, false);
   });
 
   it("keeps inactive conditions through trigger switching, save/edit and list summaries", () => {

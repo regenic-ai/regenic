@@ -332,7 +332,7 @@ async function observeRun(authority, item, run, status, result) {
 }
 
 describe("durable executor start", () => {
-  it("reserves SQLite policy v1 with the rule's frozen keep-visible preference", async (t) => {
+  it("reserves SQLite policy v1 and rewrites hide-on-success when the rule is saved", async (t) => {
     const f = await fixture(t, undefined, { withTrigger: true });
     t.mock.method(f.runtime, "getOptions", () => ({ database: f.path }));
     await f.ports.authority.putRecipe({ ...f.recipe, hide_on_success: false });
@@ -346,7 +346,7 @@ describe("durable executor start", () => {
     assert.equal(run.hide_on_success, false);
     await f.ports.authority.putRecipe({ ...f.recipe, hide_on_success: true });
     f.reopen();
-    assert.equal((await f.ports.authority.getWorkRun(ORG, run.id)).hide_on_success, false);
+    assert.equal((await f.ports.authority.getWorkRun(ORG, run.id)).hide_on_success, true);
   });
 
   it("publishes dismissal lifecycle effects only after the authority commit", async (t) => {
@@ -1237,9 +1237,7 @@ describe("durable executor start", () => {
         assert.deepEqual(await recovered.getWorkRun(ORG, submitted.run.id), submitted.run);
         assert.deepEqual(await recovered.getDisposition(f.item.head_event_id), disposition);
         const pref = await recovered.getConversationPref(ORG, item.thread_id);
-        assert.equal(pref.hidden, true);
-        assert.equal(pref.hidden_reason, "policy");
-        assert.equal(pref.visibility_version, submitted.item.visibility_intent_version);
+        assert.notEqual(pref?.hidden, true);
         const [job] = await recovered.listCancellationJobs(ORG);
         assert.equal(job.id, committed.job.id);
         assert.equal(job.run_id, submitted.run.id);

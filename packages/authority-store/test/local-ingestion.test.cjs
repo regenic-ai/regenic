@@ -1405,15 +1405,12 @@ describe("local ingestion persistence", () => {
       heads: true,
       list: "hidden",
     });
-    assert.equal(hidden.length, 1);
-    assert.equal(hidden[0].event.operation, "create");
-    assert.equal(hidden[0].event.external_id, "source-event-1");
+    assert.equal(hidden.length, 0);
     const pref = await harness.authorityStore.getConversationPref(
       "local-owner",
       "regenic:source-event-1",
     );
-    assert.equal(pref.hidden, true);
-    assert.equal(pref.hidden_reason, "policy");
+    assert.notEqual(pref?.hidden, true);
     harness.authorityStore.close();
   });
 

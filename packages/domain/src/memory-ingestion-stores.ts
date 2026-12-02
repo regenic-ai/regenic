@@ -457,7 +457,8 @@ export class MemoryAuthorityStore
         : undefined;
       const pref = attentionPref ?? currentPref;
       const visibilityVersion = pref?.visibility_version ?? 0;
-      const shouldFold = !this.hasOtherCurrentWork(item, input.trigger_event_id)
+      const shouldFold = this.effectiveHideOnSuccess(item)
+        && !this.hasOtherCurrentWork(item, input.trigger_event_id)
         && !this.hasUnsettledWorkForThread(item.org_id, item.thread_id, item)
         && visibilityVersion === (item.visibility_intent_version ?? 0)
         && !(pref?.hidden === true && pref.hidden_reason !== "policy");
@@ -510,7 +511,8 @@ export class MemoryAuthorityStore
       : undefined;
     const pref = attentionPref ?? currentPref;
     const visibilityVersion = pref?.visibility_version ?? 0;
-    const shouldFold = !this.hasOtherCurrentWork(item, input.trigger_event_id)
+    const shouldFold = this.effectiveHideOnSuccess(item)
+      && !this.hasOtherCurrentWork(item, input.trigger_event_id)
       && !this.hasUnsettledWorkForThread(item.org_id, item.thread_id, item)
       && visibilityVersion === (item.visibility_intent_version ?? 0)
       && !(pref?.hidden === true && pref.hidden_reason !== "policy");
@@ -1283,6 +1285,36 @@ export class MemoryAuthorityStore
       this.visibilityCommands.set(commandKey, { command, pref: { ...next } });
     }
     return { outcome: "applied", pref: { ...next } };
+  }
+
+  protected override applyRewrittenHide(
+    recipe: Recipe,
+    threadId: string,
+    decision: { hidden: true; expectedVersion: number } | { hidden: false },
+  ): void {
+    if (decision.hidden) {
+      this.setConversationPolicyVisibilityWithinTurn({
+        org_id: recipe.org_id,
+        thread_id: threadId,
+        hidden: true,
+        expected_visibility_version: decision.expectedVersion,
+        updated_at: recipe.updated_at,
+      });
+      return;
+    }
+    const removed = [...this.currentBySource.values()].some((event) =>
+      event.org_id === recipe.org_id && eventThreadId(event) === threadId
+      && event.operation === "tombstone");
+    if (removed) return;
+    const current = this.prefs.get(prefKey(recipe.org_id, threadId));
+    if (!current?.hidden || current.hidden_reason !== "policy") return;
+    this.setConversationPolicyVisibilityWithinTurn({
+      org_id: recipe.org_id,
+      thread_id: threadId,
+      hidden: false,
+      expected_visibility_version: current.visibility_version ?? 0,
+      updated_at: recipe.updated_at,
+    });
   }
 
   async setConversationPolicyHidden(

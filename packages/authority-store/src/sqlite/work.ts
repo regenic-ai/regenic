@@ -124,7 +124,12 @@ export async function getRecipe(db: Database.Database, orgId: string, id: string
   }
 
 export async function putRecipe(db: Database.Database, recipe: Recipe): Promise<Recipe> {
-    writeRecipe(db, recipe);
+    db.transaction(() => {
+      const row = db.prepare(`SELECT * FROM recipes WHERE id = ?`).get(recipe.id) as RecipeRow | undefined;
+      const previous = row ? toRecipe(row) : null;
+      writeRecipe(db, recipe);
+      if (previous) rewriteRecipeHideOnSuccess(db, recipe);
+    }).immediate();
     return recipe;
   }
 
@@ -153,6 +158,7 @@ export async function putRecipeIfUnchanged(
     if (!writeRecipe(db, input.recipe, input.expected_recipe === null)) {
       return { outcome: "conflict" as const };
     }
+    if (current) rewriteRecipeHideOnSuccess(db, input.recipe);
     return { outcome: "applied" as const, recipe: input.recipe };
   }).immediate();
 }
@@ -176,6 +182,65 @@ export async function advanceRecipePullSchedule(
       );
     return true;
   }).immediate();
+}
+
+function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe): void {
+  const hide = recipe.hide_on_success === true ? 1 : 0;
+  db.prepare(`UPDATE work_runs SET hide_on_success = ?
+    WHERE org_id = ? AND recipe_id = ?
+      AND (hide_on_success IS NULL OR hide_on_success <> ?)`)
+    .run(hide, recipe.org_id, recipe.id, hide);
+  const threads = db.prepare(`SELECT DISTINCT thread_id AS thread_id FROM work_items
+    WHERE org_id = ? AND recipe_id = ?`).all(recipe.org_id, recipe.id) as { thread_id: string }[];
+  const hidingItem = db.prepare(`SELECT i.visibility_intent_version AS version
+    FROM work_items i
+    JOIN work_runs r ON r.org_id = i.org_id AND r.id = i.current_run_id AND r.work_item_id = i.id
+    WHERE i.org_id = ? AND i.thread_id = ? AND i.recipe_id = ?
+      AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success = 1
+    ORDER BY i.updated_at DESC, i.id DESC
+    LIMIT 1`);
+  const released = db.prepare(`SELECT 1 FROM work_items i
+    JOIN work_runs r ON r.org_id = i.org_id AND r.id = i.current_run_id AND r.work_item_id = i.id
+    WHERE i.org_id = ? AND i.thread_id = ? AND i.recipe_id = ?
+      AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success = 0
+    LIMIT 1`);
+  const newestStatus = db.prepare(`SELECT status FROM work_items
+    WHERE org_id = ? AND thread_id = ?
+    ORDER BY updated_at DESC, id DESC LIMIT 1`);
+  const tombstone = db.prepare(`SELECT 1 FROM source_heads h
+    JOIN events e ON e.id = h.current_event_id AND e.org_id = h.org_id
+    WHERE h.org_id = ? AND e.thread_id = ? AND e.operation = 'tombstone' LIMIT 1`);
+  const pref = db.prepare(`SELECT visibility_version, hidden, hidden_reason FROM conversation_prefs
+    WHERE org_id = ? AND thread_id = ?`);
+  for (const thread of threads) {
+    const owned = hidingItem.get(recipe.org_id, thread.thread_id, recipe.id) as { version: number | null } | undefined;
+    const current = pref.get(recipe.org_id, thread.thread_id) as {
+      visibility_version: number; hidden: number; hidden_reason: string | null;
+    } | undefined;
+    if (owned) {
+      setConversationPolicyVisibilityUnlocked(db, {
+        org_id: recipe.org_id,
+        thread_id: thread.thread_id,
+        hidden: true,
+        expected_visibility_version: owned.version ?? 0,
+        updated_at: recipe.updated_at,
+      });
+      continue;
+    }
+    const latest = newestStatus.get(recipe.org_id, thread.thread_id) as { status: string } | undefined;
+    const removed = Boolean(tombstone.get(recipe.org_id, thread.thread_id));
+    if (!released.get(recipe.org_id, thread.thread_id, recipe.id)
+      || latest?.status === "skipped" || removed || !current?.hidden || current.hidden_reason !== "policy") {
+      continue;
+    }
+    setConversationPolicyVisibilityUnlocked(db, {
+      org_id: recipe.org_id,
+      thread_id: thread.thread_id,
+      hidden: false,
+      expected_visibility_version: current.visibility_version ?? 0,
+      updated_at: recipe.updated_at,
+    });
+  }
 }
 
 function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false): boolean {
@@ -236,7 +301,7 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
         recipe.created_at,
         recipe.updated_at,
         recipe.write_back_thread_id ?? null,
-        recipe.hide_on_success === false ? 0 : 1,
+        recipe.hide_on_success === true ? 1 : 0,
         JSON.stringify(flowConfigFromRecipe(recipe)),
       );
     return result.changes > 0;
@@ -850,7 +915,7 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
             command: {
               work_item_id: id,
               expected_version: input.expected_version ?? input.expected_item.version ?? 0,
-              fold_visibility: input.fold_visibility !== false,
+              fold_visibility: input.fold_visibility === true,
               issued_at: input.issued_at,
             },
             before_status: input.expected_item.status,
@@ -873,7 +938,7 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
         now: input.now,
       });
     }
-    if (input.fold_visibility !== false) {
+    if (input.fold_visibility === true) {
       foldWorkThreadWithinTransaction(
         db, orgId, savedWorkItem.thread_id,
         savedWorkItem.visibility_intent_version ?? 0, input.now,
@@ -932,7 +997,7 @@ function closeQuietWorkWithinTransaction(
       JSON.stringify({ work_item_id: savedItem.id, run_id: run.id, reason: "quiet_completed" }),
       now, now,
     );
-  if (run.hide_on_success !== false) {
+  if (run.hide_on_success === true) {
     foldWorkThreadWithinTransaction(db, orgId, savedItem.thread_id, savedItem.visibility_intent_version ?? 0, now);
   }
 }
@@ -993,7 +1058,7 @@ function finishSuccessfulWorkWithinTransaction(
       WHERE org_id = ? AND id = ? AND current_run_id = ?`)
       .run(run.id, now, orgId, item.id, run.id);
   }
-  if (run.hide_on_success !== false) {
+  if (run.hide_on_success === true) {
     foldWorkThreadWithinTransaction(db, orgId, item.thread_id, item.visibility_intent_version ?? 0, now);
   }
 }
@@ -1188,7 +1253,9 @@ export async function acknowledgeWorkResult(
       ? db.prepare("SELECT hide_on_success FROM recipes WHERE org_id = ? AND id = ?")
         .get(orgId, item.recipe_id) as { hide_on_success: number } | undefined
       : undefined;
-    const hideOnSuccess = (runRow?.hide_on_success ?? recipeVisibility?.hide_on_success ?? 1) === 1;
+    const hideOnSuccess = runRow?.hide_on_success == null
+      ? recipeVisibility?.hide_on_success === 1
+      : runRow.hide_on_success === 1;
     if (savedItem.status === "done" && (dispositionChanged || unanchored)
       && hideOnSuccess
       && !remainingCurrentWork && !unfinishedWork && !unresolvedDelivery
