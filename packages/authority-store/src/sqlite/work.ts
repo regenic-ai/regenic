@@ -128,9 +128,7 @@ export async function putRecipe(db: Database.Database, recipe: Recipe): Promise<
       const row = db.prepare(`SELECT * FROM recipes WHERE id = ?`).get(recipe.id) as RecipeRow | undefined;
       const previous = row ? toRecipe(row) : null;
       writeRecipe(db, recipe);
-      if (previous && (previous.hide_on_success === true) !== (recipe.hide_on_success === true)) {
-        rewriteRecipeHideOnSuccess(db, recipe);
-      }
+      if (previous) rewriteRecipeHideOnSuccess(db, recipe);
     }).immediate();
     return recipe;
   }
@@ -160,9 +158,7 @@ export async function putRecipeIfUnchanged(
     if (!writeRecipe(db, input.recipe, input.expected_recipe === null)) {
       return { outcome: "conflict" as const };
     }
-    if (current && (current.hide_on_success === true) !== (input.recipe.hide_on_success === true)) {
-      rewriteRecipeHideOnSuccess(db, input.recipe);
-    }
+    if (current) rewriteRecipeHideOnSuccess(db, input.recipe);
     return { outcome: "applied" as const, recipe: input.recipe };
   }).immediate();
 }
@@ -196,22 +192,52 @@ function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe): void
     .run(hide, recipe.org_id, recipe.id, hide);
   const threads = db.prepare(`SELECT DISTINCT thread_id AS thread_id FROM work_items
     WHERE org_id = ? AND recipe_id = ?`).all(recipe.org_id, recipe.id) as { thread_id: string }[];
-  const wantsHide = db.prepare(`SELECT 1 FROM work_runs r
-    JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
-    WHERE i.org_id = ? AND i.thread_id = ?
-      AND r.status = 'completed' AND i.status = 'done'
-      AND i.current_run_id = r.id
-      AND r.hide_on_success = 1
+  const hidingItem = db.prepare(`SELECT i.visibility_intent_version AS version
+    FROM work_items i
+    JOIN work_runs r ON r.org_id = i.org_id AND r.id = i.current_run_id AND r.work_item_id = i.id
+    WHERE i.org_id = ? AND i.thread_id = ? AND i.recipe_id = ?
+      AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success = 1
+    ORDER BY i.updated_at DESC, i.id DESC
     LIMIT 1`);
-  const pref = db.prepare(`SELECT visibility_version FROM conversation_prefs
+  const released = db.prepare(`SELECT 1 FROM work_items i
+    JOIN work_runs r ON r.org_id = i.org_id AND r.id = i.current_run_id AND r.work_item_id = i.id
+    WHERE i.org_id = ? AND i.thread_id = ? AND i.recipe_id = ?
+      AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success = 0
+    LIMIT 1`);
+  const newestStatus = db.prepare(`SELECT status FROM work_items
+    WHERE org_id = ? AND thread_id = ?
+    ORDER BY updated_at DESC, id DESC LIMIT 1`);
+  const tombstone = db.prepare(`SELECT 1 FROM source_heads h
+    JOIN events e ON e.id = h.current_event_id AND e.org_id = h.org_id
+    WHERE h.org_id = ? AND e.thread_id = ? AND e.operation = 'tombstone' LIMIT 1`);
+  const pref = db.prepare(`SELECT visibility_version, hidden, hidden_reason FROM conversation_prefs
     WHERE org_id = ? AND thread_id = ?`);
   for (const thread of threads) {
-    const current = pref.get(recipe.org_id, thread.thread_id) as { visibility_version: number } | undefined;
+    const owned = hidingItem.get(recipe.org_id, thread.thread_id, recipe.id) as { version: number | null } | undefined;
+    const current = pref.get(recipe.org_id, thread.thread_id) as {
+      visibility_version: number; hidden: number; hidden_reason: string | null;
+    } | undefined;
+    if (owned) {
+      setConversationPolicyVisibilityUnlocked(db, {
+        org_id: recipe.org_id,
+        thread_id: thread.thread_id,
+        hidden: true,
+        expected_visibility_version: owned.version ?? 0,
+        updated_at: recipe.updated_at,
+      });
+      continue;
+    }
+    const latest = newestStatus.get(recipe.org_id, thread.thread_id) as { status: string } | undefined;
+    const removed = Boolean(tombstone.get(recipe.org_id, thread.thread_id));
+    if (!released.get(recipe.org_id, thread.thread_id, recipe.id)
+      || latest?.status === "skipped" || removed || !current?.hidden || current.hidden_reason !== "policy") {
+      continue;
+    }
     setConversationPolicyVisibilityUnlocked(db, {
       org_id: recipe.org_id,
       thread_id: thread.thread_id,
-      hidden: Boolean(wantsHide.get(recipe.org_id, thread.thread_id)),
-      expected_visibility_version: current?.visibility_version ?? 0,
+      hidden: false,
+      expected_visibility_version: current.visibility_version ?? 0,
       updated_at: recipe.updated_at,
     });
   }
@@ -889,7 +915,7 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
             command: {
               work_item_id: id,
               expected_version: input.expected_version ?? input.expected_item.version ?? 0,
-              fold_visibility: input.fold_visibility !== false,
+              fold_visibility: input.fold_visibility === true,
               issued_at: input.issued_at,
             },
             before_status: input.expected_item.status,
@@ -912,7 +938,7 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
         now: input.now,
       });
     }
-    if (input.fold_visibility !== false) {
+    if (input.fold_visibility === true) {
       foldWorkThreadWithinTransaction(
         db, orgId, savedWorkItem.thread_id,
         savedWorkItem.visibility_intent_version ?? 0, input.now,

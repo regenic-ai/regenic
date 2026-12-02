@@ -71,22 +71,12 @@ describe("list surface", () => {
     );
   });
 
-  it("folds a tombstone that leaves the thread off the desk", () => {
-    assert.deepEqual(
+  it("does not hide a conversation because a message was removed", () => {
+    assert.equal(
       nextHiddenPref({
         hidden: false,
         reason: null,
         onDesk: false,
-        acceptedCurrentWork: false,
-        acceptedTombstone: true,
-      }),
-      { hidden: true, reason: "policy" },
-    );
-    assert.deepEqual(
-      nextHiddenPref({
-        hidden: false,
-        reason: null,
-        onDesk: true,
         acceptedCurrentWork: false,
         acceptedTombstone: true,
       }),
@@ -110,9 +100,7 @@ describe("list surface", () => {
     assert.deepEqual(requested, [
       ["pref", "source:conversation"], ["inbox", "source:conversation"],
     ]);
-    assert.equal(patches.length, 1);
-    assert.equal(patches[0].thread_id, "source:conversation");
-    assert.deepEqual(patches[0].fold_current_tombstone_event_ids, [event.id]);
+    assert.deepEqual(patches, []);
   });
 
   it("builds hide patches without writing the store", () => {
@@ -195,8 +183,6 @@ describe("list surface", () => {
       },
     };
     const patches = await collectListSurfacePatches(store, "org", ["gone"]);
-    assert.equal(patches.length, 1);
-    assert.equal(patches[0].hidden, true);
-    assert.deepEqual(patches[0].fold_current_tombstone_event_ids, ["gone"]);
+    assert.deepEqual(patches, []);
   });
 });

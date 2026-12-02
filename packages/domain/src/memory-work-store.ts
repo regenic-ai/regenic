@@ -175,11 +175,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     const previous = this.recipes.get(recipe.id);
     const saved = cloneRecipe(recipe);
     this.recipes.set(saved.id, saved);
-    if (
-      previous &&
-      previous.org_id === saved.org_id &&
-      (previous.hide_on_success === true) !== (saved.hide_on_success === true)
-    ) {
+    if (previous && previous.org_id === saved.org_id) {
       this.rewriteHideOnSuccessHistory(saved);
     }
     return cloneRecipe(saved);
@@ -203,12 +199,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     }
     const saved = cloneRecipe(input.recipe);
     this.recipes.set(saved.id, saved);
-    if (
-      current &&
-      (current.hide_on_success === true) !== (saved.hide_on_success === true)
-    ) {
-      this.rewriteHideOnSuccessHistory(saved);
-    }
+    if (current) this.rewriteHideOnSuccessHistory(saved);
     return { outcome: "applied", recipe: cloneRecipe(saved) };
   }
 
@@ -370,7 +361,11 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     return recipe?.hide_on_success === true;
   }
 
-  protected applyRewrittenHide(_recipe: Recipe, _threadId: string, _hidden: boolean): void {}
+  protected applyRewrittenHide(
+    _recipe: Recipe,
+    _threadId: string,
+    _decision: { hidden: true; expectedVersion: number } | { hidden: false },
+  ): void {}
 
   private rewriteHideOnSuccessHistory(recipe: Recipe): void {
     const hide = recipe.hide_on_success === true;
@@ -386,17 +381,36 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       }
     }
     for (const threadId of threads) {
-      const wantsHide = [...this.items.values()].some((item) => {
-        if (item.org_id !== recipe.org_id || item.thread_id !== threadId
-          || item.status !== "done" || !item.current_run_id) return false;
-        const run = this.runs.get(item.current_run_id);
-        return Boolean(
-          run && run.org_id === item.org_id && run.work_item_id === item.id
-          && run.status === "completed" && run.hide_on_success === true,
-        );
-      });
-      this.applyRewrittenHide(recipe, threadId, wantsHide);
+      const items = [...this.items.values()].filter((item) =>
+        item.org_id === recipe.org_id && item.thread_id === threadId);
+      const owned = latestWorkItem(items.filter((item) =>
+        item.recipe_id === recipe.id && this.completedRunHides(item)));
+      if (owned) {
+        this.applyRewrittenHide(recipe, threadId, {
+          hidden: true,
+          expectedVersion: owned.visibility_intent_version ?? 0,
+        });
+        continue;
+      }
+      const released = items.some((item) =>
+        item.recipe_id === recipe.id && this.completedRun(item));
+      const newest = latestWorkItem(items);
+      if (!released || newest?.status === "skipped") continue;
+      this.applyRewrittenHide(recipe, threadId, { hidden: false });
     }
+  }
+
+  private completedRun(item: WorkItem): boolean {
+    if (item.status !== "done" || !item.current_run_id) return false;
+    const run = this.runs.get(item.current_run_id);
+    return Boolean(
+      run && run.org_id === item.org_id && run.work_item_id === item.id && run.status === "completed",
+    );
+  }
+
+  private completedRunHides(item: WorkItem): boolean {
+    if (!this.completedRun(item) || !item.current_run_id) return false;
+    return this.runs.get(item.current_run_id)?.hide_on_success === true;
   }
 
   protected prepareAcknowledgmentEffects(input: WorkAcknowledgment, _item: WorkItem): () => void {
@@ -582,7 +596,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
             work_item_id: previous.command.expected_item.id,
             expected_version:
               previous.command.expected_version ?? previous.command.expected_item.version ?? 0,
-            fold_visibility: previous.command.fold_visibility !== false,
+            fold_visibility: previous.command.fold_visibility === true,
             issued_at: previous.command.issued_at,
           },
           input,
@@ -615,7 +629,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     this.items.set(saved.item.id, saved.item);
     for (const delivery of saved.deliveries) this.deliveries.set(delivery.id, delivery);
     if (saved.search_answer) this.searchAnswers.set(saved.search_answer.id, saved.search_answer);
-    if (input.fold_visibility !== false) this.onWorkDismissed(saved.item, input.now);
+    if (input.fold_visibility === true) this.onWorkDismissed(saved.item, input.now);
     if (saved.run) this.enqueueCancellationJob(saved.run, input.now);
     if (commandKey !== undefined) {
       this.dismissalCommands.set(commandKey, {
@@ -1251,6 +1265,14 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       (item) => item.org_id === orgId && isActiveWorkStatus(item.status),
     );
   }
+}
+
+function latestWorkItem(items: WorkItem[]): WorkItem | undefined {
+  return items.reduce<WorkItem | undefined>((best, item) => {
+    if (!best || item.updated_at > best.updated_at
+      || (item.updated_at === best.updated_at && item.id > best.id)) return item;
+    return best;
+  }, undefined);
 }
 
 function cloneRecipe(recipe: Recipe): Recipe {

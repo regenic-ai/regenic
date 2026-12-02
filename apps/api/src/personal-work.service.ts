@@ -2175,7 +2175,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     const dismissed = await host.get("authority").dismissWorkItem({
       expected_item: item,
       expected_version: expectedVersion,
-      fold_visibility: !isSystemRecipeId(item.recipe_id),
+      fold_visibility: false,
       now,
       command_id: commandId,
       issued_at: issuedAt,

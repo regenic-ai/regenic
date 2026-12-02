@@ -1287,13 +1287,32 @@ export class MemoryAuthorityStore
     return { outcome: "applied", pref: { ...next } };
   }
 
-  protected override applyRewrittenHide(recipe: Recipe, threadId: string, hidden: boolean): void {
+  protected override applyRewrittenHide(
+    recipe: Recipe,
+    threadId: string,
+    decision: { hidden: true; expectedVersion: number } | { hidden: false },
+  ): void {
+    if (decision.hidden) {
+      this.setConversationPolicyVisibilityWithinTurn({
+        org_id: recipe.org_id,
+        thread_id: threadId,
+        hidden: true,
+        expected_visibility_version: decision.expectedVersion,
+        updated_at: recipe.updated_at,
+      });
+      return;
+    }
+    const removed = [...this.currentBySource.values()].some((event) =>
+      event.org_id === recipe.org_id && eventThreadId(event) === threadId
+      && event.operation === "tombstone");
+    if (removed) return;
     const current = this.prefs.get(prefKey(recipe.org_id, threadId));
+    if (!current?.hidden || current.hidden_reason !== "policy") return;
     this.setConversationPolicyVisibilityWithinTurn({
       org_id: recipe.org_id,
       thread_id: threadId,
-      hidden,
-      expected_visibility_version: current?.visibility_version ?? 0,
+      hidden: false,
+      expected_visibility_version: current.visibility_version ?? 0,
       updated_at: recipe.updated_at,
     });
   }

@@ -989,9 +989,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       assert.equal(committed.item.current_run_id, run.id);
       assert.equal(committed.run.status, "running");
       assert.equal(committed.run.external_run_id, externalRunId);
-      assert.equal(committed.pref.hidden, true);
-      assert.equal(committed.pref.hidden_reason, "policy");
-      assert.equal(committed.pref.visibility_version, committed.item.visibility_intent_version);
+      assert.notEqual(committed.pref?.hidden, true);
       assert.equal(committed.jobs.length, 1);
       const [job] = committed.jobs;
       assert.equal(job.run_id, run.id);
