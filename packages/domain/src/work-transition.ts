@@ -684,8 +684,8 @@ export function prepareWorkItemCreation(input: WorkItemCreation, facts: {
   }
   const current = facts.recipe;
   const equivalent = current && sameJson(
-    { ...current, hide_on_success: current.hide_on_success ?? true, created_at: undefined, updated_at: undefined },
-    { ...recipe, hide_on_success: recipe.hide_on_success ?? true, created_at: undefined, updated_at: undefined },
+    { ...current, hide_on_success: current.hide_on_success === true, created_at: undefined, updated_at: undefined },
+    { ...recipe, hide_on_success: recipe.hide_on_success === true, created_at: undefined, updated_at: undefined },
   );
   if (!equivalent && !sameJson(current, expected)) return { outcome: "conflict", reason: "stale_recipe" };
   return structuredClone({

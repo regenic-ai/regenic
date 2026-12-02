@@ -842,7 +842,7 @@ export class PersonalWorkDispatch {
       start_state: "pending",
       write_back_required: writeBackRequired,
       trigger_kind: recipeTriggerOf(recipe).kind,
-      hide_on_success: recipe.hide_on_success !== false,
+      hide_on_success: recipe.hide_on_success === true,
       ...(!isSystemRecipeId(recipe.id) && this.completionPolicyVersion?.() === 1
         ? { completion_policy_version: 1 as const } : {}),
       ...(writeBackTarget ? { write_back_target: writeBackTarget } : {}),

@@ -124,7 +124,14 @@ export async function getRecipe(db: Database.Database, orgId: string, id: string
   }
 
 export async function putRecipe(db: Database.Database, recipe: Recipe): Promise<Recipe> {
-    writeRecipe(db, recipe);
+    db.transaction(() => {
+      const row = db.prepare(`SELECT * FROM recipes WHERE id = ?`).get(recipe.id) as RecipeRow | undefined;
+      const previous = row ? toRecipe(row) : null;
+      writeRecipe(db, recipe);
+      if (previous && (previous.hide_on_success === true) !== (recipe.hide_on_success === true)) {
+        rewriteRecipeHideOnSuccess(db, recipe);
+      }
+    }).immediate();
     return recipe;
   }
 
@@ -153,6 +160,9 @@ export async function putRecipeIfUnchanged(
     if (!writeRecipe(db, input.recipe, input.expected_recipe === null)) {
       return { outcome: "conflict" as const };
     }
+    if (current && (current.hide_on_success === true) !== (input.recipe.hide_on_success === true)) {
+      rewriteRecipeHideOnSuccess(db, input.recipe);
+    }
     return { outcome: "applied" as const, recipe: input.recipe };
   }).immediate();
 }
@@ -176,6 +186,35 @@ export async function advanceRecipePullSchedule(
       );
     return true;
   }).immediate();
+}
+
+function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe): void {
+  const hide = recipe.hide_on_success === true ? 1 : 0;
+  db.prepare(`UPDATE work_runs SET hide_on_success = ?
+    WHERE org_id = ? AND recipe_id = ?
+      AND (hide_on_success IS NULL OR hide_on_success <> ?)`)
+    .run(hide, recipe.org_id, recipe.id, hide);
+  const threads = db.prepare(`SELECT DISTINCT thread_id AS thread_id FROM work_items
+    WHERE org_id = ? AND recipe_id = ?`).all(recipe.org_id, recipe.id) as { thread_id: string }[];
+  const wantsHide = db.prepare(`SELECT 1 FROM work_runs r
+    JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+    WHERE i.org_id = ? AND i.thread_id = ?
+      AND r.status = 'completed' AND i.status = 'done'
+      AND i.current_run_id = r.id
+      AND r.hide_on_success = 1
+    LIMIT 1`);
+  const pref = db.prepare(`SELECT visibility_version FROM conversation_prefs
+    WHERE org_id = ? AND thread_id = ?`);
+  for (const thread of threads) {
+    const current = pref.get(recipe.org_id, thread.thread_id) as { visibility_version: number } | undefined;
+    setConversationPolicyVisibilityUnlocked(db, {
+      org_id: recipe.org_id,
+      thread_id: thread.thread_id,
+      hidden: Boolean(wantsHide.get(recipe.org_id, thread.thread_id)),
+      expected_visibility_version: current?.visibility_version ?? 0,
+      updated_at: recipe.updated_at,
+    });
+  }
 }
 
 function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false): boolean {
@@ -236,7 +275,7 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
         recipe.created_at,
         recipe.updated_at,
         recipe.write_back_thread_id ?? null,
-        recipe.hide_on_success === false ? 0 : 1,
+        recipe.hide_on_success === true ? 1 : 0,
         JSON.stringify(flowConfigFromRecipe(recipe)),
       );
     return result.changes > 0;
@@ -932,7 +971,7 @@ function closeQuietWorkWithinTransaction(
       JSON.stringify({ work_item_id: savedItem.id, run_id: run.id, reason: "quiet_completed" }),
       now, now,
     );
-  if (run.hide_on_success !== false) {
+  if (run.hide_on_success === true) {
     foldWorkThreadWithinTransaction(db, orgId, savedItem.thread_id, savedItem.visibility_intent_version ?? 0, now);
   }
 }
@@ -993,7 +1032,7 @@ function finishSuccessfulWorkWithinTransaction(
       WHERE org_id = ? AND id = ? AND current_run_id = ?`)
       .run(run.id, now, orgId, item.id, run.id);
   }
-  if (run.hide_on_success !== false) {
+  if (run.hide_on_success === true) {
     foldWorkThreadWithinTransaction(db, orgId, item.thread_id, item.visibility_intent_version ?? 0, now);
   }
 }
@@ -1188,7 +1227,9 @@ export async function acknowledgeWorkResult(
       ? db.prepare("SELECT hide_on_success FROM recipes WHERE org_id = ? AND id = ?")
         .get(orgId, item.recipe_id) as { hide_on_success: number } | undefined
       : undefined;
-    const hideOnSuccess = (runRow?.hide_on_success ?? recipeVisibility?.hide_on_success ?? 1) === 1;
+    const hideOnSuccess = runRow?.hide_on_success == null
+      ? recipeVisibility?.hide_on_success === 1
+      : runRow.hide_on_success === 1;
     if (savedItem.status === "done" && (dispositionChanged || unanchored)
       && hideOnSuccess
       && !remainingCurrentWork && !unfinishedWork && !unresolvedDelivery

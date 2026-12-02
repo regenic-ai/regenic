@@ -83,7 +83,7 @@ export function flowConfigFromRecipe(recipe: Recipe): FlowConfig {
     },
     ...(destination ? { destination } : {}),
     trigger: recipe.trigger,
-    hide_on_success: recipe.hide_on_success !== false,
+    hide_on_success: recipe.hide_on_success === true,
     include_context: recipe.include_context === true,
     ...(recipe.max_concurrent ? { max_concurrent: recipe.max_concurrent } : {}),
     enabled: recipe.enabled !== false,

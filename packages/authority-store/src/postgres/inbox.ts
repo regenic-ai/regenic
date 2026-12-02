@@ -519,7 +519,7 @@ export async function summarizeInbox(db: PgSql, orgId: string): Promise<InboxSum
         SELECT COUNT(*)::int AS count
         FROM thread_heads th
         WHERE th.org_id = $1
-          AND th.has_current_work = TRUE
+          AND (th.has_current_work = TRUE OR ${completedVisibleWorkSql("th.face_event_id", "th.org_id")})
           AND NOT EXISTS (
             SELECT 1 FROM conversation_prefs p
             WHERE p.org_id = th.org_id
@@ -1071,7 +1071,7 @@ function inboxSql(db: PgSql, orgId: string, query?: InboxQuery): { sql: string; 
           FROM thread_heads th
           JOIN events e ON e.id = th.face_event_id
           JOIN message_dispositions d ON d.event_id = e.id
-          WHERE th.has_current_work = TRUE
+          WHERE (th.has_current_work = TRUE OR ${completedVisibleWorkSql("e.id", "e.org_id")})
             AND ${visible.join(" AND ")}
           ${page.whereSql}
           ${page.orderSql}
@@ -1089,7 +1089,8 @@ function inboxSql(db: PgSql, orgId: string, query?: InboxQuery): { sql: string; 
           SELECT e2.thread_id
           FROM message_dispositions d2
           JOIN events e2 ON e2.id = d2.event_id
-          WHERE d2.org_id = ${p(orgId)} AND d2.disposition = 'current_work'
+          WHERE d2.org_id = ${p(orgId)} AND (d2.disposition = 'current_work'
+            OR ${completedVisibleWorkSql("e2.id", "e2.org_id")})
             AND e2.operation <> 'tombstone'
             AND ${isCurrentHeadSql("e2", "h2")}
         )`);
@@ -1349,6 +1350,28 @@ function isCurrentHeadSql(event = "e", heads = "h"): string {
 
 function hiddenThreadIdSql(orgPlaceholder: string): string {
   return `SELECT thread_id FROM conversation_prefs WHERE org_id = ${orgPlaceholder} AND hidden = TRUE`;
+}
+
+function completedVisibleWorkSql(eventId: string, orgId: string): string {
+  return `EXISTS (
+    SELECT 1 FROM work_items completed
+    JOIN work_runs completed_run ON completed_run.id = completed.current_run_id
+      AND completed_run.org_id = completed.org_id AND completed_run.work_item_id = completed.id
+    JOIN message_dispositions completed_decision ON completed_decision.event_id = completed.head_event_id
+      AND completed_decision.org_id = completed.org_id
+    WHERE completed.org_id = ${orgId} AND completed.head_event_id = ${eventId}
+      AND completed.status = 'done' AND completed_run.status = 'completed'
+      AND completed_run.completion_policy_version = 1
+      AND COALESCE(completed_run.hide_on_success, (
+        SELECT recipe_hide.hide_on_success FROM recipes recipe_hide
+        WHERE recipe_hide.org_id = completed.org_id AND recipe_hide.id = completed.recipe_id
+      )) IS NOT TRUE
+      AND completed_decision.disposition = 'outside_current_work'
+      AND (
+        completed_decision.reason_codes ? 'work_completed'
+        OR completed_decision.reason_codes ? 'result_acknowledged'
+      )
+  )`;
 }
 
 /** A session an Agent opened to do work is not one of the user's conversations. */

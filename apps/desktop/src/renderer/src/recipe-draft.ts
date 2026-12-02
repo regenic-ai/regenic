@@ -364,7 +364,7 @@ export function draftFromRecipe(
     config: configForRecipeEdit(catalog, config),
     can_write_back: recipe.can_write_back,
     write_back_thread_id: recipe.write_back_thread_id ?? "",
-    hide_on_success: recipe.hide_on_success ?? true,
+    hide_on_success: recipe.hide_on_success === true,
     include_context: recipe.include_context,
     max_concurrent:
       recipe.max_concurrent && recipe.max_concurrent > 0
@@ -624,7 +624,7 @@ export function recipeToggleInput(recipe: RecipeView) {
     executor_config: recipe.executor_config,
     can_write_back: recipe.can_write_back,
     write_back_thread_id: recipe.write_back_thread_id ?? null,
-    hide_on_success: recipe.hide_on_success ?? true,
+    hide_on_success: recipe.hide_on_success === true,
     include_context: recipe.include_context,
     max_concurrent: recipe.max_concurrent ?? null,
     enabled: !recipe.enabled,

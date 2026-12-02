@@ -407,23 +407,34 @@ for (const driver of drivers.filter((entry) => entry.name.startsWith("sqlite")))
       expected_version: completedItem.version, expected_run_version: completedRun.version,
     })).outcome, "applied");
     assert.equal((await f.store.getWorkItem(ORG, item.id)).acknowledged_run_id, run.id);
-    assert.equal((await f.store.getConversationPref(ORG, item.thread_id)).hidden, true);
+    assert.equal((await f.store.getConversationPref(ORG, item.thread_id))?.hidden ?? false, false);
   });
 
   describe(`${driver.name} automatic completion policy`, () => {
-    const policy = { completion_policy_version: 1, write_back_required: false, trigger_kind: "push" };
+    const policy = {
+      completion_policy_version: 1, write_back_required: false, trigger_kind: "push",
+      hide_on_success: true,
+    };
 
     for (const hideOnSuccess of [false, true]) {
-      it(`freezes hide_on_success=${hideOnSuccess} independently of successful completion`, async (t) => {
+      it(`rewrites reserved hide_on_success=${hideOnSuccess} when the rule is saved`, async (t) => {
         const f = await fixture(t, driver, { ...policy, hide_on_success: hideOnSuccess });
-        const recipe = await f.store.getRecipe(ORG, f.recipe.id);
-        await f.store.putRecipe({ ...recipe, hide_on_success: !hideOnSuccess });
+        let recipe = await f.store.getRecipe(ORG, f.recipe.id);
+        if (recipe.hide_on_success !== hideOnSuccess) {
+          await f.store.putRecipe({ ...recipe, hide_on_success: hideOnSuccess });
+          recipe = await f.store.getRecipe(ORG, f.recipe.id);
+        }
+        const savedHide = !hideOnSuccess;
+        await f.store.putRecipe({ ...recipe, hide_on_success: savedHide });
         await f.reopen();
-        assert.equal((await f.store.getWorkRun(ORG, f.run.id)).hide_on_success, hideOnSuccess);
-        assert.equal((await f.store.commitWorkObservation(f.input)).outcome, "applied");
+        const reserved = await f.store.getWorkRun(ORG, f.run.id);
+        assert.equal(reserved.hide_on_success, savedHide);
+        assert.equal((await f.store.commitWorkObservation({
+          ...f.input, expected_run: reserved,
+        })).outcome, "applied");
         assert.equal((await f.store.getDisposition(f.item.head_event_id)).disposition, "outside_current_work");
         assert.equal((await f.store.getWorkItem(ORG, f.item.id)).acknowledged_run_id, undefined);
-        assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden ?? false, hideOnSuccess);
+        assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden ?? false, savedHide);
         await f.reopen();
         const item = await f.store.getWorkItem(ORG, f.item.id);
         const run = await f.store.getWorkRun(ORG, f.run.id);
@@ -432,7 +443,7 @@ for (const driver of drivers.filter((entry) => entry.name.startsWith("sqlite")))
           expected_version: item.version, expected_run_version: run.version,
           command_id: "ack-frozen-visibility-result", issued_at: LATER, now: LATER,
         })).outcome, "applied");
-        assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden ?? false, hideOnSuccess);
+        assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden ?? false, savedHide);
       });
     }
 
@@ -1153,6 +1164,7 @@ for (const driver of drivers) {
     it("acknowledges only the exact completed run after required write-back is sent, and replays idempotently", async (t) => {
       const f = await fixture(t, driver, {
         write_back_required: true, write_back_target: TARGET, trigger_kind: "push",
+        hide_on_success: true,
       });
       assert.equal((await f.store.commitWorkObservation(f.input)).outcome, "applied");
       let item = await f.store.getWorkItem(ORG, f.item.id);
@@ -3553,7 +3565,7 @@ for (const driver of [
 ]) {
   describe(`${driver.name} acknowledgment disposition and visibility`, { skip: driver.skip }, () => {
     it("does not let another tombstone disposition block successful acknowledgment folding", async (t) => {
-      const f = await fixture(t, driver);
+      const f = await fixture(t, driver, { hide_on_success: true });
       const tombstone = await f.store.markTombstone({
         id: "ack-tombstone", org_id: ORG, source: "source", external_id: "deleted",
         thread_id: f.item.thread_id, expected_head_id: null, occurred_at: NOW,
@@ -3578,6 +3590,7 @@ for (const driver of [
     it("merges the read cursor with acknowledgment and preserves it through replay and policy folding", async (t) => {
       const f = await fixture(t, driver, {
         write_back_required: true, write_back_target: TARGET, trigger_kind: "push",
+        hide_on_success: true,
       });
       await f.store.putConversationPref({
         org_id: ORG, thread_id: f.item.thread_id,
@@ -3703,7 +3716,7 @@ for (const driver of [
 
     for (const status of ["completed", "failed"]) {
       it(`atomically acknowledges ${status} with a legacy trigger and replays without changing it`, async (t) => {
-        const f = await fixture(t, driver, {}, true, { triggerWithoutThread: true });
+        const f = await fixture(t, driver, { hide_on_success: true }, true, { triggerWithoutThread: true });
         const before = await f.store.getDisposition(f.item.head_event_id);
         const observed = await f.store.commitWorkObservation({
           ...f.input, can_write_back: false,
@@ -3794,7 +3807,7 @@ for (const driver of [
     });
 
     it("hides a finished scheduled run when the thread has no current work", async (t) => {
-      const f = await fixture(t, driver);
+      const f = await fixture(t, driver, { hide_on_success: true });
       assert.equal((await f.store.commitWorkObservation({ ...f.input, can_write_back: false })).outcome, "applied");
       const current = await f.store.getDisposition("work-trigger-event");
       await setDisposition(f.store, {
@@ -4477,7 +4490,7 @@ for (const driver of [
   describe(`${driver.name} current-work trigger fencing`, { skip: driver.skip }, () => {
     for (const otherIsCurrent of [true, false]) {
       it(`checks ${otherIsCurrent ? "current" : "superseded"} legacy work before folding an acknowledged result`, { skip: driver.name === "memory authority" }, async (t) => {
-        const f = await fixture(t, driver);
+        const f = await fixture(t, driver, { hide_on_success: true });
         const other = await f.store.append({
           id: "legacy-other", org_id: ORG, source: "source",
           external_id: "conversation:other", content_hash: "d".repeat(64),

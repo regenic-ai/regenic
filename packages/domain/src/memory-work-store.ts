@@ -172,8 +172,17 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
   }
 
   async putRecipe(recipe: Recipe): Promise<Recipe> {
-    this.recipes.set(recipe.id, cloneRecipe(recipe));
-    return cloneRecipe(recipe);
+    const previous = this.recipes.get(recipe.id);
+    const saved = cloneRecipe(recipe);
+    this.recipes.set(saved.id, saved);
+    if (
+      previous &&
+      previous.org_id === saved.org_id &&
+      (previous.hide_on_success === true) !== (saved.hide_on_success === true)
+    ) {
+      this.rewriteHideOnSuccessHistory(saved);
+    }
+    return cloneRecipe(saved);
   }
 
   async putRecipeIfUnchanged(input: RecipeWrite): Promise<RecipeWriteResult> {
@@ -194,6 +203,12 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     }
     const saved = cloneRecipe(input.recipe);
     this.recipes.set(saved.id, saved);
+    if (
+      current &&
+      (current.hide_on_success === true) !== (saved.hide_on_success === true)
+    ) {
+      this.rewriteHideOnSuccessHistory(saved);
+    }
     return { outcome: "applied", recipe: cloneRecipe(saved) };
   }
 
@@ -344,6 +359,44 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
 
   protected hasAcknowledgmentTrigger(input: WorkAcknowledgment, _item: WorkItem | null, _run?: WorkRun | null): boolean {
     return this.currentWorkEvidence.has(input.trigger_event_id);
+  }
+
+  protected effectiveHideOnSuccess(item: WorkItem): boolean {
+    const run = item.current_run_id ? this.runs.get(item.current_run_id) : undefined;
+    if (run && run.org_id === item.org_id && run.hide_on_success !== undefined) {
+      return run.hide_on_success === true;
+    }
+    const recipe = item.recipe_id ? this.recipes.get(item.recipe_id) : undefined;
+    return recipe?.hide_on_success === true;
+  }
+
+  protected applyRewrittenHide(_recipe: Recipe, _threadId: string, _hidden: boolean): void {}
+
+  private rewriteHideOnSuccessHistory(recipe: Recipe): void {
+    const hide = recipe.hide_on_success === true;
+    const threads = new Set<string>();
+    for (const run of this.runs.values()) {
+      if (run.org_id === recipe.org_id && run.recipe_id === recipe.id) {
+        run.hide_on_success = hide;
+      }
+    }
+    for (const item of this.items.values()) {
+      if (item.org_id === recipe.org_id && item.recipe_id === recipe.id) {
+        threads.add(item.thread_id);
+      }
+    }
+    for (const threadId of threads) {
+      const wantsHide = [...this.items.values()].some((item) => {
+        if (item.org_id !== recipe.org_id || item.thread_id !== threadId
+          || item.status !== "done" || !item.current_run_id) return false;
+        const run = this.runs.get(item.current_run_id);
+        return Boolean(
+          run && run.org_id === item.org_id && run.work_item_id === item.id
+          && run.status === "completed" && run.hide_on_success === true,
+        );
+      });
+      this.applyRewrittenHide(recipe, threadId, wantsHide);
+    }
   }
 
   protected prepareAcknowledgmentEffects(input: WorkAcknowledgment, _item: WorkItem): () => void {

@@ -48,7 +48,7 @@ export function recipeToTransferItem(recipe: RecipeView): RecipeTransferItem {
     executor_config: config,
     can_write_back: recipe.can_write_back,
     ...(recipe.write_back_thread_id ? { write_back_thread_id: recipe.write_back_thread_id } : {}),
-    hide_on_success: recipe.hide_on_success ?? true,
+    hide_on_success: recipe.hide_on_success === true,
     include_context: recipe.include_context,
     max_concurrent: recipe.max_concurrent ?? null,
     enabled: recipe.enabled,

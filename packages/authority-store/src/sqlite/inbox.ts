@@ -1149,9 +1149,16 @@ function completedVisibleWorkSql(eventId: string, orgId: string): string {
       AND completed_decision.org_id = completed.org_id
     WHERE completed.org_id = ${orgId} AND completed.head_event_id = ${eventId}
       AND completed.status = 'done' AND completed_run.status = 'completed'
-      AND completed_run.completion_policy_version = 1 AND completed_run.hide_on_success = 0
+      AND completed_run.completion_policy_version = 1
+      AND COALESCE(completed_run.hide_on_success, (
+        SELECT recipe_hide.hide_on_success FROM recipes recipe_hide
+        WHERE recipe_hide.org_id = completed.org_id AND recipe_hide.id = completed.recipe_id
+      )) IS NOT 1
       AND completed_decision.disposition = 'outside_current_work'
-      AND EXISTS (SELECT 1 FROM json_each(completed_decision.reason_codes_json) WHERE value = 'work_completed')
+      AND (
+        EXISTS (SELECT 1 FROM json_each(completed_decision.reason_codes_json) WHERE value = 'work_completed')
+        OR EXISTS (SELECT 1 FROM json_each(completed_decision.reason_codes_json) WHERE value = 'result_acknowledged')
+      )
   )`;
 }
 
