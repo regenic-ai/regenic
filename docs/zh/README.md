@@ -7,6 +7,7 @@
 - [开发连接器](CONNECTOR.md)
 - [自动化测试](TESTING.md)
 - [内置连接器](CONNECTOR_DRIVERS.md)
+- [扩展协议](EXTENSION.md)
 - [技术栈](TECH_STACK.md)
 - [桌面端](DESKTOP.md)
 - [桌面设计规范](DESKTOP_DESIGN.html)
