@@ -17,11 +17,13 @@ Regenic 提供：
 3. **打开记录：** 扩展页面请桌面端打开某条消息、会话或运行。
 4. **进程管理：** 桌面端按声明启动、停止和重启扩展。
 
-扩展不能：
+扩展是用户自己安装的本机程序，与用户同权限。协议不能阻止它直接打开本机的数据库文件。下面这些是协议约定，由实现遵守，不是安全隔离：
 
-- 读写权威库，或调用变更流以外的内核接口。
-- 发消息、改工单、触发链路。
-- 把代码加载进内核进程或桌面端的工作台页面。
+- Regenic 不把权威库的路径和连接交给扩展，扩展的凭据只能访问变更流。
+- 扩展不发消息、不改工单、不触发链路。
+- 扩展的代码不加载进内核进程，也不进入桌面端的工作台页面。
+
+协议保证的是：Regenic 不依赖扩展才能工作；扩展崩溃、变慢或被停止，不影响内核、连接器和其余页面。
 
 首版只支持桌面端连本机 sidecar 内核。连远端内核时，扩展不启动，入口不出现。
 
@@ -57,7 +59,7 @@ Regenic 提供：
 
 桌面端像管理本机 sidecar 一样管理扩展：
 
-1. 内核就绪后，桌面端为每个扩展分配本机端口和数据目录，生成两份凭据，再执行 `start`。
+1. 内核就绪后，桌面端为每个扩展分配本机端口和数据目录，生成两份凭据。此时还不启动扩展。
 2. 启动时传入环境变量：
 
 | 变量 | 含义 |
@@ -69,11 +71,24 @@ Regenic 提供：
 | `PORT` | 扩展监听的端口，只监听 `127.0.0.1` |
 | `REGENIC_EXTENSION_DATA_DIR` | 扩展专用的可写目录 |
 
-3. 扩展在 `GET /health` 返回 200 后视为就绪，桌面端才显示它的入口。
-4. 扩展退出时，桌面端按退避间隔重启；连续失败后停止重启，入口显示「不可用」。
-5. 桌面端退出、切换数据目录或换内核时，先停止扩展。
+3. 启动扩展之前，桌面端用自己已有的个人 API 凭据向内核登记：
 
-两份凭据每次启动重新生成，不写入磁盘。
+```ts
+interface ExtensionRegistration {
+  id: string;
+  subscribe: string[];
+  token: string;
+}
+```
+
+`PUT /v1/me/extensions/:id`，请求体为上面的对象。登记只放在内核内存里，不写入权威库。内核只接受已登记的 `token`，并且只返回 `subscribe` 里的种类。内核重启后登记消失，桌面端在内核恢复后用同一份凭据重新登记，扩展进程不必因此重启。扩展停止、登记被替换或桌面端退出时，桌面端 `DELETE /v1/me/extensions/:id`，内核立即拒绝旧凭据。
+
+4. 登记成功后，桌面端再执行 `start`。
+5. 扩展在 `GET /health` 返回 200 后视为就绪，桌面端才显示它的入口。
+6. 扩展退出时，桌面端按退避间隔重启；连续失败后停止重启，入口显示「不可用」。
+7. 桌面端退出、切换数据目录或换内核时，先停止扩展并撤销登记。
+
+两份凭据每次启动重新生成，不写入磁盘。扩展读变更流得到 401 时，视为尚未登记，按间隔重试，不退出。设置页可以移除一个扩展，并同时删除它的数据目录。
 
 ## 4. 变更流
 
@@ -81,12 +96,18 @@ Regenic 提供：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/v1/extension/feed/kinds` | 可读的种类与字段 |
+| GET | `/v1/extension/feed/kinds` | 可读的种类、字段、保留范围 |
 | GET | `/v1/extension/feed?after=<next>&limit=<n>` | 从某个位置续读 |
 | GET | `/v1/extension/feed/snapshot?cursor=<c>&limit=<n>` | 翻当前全部记录 |
 | GET | `/v1/extension/feed/wait?after=<next>&timeout_ms=<ms>` | 有新变更或超时后返回，用于长轮询 |
 
 ```ts
+interface ChangeFeedInfo {
+  kinds: ChangeKindSchema[];
+  oldest_at: string;
+  retention_days: number;
+}
+
 interface ChangeKindSchema {
   kind: string;
   fields: Array<{
@@ -116,20 +137,22 @@ interface RecordChange {
 语义：
 
 1. **顺序：** `seq` 全局递增。同一条记录的变更按发生顺序出现。
-2. **整条状态：** `upsert` 带变化之后的完整字段，不是差量。
-3. **删除：** 记录被删除、清理或回收时推出 `delete`。扩展必须把它从自己的数据里去掉。
-4. **至少一次：** 同一条变更可能重复送达。扩展按 `(kind, record_id, seq)` 去重。
-5. **续读：** 扩展保存 `next`，下次从这里读。`has_more` 为假表示已追到最新。
-6. **快照：** 首次读取或需要重建时，翻完 `snapshot`。最后一页的 `next` 是续读起点，快照期间的变化从这里补上。
-7. **纪元：** 内核换库、清库或切换数据目录后，`epoch` 改变。扩展发现纪元变化时，丢掉自己的数据，从快照重建。
-8. **保留：** 内核只保留一段时间的变更。`after` 早于保留范围时返回 `410`，错误码 `rebuild_required`，扩展走快照。
-9. **不含正文：** 消息不给正文和附件。
+2. **标识：** 消息的 `record_id` 是事件自身的来源（`source`）与外部标识（`external_id`），编码为 JSON 数组的文本，例如 `["feishu","om_abc"]`。两段按 JSON 字符串编码，避免拼接撞车。修订不改变它，只再推一条 `upsert`。一条消息只推出一条记录；为同一条消息绑定的别名身份不另算一条，也不另推记录。打开消息时，`openRecord` 用同一个 `record_id`。其余种类的 `record_id` 是：会话用 `thread_id`，工单、运行、投递用各自记录的 id。这些 id 在修订和状态变化时都不变。
+3. **整条状态：** `upsert` 带变化之后的完整字段，不是差量。只有本节公布的字段发生变化时才推出变更。租约续期、内部版本号这类未公布字段的更新不进入变更流。
+4. **删除：** 记录被删除、清理或回收时推出 `delete`。扩展必须把它从自己的数据里去掉。
+5. **至少一次：** 同一条变更可能重复送达。扩展按 `(kind, record_id, seq)` 去重。
+6. **续读：** 扩展保存 `next`，下次从这里读。`has_more` 为假表示已追到最新。
+7. **快照：** 首次读取或需要重建时，翻完 `snapshot`。快照是某一时刻的冻结，翻页期间新发生的变更不进入这些页。`cursor` 只用于翻页。每一页的 `next` 都是冻结时刻的日志位置，不是最后一页返回时的日志尾部。快照翻完后，从这个 `next` 续读，冻结之后的变更从这里补上。快照里的 `record_id` 与变更流相同。
+8. **纪元：** 内核换库、清库或切换数据目录后，`epoch` 改变。扩展发现纪元变化时，丢掉自己的数据，从快照重建。
+9. **保留：** 默认保留 30 天。`kinds` 返回 `oldest_at` 和 `retention_days`。`after` 早于保留范围时返回 `410`，错误码 `rebuild_required`，扩展走快照。
+10. **不含正文：** 消息不给正文和附件。
+11. **分页：** `limit` 最大 500，缺省 100，超出按 500。`wait` 的 `timeout_ms` 最大 60000，缺省 25000，超出按最大值。
 
 首批种类与字段：
 
 | `kind` | 字段 |
 | --- | --- |
-| `message` | `thread_id`、`source`、`actor_id`、`occurred_at`、`direction`（入站 / 出站）、`record_class` |
+| `message` | `thread_id`、`source`、`actor_id`、`occurred_at`、`direction`（`inbound` 入站，`outbound` 出站）、`record_class`（`utterance` 对话消息，`task` 任务，`status` 状态，`prompt` 提示） |
 | `conversation` | `thread_id`、`display_name`、`source`、`last_activity_at` |
 | `work_item` | `thread_id`、`recipe_id`、`unit_kind`、`status`、`created_at`、`updated_at` |
 | `work_run` | `work_item_id`、`recipe_id`、`executor_type`、`trigger_kind`、`status`、`created_at`、`updated_at` |
@@ -153,9 +176,10 @@ interface RecordChange {
 桌面端为每个就绪扩展的每个 `pages` 项在导航里加一项，名称取 `nav_label`。
 
 1. 打开该项时，桌面主进程在内容区放一个内嵌视图，加载 `http://127.0.0.1:<PORT><path>`。扩展页面不进入工作台的渲染进程。
-2. 内嵌视图使用单独的会话分区。主进程在该分区的每个请求上带 `X-Regenic-Page-Secret`。扩展校验它，不符则拒绝。这样本机其他程序打不开扩展页面。
-3. 视图的位置和大小贴合内容区，窗口缩放时同步，离开该页时隐藏。
-4. 内嵌视图加载桌面端的预加载脚本，向页面暴露 `window.regenic`：
+2. 内嵌视图使用单独的会话分区。主进程只在发往 `127.0.0.1:<PORT>` 的请求上带 `X-Regenic-Page-Secret`，不带到其他地址。扩展校验它，不符则拒绝。这样本机其他程序打不开扩展页面。
+3. 内嵌视图不能离开该地址。页面里的外链交给系统浏览器打开。一旦导航离开 `127.0.0.1:<PORT>`，桌面端取消这次导航。
+4. 视图的位置和大小贴合内容区，窗口缩放时同步，离开该页时隐藏。
+5. 内嵌视图加载桌面端的预加载脚本，向页面暴露 `window.regenic`：
 
 ```ts
 interface RegenicExtensionBridge {
@@ -176,7 +200,7 @@ interface ExtensionTheme {
 }
 ```
 
-`openRecord` 由桌面端跳转：消息定位到会话中的位置，会话打开会话，运行打开运行详情。打不开时停在扩展页并提示。页面不改桌面路由。
+`openRecord` 由桌面端跳转。消息的 `record_id` 与变更流相同，是 `["source","external_id"]` 这段 JSON，桌面端解析后定位到会话中的位置。会话的 `record_id` 是 `thread_id`，运行的 `record_id` 是运行 id。打不开时停在扩展页并提示。页面不改桌面路由。
 
 扩展页面按 `theme()` 适配深浅色、语言和字号，并参照[桌面设计规范](DESKTOP_DESIGN.html)。
 
@@ -201,7 +225,7 @@ Regenic 仓库维护一组符合性测试：给定一串业务写入，变更流
 
 ## 7. 范围外
 
-- 远端内核上的扩展。
+- 远端内核上的扩展。无桌面部署（只跑后台接口和后台任务）不启动扩展。
 - 组织阶段按用户可见范围过滤变更流。
 - 扩展写回 Regenic，或触发链路。
 - 扩展市场、签名和自动更新。
