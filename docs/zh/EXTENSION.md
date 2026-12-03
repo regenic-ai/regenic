@@ -84,7 +84,7 @@ interface ExtensionRegistration {
 `PUT /v1/me/extensions/:id`，请求体为上面的对象。登记只放在内核内存里，不写入权威库。内核只接受已登记的 `token`，并且只返回 `subscribe` 里的种类。内核重启后登记消失，桌面端在内核恢复后用同一份凭据重新登记，扩展进程不必因此重启。扩展停止、登记被替换或桌面端退出时，桌面端 `DELETE /v1/me/extensions/:id`，内核立即拒绝旧凭据。
 
 4. 登记成功后，桌面端再执行 `start`。
-5. 扩展在 `GET /health` 返回 200 后视为就绪，桌面端才显示它的入口。
+5. 扩展在带有 `X-Regenic-Page-Secret` 的 `GET /health` 返回 200 后视为就绪，桌面端才显示它的入口。桌面端每次探活都带上这份凭据。
 6. 扩展退出时，桌面端按退避间隔重启；连续失败后停止重启，入口显示「不可用」。
 7. 桌面端退出、切换数据目录或换内核时，先停止扩展并撤销登记。
 
@@ -124,6 +124,10 @@ interface ChangePage {
   has_more: boolean;
 }
 
+interface SnapshotPage extends ChangePage {
+  cursor?: string;
+}
+
 interface RecordChange {
   seq: string;
   kind: string;
@@ -142,7 +146,7 @@ interface RecordChange {
 4. **删除：** 记录被删除、清理或回收时推出 `delete`。扩展必须把它从自己的数据里去掉。
 5. **至少一次：** 同一条变更可能重复送达。扩展按 `(kind, record_id, seq)` 去重。
 6. **续读：** 扩展保存 `next`，下次从这里读。`has_more` 为假表示已追到最新。
-7. **快照：** 首次读取或需要重建时，翻完 `snapshot`。快照是某一时刻的冻结，翻页期间新发生的变更不进入这些页。`cursor` 只用于翻页。每一页的 `next` 都是冻结时刻的日志位置，不是最后一页返回时的日志尾部。快照翻完后，从这个 `next` 续读，冻结之后的变更从这里补上。快照里的 `record_id` 与变更流相同。
+7. **快照：** 首次读取或需要重建时，翻完 `snapshot`。快照是某一时刻的冻结，翻页期间新发生的变更不进入这些页。响应是 `SnapshotPage`。每一页的 `next` 都是冻结时刻的日志位置，不是最后一页返回时的日志尾部。`has_more` 为真时返回 `cursor`，用它请求下一页；最后一页没有 `cursor`，`has_more` 为假。翻完后从 `next` 续读，冻结之后的变更从这里补上。快照里的 `record_id` 与变更流相同。
 8. **纪元：** 内核换库、清库或切换数据目录后，`epoch` 改变。扩展发现纪元变化时，丢掉自己的数据，从快照重建。
 9. **保留：** 默认保留 30 天。`kinds` 返回 `oldest_at` 和 `retention_days`。`after` 早于保留范围时返回 `410`，错误码 `rebuild_required`，扩展走快照。
 10. **不含正文：** 消息不给正文和附件。
