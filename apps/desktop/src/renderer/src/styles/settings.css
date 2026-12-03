@@ -379,6 +379,18 @@
   border-top: 1px solid var(--line);
 }
 
+.dispatch-fixed {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--wash-6);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 26px;
+  white-space: nowrap;
+}
+
 .dispatch-rule-text {
   display: grid;
   gap: 2px;
