@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  connectorAlerts,
-  connectorDisplayName,
-  hasConnectorFailure,
-} from "../src/renderer/src/connector-alerts.ts";
+import { connectorAnomalies, connectorDisplayName } from "../src/renderer/src/connector-anomalies.ts";
+import { bannerAlerts, hasBanner } from "../src/renderer/src/connector-alerts.ts";
+import { releasableStreams } from "../src/renderer/src/connector-recovery.ts";
 import type {
   EngineInstallationView,
   PersonalEngineView,
@@ -71,8 +69,8 @@ describe("connector alerts", () => {
         ],
       }),
     });
-    assert.equal(connectorAlerts(view).length, 0);
-    assert.equal(hasConnectorFailure(view), false);
+    assert.equal(bannerAlerts(connectorAnomalies(view)).length, 0);
+    assert.equal(hasBanner(connectorAnomalies(view)), false);
   });
 
   it("does not sticky-banner a shared blob write", () => {
@@ -90,8 +88,8 @@ describe("connector alerts", () => {
         ],
       }),
     });
-    assert.equal(connectorAlerts(view).length, 0);
-    assert.equal(hasConnectorFailure(view), false);
+    assert.equal(bannerAlerts(connectorAnomalies(view)).length, 0);
+    assert.equal(hasBanner(connectorAnomalies(view)), false);
   });
 
   it("does not sticky-banner a poll deadline soft miss", () => {
@@ -109,8 +107,8 @@ describe("connector alerts", () => {
         ],
       }),
     });
-    assert.equal(connectorAlerts(view).length, 0);
-    assert.equal(hasConnectorFailure(view), false);
+    assert.equal(bannerAlerts(connectorAnomalies(view)).length, 0);
+    assert.equal(hasBanner(connectorAnomalies(view)), false);
   });
 
   it("flags a durable stream error with the connector name", () => {
@@ -127,12 +125,12 @@ describe("connector alerts", () => {
         ],
       }),
     });
-    const alerts = connectorAlerts(view);
+    const alerts = bannerAlerts(connectorAnomalies(view));
     assert.equal(alerts.length, 1);
     assert.equal(alerts[0].name, "Feishu");
     assert.equal(alerts[0].installationId, "inst-1");
     assert.equal(alerts[0].message, "陈静: token expired");
-    assert.equal(hasConnectorFailure(view), true);
+    assert.equal(hasBanner(connectorAnomalies(view)), true);
   });
 
   it("does not treat a shared body write as a failed installation", () => {
@@ -152,8 +150,8 @@ describe("connector alerts", () => {
         }),
       ],
     });
-    assert.equal(connectorAlerts(view).length, 0);
-    assert.equal(hasConnectorFailure(view), false);
+    assert.equal(bannerAlerts(connectorAnomalies(view)).length, 0);
+    assert.equal(hasBanner(connectorAnomalies(view)), false);
   });
 
   it("flags a failed last attempt", () => {
@@ -173,7 +171,7 @@ describe("connector alerts", () => {
         }),
       ],
     });
-    const alerts = connectorAlerts(view);
+    const alerts = bannerAlerts(connectorAnomalies(view));
     assert.equal(alerts.length, 1);
     assert.equal(alerts[0].message, "missing_credentials");
   });
@@ -197,7 +195,7 @@ describe("connector alerts", () => {
         }),
       ],
     });
-    assert.equal(connectorAlerts(view)[0]?.message, "missing_credentials");
+    assert.equal(bannerAlerts(connectorAnomalies(view))[0]?.message, "missing_credentials");
   });
 
   it("does not raise header chrome after a later success settled a hard failure", () => {
@@ -230,8 +228,8 @@ describe("connector alerts", () => {
         }),
       ],
     });
-    assert.equal(connectorAlerts(view).length, 0);
-    assert.equal(hasConnectorFailure(view), false);
+    assert.equal(bannerAlerts(connectorAnomalies(view)).length, 0);
+    assert.equal(hasBanner(connectorAnomalies(view)), false);
   });
 
   it("keeps a needs_attention failure after a later check", () => {
@@ -253,22 +251,22 @@ describe("connector alerts", () => {
         }),
       ],
     });
-    const alerts = connectorAlerts(view);
+    const alerts = bannerAlerts(connectorAnomalies(view));
     assert.equal(alerts.length, 2);
     assert.equal(alerts.some((item) => item.message === "missing_credentials"), true);
   });
 
   it("flags kernel stopped while installations are enabled", () => {
     const view = engine({ kernel: "stopped" });
-    const alerts = connectorAlerts(view);
+    const alerts = bannerAlerts(connectorAnomalies(view));
     assert.equal(alerts.length, 1);
     assert.equal(alerts[0].name, "Feishu");
   });
 
   it("does not flag a healthy engine", () => {
-    assert.equal(connectorAlerts(engine()).length, 0);
-    assert.equal(hasConnectorFailure(engine()), false);
-    assert.equal(hasConnectorFailure(null), false);
+    assert.equal(bannerAlerts(connectorAnomalies(engine())).length, 0);
+    assert.equal(hasBanner(connectorAnomalies(engine())), false);
+    assert.equal(hasBanner(connectorAnomalies(null)), false);
   });
 
   it("ignores a failed attempt on a disabled connector", () => {
@@ -289,7 +287,7 @@ describe("connector alerts", () => {
         }),
       ],
     });
-    assert.equal(connectorAlerts(view).length, 0);
+    assert.equal(bannerAlerts(connectorAnomalies(view)).length, 0);
   });
 
   it("keeps pull.last_error generic when no stream names a connector", () => {
@@ -303,11 +301,48 @@ describe("connector alerts", () => {
         last_error_hint: "check proxy",
       }),
     });
-    const alerts = connectorAlerts(view);
+    const alerts = bannerAlerts(connectorAnomalies(view));
     assert.equal(alerts.length, 1);
     assert.equal(alerts[0].name, "app");
     assert.equal(alerts[0].message, "network down");
     assert.equal(alerts[0].installationId, null);
+  });
+
+  it("keeps a missing session off the banner and records why it is gone", () => {
+    const view = engine({
+      installations: [
+        installation({
+          id: "dsh-1",
+          connector_type: "dsh-session",
+          label: "DSH",
+        }),
+      ],
+      pull: pull({
+        streams: [
+          {
+            stream_key: "dsh-1:session:sess-1",
+            thread_id: "dsh:sess-1",
+            label: null,
+            phase: "error",
+            last_error: 'session "sess-1" not found',
+          },
+        ],
+      }),
+    });
+    assert.equal(bannerAlerts(connectorAnomalies(view)).length, 0);
+    assert.equal(hasBanner(connectorAnomalies(view)), false);
+    const gone = connectorAnomalies(view).filter((item) => item.kind === "resource_gone");
+    assert.equal(gone.length, 1);
+    assert.equal(gone[0]?.detail, "sess-1");
+    assert.equal(gone[0]?.streamKey, "dsh-1:session:sess-1");
+    assert.equal(gone[0]?.installationId, "dsh-1");
+    assert.deepEqual(releasableStreams(connectorAnomalies(view)), [
+      {
+        installationId: "dsh-1",
+        streamKey: "dsh-1:session:sess-1",
+        detail: "sess-1",
+      },
+    ]);
   });
 
   it("prefers channel_label for display names", () => {

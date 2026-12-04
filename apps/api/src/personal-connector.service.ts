@@ -1031,6 +1031,32 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     }
   }
 
+  async releaseStream(
+    installationId: string,
+    streamKey: string,
+  ): Promise<{ released: boolean }> {
+    const trimmed = streamKey.trim();
+    if (!trimmed) {
+      throw new PersonalConnectorError("invalid_config", "Stream key is required", 400);
+    }
+    const host = this.runtime.requireHost();
+    await this.requireInstallation(host.get("authority"), installationId);
+    const connectorHost = asConnectorHost(host);
+    const registry = connectorHost.get("connectors");
+    const raw = trimmed.startsWith(`${installationId}:`)
+      ? trimmed.slice(installationId.length + 1)
+      : trimmed;
+    const removed = registry.unregister(installationId, raw);
+    connectorHost.get("egress").unregister(installationId, raw);
+    const pace = trimmed.startsWith(`${installationId}:`)
+      ? trimmed
+      : `${installationId}:${raw}`;
+    this.streamErrors.delete(pace);
+    this.pruneStreamPace(installationId, registry.listStreams(installationId));
+    this.publishStreams();
+    return { released: removed };
+  }
+
   private installSecrets() {
     return asConnectorHost(this.runtime.requireHost()).secrets;
   }

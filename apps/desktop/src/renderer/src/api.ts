@@ -2199,6 +2199,26 @@ export async function saveUiPrefs(input: Partial<UiPrefsView>): Promise<UiPrefsV
   };
 }
 
+export async function releaseConnectorStream(
+  id: string,
+  streamKey: string,
+): Promise<void> {
+  const response = await fetch(
+    `${origin()}/v1/me/connectors/${encodeURIComponent(id)}/streams/release`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ stream_key: streamKey }),
+    },
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as
+      | { error?: { message?: string } }
+      | null;
+    throw new Error(body?.error?.message ?? `release stream ${response.status}`);
+  }
+}
+
 export async function setConnectorStatus(
   id: string,
   status: "enabled" | "disabled",

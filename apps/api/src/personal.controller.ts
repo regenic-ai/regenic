@@ -858,6 +858,17 @@ export class PersonalController {
     return this.guard(() => this.connectors.uninstall(id));
   }
 
+  @Post("connectors/:id/streams/release")
+  releaseConnectorStream(
+    @Param("id") id: string,
+    @Body() body: { stream_key?: string } | undefined,
+  ) {
+    noteHumanActivity();
+    return this.guard(() =>
+      this.connectors.releaseStream(id, body?.stream_key ?? ""),
+    );
+  }
+
   @Post("connectors/:id/sync")
   syncConnector(
     @Param("id") id: string,

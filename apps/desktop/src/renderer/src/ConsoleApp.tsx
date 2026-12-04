@@ -37,7 +37,8 @@ import {
   type KernelReachability,
 } from "../../shared/connection-state.ts";
 import { NAV_SHORTCUTS, Sidebar } from "./console-chrome";
-import { connectorAlerts } from "./connector-alerts";
+import { bannerAlerts } from "./connector-alerts";
+import { connectorAnomalies } from "./connector-anomalies";
 import { createRefreshJoin, engineRevision } from "./console-refresh";
 import { EnginePage } from "./EnginePage";
 import { engineChip, releaseOtherLivePulls } from "./format";
@@ -959,16 +960,19 @@ export function ConsoleApp() {
         do {
           refreshJoin.current.beginPass();
           const epoch = workspaceEpoch.current;
+          const originAtStart = currentApiOrigin();
           const detailed = navRef.current === "engine";
           const pulse = await fetchRuntimePulse({
             detailed,
             current: engineRef.current,
           });
-          const nextEngine = pulse.engine;
-          engineRef.current = nextEngine;
-          if (workspaceEpoch.current !== epoch) {
+          if (
+            workspaceEpoch.current !== epoch ||
+            currentApiOrigin() !== originAtStart
+          ) {
             continue;
           }
+          const nextEngine = pulse.engine;
           const digest = nextEngine.inbox_digest ?? "";
           const requested = listViewRef.current;
           const decision = decideInboxSync({
@@ -1091,9 +1095,18 @@ export function ConsoleApp() {
               : decision.mode === "skip"
                 ? IDLE_POLL_MS
                 : POLL_MS;
+          if (
+            workspaceEpoch.current !== epoch ||
+            currentApiOrigin() !== originAtStart
+          ) {
+            continue;
+          }
           setEngine((current) => {
+            const sameScope = current != null
+              && current.org_id === nextEngine.org_id
+              && current.database_path === nextEngine.database_path;
             const merged =
-              current?.catalog?.length && !nextEngine.catalog?.length
+              sameScope && current.catalog?.length && !nextEngine.catalog?.length
                 ? { ...nextEngine, catalog: current.catalog }
                 : nextEngine;
             const next = engineRevision(current, detailed) === engineRevision(merged, detailed)
@@ -1146,6 +1159,8 @@ export function ConsoleApp() {
   const resetWorkspace = useCallback(async () => {
     clearStoredQuestions();
     workspaceEpoch.current += 1;
+    engineRef.current = null;
+    setEngine(null);
     const openIds = new Set(
       [
         ...Object.keys(threadLoadSeq.current),
@@ -1462,8 +1477,9 @@ export function ConsoleApp() {
     selectedThreadRef.current = opened;
     return opened;
   }, [catalogThreads, selectedId, messagesByThread]);
-  const chip = engineChip(engine, reachability);
-  const alerts = connectorAlerts(engine);
+  const anomalies = connectorAnomalies(engine);
+  const alerts = bannerAlerts(anomalies);
+  const chip = engineChip(engine, reachability, alerts.length > 0);
   const alert = alerts[0];
   const shellStatus = buildShellStatus(
     engine,

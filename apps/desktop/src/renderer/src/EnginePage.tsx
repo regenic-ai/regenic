@@ -4,6 +4,7 @@ import {
   fetchConnectorMarketInstall,
   installConnectorFromMarket,
   installConnector,
+  releaseConnectorStream,
   rollbackConnectorFromMarket,
   retryConnectorMarketRegistration,
   retryConnectorQuarantines,
@@ -15,6 +16,8 @@ import {
   updateConnectorConfig,
 } from "./api";
 import { ConnectorKind } from "./ConnectorSettings";
+import { connectorAnomalies } from "./connector-anomalies";
+import { releasableStreams } from "./connector-recovery";
 import { AgentList } from "./ExecutorSettings";
 import { connectorActionError } from "./format";
 import { useLocale } from "./LocaleContext";
@@ -228,6 +231,19 @@ export function EnginePage({
                       );
                     }
                   });
+                }}
+                releases={releasableStreams(connectorAnomalies(engine)).filter((item) =>
+                  engine.installations.some(
+                    (installation) =>
+                      installation.id === item.installationId &&
+                      installation.connector_type === kind.connector_type &&
+                      !pendingUninstallIds.includes(installation.id),
+                  ),
+                )}
+                onRelease={(installationId, streamKey) => {
+                  void runAction(streamKey, () =>
+                    releaseConnectorStream(installationId, streamKey),
+                  );
                 }}
               />
             ))}

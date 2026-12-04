@@ -1,6 +1,6 @@
 import { activeLocale, t, type Translate } from "../../shared/i18n.ts";
 import { localeTag } from "../../shared/locale.ts";
-import { softSyncTone } from "./connector-alerts.ts";
+import { softSyncTone } from "./connector-anomalies.ts";
 import { firstLine } from "./message-view.ts";
 import type { EngineChipState } from "./types.ts";
 

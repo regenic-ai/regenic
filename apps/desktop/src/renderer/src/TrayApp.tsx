@@ -3,6 +3,8 @@ import { BrandLockup } from "./Brand";
 import { useLocale } from "./LocaleContext";
 import { fetchInbox } from "./api";
 import { fetchRuntimePulse } from "./runtime-pulse-fetch.ts";
+import { bannerAlerts } from "./connector-alerts";
+import { connectorAnomalies } from "./connector-anomalies";
 import { chipLabel, engineChip, formatChatTime } from "./format";
 import { groupInboxThreads, latestMessage, sortInboxThreads } from "./inbox";
 import { threadTitle } from "./message-view";
@@ -85,7 +87,11 @@ export function TrayApp() {
     };
   }, [locale]);
 
-  const chip = engineChip(engine, reachability);
+  const chip = engineChip(
+    engine,
+    reachability,
+    bannerAlerts(connectorAnomalies(engine)).length > 0,
+  );
   const threads = sortInboxThreads(groupInboxThreads(inbox));
   const recent = threads.slice(0, 3);
 
