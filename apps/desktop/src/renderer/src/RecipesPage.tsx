@@ -97,6 +97,9 @@ import {
 import { useRecipeConversationCatalog } from "./use-recipe-conversations";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+let recipeListCache: RecipeView[] | null = null;
+let executorListCache: ExecutorCatalogEntry[] | null = null;
+
 export function RecipesPage({
   sources,
   conversations: initialConversations = [],
@@ -116,10 +119,15 @@ export function RecipesPage({
 }) {
   const { t, locale } = useLocale();
   const formRef = useRef<HTMLElement>(null);
-  const [recipes, setRecipes] = useState<RecipeView[]>([]);
+  const reloadSeq = useRef(0);
+  const executorEmptyConfirmed = useRef(false);
+  const [recipes, setRecipes] = useState<RecipeView[]>(() => recipeListCache ?? []);
   const [composing, setComposing] = useState(false);
-  const [executors, setExecutors] = useState<ExecutorCatalogEntry[]>([]);
-  const [catalogReady, setCatalogReady] = useState(false);
+  const [executors, setExecutors] = useState<ExecutorCatalogEntry[]>(
+    () => executorListCache ?? [],
+  );
+  const [recipesReady, setRecipesReady] = useState(() => recipeListCache !== null);
+  const [executorsReady, setExecutorsReady] = useState(() => executorListCache !== null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -133,14 +141,64 @@ export function RecipesPage({
   const [listQueryDraft, setListQueryDraft] = useState(EMPTY_RECIPE_LIST_QUERY);
 
   const reload = async () => {
-    const [nextRecipes, nextExecutors] = await Promise.all([
-      fetchRecipes(),
-      fetchExecutors(),
+    const seq = ++reloadSeq.current;
+    let recipesError: unknown;
+    let executorsError: unknown;
+    const applyExecutors = (nextExecutors: ExecutorCatalogEntry[]) => {
+      executorListCache = nextExecutors;
+      setExecutors(nextExecutors);
+      setExecutorsReady(true);
+      setDraft((current) => withCatalogDefaults(current, nextExecutors));
+    };
+    await Promise.all([
+      fetchRecipes()
+        .then((nextRecipes) => {
+          if (seq !== reloadSeq.current) {
+            return;
+          }
+          recipeListCache = nextRecipes;
+          setRecipes(nextRecipes);
+          setRecipesReady(true);
+        })
+        .catch((caught: unknown) => {
+          recipesError = caught;
+        }),
+      fetchExecutors()
+        .then(async (nextExecutors) => {
+          if (seq !== reloadSeq.current) {
+            return;
+          }
+          if (nextExecutors.length === 0 && !executorEmptyConfirmed.current) {
+            try {
+              const again = await fetchExecutors();
+              if (seq !== reloadSeq.current) {
+                return;
+              }
+              executorEmptyConfirmed.current = true;
+              applyExecutors(again);
+            } catch {
+              if (seq !== reloadSeq.current) {
+                return;
+              }
+              applyExecutors(nextExecutors);
+            }
+            return;
+          }
+          applyExecutors(nextExecutors);
+        })
+        .catch((caught: unknown) => {
+          executorsError = caught;
+        }),
     ]);
-    setRecipes(nextRecipes);
-    setExecutors(nextExecutors);
-    setCatalogReady(true);
-    setDraft((current) => withCatalogDefaults(current, nextExecutors));
+    if (seq !== reloadSeq.current) {
+      return;
+    }
+    if (recipesError) {
+      throw recipesError;
+    }
+    if (executorsError) {
+      throw executorsError;
+    }
   };
 
   useEffect(() => {
@@ -317,7 +375,8 @@ export function RecipesPage({
     () => new Map(executors.map((item) => [item.executor_type, item.label])),
     [executors],
   );
-  const awaitingStart = catalogReady && recipes.length === 0 && !editing;
+  const awaitingStart = recipesReady && recipes.length === 0 && !editing;
+  const showListSkeleton = !editing && !error && recipes.length === 0 && !recipesReady;
   const conversationOptions = useMemo(
     () => conversationChoices(conversations, draft),
     [conversations, draft.thread_id, draft.thread_title],
@@ -886,7 +945,9 @@ export function RecipesPage({
             );
           })()
         : null}
-      {executors.length === 0 ? (
+      {!executorsReady && executors.length === 0 ? (
+        <p className="muted recipe-loading" role="status">{t("recipes.loading")}</p>
+      ) : executors.length === 0 ? (
         <div className="recipe-gate">
           <p className="muted">{t("recipes.noExecutor")}</p>
           {onGoEngine ? (
@@ -1387,6 +1448,22 @@ export function RecipesPage({
   );
 
   const showGuide = awaitingStart;
+  const loadingCard = (
+    <section className="card recipe-saved" aria-busy="true">
+      <div className="card-head">
+        <h2>{t("recipes.yours")}</h2>
+      </div>
+      <ul className="recipe-list">
+        {[0, 1, 2].map((index) => (
+          <li key={index} className="recipe-skeleton" aria-hidden="true">
+            <span />
+            <span />
+          </li>
+        ))}
+      </ul>
+      <p className="muted recipe-loading" role="status">{t("recipes.loading")}</p>
+    </section>
+  );
 
   return (
     <div className="page page-wide page-recipes">
@@ -1397,7 +1474,7 @@ export function RecipesPage({
       </header>
       {notice ? <p className="action-ok recipe-page-notice">{notice}</p> : null}
       {error ? <p className="action-error recipe-page-notice">{error}</p> : null}
-      {showGuide && executors.length === 0 ? (
+      {showGuide && executorsReady && executors.length === 0 ? (
         <section className="recipe-empty">
           <span className="recipe-empty-icon"><FlowIcon /></span>
           <h2>{t("recipes.noAgentTitle")}</h2>
@@ -1409,7 +1486,7 @@ export function RecipesPage({
           ) : null}
         </section>
       ) : null}
-      {showGuide && executors.length > 0 ? (
+      {showGuide && !(executorsReady && executors.length === 0) ? (
         <section className="recipe-start">
           <div className="recipe-start-head">
             <h2>{t("recipes.startersTitle")}</h2>
@@ -1477,7 +1554,7 @@ export function RecipesPage({
           </ol>
         </section>
       ) : null}
-      {editing ? formCard : listCard}
+      {showListSkeleton ? loadingCard : editing ? formCard : listCard}
       <input
         ref={importRef}
         type="file"

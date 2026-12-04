@@ -10,6 +10,50 @@
   list-style: none;
 }
 
+.recipe-skeleton {
+  display: grid;
+  gap: 8px;
+  padding: 14px 12px;
+}
+
+.recipe-skeleton span {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--line),
+    color-mix(in srgb, var(--line) 40%, var(--surface)),
+    var(--line)
+  );
+  background-size: 200% 100%;
+  animation: recipe-shimmer 1.2s ease-in-out infinite;
+}
+
+.recipe-skeleton span:first-child {
+  width: 36%;
+  height: 14px;
+}
+
+.recipe-skeleton span:last-child {
+  width: 72%;
+}
+
+.recipe-loading {
+  margin: 4px 12px 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recipe-skeleton span {
+    animation: none;
+  }
+}
+
+@keyframes recipe-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
 .recipe-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
