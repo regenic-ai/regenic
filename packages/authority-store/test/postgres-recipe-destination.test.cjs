@@ -43,9 +43,10 @@ it("includes Recipe persistence fields in schema, upsert bindings and read mappi
       hide_on_success: false,
     };
     const sql = {
-      execute: async (text, values) => { statement = text; args = values; },
-      queryOne: async () => row,
+      execute: async (text, values) => { statement = text; args = values; return 1; },
+      queryOne: async (text) => String(text).includes("FOR UPDATE") ? null : row,
       query: async () => [row],
+      withTx: async (fn) => fn({}),
     };
     await putRecipe(sql, { ...input, write_back_thread_id: destination, hide_on_success: false });
     const columns = statement.match(/INSERT INTO recipes \(([\s\S]*?)\)\s*VALUES/)[1]
