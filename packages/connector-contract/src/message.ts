@@ -60,6 +60,14 @@ export function conversationAttributes(value: unknown): Record<string, string> |
   return Object.keys(attributes).length > 0 ? attributes : undefined;
 }
 
+/** `{}` clears the bag. A bag whose keys are all invalid is ignored. */
+function storedConversationAttributes(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const attributes = conversationAttributes(value);
+  if (attributes) return attributes;
+  return Object.keys(value).length === 0 ? {} : undefined;
+}
+
 export function runUsage(value: unknown): RunUsage | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return undefined;
@@ -130,6 +138,9 @@ export function channelRecord(input: {
 }): IngestRecord {
   const unitKind = normalizeUnitKind(input.unit_kind);
   const usage = runUsage(input.usage);
+  const attributes = input.conversation_attributes !== undefined
+    ? storedConversationAttributes(input.conversation_attributes)
+    : undefined;
   const surface: MessageSurface = {
     channel: input.channel,
     kind: input.kind,
@@ -142,9 +153,7 @@ export function channelRecord(input: {
     ...(input.actor_label ? { actor_label: input.actor_label } : {}),
     ...(input.activity ? { activity: input.activity } : {}),
     ...(input.turn ? { turn: input.turn } : {}),
-    ...(input.conversation_attributes !== undefined
-      ? { conversation_attributes: conversationAttributes(input.conversation_attributes) ?? {} }
-      : {}),
+    ...(attributes !== undefined ? { conversation_attributes: attributes } : {}),
     ...(usage ? { usage } : {}),
     ...(input.thread_facet ? { thread_facet: input.thread_facet } : {}),
     ...(input.type ? { type: input.type } : {}),
@@ -282,7 +291,7 @@ function readSurface(value: MessageSurface): MessageSurface {
   const activity = isActivity(value.activity) ? value.activity : undefined;
   const turn = readTurn(value.turn);
   const attributes = Object.prototype.hasOwnProperty.call(value, "conversation_attributes")
-    ? conversationAttributes(value.conversation_attributes) ?? {}
+    ? storedConversationAttributes(value.conversation_attributes)
     : undefined;
   const usage = runUsage(value.usage);
   const forwardedFrom = readForwardedFrom(value.forwarded_from);

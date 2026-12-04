@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { workOutboundReply, type ExecutorRunHandle } from "./executor";
+import { resultCarriesUsageOnly, workOutboundReply, type ExecutorRunHandle } from "./executor";
 import {
   recipeAllowsBind,
   recipeAllowsPushDispatch,
@@ -324,7 +324,7 @@ export function automaticWorkCompletionReady(
   const reply = workOutboundReply(run.result?.summary);
   if (reply.kind === "hold") return false;
   // A quiet check has nothing to send, including a timer run with no triggering message.
-  if (run.write_back_required === false || reply.kind === "silent") {
+  if (run.write_back_required === false || reply.kind === "silent" || resultCarriesUsageOnly(run.result)) {
     return true;
   }
   if (!item.head_event_id) return false;
