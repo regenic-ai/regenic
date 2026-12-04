@@ -72,7 +72,8 @@ export interface ExecutorKindCatalogItem {
 
 @Injectable()
 export class PersonalExecutorService {
-  private queue: Promise<void> = Promise.resolve();
+  private mounting: Promise<void> | null = null;
+  private mountedStamp = "";
 
   constructor(
     @Inject(PersonalRuntimeService)
@@ -84,27 +85,77 @@ export class PersonalExecutorService {
   ) {}
 
   async ensureMounted(): Promise<void> {
-    const next = this.queue.then(() => this.remount());
-    this.queue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    for (;;) {
+      if (!this.runtime.isReady()) {
+        return;
+      }
+      const inflight = this.mounting;
+      if (inflight) {
+        await inflight.catch(() => undefined);
+        continue;
+      }
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      this.mounting = gate;
+      let stamp = "";
+      let done = false;
+      try {
+        stamp = await this.mountStamp();
+        if (!this.runtime.isReady() || stamp === this.mountedStamp) {
+          done = true;
+        } else {
+          const applied = await this.remount();
+          if (!applied) {
+            done = true;
+          } else {
+            const latest = await this.mountStamp();
+            if (latest === stamp) {
+              this.mountedStamp = stamp;
+              done = true;
+            }
+          }
+        }
+      } finally {
+        this.mounting = null;
+        release();
+      }
+      if (done) {
+        return;
+      }
+    }
   }
 
   async listCatalog(locale: CopyLocale = DEFAULT_COPY_LOCALE): Promise<ExecutorCatalogEntry[]> {
-    await this.ensureMounted();
-    return this.runtime
-      .requireHost()
-      .get("executors")
-      .list()
-      .map((executor) =>
+    if (!this.runtime.isReady()) {
+      return [];
+    }
+    const host = this.runtime.requireHost();
+    const orgId = this.runtime.orgId();
+    const authority = host.get("authority");
+    const [rows, installations] = await Promise.all([
+      authority.listExecutorInstallations(orgId),
+      authority.listInstallations(orgId),
+    ]);
+    const entries: ExecutorCatalogEntry[] = [];
+    for (const row of rows) {
+      if (row.status !== "enabled") {
+        continue;
+      }
+      const executor = this.catalogExecutor(row, installations);
+      if (!executor) {
+        continue;
+      }
+      entries.push(
         resolveExecutorCatalog(
           executor.catalog(),
           executor.locales?.() ?? [],
           locale,
         ),
       );
+    }
+    return entries;
   }
 
   async listViews(
@@ -290,7 +341,7 @@ export class PersonalExecutorService {
         });
       }
     }
-    await this.remount();
+    await this.ensureMounted();
   }
 
   async removeConnectorExecutors(installationId: string): Promise<void> {
@@ -304,7 +355,7 @@ export class PersonalExecutorService {
         await authority.deleteExecutorInstallation(this.runtime.orgId(), row.id);
       }
     }
-    await this.remount();
+    await this.ensureMounted();
   }
 
   async install(input: ExecutorInput): Promise<EngineExecutorView> {
@@ -398,9 +449,9 @@ export class PersonalExecutorService {
     await this.ensureMounted();
   }
 
-  private async remount(): Promise<void> {
+  private async remount(): Promise<boolean> {
     if (!this.runtime.isReady()) {
-      return;
+      return false;
     }
     try {
       const host = this.runtime.requireHost();
@@ -408,11 +459,11 @@ export class PersonalExecutorService {
       const authority = host.get("authority");
       await this.ensureDefaults(orgId);
       if (!this.runtime.isReady()) {
-        return;
+        return false;
       }
       await this.ensureAgentExecutors(orgId);
       if (!this.runtime.isReady()) {
-        return;
+        return false;
       }
       const rows = await authority.listExecutorInstallations(orgId);
       const registry = host.get("executors");
@@ -428,9 +479,10 @@ export class PersonalExecutorService {
       for (const executor of mounted) {
         registry.register(executor);
       }
+      return true;
     } catch (error) {
       if (!this.runtime.isReady() || isClosedStore(error)) {
-        return;
+        return false;
       }
       throw error;
     }
@@ -567,6 +619,99 @@ export class PersonalExecutorService {
     const source =
       this.localPlugins.default()?.catalog().source?.trim() || undefined;
     return this.drivers.findCreatable(installations, source)?.installation.id;
+  }
+
+  private async mountStamp(): Promise<string> {
+    if (!this.runtime.isReady()) {
+      return "";
+    }
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const [rows, installations] = await Promise.all([
+      authority.listExecutorInstallations(orgId),
+      authority.listInstallations(orgId),
+    ]);
+    const executors = rows
+      .map((row) =>
+        [
+          row.id,
+          row.kind,
+          row.name,
+          row.status,
+          row.updated_at,
+          JSON.stringify(row.config),
+        ].join("\t"),
+      )
+      .sort()
+      .join("\n");
+    const connectors = installations
+      .map((item) =>
+        [item.id, item.connector_type, item.status, item.updated_at].join("\t"),
+      )
+      .sort()
+      .join("\n");
+    return `${executors}\n--\n${connectors}`;
+  }
+
+  private catalogExecutor(
+    row: ExecutorInstallation,
+    installations: ConnectorInstallation[],
+  ) {
+    if (row.kind === "http") {
+      const timeout = row.config.timeout_ms;
+      return createHttpTaskExecutor({
+        executor_type: row.id,
+        label: row.name,
+        base_url: executorConfigText(row.config, "base_url"),
+        auth_env: executorConfigText(row.config, "auth_env") || undefined,
+        timeout_ms:
+          typeof timeout === "number" && timeout > 0 ? timeout : undefined,
+      });
+    }
+    const pin = executorConfigText(row.config, "installation_id");
+    if (!pin) {
+      const plugin = this.localPlugins.default();
+      const source = plugin?.catalog().source?.trim();
+      if (!plugin || !source || !this.drivers.findCreatable(installations, source)) {
+        return undefined;
+      }
+      return createLocalConnectorExecutor({
+        executor_type: row.id,
+        label: row.name,
+        source,
+        agent: plugin.catalog().agent === true,
+        plugin,
+      });
+    }
+    const connector = installations.find((item) => item.id === pin);
+    const binding = connector ? this.localBinding(connector) : undefined;
+    if (!connector || !binding) {
+      return undefined;
+    }
+    const driver = binding.driver;
+    const source = driver.source;
+    const boundAgent = connectorIsAgent(driver.capabilities(connector));
+    const plugin =
+      (driver.bindExecutor
+        ? declaredHttpPlugin(row, connector)
+        : undefined) ??
+      binding.plugin ??
+      (boundAgent
+        ? createSessionTaskExecutor({
+            source,
+            executor_type: row.id,
+            label: row.name,
+          })
+        : undefined) ??
+      createSessionTaskExecutor({ source });
+    return createLocalConnectorExecutor({
+      executor_type: row.id,
+      label: row.name,
+      source: boundAgent ? source : (plugin.catalog().source ?? source),
+      installation_id: pin,
+      agent: boundAgent || binding.plugin?.catalog().agent === true,
+      plugin,
+    });
   }
 
   private async createRuntime(row: ExecutorInstallation) {
@@ -773,6 +918,31 @@ export class PersonalExecutorService {
           : undefined,
     };
   }
+}
+
+/** Catalog shell for a connector whose live executor is built by bindExecutor. The URL is never requested. */
+function declaredHttpPlugin(
+  row: ExecutorInstallation,
+  connector: ConnectorInstallation,
+) {
+  const description = manifestDescription(connector);
+  return createHttpTaskExecutor({
+    executor_type: row.id,
+    label: row.name,
+    ...(description ? { description } : {}),
+    base_url: "http://127.0.0.1",
+  });
+}
+
+function manifestDescription(installation: ConnectorInstallation): string | undefined {
+  const manifest = installation.config.manifest;
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    return undefined;
+  }
+  const description = manifest.description;
+  return typeof description === "string" && description.trim()
+    ? description.trim()
+    : undefined;
 }
 
 function isClosedStore(error: unknown): boolean {
