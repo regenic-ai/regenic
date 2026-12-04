@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 93;
+export const LATEST_SCHEMA_VERSION = 94;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2057,6 +2057,141 @@ export const MIGRATIONS = [
           (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
         );
       END;
+    `,
+  },
+  {
+    version: 94,
+    sql: `
+      ALTER TABLE thread_heads ADD COLUMN attributes_json TEXT;
+
+      DROP TRIGGER IF EXISTS extension_conversation_insert;
+      DROP TRIGGER IF EXISTS extension_conversation_update;
+      DROP TRIGGER IF EXISTS extension_work_run_insert;
+      DROP TRIGGER IF EXISTS extension_work_run_update;
+
+      CREATE TRIGGER extension_conversation_insert
+      AFTER INSERT ON thread_heads
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'conversation', 'upsert', NEW.thread_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          json_object(
+            'thread_id', NEW.thread_id,
+            'display_name', NEW.display_name,
+            'source', (SELECT source FROM events WHERE id = NEW.face_event_id),
+            'last_activity_at', NEW.face_occurred_at,
+            'attributes', json(NEW.attributes_json)
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_conversation_update
+      AFTER UPDATE ON thread_heads
+      WHEN IFNULL(OLD.display_name, '') != IFNULL(NEW.display_name, '')
+        OR OLD.face_occurred_at != NEW.face_occurred_at
+        OR OLD.face_event_id != NEW.face_event_id
+        OR IFNULL(OLD.attributes_json, '') != IFNULL(NEW.attributes_json, '')
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'conversation', 'upsert', NEW.thread_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          json_object(
+            'thread_id', NEW.thread_id,
+            'display_name', NEW.display_name,
+            'source', (SELECT source FROM events WHERE id = NEW.face_event_id),
+            'last_activity_at', NEW.face_occurred_at,
+            'attributes', json(NEW.attributes_json)
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_work_run_insert
+      AFTER INSERT ON work_runs
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'work_run', 'upsert', NEW.id, NEW.updated_at,
+          json_object(
+            'work_item_id', NEW.work_item_id,
+            'recipe_id', NEW.recipe_id,
+            'executor_type', NEW.executor_type,
+            'trigger_kind', NEW.trigger_kind,
+            'status', NEW.status,
+            'created_at', NEW.created_at,
+            'updated_at', NEW.updated_at,
+            'result_summary', substr(json_extract(NEW.result_json, '$.summary'), 1, 200),
+            'uncached_input_tokens', json_extract(NEW.result_json, '$.usage.uncached_input_tokens'),
+            'cache_read_tokens', json_extract(NEW.result_json, '$.usage.cache_read_tokens'),
+            'cache_write_tokens', json_extract(NEW.result_json, '$.usage.cache_write_tokens'),
+            'output_tokens', json_extract(NEW.result_json, '$.usage.output_tokens')
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_work_run_update
+      AFTER UPDATE ON work_runs
+      WHEN OLD.work_item_id != NEW.work_item_id
+        OR OLD.recipe_id != NEW.recipe_id
+        OR OLD.executor_type != NEW.executor_type
+        OR IFNULL(OLD.trigger_kind, '') != IFNULL(NEW.trigger_kind, '')
+        OR OLD.status != NEW.status
+        OR OLD.created_at != NEW.created_at
+        OR IFNULL(OLD.result_json, '') != IFNULL(NEW.result_json, '')
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'work_run', 'upsert', NEW.id, NEW.updated_at,
+          json_object(
+            'work_item_id', NEW.work_item_id,
+            'recipe_id', NEW.recipe_id,
+            'executor_type', NEW.executor_type,
+            'trigger_kind', NEW.trigger_kind,
+            'status', NEW.status,
+            'created_at', NEW.created_at,
+            'updated_at', NEW.updated_at,
+            'result_summary', substr(json_extract(NEW.result_json, '$.summary'), 1, 200),
+            'uncached_input_tokens', json_extract(NEW.result_json, '$.usage.uncached_input_tokens'),
+            'cache_read_tokens', json_extract(NEW.result_json, '$.usage.cache_read_tokens'),
+            'cache_write_tokens', json_extract(NEW.result_json, '$.usage.cache_write_tokens'),
+            'output_tokens', json_extract(NEW.result_json, '$.usage.output_tokens')
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+      SELECT 'conversation', 'upsert', t.thread_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+        json_object(
+          'thread_id', t.thread_id,
+          'display_name', t.display_name,
+          'source', (SELECT source FROM events WHERE id = t.face_event_id),
+          'last_activity_at', t.face_occurred_at,
+          'attributes', json(t.attributes_json)
+        ),
+        (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+      FROM thread_heads t;
+
+      INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+      SELECT 'work_run', 'upsert', id, updated_at,
+        json_object(
+          'work_item_id', work_item_id,
+          'recipe_id', recipe_id,
+          'executor_type', executor_type,
+          'trigger_kind', trigger_kind,
+          'status', status,
+          'created_at', created_at,
+          'updated_at', updated_at,
+          'result_summary', substr(json_extract(result_json, '$.summary'), 1, 200),
+          'uncached_input_tokens', json_extract(result_json, '$.usage.uncached_input_tokens'),
+          'cache_read_tokens', json_extract(result_json, '$.usage.cache_read_tokens'),
+          'cache_write_tokens', json_extract(result_json, '$.usage.cache_write_tokens'),
+          'output_tokens', json_extract(result_json, '$.usage.output_tokens')
+        ),
+        (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+      FROM work_runs;
     `,
   },
 ] as const;

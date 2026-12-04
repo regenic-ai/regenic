@@ -139,6 +139,16 @@ function presentInboxBodies(
   return next;
 }
 
+/** Inbox responses keep the visible surface and drop the conversation bag and run usage. */
+export function publishedInboxBody(body: InboxBody): InboxBody {
+  const surface = body.surface;
+  if (!surface || (!("conversation_attributes" in surface) && !("usage" in surface))) {
+    return body;
+  }
+  const { conversation_attributes: _attributes, usage: _usage, ...rest } = surface;
+  return { ...body, surface: rest };
+}
+
 function stripAttachmentLocators(body: InboxBody): InboxBody {
   if (!body.attachments?.some((file) => file.locator)) return body;
   return {

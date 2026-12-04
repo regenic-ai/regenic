@@ -231,7 +231,15 @@ Personal API 编排另有编译期能力边界：每个 `PersonalConnectorServic
 
 `channelRecord()` 把 surface（`channel`、`kind`、`direction`，以及可选的
 `conversation_label` / `conversation_kind` / `unit_kind` / `actor_label` /
-`activity`）附在记录上。`conversation_kind` 是拓扑（`group` / `direct`），
+`activity` / `conversation_attributes`）附在记录上。`conversation_attributes`
+是会话级字符串表，不是这条消息的字段。不带这个字段表示不改会话上已有的表；
+带上，包括 `{}`，表示整张替换，`{}` 就是清空。同一批里有多条时，以发生时间
+最晚的一条为准；后到的另一批如果带了这张表，直接替换，不再和上一批比时间。
+最多 8 个键。键以小写字母开头，只含小写字母、数字和下划线，最长 32。值去掉
+首尾空白，最长 200，空值丢掉。Regenic 不解释这些键，也不从正文里摘。个人
+收件箱、会话目录和上下文检索都不返回这张表；扩展只能从变更流的
+`conversation.attributes` 读到。见 [RFC 0012](rfcs/0012-conversation-attributes.md)。
+`conversation_kind` 是拓扑（`group` / `direct`），
 只给人看。`unit_kind` 是工单类型，给 Recipe 相等匹配，不是对话名，也不
 是 `record_class`。`activity` 是渠道无关的线程状态：`working`（对端还在
 处理，尚无可见正文）或 `awaiting_user`（对端在等用户在原渠道回答）。桌面

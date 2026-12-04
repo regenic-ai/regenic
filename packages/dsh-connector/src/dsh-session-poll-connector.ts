@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   INGEST_SCHEMA_VERSION,
   channelRecord,
+  runUsage,
   type ConnectorCursor,
   type IngestBatch,
   type IngestRecord,
@@ -9,6 +10,7 @@ import {
   type MessageKind,
   type MessageTurn,
   type PollResult,
+  type RunUsage,
   type SyncPollHint,
   type ThreadActivity,
 } from "@regenic/connector-contract";
@@ -27,6 +29,7 @@ export interface DshSurfaceEvent {
   actor_id: string;
   activity?: ThreadActivity;
   turn?: MessageTurn;
+  usage?: RunUsage;
   data: { content: Array<{ type: "text"; text: string }> };
 }
 
@@ -51,6 +54,7 @@ export interface DshSessionHistoryClient {
     maxMessages?: number;
     beforeSeq?: number;
   }): Promise<DshHistoryPage>;
+  sessionTokenUsage?(sessionId: string): Promise<RunUsage | undefined>;
 }
 
 export class DshSessionPollConnector {
@@ -99,7 +103,7 @@ export class DshSessionPollConnector {
   }
 
   async poll(cursor: ConnectorCursor | null): Promise<PollResult> {
-    const live = this.pollLive(cursor);
+    const live = await this.pollLive(cursor);
     if (live) {
       return live;
     }
@@ -116,6 +120,7 @@ export class DshSessionPollConnector {
     }
     const surface = toSurfaceEvents(collected.events).filter((event) => event.seq > afterSeq);
     const window = surface.slice(0, this.pageSize);
+    await this.attachTokenUsage(window);
     // Prefer surface progress; if everything was invisible, still advance past
     // the raw history we walked so tip polls do not restart from seq -1.
     const collectedSeqs = collected.events
@@ -182,7 +187,7 @@ export class DshSessionPollConnector {
     return { reached: false, resumeBefore: beforeSeq };
   }
 
-  private pollLive(cursor: ConnectorCursor | null): PollResult | undefined {
+  private async pollLive(cursor: ConnectorCursor | null): Promise<PollResult | undefined> {
     const events = this.options.live?.drain(this.options.session_id) ?? [];
     if (events.length === 0) {
       return undefined;
@@ -192,6 +197,7 @@ export class DshSessionPollConnector {
     if (surface.length === 0) {
       return undefined;
     }
+    await this.attachTokenUsage(surface);
     this.lastSurfacePage = { events: surface, hasMore: false };
     const keepCursor = cursor?.value;
     return {
@@ -220,6 +226,19 @@ export class DshSessionPollConnector {
     return { batch, next_cursor: nextCursor };
   }
 
+  private async attachTokenUsage(events: DshSurfaceEvent[]): Promise<void> {
+    const ended = events.filter((event) => event.turn?.state === "ended" && !event.usage);
+    if (ended.length === 0 || !this.client.sessionTokenUsage) return;
+    let usage: RunUsage | undefined;
+    try {
+      usage = await this.client.sessionTokenUsage(this.options.session_id);
+    } catch {
+      return;
+    }
+    if (!usage) return;
+    for (const event of ended) event.usage = usage;
+  }
+
   private toRecord(event: DshSurfaceEvent): IngestRecord {
     return channelRecord({
       channel: this.source,
@@ -230,6 +249,7 @@ export class DshSessionPollConnector {
       actor_id: event.actor_id,
       activity: event.activity,
       turn: event.turn,
+      ...(event.usage ? { usage: event.usage } : {}),
       scope_id: this.options.session_id,
       type:
         event.activity === "working" || event.turn
@@ -309,6 +329,7 @@ export function toSurfaceEvent(event: DshHistoryEvent): DshSurfaceEvent[] {
       actor_id: classified.actor_id,
       activity: classified.activity,
       turn: classified.turn,
+      ...(classified.usage ? { usage: classified.usage } : {}),
       data: { content: [{ type: "text", text: classified.text }] },
     },
   ];
@@ -330,6 +351,7 @@ export function classifyDshHistoryEvent(event: DshHistoryEvent): {
   text: string;
   activity?: ThreadActivity;
   turn?: MessageTurn;
+  usage?: RunUsage;
 } | undefined {
   if (event.type === "user/message") {
     const text = extractTextBlocks(userMessageFromData(event.data));
@@ -380,6 +402,7 @@ export function classifyDshHistoryEvent(event: DshHistoryEvent): {
   }
   if (event.type === "turn/end") {
     const reason = turnEndReasonKind(event.data);
+    const usage = usageFromTurnEnd(event.data);
     return {
       type: "assistant/message",
       kind: "system",
@@ -391,6 +414,7 @@ export function classifyDshHistoryEvent(event: DshHistoryEvent): {
         ok: reason === "completed" || reason === "max-tokens",
         ...(reason ? { reason } : {}),
       },
+      ...(usage ? { usage } : {}),
     };
   }
   if (event.type === "tool/call") {
@@ -472,6 +496,11 @@ function workingMarker(latest: DshHistoryEvent): DshSurfaceEvent {
     turn: { state: "open" },
     data: { content: [{ type: "text", text: "Still working." }] },
   };
+}
+
+function usageFromTurnEnd(data: unknown): RunUsage | undefined {
+  if (!isObject(data)) return undefined;
+  return runUsage(data.usage) ?? (isObject(data.turn) ? runUsage(data.turn.usage) : undefined);
 }
 
 function turnEndReasonKind(data: unknown): string | undefined {

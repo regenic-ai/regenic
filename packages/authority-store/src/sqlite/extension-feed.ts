@@ -324,7 +324,7 @@ function snapshotRows(database: Database.Database): Array<{
   const conversations = database
     .prepare(
       `
-        SELECT t.thread_id, t.display_name, t.face_occurred_at, e.source, e.ingested_at
+        SELECT t.thread_id, t.display_name, t.face_occurred_at, t.attributes_json, e.source, e.ingested_at
         FROM thread_heads t
         LEFT JOIN events e ON e.id = t.face_event_id
       `,
@@ -338,7 +338,7 @@ function snapshotRows(database: Database.Database): Array<{
   const runs = database
     .prepare(
       `
-        SELECT id, work_item_id, recipe_id, executor_type, trigger_kind, status, created_at, updated_at
+        SELECT id, work_item_id, recipe_id, executor_type, trigger_kind, status, created_at, updated_at, result_json
         FROM work_runs
       `,
     )
@@ -374,6 +374,7 @@ function snapshotRows(database: Database.Database): Array<{
         display_name: row.display_name,
         source: row.source,
         last_activity_at: row.face_occurred_at,
+        attributes: attributesOf(row.attributes_json),
       }),
     })),
     ...items.map((row) => ({
@@ -401,6 +402,7 @@ function snapshotRows(database: Database.Database): Array<{
         status: row.status,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        ...workRunFeedFields(row.result_json),
       }),
     })),
     ...deliveries.map((row) => ({
@@ -447,6 +449,7 @@ const FIELD_SCHEMA = [
     ["display_name", "string"],
     ["source", "string"],
     ["last_activity_at", "time"],
+    ["attributes", "object"],
   ]),
   fields("work_item", [
     ["thread_id", "ref"],
@@ -464,6 +467,11 @@ const FIELD_SCHEMA = [
     ["status", "enum"],
     ["created_at", "time"],
     ["updated_at", "time"],
+    ["result_summary", "string"],
+    ["uncached_input_tokens", "number"],
+    ["cache_read_tokens", "number"],
+    ["cache_write_tokens", "number"],
+    ["output_tokens", "number"],
   ]),
   fields("delivery", [
     ["work_item_id", "ref"],
@@ -481,6 +489,56 @@ const FIELD_SCHEMA = [
     ["updated_at", "time"],
   ]),
 ];
+
+function attributesOf(raw: string | null): Record<string, string> | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as unknown;
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const attributes: Record<string, string> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (typeof item === "string" && item) attributes[key] = item;
+    }
+    return Object.keys(attributes).length > 0 ? attributes : null;
+  } catch {
+    return null;
+  }
+}
+
+function workRunFeedFields(raw: string | null): {
+  result_summary: string | null;
+  uncached_input_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
+  output_tokens: number | null;
+} {
+  const empty = {
+    result_summary: null,
+    uncached_input_tokens: null,
+    cache_read_tokens: null,
+    cache_write_tokens: null,
+    output_tokens: null,
+  };
+  if (!raw) return empty;
+  try {
+    const value = JSON.parse(raw) as { summary?: unknown; usage?: Record<string, unknown> };
+    const summary = typeof value.summary === "string" ? value.summary.slice(0, 200) : null;
+    const usage = value.usage;
+    const count = (key: string) => {
+      const item = usage?.[key];
+      return Number.isInteger(item) && Number(item) >= 0 ? Number(item) : null;
+    };
+    return {
+      result_summary: summary,
+      uncached_input_tokens: count("uncached_input_tokens"),
+      cache_read_tokens: count("cache_read_tokens"),
+      cache_write_tokens: count("cache_write_tokens"),
+      output_tokens: count("output_tokens"),
+    };
+  } catch {
+    return empty;
+  }
+}
 
 function fields(kind: string, names: Array<[string, string]>): {
   kind: string;
