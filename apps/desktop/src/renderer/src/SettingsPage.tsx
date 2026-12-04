@@ -15,7 +15,6 @@ import { isMessageKey, type MessageKey } from "../../shared/messages.ts";
 import { SemanticSettings } from "./SemanticSettings";
 import { SyncSettings } from "./SyncSettings";
 import { DatabaseSettings } from "./DatabaseSettings";
-import { clearStoredQuestions } from "./SearchAsk";
 import { InfoTip } from "./InfoTip";
 import { useLocale } from "./LocaleContext";
 import type {
@@ -317,8 +316,13 @@ export function SettingsPage({
       } catch {
         setStore(emptyStore);
       }
-      if (action === "adopt" || action === "empty") clearStoredQuestions();
-      await onChanged();
+      // migrate/replace keep this store's conversations. adopt/empty open
+      // another database, so the in-memory list has to be dropped first.
+      if (action === "adopt" || action === "empty") {
+        await onKernelChanged();
+      } else {
+        await onChanged();
+      }
     } catch (caught) {
       setDataError(
         localizeThrown(
