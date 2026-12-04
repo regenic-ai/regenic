@@ -2,7 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { session, WebContentsView, type BrowserWindow } from "electron";
+import type { BrowserWindow } from "electron";
+import { ExtensionPage, type ExtensionPageTheme } from "./extension-page";
 import { extensionLoopbackUrl, extensionProtocolSupported } from "./extension-protocol";
 
 export interface ExtensionPageView {
@@ -41,7 +42,7 @@ interface RunningExtension {
   status: ExtensionStatus["status"];
   reason?: string;
   failures: number;
-  view: WebContentsView | null;
+  page: ExtensionPage | null;
   partition: string;
 }
 
@@ -101,79 +102,22 @@ export async function showExtension(extensionId: string, pageId: string, query?:
   const window = deps?.getWindow();
   const pageUrl = extension && page ? extensionLoopbackUrl(extension.port, page.path, query) : null;
   if (!extension || !page || !window || extension.status !== "ready" || !pageUrl) return;
-  if (!extension.view) {
-    extension.view = new WebContentsView({
-      webPreferences: {
-        preload: [".cjs", ".js", ".mjs"]
-          .map((suffix) => join(__dirname, `../preload/extension${suffix}`))
-          .find((path) => existsSync(path))
-          ?? join(__dirname, "../preload/extension.cjs"),
-        partition: extension.partition,
-        contextIsolation: true,
-        sandbox: true,
-        nodeIntegration: false,
-      },
-    });
-    const partitionSession = session.fromPartition(extension.partition);
-    partitionSession.webRequest.onBeforeSendHeaders(
-      { urls: [`http://127.0.0.1:${extension.port}/*`] },
-      (details, callback) => {
-        callback({
-          requestHeaders: {
-            ...details.requestHeaders,
-            "X-Regenic-Page-Secret": extension.pageSecret,
-          },
-        });
-      },
-    );
-    extension.view.webContents.setWindowOpenHandler(({ url }) => {
-      void import("electron").then(({ shell }) => shell.openExternal(url));
-      return { action: "deny" };
-    });
-    extension.view.webContents.on("will-navigate", (event, url) => {
-      const target = new URL(url);
-      if (target.hostname !== "127.0.0.1" || target.port !== String(extension.port)) {
-        event.preventDefault();
-      }
-    });
-    window.contentView.addChildView(extension.view);
-  }
-  const theme = extensionTheme();
-  const target = new URL(pageUrl);
-  target.searchParams.set("theme", theme.mode);
-  target.searchParams.set("locale", theme.locale);
-  await extension.view.webContents.loadURL(target.toString());
-  extension.view.webContents.send("regenic:theme", theme);
+  extension.page ??= new ExtensionPage(extension.partition, extension.port, extension.pageSecret);
+  await extension.page.show(window, pageUrl, extensionTheme());
 }
 
 export function publishExtensionTheme(): void {
   const theme = extensionTheme();
-  for (const extension of extensions.values()) {
-    extension.view?.webContents.send("regenic:theme", theme);
-  }
+  for (const extension of extensions.values()) extension.page?.publishTheme(theme);
 }
 
 export function setExtensionBounds(bounds: { x: number; y: number; width: number; height: number }): void {
-  for (const extension of extensions.values()) {
-    extension.view?.setBounds({
-      x: Math.round(bounds.x),
-      y: Math.round(bounds.y),
-      width: Math.max(0, Math.round(bounds.width)),
-      height: Math.max(0, Math.round(bounds.height)),
-    });
-  }
+  for (const extension of extensions.values()) extension.page?.setBounds(bounds);
 }
 
 export function hideExtension(): void {
-  for (const extension of extensions.values()) detachView(extension);
-}
-
-function detachView(extension: RunningExtension): void {
-  const window = deps?.getWindow();
-  if (extension.view && window) {
-    window.contentView.removeChildView(extension.view);
-    extension.view = null;
-  }
+  const window = deps?.getWindow() ?? null;
+  for (const extension of extensions.values()) extension.page?.unmount(window);
 }
 
 export async function extensionSummary(recipeId: string): Promise<{
@@ -264,7 +208,7 @@ async function discover(): Promise<void> {
       child: null,
       status: "starting",
       failures: 0,
-      view: null,
+      page: null,
       partition: `extension-${manifest.id}`,
     });
   }
@@ -394,7 +338,8 @@ async function retire(extension: RunningExtension, deleteData: boolean): Promise
   }
   extension.child?.kill();
   extension.child = null;
-  detachView(extension);
+  extension.page?.dispose(deps?.getWindow() ?? null);
+  extension.page = null;
   if (deleteData) rmSync(extension.dataDir, { recursive: true, force: true });
 }
 
@@ -440,12 +385,12 @@ function failed(manifest: Manifest, directory: string, reason: string): RunningE
     status: "unavailable",
     reason,
     failures: 0,
-    view: null,
+    page: null,
     partition: `extension-${manifest.id}`,
   };
 }
 
-function extensionTheme(): { mode: "light" | "dark"; locale: "en" | "zh"; font_scale: number } {
+function extensionTheme(): ExtensionPageTheme {
   return { mode: "light", locale: deps?.getLocale() ?? "zh", font_scale: 1 };
 }
 

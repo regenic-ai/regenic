@@ -24,3 +24,24 @@ export function extensionLoopbackUrl(port: number, path: string, query?: string)
   }
   return url.toString();
 }
+
+/** A navigation or popup may stay only on this extension's loopback origin. */
+export function extensionOriginAllowed(port: number, url: string): boolean {
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return false;
+  try {
+    const target = new URL(url);
+    return target.protocol === "http:" && target.hostname === "127.0.0.1" && target.port === String(port);
+  } catch {
+    return false;
+  }
+}
+
+/** External links from an extension page open in the system browser. */
+export function extensionBrowserLink(url: string): boolean {
+  try {
+    const target = new URL(url);
+    return target.protocol === "http:" || target.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
