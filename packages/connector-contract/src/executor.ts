@@ -495,6 +495,13 @@ export function workOutboundReply(summary: string | undefined): WorkOutboundRepl
   return { kind: "unmarked", text: parsed.message };
 }
 
+/** Usage with no visible answer. It is recorded, and nothing is sent back. */
+export function resultCarriesUsageOnly(
+  result: { summary?: string; usage?: RunUsage } | null | undefined,
+): boolean {
+  return !result?.summary?.trim() && Boolean(result?.usage && Object.keys(result.usage).length > 0);
+}
+
 export function wrapEvidenceSection(
   tagOpen: string,
   tagClose: string,

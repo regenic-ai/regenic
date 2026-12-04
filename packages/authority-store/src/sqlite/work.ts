@@ -86,6 +86,7 @@ import {
   planWorkDeliveryCommand,
   canonicalContextJson,
   automaticWorkCompletionReady,
+  resultCarriesUsageOnly,
   workOutboundReply,
   type CommitWorkObservation,
   type CommitWorkObservationResult,
@@ -1067,7 +1068,7 @@ function finishSuccessfulWorkWithinTransaction(
         disposition_version: trigger.version + 1,
         disposition: "outside_current_work", reason: "work_completed" }), now, now);
   // A quiet answer does not send. Record it finished or the thread can never hide.
-  if (workOutboundReply(run.result?.summary).kind === "silent") {
+  if (workOutboundReply(run.result?.summary).kind === "silent" || resultCarriesUsageOnly(run.result)) {
     db.prepare(`UPDATE work_items SET acknowledged_run_id = ?, version = version + 1, updated_at = ?
       WHERE org_id = ? AND id = ? AND current_run_id = ?`)
       .run(run.id, now, orgId, item.id, run.id);
