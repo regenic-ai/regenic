@@ -623,6 +623,8 @@ export function SettingsPage({
             </div>
           </section>
 
+          <ExtensionSettings />
+
           <DatabaseSettings engineMode={savedKernel.mode} onChanged={async () => {
             const settings = await fetchKernelSettings();
             setActiveOrigin(settings.activeOrigin);
@@ -953,5 +955,47 @@ function StoreStat({
       <span className="store-stat-value">{value}</span>
       <span className="store-stat-label">{label}</span>
     </button>
+  );
+}
+
+function ExtensionSettings() {
+  const { t } = useLocale();
+  const [items, setItems] = useState<Array<{
+    id: string;
+    name: string;
+    status: "starting" | "ready" | "unavailable";
+    reason?: string;
+  }>>([]);
+  const reasonText = (reason?: string) =>
+    reason && isMessageKey(reason) ? t(reason) : reason;
+  useEffect(() => {
+    let active = true;
+    void window.regenic.listExtensions().then((next) => {
+      if (active) setItems(next);
+    });
+    return window.regenic.onExtensionsChanged((next) => {
+      if (active) setItems(next);
+    });
+  }, []);
+  if (items.length === 0) return null;
+  return (
+    <section className="settings-card">
+      <header className="settings-card-head">
+        <h2>{t("extension.settingsTitle")}</h2>
+      </header>
+      <ul className="settings-list">
+        {items.map((item) => (
+          <li key={`${item.id}:${item.reason ?? item.status}`}>
+            <span>{item.name}</span>
+            <span className="muted">{item.status === "ready" ? t("extension.running") : item.status === "unavailable" ? reasonText(item.reason) ?? t("extension.unavailable") : t("extension.starting")}</span>
+            {item.id.startsWith("duplicate:") ? null : (
+              <button type="button" className="ghost" onClick={() => void window.regenic.removeExtension(item.id)}>
+                {t("extension.remove")}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

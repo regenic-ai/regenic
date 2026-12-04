@@ -37,6 +37,10 @@ import { ConnectorMarketInstaller } from "./connector-market-installer";
 import { PersonalExecutorService } from "./personal-executor.service";
 import { PersonalWorkService } from "./personal-work.service";
 import { PersonalStoreMaintenanceService } from "./personal-store-maintenance.service";
+import { ExtensionRegistry } from "./extension-registry";
+import { ExtensionFeedService } from "./extension-feed.service";
+import { ExtensionFeedController } from "./extension-feed.controller";
+import { ExtensionAdminController } from "./extension-admin.controller";
 
 @Module({
   controllers: [
@@ -46,6 +50,8 @@ import { PersonalStoreMaintenanceService } from "./personal-store-maintenance.se
     PersonalController,
     PersonalContextController,
     PersonalAgentContextController,
+    ExtensionFeedController,
+    ExtensionAdminController,
   ],
   providers: [
     DshApiService,
@@ -72,6 +78,8 @@ import { PersonalStoreMaintenanceService } from "./personal-store-maintenance.se
     PersonalPluginService,
     ConnectorMarketService,
     ConnectorMarketInstaller,
+    ExtensionRegistry,
+    ExtensionFeedService,
     {
       provide: ChannelDriverRegistry,
       useFactory: () => createChannelDriverRegistry(),

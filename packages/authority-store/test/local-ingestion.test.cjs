@@ -413,6 +413,32 @@ describe("local ingestion persistence", () => {
       legacy.exec("ALTER TABLE work_runs DROP COLUMN completion_policy_version;");
       legacy.exec("DROP TABLE blob_references;");
       legacy.exec("DROP INDEX blobs_gc_candidate_idx;");
+      for (const trigger of [
+        "extension_message_insert",
+        "extension_conversation_insert",
+        "extension_conversation_update",
+        "extension_conversation_delete",
+        "extension_work_item_insert",
+        "extension_work_item_update",
+        "extension_work_item_delete",
+        "extension_work_run_insert",
+        "extension_work_run_update",
+        "extension_work_run_delete",
+        "extension_delivery_insert",
+        "extension_delivery_update",
+        "extension_delivery_delete",
+        "extension_recipe_insert",
+        "extension_recipe_update",
+        "extension_recipe_delete",
+      ]) {
+        legacy.exec(`DROP TRIGGER IF EXISTS ${trigger};`);
+      }
+      legacy.exec("DROP TABLE IF EXISTS extension_snapshot_rows;");
+      legacy.exec("DROP TABLE IF EXISTS extension_snapshots;");
+      legacy.exec("DROP TABLE IF EXISTS extension_changes;");
+      legacy.exec("DROP TABLE IF EXISTS extension_feed_epoch;");
+      legacy.exec("ALTER TABLE events DROP COLUMN direction;");
+      legacy.exec("ALTER TABLE events DROP COLUMN record_class;");
       for (const column of [
         "gc_started_at",
         "gc_claim_token",

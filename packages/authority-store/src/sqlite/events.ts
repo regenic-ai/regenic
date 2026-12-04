@@ -100,6 +100,8 @@ interface InsertEventInput extends SourceIdentity {
   direction_tags?: string[];
   weight_hints?: NewEvent["weight_hints"];
   attrs?: NewEvent["attrs"];
+  surface_direction?: NewEvent["surface_direction"];
+  record_class?: string;
   occurred_at: string;
   expected_head_id: string | null;
 }
@@ -1202,8 +1204,9 @@ function insertWithinTransaction(
           INSERT INTO events (
             id, org_id, source, external_id, operation, content_hash,
             parent_event_id, revision_id, occurred_at, ingested_at, thread_id,
-            actor_id, required_scope_ids_json, direction_tags_json, weight_hints_json, attrs_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            actor_id, required_scope_ids_json, direction_tags_json, weight_hints_json, attrs_json,
+            direction, record_class
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
       )
       .run(
@@ -1225,6 +1228,8 @@ function insertWithinTransaction(
         input.direction_tags ? JSON.stringify(input.direction_tags) : null,
         input.weight_hints ? JSON.stringify(input.weight_hints) : null,
         input.attrs ? JSON.stringify(input.attrs) : null,
+        input.surface_direction ?? null,
+        input.record_class ?? null,
       );
     const headUpdate =
       input.expected_head_id === null

@@ -4,6 +4,7 @@ import { useLocale } from "./LocaleContext";
 import {
   ConnectIcon,
   ConnectedAppsHint,
+  ExtensionIcon,
   FlowIcon,
   InboxIcon,
   SearchIcon,
@@ -196,7 +197,7 @@ function StatusMenu({
 }
 
 export function Sidebar({
-  nav,
+  nav: selected,
   collapsed,
   width,
   workCount,
@@ -207,6 +208,7 @@ export function Sidebar({
   onWidth,
   onResizeDrag,
   resizeMax,
+  extensions = [],
 }: {
   nav: NavId;
   collapsed: boolean;
@@ -219,9 +221,11 @@ export function Sidebar({
   onWidth: (width: number) => void;
   onResizeDrag: (dragging: boolean) => void;
   resizeMax: () => number;
+  extensions?: Array<{ key: string; label: string; active: boolean; onClick: () => void }>;
 }) {
   const { t } = useLocale();
   const toggleLabel = collapsed ? t("shell.expand") : t("shell.collapse");
+  const nav: NavId | null = extensions.some((item) => item.active) ? null : selected;
   return (
     <nav className={`sidebar${collapsed ? " collapsed" : ""}`} aria-label={t("shell.nav")}>
       <div className="sidebar-head">
@@ -275,6 +279,16 @@ export function Sidebar({
           shortcut="3"
           onClick={() => onNav("engine")}
         />
+        {extensions.map((item) => (
+          <NavItem
+            key={item.key}
+            label={item.label}
+            icon={<ExtensionIcon />}
+            active={item.active}
+            collapsed={collapsed}
+            onClick={item.onClick}
+          />
+        ))}
       </div>
       <div className="sidebar-foot">
         <StatusMenu

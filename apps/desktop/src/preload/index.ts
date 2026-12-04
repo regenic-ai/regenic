@@ -86,4 +86,27 @@ contextBridge.exposeInMainWorld("regenic", {
   reportPageVisibility: (state: string) => {
     ipcRenderer.send("regenic:report-page-visibility", state);
   },
+  listExtensions: () => ipcRenderer.invoke("regenic:extensions-list"),
+  onExtensionsChanged: (listener: (items: unknown) => void) => {
+    const wrapped = (_event: unknown, items: unknown) => listener(items);
+    ipcRenderer.on("regenic:extensions", wrapped);
+    return () => ipcRenderer.removeListener("regenic:extensions", wrapped);
+  },
+  showExtension: (extensionId: string, pageId: string, query?: string) =>
+    ipcRenderer.invoke("regenic:extension-show", { extensionId, pageId, query }),
+  hideExtension: () => ipcRenderer.send("regenic:extension-hide"),
+  setExtensionBounds: (bounds: { x: number; y: number; width: number; height: number }) =>
+    ipcRenderer.send("regenic:extension-bounds", bounds),
+  extensionSummary: (recipeId: string) => ipcRenderer.invoke("regenic:extension-summary", recipeId),
+  removeExtension: (id: string) => ipcRenderer.invoke("regenic:extension-remove", id),
+  onExtensionOpen: (listener: (payload: unknown) => void) => {
+    const wrapped = (_event: unknown, payload: unknown) => listener(payload);
+    ipcRenderer.on("regenic:extension-open", wrapped);
+    return () => ipcRenderer.removeListener("regenic:extension-open", wrapped);
+  },
+  onExtensionOpenFailed: (listener: () => void) => {
+    const wrapped = () => listener();
+    ipcRenderer.on("regenic:extension-open-failed", wrapped);
+    return () => ipcRenderer.removeListener("regenic:extension-open-failed", wrapped);
+  },
 });

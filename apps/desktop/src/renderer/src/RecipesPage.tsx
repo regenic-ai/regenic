@@ -108,6 +108,7 @@ export function RecipesPage({
   onBound,
   onGoEngine,
   onOpenThread,
+  onOpenExtension,
 }: {
   sources: RecipeSourceOption[];
   conversations?: RecipeConversationOption[];
@@ -116,6 +117,7 @@ export function RecipesPage({
   onBound?: () => void;
   onGoEngine?: () => void;
   onOpenThread?: (threadId: string) => void;
+  onOpenExtension?: (page: { extensionId: string; pageId: string; query?: string }) => void;
 }) {
   const { t, locale } = useLocale();
   const formRef = useRef<HTMLElement>(null);
@@ -850,6 +852,7 @@ export function RecipesPage({
                     <span className="recipe-card-next is-conflict">{conflict}</span>
                   ) : null}
                 </button>
+                {isOpen ? <RecipeExtensionSummary recipeId={recipe.id} onOpen={onOpenExtension} /> : null}
                 <div className="install-actions">
                   <button
                     type="button"
@@ -1568,5 +1571,50 @@ export function RecipesPage({
         }}
       />
     </div>
+  );
+}
+
+function RecipeExtensionSummary({
+  recipeId,
+  onOpen,
+}: {
+  recipeId: string;
+  onOpen?: (page: { extensionId: string; pageId: string; query?: string }) => void;
+}) {
+  const [summary, setSummary] = useState<{
+    extension_id?: string;
+    items: Array<{ label: string; value: string; hint?: string }>;
+    page?: { page_id: string; query?: string };
+  } | null>(null);
+  useEffect(() => {
+    let active = true;
+    void window.regenic.extensionSummary(recipeId).then((next) => {
+      if (active) setSummary(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [recipeId]);
+  if (!summary?.items.length) return null;
+  const text = summary.items.map((item) => `${item.label} ${item.value}`).join(" · ");
+  const extensionId = summary.extension_id;
+  const page = summary.page;
+  if (!extensionId || !page) {
+    return <div className="recipe-card-next">{text}</div>;
+  }
+  return (
+    <button
+      type="button"
+      className="recipe-card-next"
+      onClick={() => {
+        onOpen?.({
+          extensionId,
+          pageId: page.page_id,
+          query: page.query,
+        });
+      }}
+    >
+      {text}
+    </button>
   );
 }

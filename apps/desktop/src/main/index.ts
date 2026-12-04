@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   app,
   BrowserWindow,
@@ -32,6 +32,21 @@ import {
   type ResolvedDataPaths,
 } from "./data-directory";
 import { openDownloadName } from "./download-name";
+import {
+  extensionNodeBinary,
+  extensionSummary,
+  hideExtension,
+  installExtensionHost,
+  listExtensions,
+  noteKernelLost,
+  noteKernelReady,
+  openExtensionRecord,
+  publishExtensionTheme,
+  removeExtension,
+  setExtensionBounds,
+  showExtension,
+  stopExtensionHost,
+} from "./extension-host";
 import {
   applyStoreRelocation,
   inspectSourceRetention,
@@ -277,8 +292,7 @@ function currentDataPaths(): ResolvedDataPaths {
 }
 
 function nodeBinary(): string {
-  const npmBinary = process.env.npm_node_execpath;
-  return process.env.NODE_BINARY ?? (npmBinary && /^node(?:\.exe)?$/i.test(basename(npmBinary)) ? npmBinary : "node");
+  return extensionNodeBinary();
 }
 
 function preloadPath(): string {
@@ -533,6 +547,7 @@ function broadcastLocale(locale: "en" | "zh"): void {
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send("regenic:locale", locale);
   }
+  publishExtensionTheme();
 }
 
 function clearSidecarRestartTimers(): void {
@@ -568,17 +583,56 @@ function scheduleSidecarRestart(port: number): void {
   sidecarRestartTimer = setTimeout(() => {
     sidecarRestartTimer = null;
     if (!sidecarRestartArmed || quitting || sidecar) return;
-    try {
-      spawnSidecar(port);
-    } catch (error) {
-      process.stderr.write(`[kernel] restart failed ${error instanceof Error ? error.message : error}\n`);
-      scheduleSidecarRestart(port);
-    }
+    void restartSidecar(port);
   }, delay);
   sidecarRestartTimer.unref?.();
 }
 
+function personalKernelProbe() {
+  const postgres = loadDesktopPreference(settingsFile()).database?.driver === "postgres";
+  return postgres
+    ? (origin: string) => probeKernelAuthority(origin, "postgres")
+    : probeKernelMode;
+}
+
+function runningSidecar(): ChildProcess | null {
+  return sidecar;
+}
+
+/** Spawn the replacement kernel, then register extensions only after it answers. */
+async function restartSidecar(port: number): Promise<void> {
+  if (!sidecarRestartArmed || quitting || runningSidecar()) return;
+  let child: ChildProcess;
+  try {
+    child = spawnSidecar(port);
+  } catch (error) {
+    process.stderr.write(`[kernel] restart failed ${error instanceof Error ? error.message : error}\n`);
+    scheduleSidecarRestart(port);
+    return;
+  }
+  const stillThisProcess = () => runningSidecar() === child && child.exitCode == null;
+  try {
+    await waitForPersonalKernel({
+      origin: apiOrigin,
+      probe: personalKernelProbe(),
+      isAlive: stillThisProcess,
+    });
+  } catch (error) {
+    process.stderr.write(`[kernel] restart not ready ${error instanceof Error ? error.message : error}\n`);
+    if (!sidecarRestartArmed || quitting) return;
+    if (stillThisProcess()) {
+      sidecar = null;
+      child.kill();
+      scheduleSidecarRestart(port);
+    }
+    return;
+  }
+  if (!sidecarRestartArmed || quitting || runningSidecar() !== child) return;
+  void noteKernelReady();
+}
+
 function requestSidecarStop(): ChildProcess | null {
+  void stopExtensionHost();
   disarmSidecarRestart();
   const child = sidecar;
   sidecar = null;
@@ -653,7 +707,7 @@ function dataDirectoryError(key: string): Error {
   return new Error(translate(locale, key));
 }
 
-function spawnSidecar(port: number): void {
+function spawnSidecar(port: number): ChildProcess {
   const { database, blobRoot } = currentDataPaths();
   const apiEntry = join(repoRoot(), "apps/api/dist/main.js");
   if (!existsSync(apiEntry)) {
@@ -688,10 +742,12 @@ function spawnSidecar(port: number): void {
       sidecarStableTimer = null;
     }
     if (sidecarRestartArmed && !quitting) {
+      noteKernelLost();
       scheduleSidecarRestart(port);
     }
   });
   noteSidecarSpawned();
+  return child;
 }
 
 function installPersonalApiKeyInjection(): void {
@@ -807,12 +863,11 @@ async function startLocalKernel(options?: { forceSpawn?: boolean }): Promise<voi
     spawnSidecar(picked.port);
     await waitForPersonalKernel({
       origin: apiOrigin,
-      probe: postgres
-        ? (origin) => probeKernelAuthority(origin, "postgres")
-        : probeKernelMode,
+      probe: personalKernelProbe(),
       isAlive: () => sidecar != null && sidecar.exitCode == null,
     });
     sidecarRestartArmed = true;
+    void noteKernelReady();
   } catch (error) {
     if (await stopOwnedSidecarForRelease()) releaseOwnedStoreLock();
     throw error;
@@ -1329,6 +1384,31 @@ app.whenReady().then(async () => {
   setHostLanguage(preferredLocale(app.getPreferredSystemLanguages(), app.getLocale()));
   applyAppIcon();
   installPersonalApiKeyInjection();
+  installExtensionHost({
+    getWindow: () => mainWindow,
+    getOrigin: () => apiOrigin,
+    getPersonalKey: () => personalApiKey,
+    getDataRoot: () => currentDataPaths().dataRoot,
+    getLocale: () => loadDesktopPreference(settingsFile()).locale,
+    nodeBinary,
+    localKernel: () => {
+      const preference = loadDesktopPreference(settingsFile());
+      return preference.mode !== "custom" && preference.database?.driver !== "postgres";
+    },
+  });
+  ipcMain.handle("regenic:extensions-list", () => listExtensions());
+  ipcMain.handle("regenic:extension-show", async (_event, input: { extensionId?: string; pageId?: string; query?: string }) => {
+    if (input?.extensionId && input.pageId) await showExtension(input.extensionId, input.pageId, input.query);
+  });
+  ipcMain.on("regenic:extension-bounds", (_event, bounds: { x: number; y: number; width: number; height: number }) => {
+    setExtensionBounds(bounds);
+  });
+  ipcMain.on("regenic:extension-hide", () => hideExtension());
+  ipcMain.handle("regenic:extension-summary", async (_event, recipeId: string) => extensionSummary(String(recipeId ?? "")));
+  ipcMain.handle("regenic:extension-remove", async (_event, id: string) => removeExtension(String(id)));
+  ipcMain.on("regenic:extension-open-record", (_event, payload: { target?: string; record_id?: string }) => {
+    void openExtensionRecord(payload);
+  });
   ipcMain.handle("regenic:show-console", async () => {
     showConsole();
   });

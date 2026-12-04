@@ -66,6 +66,7 @@ import {
 } from "./inbox-drafts";
 import type { ComposerDraft } from "./Composer";
 import { t as translate } from "../../shared/i18n.ts";
+import { isMessageKey } from "../../shared/messages.ts";
 import { workStartErrorCopy } from "./recipe-draft";
 import { useLocale } from "./LocaleContext";
 import { InboxWorkspace } from "./InboxWorkspace";
@@ -155,6 +156,21 @@ const SIDEBAR_COLLAPSED_KEY = "regenic.sidebar.collapsed";
 export function ConsoleApp() {
   const { t, locale } = useLocale();
   const [nav, setNav] = useState<NavId>("inbox");
+  const [extensions, setExtensions] = useState<Array<{
+    id: string;
+    name: string;
+    status: "starting" | "ready" | "unavailable";
+    reason?: string;
+    pages: Array<{ id: string; label: string }>;
+  }>>([]);
+  const [extensionPage, setExtensionPage] = useState<{
+    extensionId: string;
+    pageId: string;
+    query?: string;
+  } | null>(null);
+  const [extensionNotice, setExtensionNotice] = useState<string | null>(null);
+  const extensionRestarting = useRef(false);
+  const extensionSlot = useRef<HTMLDivElement>(null);
   const [askSeed, setAskSeed] = useState<SearchAskRequest | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1",
@@ -174,6 +190,97 @@ export function ConsoleApp() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [locatedEvent, setLocatedEvent] = useState<{ thread_id: string; event_id: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void window.regenic.listExtensions().then((items) => {
+      if (active) setExtensions(items);
+    });
+    const stopList = window.regenic.onExtensionsChanged(setExtensions);
+    const stopOpen = window.regenic.onExtensionOpen((payload) => {
+      setExtensionPage(null);
+      if (payload.thread_id) {
+        setNav("inbox");
+        setSelectedId(payload.thread_id);
+        if (payload.event_id) {
+          setLocatedEvent({ thread_id: payload.thread_id, event_id: payload.event_id });
+        }
+        return;
+      }
+      if (payload.recipe_id) setNav("recipes");
+    });
+    const stopFailed = window.regenic.onExtensionOpenFailed(() => {
+      setExtensionNotice(t("extension.openMissing"));
+    });
+    return () => {
+      active = false;
+      stopList();
+      stopOpen();
+      stopFailed();
+    };
+  }, [t]);
+  const publishExtensionBounds = useCallback(() => {
+    const rect = extensionSlot.current?.getBoundingClientRect();
+    if (!rect || rect.width < 1 || rect.height < 1) return;
+    window.regenic.setExtensionBounds({
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+    });
+  }, []);
+  const viewedExtension = extensionPage
+    ? extensions.find((item) => item.id === extensionPage.extensionId)
+    : undefined;
+  const viewedReady = Boolean(
+    extensionPage
+    && viewedExtension?.status === "ready"
+    && viewedExtension.pages.some((page) => page.id === extensionPage.pageId),
+  );
+  useEffect(() => {
+    if (!extensionPage || !viewedReady) {
+      window.regenic.hideExtension();
+      return;
+    }
+    let cancelled = false;
+    void window.regenic.showExtension(extensionPage.extensionId, extensionPage.pageId, extensionPage.query).then(() => {
+      if (!cancelled) publishExtensionBounds();
+    });
+    return () => {
+      cancelled = true;
+      window.regenic.hideExtension();
+    };
+  }, [extensionPage, viewedReady, publishExtensionBounds]);
+  useEffect(() => {
+    if (!extensionPage) return;
+    const extension = extensions.find((item) => item.id === extensionPage.extensionId);
+    if (!extension) return;
+    const hasPage = extension.pages.some((page) => page.id === extensionPage.pageId);
+    if (!hasPage || extension.status === "unavailable") {
+      extensionRestarting.current = false;
+      const reason = extension.reason && isMessageKey(extension.reason) ? t(extension.reason) : t("extension.unavailable");
+      setExtensionPage(null);
+      setExtensionNotice(reason);
+      return;
+    }
+    if (extension.status === "starting") {
+      extensionRestarting.current = true;
+      setExtensionNotice(t("extension.starting"));
+      return;
+    }
+    if (extensionRestarting.current) {
+      extensionRestarting.current = false;
+      setExtensionNotice(null);
+    }
+  }, [extensions, extensionPage, t]);
+  useEffect(() => {
+    if (!extensionPage) return;
+    const frame = window.requestAnimationFrame(publishExtensionBounds);
+    window.addEventListener("resize", publishExtensionBounds);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", publishExtensionBounds);
+    };
+  }, [extensionPage, extensionNotice, publishExtensionBounds, sidebarCollapsed, sidebarWidth]);
   const [reachability, setReachability] = useState<KernelReachability>("live");
   const [creating, setCreating] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -1377,6 +1484,7 @@ export function ConsoleApp() {
     });
   }, []);
   const openSearch = useCallback(() => {
+    setExtensionPage(null);
     setNav("search");
     window.requestAnimationFrame(() => {
       document.getElementById("context-query")?.focus();
@@ -1399,6 +1507,7 @@ export function ConsoleApp() {
       const target = NAV_SHORTCUTS[key];
       if (target) {
         event.preventDefault();
+        setExtensionPage(null);
         setNav(target);
       }
     };
@@ -1838,7 +1947,21 @@ export function ConsoleApp() {
         width={sidebarWidth}
         workCount={workCount}
         status={shellStatus}
-        onNav={setNav}
+        onNav={(next) => {
+          setExtensionPage(null);
+          setNav(next);
+        }}
+        extensions={extensions.flatMap((extension) =>
+          extension.status === "ready" ? extension.pages.map((page) => ({
+            key: `${extension.id}:${page.id}`,
+            label: page.label,
+            active: extensionPage?.extensionId === extension.id && extensionPage.pageId === page.id,
+            onClick: () => {
+              setExtensionNotice(null);
+              setExtensionPage({ extensionId: extension.id, pageId: page.id });
+            },
+          })) : [],
+        )}
         onSearch={openSearch}
         onToggle={toggleSidebar}
         onWidth={(width) => {
@@ -1869,7 +1992,16 @@ export function ConsoleApp() {
             </button>
           </div>
         ) : null}
-        {nav === "inbox" ? (
+        {extensionNotice ? (
+          <div className="connector-alert" role="alert">
+            <span className="connector-alert-message">{extensionNotice}</span>
+            <button type="button" className="ghost" onClick={() => setExtensionNotice(null)}>
+              {t("extension.dismiss")}
+            </button>
+          </div>
+        ) : null}
+        {extensionPage ? <div ref={extensionSlot} className="extension-slot" /> : null}
+        {!extensionPage && nav === "inbox" ? (
           <InboxWorkspace
             threads={listThreads}
             locateEventId={locatedEvent?.thread_id === selected?.id ? locatedEvent?.event_id : undefined}
@@ -1957,7 +2089,7 @@ export function ConsoleApp() {
             onOpenConnections={() => setNav("engine")}
           />
         ) : null}
-        {nav === "recipes" ? (
+        {!extensionPage && nav === "recipes" ? (
           <RecipesPage
             sources={recipeSources}
             conversations={recipeConversationOptions(listThreads)}
@@ -1969,16 +2101,20 @@ export function ConsoleApp() {
               setSelectedId(threadId);
               setNav("inbox");
             }}
+            onOpenExtension={(page) => {
+              setExtensionNotice(null);
+              setExtensionPage(page);
+            }}
           />
         ) : null}
-        {nav === "engine" ? (
+        {!extensionPage && nav === "engine" ? (
           <EnginePage
             engine={engine}
             error={error}
             onChanged={refresh}
           />
         ) : null}
-        {nav === "search" ? <SearchPage
+        {!extensionPage && nav === "search" ? <SearchPage
           onSettings={() => setNav("settings")}
           ask={askSeed}
           onAskConsumed={() => setAskSeed(null)}
@@ -1992,10 +2128,10 @@ export function ConsoleApp() {
           setLocatedEvent({ thread_id: thread.id, event_id: item.event.id });
           setNav("inbox");
         }} /> : null}
-        {nav === "status" ? (
+        {!extensionPage && nav === "status" ? (
           <StatusPage status={shellStatus} onOpenConnections={() => setNav("engine")} />
         ) : null}
-        {nav === "settings" ? (
+        {!extensionPage && nav === "settings" ? (
           <SettingsPage
             onChanged={refresh}
             onStoreCleared={resetWorkspace}

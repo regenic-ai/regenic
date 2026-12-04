@@ -478,7 +478,8 @@
 }
 
 .workspace > .columns,
-.workspace > .page {
+.workspace > .page,
+.workspace > .extension-slot {
   flex: 1 1 auto;
   min-height: 0;
   height: auto;
