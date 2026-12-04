@@ -1996,7 +1996,11 @@ export function ConsoleApp() {
           <StatusPage status={shellStatus} onOpenConnections={() => setNav("engine")} />
         ) : null}
         {nav === "settings" ? (
-          <SettingsPage onChanged={refresh} onStoreCleared={resetWorkspace} />
+          <SettingsPage
+            onChanged={refresh}
+            onStoreCleared={resetWorkspace}
+            onKernelChanged={resetWorkspace}
+          />
         ) : null}
       </div>
     </div>

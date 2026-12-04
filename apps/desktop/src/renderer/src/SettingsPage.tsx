@@ -70,9 +70,11 @@ function storeHasData(store: StoreView): boolean {
 export function SettingsPage({
   onChanged,
   onStoreCleared,
+  onKernelChanged,
 }: {
   onChanged: () => Promise<void>;
   onStoreCleared: () => Promise<void>;
+  onKernelChanged: () => Promise<void>;
 }) {
   const { locale, setLocale, t } = useLocale();
   const [mode, setMode] = useState<KernelMode>("local");
@@ -224,6 +226,7 @@ export function SettingsPage({
   const apply = async () => {
     setBusy(true);
     setError(null);
+    const previousOrigin = currentApiOrigin();
     try {
       const settings = await applyKernelSettings({
         mode,
@@ -240,7 +243,14 @@ export function SettingsPage({
       setDataDir(settings.dataDirectory);
       setDatabaseDriver(settings.databaseDriver ?? "sqlite");
       setSourceRetention(settings.sourceRetention ?? null);
-      await onChanged();
+      // Same address (for example only a new API key) keeps the open list.
+      // A different kernel must drop the in-memory inbox before the next read,
+      // or the digest skip/merge path paints the previous kernel's conversations.
+      if (settings.activeOrigin !== previousOrigin) {
+        await onKernelChanged();
+      } else {
+        await onChanged();
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("settings.applyError"));
     } finally {
