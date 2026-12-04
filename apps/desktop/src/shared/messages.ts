@@ -370,6 +370,7 @@ export const en = {
   "extension.reason.register": "Could not register with the kernel",
   "extension.reason.restart": "Stopped restarting after repeated exits",
   "extension.reason.health": "Did not respond to the health check",
+  "extension.reason.spawn": "The start command could not run",
   "chrome.degradedReach":
     "Sync is catching up at {origin}. The list may be a few seconds behind.",
   "chrome.sendTimedOut":
@@ -2104,6 +2105,7 @@ export const zh: Record<MessageKey, string> = {
   "extension.reason.register": "无法向内核注册",
   "extension.reason.restart": "反复退出，已停止重启",
   "extension.reason.health": "启动后没有响应健康检查",
+  "extension.reason.spawn": "启动命令没有跑起来",
   "chrome.degradedReach":
     "{origin} 上的同步还在追上。列表可能会慢几秒。",
   "chrome.sendTimedOut": "本机服务还在发这条。先等一会儿再看会话，可能已经发出去了。",

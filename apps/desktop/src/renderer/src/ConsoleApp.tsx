@@ -169,6 +169,7 @@ export function ConsoleApp() {
     query?: string;
   } | null>(null);
   const [extensionNotice, setExtensionNotice] = useState<string | null>(null);
+  const extensionRestarting = useRef(false);
   const extensionSlot = useRef<HTMLDivElement>(null);
   const [askSeed, setAskSeed] = useState<SearchAskRequest | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
@@ -227,8 +228,16 @@ export function ConsoleApp() {
       height: rect.height,
     });
   }, []);
+  const viewedExtension = extensionPage
+    ? extensions.find((item) => item.id === extensionPage.extensionId)
+    : undefined;
+  const viewedReady = Boolean(
+    extensionPage
+    && viewedExtension?.status === "ready"
+    && viewedExtension.pages.some((page) => page.id === extensionPage.pageId),
+  );
   useEffect(() => {
-    if (!extensionPage) {
+    if (!extensionPage || !viewedReady) {
       window.regenic.hideExtension();
       return;
     }
@@ -240,15 +249,28 @@ export function ConsoleApp() {
       cancelled = true;
       window.regenic.hideExtension();
     };
-  }, [extensionPage, publishExtensionBounds]);
+  }, [extensionPage, viewedReady, publishExtensionBounds]);
   useEffect(() => {
     if (!extensionPage) return;
     const extension = extensions.find((item) => item.id === extensionPage.extensionId);
     if (!extension) return;
-    if (extension.status === "ready" && extension.pages.some((page) => page.id === extensionPage.pageId)) return;
-    const reason = extension.reason && isMessageKey(extension.reason) ? t(extension.reason) : t("extension.unavailable");
-    setExtensionPage(null);
-    setExtensionNotice(reason);
+    const hasPage = extension.pages.some((page) => page.id === extensionPage.pageId);
+    if (!hasPage || extension.status === "unavailable") {
+      extensionRestarting.current = false;
+      const reason = extension.reason && isMessageKey(extension.reason) ? t(extension.reason) : t("extension.unavailable");
+      setExtensionPage(null);
+      setExtensionNotice(reason);
+      return;
+    }
+    if (extension.status === "starting") {
+      extensionRestarting.current = true;
+      setExtensionNotice(t("extension.starting"));
+      return;
+    }
+    if (extensionRestarting.current) {
+      extensionRestarting.current = false;
+      setExtensionNotice(null);
+    }
   }, [extensions, extensionPage, t]);
   useEffect(() => {
     if (!extensionPage) return;

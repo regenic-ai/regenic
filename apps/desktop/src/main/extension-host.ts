@@ -291,6 +291,13 @@ function startProcess(extension: RunningExtension): void {
   extension.status = "starting";
   extension.reason = undefined;
   publish();
+  child.on("error", (error: NodeJS.ErrnoException) => {
+    if (extension.child === child) extension.child = null;
+    if (error.code === "ESRCH") return;
+    extension.status = "unavailable";
+    extension.reason = "extension.reason.spawn";
+    publish();
+  });
   child.on("exit", () => {
     if (extension.child === child) extension.child = null;
     if (!extensions.has(extension.manifest.id) || !kernelUp || extension.status === "unavailable") {

@@ -79,6 +79,33 @@ describe("extension change feed", () => {
     }
   });
 
+  it("asks for a rebuild when the retained log no longer starts at the beginning", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const authorityStore = new SqliteAuthorityStore(path);
+    const Database = require("better-sqlite3");
+    const raw = new Database(path);
+    const feed = new ExtensionFeedConnection(path);
+    try {
+      const epoch = raw.prepare(`SELECT epoch FROM extension_feed_epoch WHERE id = 1`).get().epoch;
+      const insert = raw.prepare(`
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES ('recipe', 'upsert', ?, ?, '{}', ?)
+      `);
+      insert.run("old", "2000-01-01T00:00:00.000Z", epoch);
+      assert.throws(() => feed.read("0", 10, ["recipe"]), { code: "rebuild_required" });
+      insert.run("kept", new Date().toISOString(), epoch);
+      assert.throws(() => feed.read("0", 10, ["recipe"]), { code: "rebuild_required" });
+      const resumed = feed.read("1", 10, ["recipe"]);
+      assert.deepEqual(resumed.changes.map((change) => change.record_id), ["kept"]);
+    } finally {
+      raw.close();
+      feed.close?.();
+      authorityStore.close?.();
+    }
+  });
+
   it("asks for a rebuild when a snapshot cursor is unknown and ignores malformed message ids", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
     roots.push(root);
