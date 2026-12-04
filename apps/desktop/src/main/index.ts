@@ -41,6 +41,7 @@ import {
   noteKernelLost,
   noteKernelReady,
   openExtensionRecord,
+  publishExtensionTheme,
   removeExtension,
   setExtensionBounds,
   showExtension,
@@ -546,6 +547,7 @@ function broadcastLocale(locale: "en" | "zh"): void {
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send("regenic:locale", locale);
   }
+  publishExtensionTheme();
 }
 
 function clearSidecarRestartTimers(): void {
@@ -581,14 +583,52 @@ function scheduleSidecarRestart(port: number): void {
   sidecarRestartTimer = setTimeout(() => {
     sidecarRestartTimer = null;
     if (!sidecarRestartArmed || quitting || sidecar) return;
-    try {
-      spawnSidecar(port);
-    } catch (error) {
-      process.stderr.write(`[kernel] restart failed ${error instanceof Error ? error.message : error}\n`);
-      scheduleSidecarRestart(port);
-    }
+    void restartSidecar(port);
   }, delay);
   sidecarRestartTimer.unref?.();
+}
+
+function personalKernelProbe() {
+  const postgres = loadDesktopPreference(settingsFile()).database?.driver === "postgres";
+  return postgres
+    ? (origin: string) => probeKernelAuthority(origin, "postgres")
+    : probeKernelMode;
+}
+
+function runningSidecar(): ChildProcess | null {
+  return sidecar;
+}
+
+/** Spawn the replacement kernel, then register extensions only after it answers. */
+async function restartSidecar(port: number): Promise<void> {
+  if (!sidecarRestartArmed || quitting || runningSidecar()) return;
+  let child: ChildProcess;
+  try {
+    child = spawnSidecar(port);
+  } catch (error) {
+    process.stderr.write(`[kernel] restart failed ${error instanceof Error ? error.message : error}\n`);
+    scheduleSidecarRestart(port);
+    return;
+  }
+  const stillThisProcess = () => runningSidecar() === child && child.exitCode == null;
+  try {
+    await waitForPersonalKernel({
+      origin: apiOrigin,
+      probe: personalKernelProbe(),
+      isAlive: stillThisProcess,
+    });
+  } catch (error) {
+    process.stderr.write(`[kernel] restart not ready ${error instanceof Error ? error.message : error}\n`);
+    if (!sidecarRestartArmed || quitting) return;
+    if (stillThisProcess()) {
+      sidecar = null;
+      child.kill();
+      scheduleSidecarRestart(port);
+    }
+    return;
+  }
+  if (!sidecarRestartArmed || quitting || runningSidecar() !== child) return;
+  void noteKernelReady();
 }
 
 function requestSidecarStop(): ChildProcess | null {
@@ -667,7 +707,7 @@ function dataDirectoryError(key: string): Error {
   return new Error(translate(locale, key));
 }
 
-function spawnSidecar(port: number): void {
+function spawnSidecar(port: number): ChildProcess {
   const { database, blobRoot } = currentDataPaths();
   const apiEntry = join(repoRoot(), "apps/api/dist/main.js");
   if (!existsSync(apiEntry)) {
@@ -707,6 +747,7 @@ function spawnSidecar(port: number): void {
     }
   });
   noteSidecarSpawned();
+  return child;
 }
 
 function installPersonalApiKeyInjection(): void {
@@ -822,9 +863,7 @@ async function startLocalKernel(options?: { forceSpawn?: boolean }): Promise<voi
     spawnSidecar(picked.port);
     await waitForPersonalKernel({
       origin: apiOrigin,
-      probe: postgres
-        ? (origin) => probeKernelAuthority(origin, "postgres")
-        : probeKernelMode,
+      probe: personalKernelProbe(),
       isAlive: () => sidecar != null && sidecar.exitCode == null,
     });
     sidecarRestartArmed = true;
@@ -1350,6 +1389,7 @@ app.whenReady().then(async () => {
     getOrigin: () => apiOrigin,
     getPersonalKey: () => personalApiKey,
     getDataRoot: () => currentDataPaths().dataRoot,
+    getLocale: () => loadDesktopPreference(settingsFile()).locale,
     nodeBinary,
     localKernel: () => {
       const preference = loadDesktopPreference(settingsFile());

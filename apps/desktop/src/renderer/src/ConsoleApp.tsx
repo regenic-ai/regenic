@@ -1910,12 +1910,12 @@ export function ConsoleApp() {
           setNav(next);
         }}
         extensions={extensions.flatMap((extension) =>
-          extension.pages.map((page) => ({
+          extension.status === "ready" ? extension.pages.map((page) => ({
             key: `${extension.id}:${page.id}`,
             label: page.label,
             active: extensionPage?.extensionId === extension.id && extensionPage.pageId === page.id,
             onClick: () => setExtensionPage({ extensionId: extension.id, pageId: page.id }),
-          })),
+          })) : [],
         )}
         onSearch={openSearch}
         onToggle={toggleSidebar}

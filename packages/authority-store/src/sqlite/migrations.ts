@@ -1854,7 +1854,7 @@ export const MIGRATIONS = [
       BEGIN
         INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
         VALUES (
-          'work_item', 'upsert', NEW.id, NEW.updated_at,
+          'work_item', 'upsert', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           json_object(
             'thread_id', NEW.thread_id,
             'recipe_id', NEW.recipe_id,
@@ -1877,7 +1877,7 @@ export const MIGRATIONS = [
       BEGIN
         INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
         VALUES (
-          'work_item', 'upsert', NEW.id, NEW.updated_at,
+          'work_item', 'upsert', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           json_object(
             'thread_id', NEW.thread_id,
             'recipe_id', NEW.recipe_id,
@@ -1906,7 +1906,7 @@ export const MIGRATIONS = [
       BEGIN
         INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
         VALUES (
-          'work_run', 'upsert', NEW.id, NEW.updated_at,
+          'work_run', 'upsert', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           json_object(
             'work_item_id', NEW.work_item_id,
             'recipe_id', NEW.recipe_id,
@@ -1931,7 +1931,7 @@ export const MIGRATIONS = [
       BEGIN
         INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
         VALUES (
-          'work_run', 'upsert', NEW.id, NEW.updated_at,
+          'work_run', 'upsert', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           json_object(
             'work_item_id', NEW.work_item_id,
             'recipe_id', NEW.recipe_id,
@@ -1961,7 +1961,7 @@ export const MIGRATIONS = [
       BEGIN
         INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
         VALUES (
-          'delivery', 'upsert', NEW.id, NEW.updated_at,
+          'delivery', 'upsert', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           json_object(
             'work_item_id', NEW.work_item_id,
             'recipe_id', NEW.recipe_id,
@@ -1986,7 +1986,7 @@ export const MIGRATIONS = [
       BEGIN
         INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
         VALUES (
-          'delivery', 'upsert', NEW.id, NEW.updated_at,
+          'delivery', 'upsert', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           json_object(
             'work_item_id', NEW.work_item_id,
             'recipe_id', NEW.recipe_id,

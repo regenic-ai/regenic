@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { session, WebContentsView, type BrowserWindow } from "electron";
+import { extensionLoopbackUrl, extensionProtocolSupported } from "./extension-protocol";
 
 export interface ExtensionPageView {
   id: string;
@@ -49,6 +50,7 @@ export interface ExtensionHostDeps {
   getOrigin: () => string;
   getPersonalKey: () => string | null;
   getDataRoot: () => string;
+  getLocale: () => "en" | "zh";
   nodeBinary: () => string;
   localKernel: () => boolean;
 }
@@ -56,8 +58,9 @@ export interface ExtensionHostDeps {
 const extensions = new Map<string, RunningExtension>();
 let deps: ExtensionHostDeps | null = null;
 let removed = new Set<string>();
+let duplicates: ExtensionStatus[] = [];
 let kernelUp = false;
-let waitingForKernel: Promise<void> | null = null;
+let registration: Promise<void> = Promise.resolve();
 
 export function installExtensionHost(next: ExtensionHostDeps): void {
   deps = next;
@@ -66,17 +69,19 @@ export function installExtensionHost(next: ExtensionHostDeps): void {
 export async function noteKernelReady(): Promise<void> {
   if (!deps?.localKernel()) return;
   kernelUp = true;
-  loadRemoved();
-  await discover();
-  await attachAll();
+  const run = registration.then(async () => {
+    if (!kernelUp) return;
+    loadRemoved();
+    await discover();
+    if (!kernelUp) return;
+    await attachAll();
+  });
+  registration = run.then(() => undefined, () => undefined);
+  await run;
 }
 
 export function noteKernelLost(): void {
   kernelUp = false;
-  if (!deps?.localKernel() || waitingForKernel) return;
-  waitingForKernel = waitForKernel().finally(() => {
-    waitingForKernel = null;
-  });
 }
 
 export async function stopExtensionHost(): Promise<void> {
@@ -87,14 +92,15 @@ export async function stopExtensionHost(): Promise<void> {
 }
 
 export function listExtensions(): ExtensionStatus[] {
-  return [...extensions.values()].map(statusOf);
+  return [...extensions.values()].map(statusOf).concat(duplicates);
 }
 
 export async function showExtension(extensionId: string, pageId: string, query?: string): Promise<void> {
   const extension = extensions.get(extensionId);
   const page = extension?.manifest.pages?.find((item) => item.id === pageId);
   const window = deps?.getWindow();
-  if (!extension || !page || !window || extension.status !== "ready") return;
+  const pageUrl = extension && page ? extensionLoopbackUrl(extension.port, page.path, query) : null;
+  if (!extension || !page || !window || extension.status !== "ready" || !pageUrl) return;
   if (!extension.view) {
     extension.view = new WebContentsView({
       webPreferences: {
@@ -132,14 +138,19 @@ export async function showExtension(extensionId: string, pageId: string, query?:
     });
     window.contentView.addChildView(extension.view);
   }
-  const theme = currentTheme();
-  const url = new URL(`http://127.0.0.1:${extension.port}${page.path}`);
-  if (query) {
-    for (const [key, value] of new URLSearchParams(query)) url.searchParams.set(key, value);
+  const theme = extensionTheme();
+  const target = new URL(pageUrl);
+  target.searchParams.set("theme", theme.mode);
+  target.searchParams.set("locale", theme.locale);
+  await extension.view.webContents.loadURL(target.toString());
+  extension.view.webContents.send("regenic:theme", theme);
+}
+
+export function publishExtensionTheme(): void {
+  const theme = extensionTheme();
+  for (const extension of extensions.values()) {
+    extension.view?.webContents.send("regenic:theme", theme);
   }
-  url.searchParams.set("theme", theme);
-  await extension.view.webContents.loadURL(url.toString());
-  extension.view.webContents.send("regenic:theme", { mode: theme, locale: "zh", font_scale: 1 });
 }
 
 export function setExtensionBounds(bounds: { x: number; y: number; width: number; height: number }): void {
@@ -176,7 +187,12 @@ export async function extensionSummary(recipeId: string): Promise<{
   const summary = extension?.manifest.summaries?.find((item) => item.slot === "recipe");
   if (!extension || !summary) return null;
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const url = `http://127.0.0.1:${extension.port}${summary.path}?recipe_id=${encodeURIComponent(recipeId)}&timezone=${encodeURIComponent(timezone)}`;
+  const url = extensionLoopbackUrl(
+    extension.port,
+    summary.path,
+    new URLSearchParams({ recipe_id: recipeId, timezone }).toString(),
+  );
+  if (!url) return null;
   const response = await fetch(url, {
     headers: { "X-Regenic-Page-Secret": extension.pageSecret },
     signal: AbortSignal.timeout(2000),
@@ -190,6 +206,11 @@ export async function extensionSummary(recipeId: string): Promise<{
 }
 
 export async function removeExtension(id: string): Promise<void> {
+  if (id.startsWith("duplicate:")) {
+    duplicates = duplicates.filter((item) => item.id !== id);
+    publish();
+    return;
+  }
   const extension = extensions.get(id);
   if (extension) {
     await retire(extension, true);
@@ -201,6 +222,7 @@ export async function removeExtension(id: string): Promise<void> {
 }
 
 async function discover(): Promise<void> {
+  duplicates = [];
   const root = process.env.REGENIC_EXTENSION_DIR;
   if (!root || !existsSync(root)) return;
   const { readdirSync } = await import("node:fs");
@@ -216,7 +238,7 @@ async function discover(): Promise<void> {
       continue;
     }
     if (!manifest.id || !manifest.start?.command || removed.has(manifest.id)) continue;
-    if (!String(manifest.protocol).startsWith("1")) {
+    if (!extensionProtocolSupported(manifest.protocol)) {
       extensions.set(manifest.id, failed(manifest, directory, "协议版本不符"));
       continue;
     }
@@ -224,7 +246,11 @@ async function discover(): Promise<void> {
       extensions.set(manifest.id, failed(manifest, directory, "声明不完整"));
       continue;
     }
-    if (extensions.has(manifest.id)) continue;
+    if (extensions.has(manifest.id)) {
+      const existing = extensions.get(manifest.id);
+      if (existing && existing.directory !== directory) noteDuplicate(manifest);
+      continue;
+    }
     const port = await freePort();
     const dataDir = join(deps!.getDataRoot(), "extensions", manifest.id);
     mkdirSync(dataDir, { recursive: true });
@@ -331,6 +357,10 @@ async function register(extension: RunningExtension): Promise<boolean> {
 
 async function attachAll(): Promise<void> {
   for (const extension of extensions.values()) {
+    if (!kernelUp) {
+      publish();
+      return;
+    }
     if (extension.port === 0) continue;
     if (!await register(extension)) {
       extension.status = "unavailable";
@@ -359,21 +389,6 @@ async function retire(extension: RunningExtension, deleteData: boolean): Promise
   extension.child = null;
   detachView(extension);
   if (deleteData) rmSync(extension.dataDir, { recursive: true, force: true });
-}
-
-async function waitForKernel(): Promise<void> {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    await delay(500);
-    if (kernelUp) return;
-    if (!deps?.getPersonalKey()) continue;
-    const response = await fetch(`${deps.getOrigin()}/v1/me/engine?detail=0`, {
-      headers: { "x-regenic-personal-key": deps.getPersonalKey()! },
-    }).catch(() => null);
-    if (!response?.ok) continue;
-    kernelUp = true;
-    await attachAll();
-    return;
-  }
 }
 
 export async function openExtensionRecord(payload: { target?: string; record_id?: string }): Promise<void> {
@@ -423,8 +438,20 @@ function failed(manifest: Manifest, directory: string, reason: string): RunningE
   };
 }
 
-function currentTheme(): "light" | "dark" {
-  return "light";
+function extensionTheme(): { mode: "light" | "dark"; locale: "en" | "zh"; font_scale: number } {
+  return { mode: "light", locale: deps?.getLocale() ?? "zh", font_scale: 1 };
+}
+
+function noteDuplicate(manifest: Manifest): void {
+  const id = `duplicate:${manifest.id}`;
+  if (duplicates.some((item) => item.id === id)) return;
+  duplicates.push({
+    id,
+    name: manifest.name || manifest.id,
+    status: "unavailable",
+    reason: "标识重复",
+    pages: [],
+  });
 }
 
 function removedFile(): string {
