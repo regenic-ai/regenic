@@ -463,8 +463,26 @@ export function SettingsPage({
               <div className="dispatch-rules">
                 {([
                   ["high_hint_disposition", "settings.dispatchHigh", "settings.dispatchHighHint"],
+                  ["task", "settings.dispatchTask", "settings.dispatchTaskHint", "settings.dispatchCurrent"],
+                  ["assistant", "settings.dispatchAssistant", "settings.dispatchAssistantHint", "settings.dispatchOutside"],
                   ["default_disposition", "settings.dispatchDefault", "settings.dispatchDefaultHint"],
-                ] as const).map(([field, label, hint]) => (
+                ] as const).map((row) => {
+                  if (row.length === 4) {
+                    const [, label, hint, fixed] = row;
+                    return (
+                      <div className="dispatch-rule" key={label}>
+                        <div className="dispatch-rule-text">
+                          <span className="settings-label">
+                            <strong>{t(label)}</strong>
+                            <InfoTip label={t(label)}>{t(hint)}</InfoTip>
+                          </span>
+                        </div>
+                        <span className="dispatch-fixed">{t(fixed)}</span>
+                      </div>
+                    );
+                  }
+                  const [field, label, hint] = row;
+                  return (
                   <div className="dispatch-rule" key={field}>
                     <div className="dispatch-rule-text">
                       <span className="settings-label">
@@ -487,7 +505,8 @@ export function SettingsPage({
                       ))}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : null}
             <div className="settings-footer">
