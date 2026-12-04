@@ -4,6 +4,7 @@ import { useLocale } from "./LocaleContext";
 import {
   ConnectIcon,
   ConnectedAppsHint,
+  ExtensionIcon,
   FlowIcon,
   InboxIcon,
   SearchIcon,
@@ -196,7 +197,7 @@ function StatusMenu({
 }
 
 export function Sidebar({
-  nav,
+  nav: selected,
   collapsed,
   width,
   workCount,
@@ -224,6 +225,7 @@ export function Sidebar({
 }) {
   const { t } = useLocale();
   const toggleLabel = collapsed ? t("shell.expand") : t("shell.collapse");
+  const nav: NavId | null = extensions.some((item) => item.active) ? null : selected;
   return (
     <nav className={`sidebar${collapsed ? " collapsed" : ""}`} aria-label={t("shell.nav")}>
       <div className="sidebar-head">
@@ -281,7 +283,7 @@ export function Sidebar({
           <NavItem
             key={item.key}
             label={item.label}
-            icon={<FlowIcon />}
+            icon={<ExtensionIcon />}
             active={item.active}
             collapsed={collapsed}
             onClick={item.onClick}

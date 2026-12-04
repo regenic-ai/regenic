@@ -44,6 +44,41 @@ describe("extension change feed", () => {
     }
   });
 
+  it("publishes recipe names in the snapshot and on rename, disable and delete", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const authorityStore = new SqliteAuthorityStore(path);
+    const Database = require("better-sqlite3");
+    const raw = new Database(path);
+    const feed = new ExtensionFeedConnection(path);
+    try {
+      raw.prepare(`
+        INSERT INTO recipes (id, org_id, name, match_json, executor_type, executor_config_json, created_at, updated_at)
+        VALUES ('recipe-1', 'org', '交付跟进', '{}', 'dsh', '{}', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')
+      `).run();
+      const snapshot = feed.snapshot(undefined, 10, ["recipe"]);
+      assert.deepEqual(snapshot.changes.map((change) => [change.record_id, change.record.name, change.record.enabled]), [
+        ["recipe-1", "交付跟进", true],
+      ]);
+      assert.equal(feed.snapshot(undefined, 10, ["message"]).changes.length, 0);
+
+      raw.prepare(`UPDATE recipes SET updated_at = '2026-12-02T00:00:00.000Z' WHERE id = 'recipe-1'`).run();
+      raw.prepare(`UPDATE recipes SET name = '订单交付跟进', enabled = 0 WHERE id = 'recipe-1'`).run();
+      raw.prepare(`DELETE FROM recipes WHERE id = 'recipe-1'`).run();
+      const changes = feed.read(snapshot.next, 10, ["recipe"]).changes;
+      assert.deepEqual(changes.map((change) => [change.op, change.record?.name ?? null, change.record?.enabled ?? null]), [
+        ["upsert", "订单交付跟进", false],
+        ["delete", null, null],
+      ]);
+      assert.ok(feed.info(["recipe"]).kinds[0].fields.some((field) => field.name === "name"));
+    } finally {
+      raw.close();
+      feed.close?.();
+      authorityStore.close?.();
+    }
+  });
+
   it("asks for a rebuild when a snapshot cursor is unknown and ignores malformed message ids", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
     roots.push(root);

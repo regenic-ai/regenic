@@ -427,6 +427,9 @@ describe("local ingestion persistence", () => {
         "extension_delivery_insert",
         "extension_delivery_update",
         "extension_delivery_delete",
+        "extension_recipe_insert",
+        "extension_recipe_update",
+        "extension_recipe_delete",
       ]) {
         legacy.exec(`DROP TRIGGER IF EXISTS ${trigger};`);
       }

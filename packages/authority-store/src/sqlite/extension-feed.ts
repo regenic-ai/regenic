@@ -4,7 +4,7 @@ import Database from "better-sqlite3";
 const RETENTION_DAYS = 30;
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
-const KINDS = ["message", "conversation", "work_item", "work_run", "delivery"] as const;
+const KINDS = ["message", "conversation", "work_item", "work_run", "delivery", "recipe"] as const;
 
 export type ExtensionKind = (typeof KINDS)[number];
 
@@ -343,6 +343,9 @@ function snapshotRows(database: Database.Database): Array<{
       `SELECT id, work_item_id, recipe_id, kind, status, attempts, created_at, updated_at FROM work_deliveries`,
     )
     .all() as Array<Record<string, string | number | null>>;
+  const recipes = database
+    .prepare(`SELECT id, name, enabled, created_at, updated_at FROM recipes`)
+    .all() as Array<{ id: string; name: string; enabled: number; created_at: string; updated_at: string }>;
   const rows = [
     ...messages.map((row) => ({
       kind: "message",
@@ -409,6 +412,17 @@ function snapshotRows(database: Database.Database): Array<{
         updated_at: row.updated_at,
       }),
     })),
+    ...recipes.map((row) => ({
+      kind: "recipe",
+      record_id: row.id,
+      at: row.updated_at,
+      record_json: JSON.stringify({
+        name: row.name,
+        enabled: row.enabled === 1,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      }),
+    })),
   ];
   rows.sort((left, right) => left.kind.localeCompare(right.kind) || left.record_id.localeCompare(right.record_id));
   return rows;
@@ -452,6 +466,12 @@ const FIELD_SCHEMA = [
     ["kind", "enum"],
     ["status", "enum"],
     ["attempts", "number"],
+    ["created_at", "time"],
+    ["updated_at", "time"],
+  ]),
+  fields("recipe", [
+    ["name", "string"],
+    ["enabled", "boolean"],
     ["created_at", "time"],
     ["updated_at", "time"],
   ]),

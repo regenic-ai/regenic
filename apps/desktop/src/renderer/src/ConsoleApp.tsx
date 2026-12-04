@@ -1442,6 +1442,7 @@ export function ConsoleApp() {
     });
   }, []);
   const openSearch = useCallback(() => {
+    setExtensionPage(null);
     setNav("search");
     window.requestAnimationFrame(() => {
       document.getElementById("context-query")?.focus();
@@ -1464,6 +1465,7 @@ export function ConsoleApp() {
       const target = NAV_SHORTCUTS[key];
       if (target) {
         event.preventDefault();
+        setExtensionPage(null);
         setNav(target);
       }
     };

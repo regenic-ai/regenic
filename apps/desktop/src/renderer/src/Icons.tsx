@@ -73,6 +73,17 @@ export function FlowIcon() {
   );
 }
 
+export function ExtensionIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+      <rect x="3" y="3" width="5" height="5" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="10" y="3" width="5" height="5" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="3" y="10" width="5" height="5" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M12.5 10v5M10 12.5h5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function FilterIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">

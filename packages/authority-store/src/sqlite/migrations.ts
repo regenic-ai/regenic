@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 92;
+export const LATEST_SCHEMA_VERSION = 93;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2007,6 +2007,53 @@ export const MIGRATIONS = [
         VALUES (
           'delivery', 'delete', OLD.id,
           strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL,
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+    `,
+  },
+  {
+    version: 93,
+    sql: `
+      INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+      SELECT 'recipe', 'upsert', id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+             json_object('name', name, 'enabled', json(CASE WHEN enabled = 1 THEN 'true' ELSE 'false' END),
+                         'created_at', created_at, 'updated_at', updated_at),
+             (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+      FROM recipes
+      ORDER BY created_at, id;
+
+      CREATE TRIGGER extension_recipe_insert
+      AFTER INSERT ON recipes
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'recipe', 'upsert', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          json_object('name', NEW.name, 'enabled', json(CASE WHEN NEW.enabled = 1 THEN 'true' ELSE 'false' END),
+                      'created_at', NEW.created_at, 'updated_at', NEW.updated_at),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_recipe_update
+      AFTER UPDATE ON recipes
+      WHEN OLD.name != NEW.name OR OLD.enabled != NEW.enabled OR OLD.created_at != NEW.created_at
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'recipe', 'upsert', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          json_object('name', NEW.name, 'enabled', json(CASE WHEN NEW.enabled = 1 THEN 'true' ELSE 'false' END),
+                      'created_at', NEW.created_at, 'updated_at', NEW.updated_at),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_recipe_delete
+      AFTER DELETE ON recipes
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'recipe', 'delete', OLD.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL,
           (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
         );
       END;

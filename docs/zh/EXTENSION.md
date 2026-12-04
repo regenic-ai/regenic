@@ -161,6 +161,7 @@ interface RecordChange {
 | `work_item` | `thread_id`、`recipe_id`、`unit_kind`、`status`、`created_at`、`updated_at` |
 | `work_run` | `work_item_id`、`recipe_id`、`executor_type`、`trigger_kind`、`status`、`created_at`、`updated_at` |
 | `delivery` | `work_item_id`、`recipe_id`、`kind`、`status`、`attempts`、`created_at`、`updated_at` |
+| `recipe` | `name`、`enabled`、`created_at`、`updated_at`。`record_id` 就是其他种类里的 `recipe_id`，用来把 id 显示成名字。不给匹配条件和执行器配置 |
 
 枚举字段以后可能出现新取值。扩展遇到不认识的取值时按「其他」处理，不报错。
 
