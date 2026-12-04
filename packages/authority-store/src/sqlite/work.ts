@@ -952,6 +952,20 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
   }).immediate();
 }
 
+function hidesOnSuccess(
+  db: Database.Database,
+  orgId: string,
+  item: WorkItem,
+  run: WorkRun,
+): boolean {
+  if (run.hide_on_success !== undefined) return run.hide_on_success === true;
+  if (!item.recipe_id) return false;
+  const recipe = db.prepare(
+    "SELECT hide_on_success FROM recipes WHERE org_id = ? AND id = ?",
+  ).get(orgId, item.recipe_id) as { hide_on_success: number } | undefined;
+  return recipe?.hide_on_success === 1;
+}
+
 function foldWorkThreadWithinTransaction(
   db: Database.Database,
   orgId: string,
@@ -997,7 +1011,7 @@ function closeQuietWorkWithinTransaction(
       JSON.stringify({ work_item_id: savedItem.id, run_id: run.id, reason: "quiet_completed" }),
       now, now,
     );
-  if (run.hide_on_success === true) {
+  if (hidesOnSuccess(db, orgId, savedItem, run)) {
     foldWorkThreadWithinTransaction(db, orgId, savedItem.thread_id, savedItem.visibility_intent_version ?? 0, now);
   }
 }
@@ -1058,7 +1072,7 @@ function finishSuccessfulWorkWithinTransaction(
       WHERE org_id = ? AND id = ? AND current_run_id = ?`)
       .run(run.id, now, orgId, item.id, run.id);
   }
-  if (run.hide_on_success === true) {
+  if (hidesOnSuccess(db, orgId, item, run)) {
     foldWorkThreadWithinTransaction(db, orgId, item.thread_id, item.visibility_intent_version ?? 0, now);
   }
 }
