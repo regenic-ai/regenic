@@ -75,6 +75,7 @@ import {
 } from "./recipe-trigger";
 import { conversationNamesFromRecords } from "./conversation-directory";
 import { recipeConversationTitle, recipeTextMatches, recipeTitleMatches } from "./recipe-match";
+import { recordClassFromType } from "./record-class";
 import { isPushInboxDecision } from "./inbox-query";
 import {
   openOrUpdateWorkItem,
@@ -1844,12 +1845,14 @@ function previewCreate(
 
 function eventContextMetadata(
   record: IngestRecord,
-): Pick<NewEvent, "thread_id" | "actor_id" | "required_scope_ids" | "direction_tags" | "weight_hints" | "attrs"> {
+): Pick<NewEvent, "thread_id" | "actor_id" | "required_scope_ids" | "direction_tags" | "weight_hints" | "attrs" | "surface_direction" | "record_class"> {
   const attrs = {
     ...(record.attrs ? structuredClone(record.attrs) : {}),
     ...(record.thread?.id ? { native_thread_id: record.thread.id } : {}),
     ...(record.parent_external_id ? { parent_external_id: record.parent_external_id } : {}),
   };
+  const surface = surfaceFromParts([...(record.content ?? [])]);
+  const recordClass = recordClassFromType(record.type);
   return {
     thread_id: conversationId(record.source, record.external_id),
     actor_id: record.actor.id,
@@ -1859,6 +1862,8 @@ function eventContextMetadata(
     ...(record.direction_tags ? { direction_tags: [...new Set(record.direction_tags)].sort() } : {}),
     ...(record.weight_hints ? { weight_hints: structuredClone(record.weight_hints) } : {}),
     ...(Object.keys(attrs).length ? { attrs } : {}),
+    ...(surface?.direction ? { surface_direction: surface.direction } : {}),
+    ...(recordClass ? { record_class: recordClass } : {}),
   };
 }
 

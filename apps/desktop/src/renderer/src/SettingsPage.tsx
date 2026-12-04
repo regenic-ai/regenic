@@ -590,6 +590,8 @@ export function SettingsPage({
             </div>
           </section>
 
+          <ExtensionSettings />
+
           <DatabaseSettings engineMode={savedKernel.mode} onChanged={async () => {
             const settings = await fetchKernelSettings();
             setActiveOrigin(settings.activeOrigin);
@@ -920,5 +922,42 @@ function StoreStat({
       <span className="store-stat-value">{value}</span>
       <span className="store-stat-label">{label}</span>
     </button>
+  );
+}
+
+function ExtensionSettings() {
+  const [items, setItems] = useState<Array<{
+    id: string;
+    name: string;
+    status: "starting" | "ready" | "unavailable";
+    reason?: string;
+  }>>([]);
+  useEffect(() => {
+    let active = true;
+    void window.regenic.listExtensions().then((next) => {
+      if (active) setItems(next);
+    });
+    return window.regenic.onExtensionsChanged((next) => {
+      if (active) setItems(next);
+    });
+  }, []);
+  if (items.length === 0) return null;
+  return (
+    <section className="settings-card">
+      <header className="settings-card-head">
+        <h2>扩展</h2>
+      </header>
+      <ul className="settings-list">
+        {items.map((item) => (
+          <li key={item.id}>
+            <span>{item.name}</span>
+            <span className="muted">{item.status === "ready" ? "运行中" : item.reason ?? "启动中"}</span>
+            <button type="button" className="ghost" onClick={() => void window.regenic.removeExtension(item.id)}>
+              移除
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

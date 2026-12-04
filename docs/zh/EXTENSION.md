@@ -59,7 +59,7 @@ Regenic 提供：
 
 桌面端像管理本机 sidecar 一样管理扩展：
 
-1. 内核就绪后，桌面端为每个扩展分配本机端口和数据目录，生成两份凭据。此时还不启动扩展。
+1. 内核就绪后，桌面端为每个扩展分配本机端口和数据目录，生成两份凭据。此时还不启动扩展。数据目录按扩展 `id` 放在当前数据目录下，重启沿用同一个目录。启动命令是 `node` 时，用桌面端启动 sidecar 的那个 Node 可执行文件，不依赖终端里的 PATH。
 2. 启动时传入环境变量：
 
 | 变量 | 含义 |
@@ -146,7 +146,7 @@ interface RecordChange {
 4. **删除：** 记录被删除、清理或回收时推出 `delete`。扩展必须把它从自己的数据里去掉。
 5. **至少一次：** 同一条变更可能重复送达。扩展按 `(kind, record_id, seq)` 去重。
 6. **续读：** 扩展保存 `next`，下次从这里读。`has_more` 为假表示已追到最新。
-7. **快照：** 首次读取或需要重建时，翻完 `snapshot`。快照是某一时刻的冻结，翻页期间新发生的变更不进入这些页。响应是 `SnapshotPage`。每一页的 `next` 都是冻结时刻的日志位置，不是最后一页返回时的日志尾部。`has_more` 为真时返回 `cursor`，用它请求下一页；最后一页没有 `cursor`，`has_more` 为假。翻完后从 `next` 续读，冻结之后的变更从这里补上。快照里的 `record_id` 与变更流相同。
+7. **快照：** 首次读取或需要重建时，翻完 `snapshot`。快照是某一时刻的冻结，翻页期间新发生的变更不进入这些页。记录按 `kind`、`record_id` 固定排序，`cursor` 是这条顺序上的位置。响应是 `SnapshotPage`。每一页的 `next` 都是冻结时刻的日志位置，不是最后一页返回时的日志尾部。`has_more` 为真时返回 `cursor`，用它请求下一页；最后一页没有 `cursor`，`has_more` 为假。翻完后从 `next` 续读，冻结之后的变更从这里补上。快照里的 `record_id` 与变更流相同。
 8. **纪元：** 内核换库、清库或切换数据目录后，`epoch` 改变。扩展发现纪元变化时，丢掉自己的数据，从快照重建。
 9. **保留：** 默认保留 30 天。`kinds` 返回 `oldest_at` 和 `retention_days`。`after` 早于保留范围时返回 `410`，错误码 `rebuild_required`，扩展走快照。
 10. **不含正文：** 消息不给正文和附件。
@@ -210,7 +210,7 @@ interface ExtensionTheme {
 
 ### 5.2 摘要位置
 
-链路页预留一个摘要位置。桌面主进程向声明了 `slot: "recipe"` 的扩展请求 `GET <path>?recipe_id=<id>`，带上页面凭据：
+链路页预留一个摘要位置。桌面主进程向声明了 `slot: "recipe"` 的扩展请求 `GET <path>?recipe_id=<id>&timezone=<tz>`，带上页面凭据。`timezone` 是桌面端当前的 IANA 时区，例如 `Asia/Shanghai`。
 
 ```ts
 interface ExtensionSummary {

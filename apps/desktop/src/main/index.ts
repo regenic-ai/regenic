@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   app,
   BrowserWindow,
@@ -32,6 +32,20 @@ import {
   type ResolvedDataPaths,
 } from "./data-directory";
 import { openDownloadName } from "./download-name";
+import {
+  extensionNodeBinary,
+  extensionSummary,
+  hideExtension,
+  installExtensionHost,
+  listExtensions,
+  noteKernelLost,
+  noteKernelReady,
+  openExtensionRecord,
+  removeExtension,
+  setExtensionBounds,
+  showExtension,
+  stopExtensionHost,
+} from "./extension-host";
 import {
   applyStoreRelocation,
   inspectSourceRetention,
@@ -277,8 +291,7 @@ function currentDataPaths(): ResolvedDataPaths {
 }
 
 function nodeBinary(): string {
-  const npmBinary = process.env.npm_node_execpath;
-  return process.env.NODE_BINARY ?? (npmBinary && /^node(?:\.exe)?$/i.test(basename(npmBinary)) ? npmBinary : "node");
+  return extensionNodeBinary();
 }
 
 function preloadPath(): string {
@@ -579,6 +592,7 @@ function scheduleSidecarRestart(port: number): void {
 }
 
 function requestSidecarStop(): ChildProcess | null {
+  void stopExtensionHost();
   disarmSidecarRestart();
   const child = sidecar;
   sidecar = null;
@@ -688,6 +702,7 @@ function spawnSidecar(port: number): void {
       sidecarStableTimer = null;
     }
     if (sidecarRestartArmed && !quitting) {
+      noteKernelLost();
       scheduleSidecarRestart(port);
     }
   });
@@ -813,6 +828,7 @@ async function startLocalKernel(options?: { forceSpawn?: boolean }): Promise<voi
       isAlive: () => sidecar != null && sidecar.exitCode == null,
     });
     sidecarRestartArmed = true;
+    void noteKernelReady();
   } catch (error) {
     if (await stopOwnedSidecarForRelease()) releaseOwnedStoreLock();
     throw error;
@@ -1329,6 +1345,27 @@ app.whenReady().then(async () => {
   setHostLanguage(preferredLocale(app.getPreferredSystemLanguages(), app.getLocale()));
   applyAppIcon();
   installPersonalApiKeyInjection();
+  installExtensionHost({
+    getWindow: () => mainWindow,
+    getOrigin: () => apiOrigin,
+    getPersonalKey: () => personalApiKey,
+    getDataRoot: () => currentDataPaths().dataRoot,
+    nodeBinary,
+    localKernel: () => loadKernelPreference(settingsFile()).mode !== "custom",
+  });
+  ipcMain.handle("regenic:extensions-list", () => listExtensions());
+  ipcMain.handle("regenic:extension-show", async (_event, input: { extensionId?: string; pageId?: string; query?: string }) => {
+    if (input?.extensionId && input.pageId) await showExtension(input.extensionId, input.pageId, input.query);
+  });
+  ipcMain.on("regenic:extension-bounds", (_event, bounds: { x: number; y: number; width: number; height: number }) => {
+    setExtensionBounds(bounds);
+  });
+  ipcMain.on("regenic:extension-hide", () => hideExtension());
+  ipcMain.handle("regenic:extension-summary", async (_event, recipeId: string) => extensionSummary(String(recipeId ?? "")));
+  ipcMain.handle("regenic:extension-remove", async (_event, id: string) => removeExtension(String(id)));
+  ipcMain.on("regenic:extension-open-record", (_event, payload: { target?: string; record_id?: string }) => {
+    void openExtensionRecord(payload);
+  });
   ipcMain.handle("regenic:show-console", async () => {
     showConsole();
   });

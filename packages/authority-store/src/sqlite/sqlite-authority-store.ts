@@ -1187,6 +1187,12 @@ export class SqliteAuthorityStore
           `,
         )
         .run(orgId);
+      this.database.prepare(`DELETE FROM extension_changes`).run();
+      this.database.prepare(`DELETE FROM extension_snapshot_rows`).run();
+      this.database.prepare(`DELETE FROM extension_snapshots`).run();
+      this.database
+        .prepare(`UPDATE extension_feed_epoch SET epoch = lower(hex(randomblob(16))) WHERE id = 1`)
+        .run();
       const after = this.storeFootprint(orgId);
       return {
         cleared: {

@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 91;
+export const LATEST_SCHEMA_VERSION = 92;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -1721,6 +1721,295 @@ export const MIGRATIONS = [
         stopped_at TEXT NOT NULL,
         PRIMARY KEY (org_id, recipe_id, thread_id)
       );
+    `,
+  },
+  {
+    version: 92,
+    sql: `
+      ALTER TABLE events ADD COLUMN direction TEXT CHECK (direction IN ('inbound', 'outbound'));
+      ALTER TABLE events ADD COLUMN record_class TEXT;
+
+      CREATE TABLE extension_feed_epoch (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        epoch TEXT NOT NULL
+      );
+      INSERT INTO extension_feed_epoch (id, epoch) VALUES (1, lower(hex(randomblob(16))));
+
+      CREATE TABLE extension_changes (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        op TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
+        record_id TEXT NOT NULL,
+        at TEXT NOT NULL,
+        record_json TEXT,
+        epoch TEXT NOT NULL
+      );
+      CREATE INDEX extension_changes_kind_seq_idx ON extension_changes (kind, seq);
+
+      CREATE TABLE extension_snapshots (
+        id TEXT PRIMARY KEY,
+        next_seq TEXT NOT NULL,
+        epoch TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE extension_snapshot_rows (
+        snapshot_id TEXT NOT NULL REFERENCES extension_snapshots(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        op TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        at TEXT NOT NULL,
+        record_json TEXT,
+        PRIMARY KEY (snapshot_id, position)
+      );
+
+      CREATE TRIGGER extension_message_insert
+      AFTER INSERT ON events
+      WHEN NEW.operation = 'tombstone'
+        OR IFNULL((
+          SELECT record_json FROM extension_changes
+          WHERE kind = 'message' AND record_id = json_array(NEW.source, NEW.external_id)
+          ORDER BY seq DESC LIMIT 1
+        ), '') != json_object(
+          'thread_id', NEW.thread_id,
+          'source', NEW.source,
+          'actor_id', NEW.actor_id,
+          'occurred_at', NEW.occurred_at,
+          'direction', NEW.direction,
+          'record_class', NEW.record_class
+        )
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'message',
+          CASE WHEN NEW.operation = 'tombstone' THEN 'delete' ELSE 'upsert' END,
+          json_array(NEW.source, NEW.external_id),
+          NEW.ingested_at,
+          CASE WHEN NEW.operation = 'tombstone' THEN NULL ELSE json_object(
+            'thread_id', NEW.thread_id,
+            'source', NEW.source,
+            'actor_id', NEW.actor_id,
+            'occurred_at', NEW.occurred_at,
+            'direction', NEW.direction,
+            'record_class', NEW.record_class
+          ) END,
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_conversation_insert
+      AFTER INSERT ON thread_heads
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'conversation',
+          'upsert',
+          NEW.thread_id,
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          json_object(
+            'thread_id', NEW.thread_id,
+            'display_name', NEW.display_name,
+            'source', (SELECT source FROM events WHERE id = NEW.face_event_id),
+            'last_activity_at', NEW.face_occurred_at
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_conversation_update
+      AFTER UPDATE ON thread_heads
+      WHEN IFNULL(OLD.display_name, '') != IFNULL(NEW.display_name, '')
+        OR OLD.face_occurred_at != NEW.face_occurred_at
+        OR OLD.face_event_id != NEW.face_event_id
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'conversation',
+          'upsert',
+          NEW.thread_id,
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          json_object(
+            'thread_id', NEW.thread_id,
+            'display_name', NEW.display_name,
+            'source', (SELECT source FROM events WHERE id = NEW.face_event_id),
+            'last_activity_at', NEW.face_occurred_at
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_conversation_delete
+      AFTER DELETE ON thread_heads
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'conversation', 'delete', OLD.thread_id,
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL,
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_work_item_insert
+      AFTER INSERT ON work_items
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'work_item', 'upsert', NEW.id, NEW.updated_at,
+          json_object(
+            'thread_id', NEW.thread_id,
+            'recipe_id', NEW.recipe_id,
+            'unit_kind', NEW.thread_facet,
+            'status', NEW.status,
+            'created_at', NEW.created_at,
+            'updated_at', NEW.updated_at
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_work_item_update
+      AFTER UPDATE ON work_items
+      WHEN OLD.thread_id != NEW.thread_id
+        OR IFNULL(OLD.recipe_id, '') != IFNULL(NEW.recipe_id, '')
+        OR OLD.thread_facet != NEW.thread_facet
+        OR OLD.status != NEW.status
+        OR OLD.created_at != NEW.created_at
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'work_item', 'upsert', NEW.id, NEW.updated_at,
+          json_object(
+            'thread_id', NEW.thread_id,
+            'recipe_id', NEW.recipe_id,
+            'unit_kind', NEW.thread_facet,
+            'status', NEW.status,
+            'created_at', NEW.created_at,
+            'updated_at', NEW.updated_at
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_work_item_delete
+      AFTER DELETE ON work_items
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'work_item', 'delete', OLD.id,
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL,
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_work_run_insert
+      AFTER INSERT ON work_runs
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'work_run', 'upsert', NEW.id, NEW.updated_at,
+          json_object(
+            'work_item_id', NEW.work_item_id,
+            'recipe_id', NEW.recipe_id,
+            'executor_type', NEW.executor_type,
+            'trigger_kind', NEW.trigger_kind,
+            'status', NEW.status,
+            'created_at', NEW.created_at,
+            'updated_at', NEW.updated_at
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_work_run_update
+      AFTER UPDATE ON work_runs
+      WHEN OLD.work_item_id != NEW.work_item_id
+        OR OLD.recipe_id != NEW.recipe_id
+        OR OLD.executor_type != NEW.executor_type
+        OR IFNULL(OLD.trigger_kind, '') != IFNULL(NEW.trigger_kind, '')
+        OR OLD.status != NEW.status
+        OR OLD.created_at != NEW.created_at
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'work_run', 'upsert', NEW.id, NEW.updated_at,
+          json_object(
+            'work_item_id', NEW.work_item_id,
+            'recipe_id', NEW.recipe_id,
+            'executor_type', NEW.executor_type,
+            'trigger_kind', NEW.trigger_kind,
+            'status', NEW.status,
+            'created_at', NEW.created_at,
+            'updated_at', NEW.updated_at
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_work_run_delete
+      AFTER DELETE ON work_runs
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'work_run', 'delete', OLD.id,
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL,
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_delivery_insert
+      AFTER INSERT ON work_deliveries
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'delivery', 'upsert', NEW.id, NEW.updated_at,
+          json_object(
+            'work_item_id', NEW.work_item_id,
+            'recipe_id', NEW.recipe_id,
+            'kind', NEW.kind,
+            'status', NEW.status,
+            'attempts', NEW.attempts,
+            'created_at', NEW.created_at,
+            'updated_at', NEW.updated_at
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_delivery_update
+      AFTER UPDATE ON work_deliveries
+      WHEN OLD.work_item_id != NEW.work_item_id
+        OR OLD.recipe_id != NEW.recipe_id
+        OR OLD.kind != NEW.kind
+        OR OLD.status != NEW.status
+        OR OLD.attempts != NEW.attempts
+        OR OLD.created_at != NEW.created_at
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'delivery', 'upsert', NEW.id, NEW.updated_at,
+          json_object(
+            'work_item_id', NEW.work_item_id,
+            'recipe_id', NEW.recipe_id,
+            'kind', NEW.kind,
+            'status', NEW.status,
+            'attempts', NEW.attempts,
+            'created_at', NEW.created_at,
+            'updated_at', NEW.updated_at
+          ),
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
+
+      CREATE TRIGGER extension_delivery_delete
+      AFTER DELETE ON work_deliveries
+      BEGIN
+        INSERT INTO extension_changes (kind, op, record_id, at, record_json, epoch)
+        VALUES (
+          'delivery', 'delete', OLD.id,
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL,
+          (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
+        );
+      END;
     `,
   },
 ] as const;

@@ -120,6 +120,37 @@ export interface RegenicDesktop {
   getHostStats: () => Promise<HostStats>;
   reportOpenConversation: (input: { threadId: string | null; nav: string }) => void;
   reportPageVisibility: (state: string) => void;
+  listExtensions: () => Promise<Array<{
+    id: string;
+    name: string;
+    status: "starting" | "ready" | "unavailable";
+    reason?: string;
+    pages: Array<{ id: string; label: string }>;
+  }>>;
+  onExtensionsChanged: (listener: (items: Array<{
+    id: string;
+    name: string;
+    status: "starting" | "ready" | "unavailable";
+    reason?: string;
+    pages: Array<{ id: string; label: string }>;
+  }>) => void) => () => void;
+  showExtension: (extensionId: string, pageId: string, query?: string) => Promise<void>;
+  hideExtension: () => void;
+  setExtensionBounds: (bounds: { x: number; y: number; width: number; height: number }) => void;
+  extensionSummary: (recipeId: string) => Promise<{
+    extension_id?: string;
+    items: Array<{ label: string; value: string; hint?: string }>;
+    page?: { page_id: string; query?: string };
+  } | null>;
+  removeExtension: (id: string) => Promise<void>;
+  onExtensionOpen: (listener: (payload: {
+    target: string;
+    thread_id?: string;
+    event_id?: string;
+    recipe_id?: string;
+    run_id?: string;
+  }) => void) => () => void;
+  onExtensionOpenFailed: (listener: () => void) => () => void;
 }
 
 declare global {

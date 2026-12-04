@@ -109,6 +109,10 @@ export class PersonalRuntimeService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  sqliteDatabasePath(): string | undefined {
+    return this.options?.database;
+  }
+
   startAfterListen(): void {
     markKernelReady();
     this.scheduleCompact();

@@ -1,0 +1,59 @@
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Param,
+  Put,
+  Body,
+  Query,
+  UseGuards,
+} from "@nestjs/common";
+import { PersonalApiGuard } from "./personal-api.guard";
+import { ExtensionRegistry, type ExtensionRegistration } from "./extension-registry";
+import { ExtensionFeedService } from "./extension-feed.service";
+
+@Controller("v1/me")
+@UseGuards(PersonalApiGuard)
+export class ExtensionAdminController {
+  constructor(
+    @Inject(ExtensionRegistry) private readonly registry: ExtensionRegistry,
+    @Inject(ExtensionFeedService) private readonly feed: ExtensionFeedService,
+  ) {}
+
+  @Put("extensions/:id")
+  @HttpCode(204)
+  put(@Param("id") id: string, @Body() body: ExtensionRegistration): void {
+    if (!body || body.id !== id || !body.token || !Array.isArray(body.subscribe)) {
+      throw new HttpException(
+        { error: { code: "invalid_registration", message: "Registration does not match the extension id" } },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    this.registry.put(id, body);
+  }
+
+  @Delete("extensions/:id")
+  @HttpCode(204)
+  remove(@Param("id") id: string): void {
+    this.registry.delete(id);
+  }
+
+  @Get("extensions/resolve")
+  resolve(
+    @Query("target") target: string,
+    @Query("record_id") recordId: string,
+  ): { thread_id?: string; event_id?: string; recipe_id?: string; run_id?: string } {
+    const found = this.feed.resolve(target, recordId);
+    if (!found) {
+      throw new HttpException(
+        { error: { code: "not_found", message: "Record was not found" } },
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return found;
+  }
+}

@@ -155,6 +155,19 @@ const SIDEBAR_COLLAPSED_KEY = "regenic.sidebar.collapsed";
 export function ConsoleApp() {
   const { t, locale } = useLocale();
   const [nav, setNav] = useState<NavId>("inbox");
+  const [extensions, setExtensions] = useState<Array<{
+    id: string;
+    name: string;
+    status: "starting" | "ready" | "unavailable";
+    reason?: string;
+    pages: Array<{ id: string; label: string }>;
+  }>>([]);
+  const [extensionPage, setExtensionPage] = useState<{
+    extensionId: string;
+    pageId: string;
+    query?: string;
+  } | null>(null);
+  const extensionSlot = useRef<HTMLDivElement>(null);
   const [askSeed, setAskSeed] = useState<SearchAskRequest | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1",
@@ -174,6 +187,58 @@ export function ConsoleApp() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [locatedEvent, setLocatedEvent] = useState<{ thread_id: string; event_id: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void window.regenic.listExtensions().then((items) => {
+      if (active) setExtensions(items);
+    });
+    const stopList = window.regenic.onExtensionsChanged(setExtensions);
+    const stopOpen = window.regenic.onExtensionOpen((payload) => {
+      setExtensionPage(null);
+      if (payload.thread_id) {
+        setNav("inbox");
+        setSelectedId(payload.thread_id);
+        if (payload.event_id) {
+          setLocatedEvent({ thread_id: payload.thread_id, event_id: payload.event_id });
+        }
+        return;
+      }
+      if (payload.recipe_id) setNav("recipes");
+    });
+    const stopFailed = window.regenic.onExtensionOpenFailed(() => {
+      setError("这条记录已经不在了");
+    });
+    return () => {
+      active = false;
+      stopList();
+      stopOpen();
+      stopFailed();
+    };
+  }, []);
+  useEffect(() => {
+    if (!extensionPage) {
+      window.regenic.hideExtension();
+      return;
+    }
+    const publish = () => {
+      const rect = extensionSlot.current?.getBoundingClientRect();
+      if (!rect || rect.width < 1 || rect.height < 1) return;
+      window.regenic.setExtensionBounds({
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+      });
+    };
+    void window.regenic.showExtension(extensionPage.extensionId, extensionPage.pageId, extensionPage.query).then(publish);
+    const frame = window.requestAnimationFrame(publish);
+    window.addEventListener("resize", publish);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", publish);
+      window.regenic.hideExtension();
+    };
+  }, [extensionPage, sidebarCollapsed, sidebarWidth]);
   const [reachability, setReachability] = useState<KernelReachability>("live");
   const [creating, setCreating] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -1838,7 +1903,18 @@ export function ConsoleApp() {
         width={sidebarWidth}
         workCount={workCount}
         status={shellStatus}
-        onNav={setNav}
+        onNav={(next) => {
+          setExtensionPage(null);
+          setNav(next);
+        }}
+        extensions={extensions.flatMap((extension) =>
+          extension.pages.map((page) => ({
+            key: `${extension.id}:${page.id}`,
+            label: page.label,
+            active: extensionPage?.extensionId === extension.id && extensionPage.pageId === page.id,
+            onClick: () => setExtensionPage({ extensionId: extension.id, pageId: page.id }),
+          })),
+        )}
         onSearch={openSearch}
         onToggle={toggleSidebar}
         onWidth={(width) => {
@@ -1869,7 +1945,8 @@ export function ConsoleApp() {
             </button>
           </div>
         ) : null}
-        {nav === "inbox" ? (
+        {extensionPage ? <div ref={extensionSlot} className="extension-slot" /> : null}
+        {!extensionPage && nav === "inbox" ? (
           <InboxWorkspace
             threads={listThreads}
             locateEventId={locatedEvent?.thread_id === selected?.id ? locatedEvent?.event_id : undefined}
@@ -1957,7 +2034,7 @@ export function ConsoleApp() {
             onOpenConnections={() => setNav("engine")}
           />
         ) : null}
-        {nav === "recipes" ? (
+        {!extensionPage && nav === "recipes" ? (
           <RecipesPage
             sources={recipeSources}
             conversations={recipeConversationOptions(listThreads)}
@@ -1969,16 +2046,17 @@ export function ConsoleApp() {
               setSelectedId(threadId);
               setNav("inbox");
             }}
+            onOpenExtension={(page) => setExtensionPage(page)}
           />
         ) : null}
-        {nav === "engine" ? (
+        {!extensionPage && nav === "engine" ? (
           <EnginePage
             engine={engine}
             error={error}
             onChanged={refresh}
           />
         ) : null}
-        {nav === "search" ? <SearchPage
+        {!extensionPage && nav === "search" ? <SearchPage
           onSettings={() => setNav("settings")}
           ask={askSeed}
           onAskConsumed={() => setAskSeed(null)}
@@ -1992,10 +2070,10 @@ export function ConsoleApp() {
           setLocatedEvent({ thread_id: thread.id, event_id: item.event.id });
           setNav("inbox");
         }} /> : null}
-        {nav === "status" ? (
+        {!extensionPage && nav === "status" ? (
           <StatusPage status={shellStatus} onOpenConnections={() => setNav("engine")} />
         ) : null}
-        {nav === "settings" ? (
+        {!extensionPage && nav === "settings" ? (
           <SettingsPage onChanged={refresh} onStoreCleared={resetWorkspace} />
         ) : null}
       </div>

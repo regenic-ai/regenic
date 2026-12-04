@@ -207,6 +207,7 @@ export function Sidebar({
   onWidth,
   onResizeDrag,
   resizeMax,
+  extensions = [],
 }: {
   nav: NavId;
   collapsed: boolean;
@@ -219,6 +220,7 @@ export function Sidebar({
   onWidth: (width: number) => void;
   onResizeDrag: (dragging: boolean) => void;
   resizeMax: () => number;
+  extensions?: Array<{ key: string; label: string; active: boolean; onClick: () => void }>;
 }) {
   const { t } = useLocale();
   const toggleLabel = collapsed ? t("shell.expand") : t("shell.collapse");
@@ -275,6 +277,16 @@ export function Sidebar({
           shortcut="3"
           onClick={() => onNav("engine")}
         />
+        {extensions.map((item) => (
+          <NavItem
+            key={item.key}
+            label={item.label}
+            icon={<FlowIcon />}
+            active={item.active}
+            collapsed={collapsed}
+            onClick={item.onClick}
+          />
+        ))}
       </div>
       <div className="sidebar-foot">
         <StatusMenu

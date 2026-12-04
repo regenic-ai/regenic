@@ -307,6 +307,9 @@ export interface NewEvent extends SourceIdentity {
   direction_tags?: string[];
   weight_hints?: WeightHints;
   attrs?: Record<string, JsonValue>;
+  /** Direction taken from the message surface. Not `direction_tags`. */
+  surface_direction?: "inbound" | "outbound";
+  record_class?: string;
   occurred_at: string;
   expected_head_id: string | null;
 }
