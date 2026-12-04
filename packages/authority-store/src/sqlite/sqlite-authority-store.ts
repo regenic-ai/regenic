@@ -138,6 +138,7 @@ import type {
   ClaimSyncWork,
   RenewSyncWork,
   SettleSyncWork,
+  ReleaseSyncStream,
   UnassignedSyncWorkQuery,
   SyncWorkIdentity,
   WakeUnassignedSyncWork,
@@ -404,6 +405,7 @@ import {
   setInstallationStatus,
   settleAttempt,
   settleSyncWork,
+  releaseSyncStream,
   updateInstallationConfig,
   wakeUnassignedSyncWork,
   releaseFinishedExecutorPolls,
@@ -1851,6 +1853,11 @@ export class SqliteAuthorityStore
   ): Promise<SyncWorkRecord | null> {
     this.assertWritable();
     return settleSyncWork(this.database, input);
+  }
+
+  async releaseSyncStream(input: ReleaseSyncStream): Promise<void> {
+    this.assertWritable();
+    return releaseSyncStream(this.database, input);
   }
 
   async hasUnassignedSyncWork(

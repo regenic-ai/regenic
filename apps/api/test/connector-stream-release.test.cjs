@@ -21,8 +21,48 @@ function releaseFixture() {
     created_at: "2026-01-01T00:00:00.000Z",
     updated_at: "2026-01-01T00:00:00.000Z",
   };
+  const members = [
+    {
+      installation_id: "dsh-1",
+      stream_key: "session:sess-1",
+      thread_id: "dsh:sess-1",
+      generation: 1,
+      discovered_at: "2026-01-01T00:00:00.000Z",
+      last_seen_at: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      installation_id: "dsh-1",
+      stream_key: "session:sess-keep",
+      thread_id: "dsh:sess-keep",
+      generation: 1,
+      discovered_at: "2026-01-01T00:00:00.000Z",
+      last_seen_at: "2026-01-01T00:00:00.000Z",
+    },
+  ];
+  const released = [];
+  let pref = null;
   const store = {
     findInstallation: async (id) => (id === installation.id ? installation : null),
+    getSyncCatalog: async () => ({
+      members: members.map((item) => ({ ...item })),
+      catalog: {
+        installation_id: "dsh-1",
+        complete: false,
+        generation: 1,
+        updated_at: "2026-01-01T00:00:00.000Z",
+      },
+    }),
+    releaseSyncStream: async (input) => {
+      released.push(input.stream_key);
+      const index = members.findIndex((item) => item.stream_key === input.stream_key);
+      if (index >= 0) {
+        members.splice(index, 1);
+      }
+    },
+    getUiPref: async () => pref,
+    putUiPref: async (_org, _key, value) => {
+      pref = value;
+    },
   };
   const connectors = new MemoryConnectorRegistry();
   const egress = new MemoryEgressRegistry();
@@ -73,7 +113,16 @@ function releaseFixture() {
   state.streamCatchingUp.add("dsh-1:session:sess-1");
   state.streamCatchingUp.add("dsh-1:session:sess-keep");
   state.publishStreams();
-  return { service, connectors, egress, kept, state };
+  return {
+    service,
+    connectors,
+    egress,
+    kept,
+    state,
+    released,
+    members,
+    pref: () => pref,
+  };
 }
 
 test("release strips the installation prefix, drops that pace error, and stays idempotent", async () => {
@@ -100,6 +149,12 @@ test("release strips the installation prefix, drops that pace error, and stays i
     "token expired",
   );
 
+  assert.deepEqual(f.released, ["session:sess-1"]);
+  assert.deepEqual(f.members.map((item) => item.stream_key), ["session:sess-keep"]);
+  assert.match(f.pref(), /dsh:sess-1/);
+  assert.equal(f.state.streamIsReleased("dsh-1", "session:sess-1"), true);
+  await f.state.resumeReleasedStream("dsh-1", "dsh:sess-1");
+  assert.equal(f.state.streamIsReleased("dsh-1", "session:sess-1"), false);
   const second = await f.service.releaseStream("dsh-1", "dsh-1:session:sess-1");
   assert.deepEqual(second, { released: false });
   assert.equal(f.connectors.get("dsh-1", "session:sess-keep")?.source, "dsh-session");

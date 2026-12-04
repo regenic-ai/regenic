@@ -124,6 +124,13 @@ export interface RenewSyncWork {
 
 export type SyncWorkOutcome = "succeeded" | "retry" | "failed" | "cancelled";
 
+export interface ReleaseSyncStream {
+  installation_id: string;
+  /** Raw stream key, without the installation prefix. */
+  stream_key: string;
+  now: string;
+}
+
 export interface SettleSyncWork {
   id: string;
   owner: string;
@@ -194,6 +201,11 @@ export interface SyncWorkStore {
   claimSyncWork(input: ClaimSyncWork): Promise<SyncWorkRecord[]>;
   renewSyncWork(input: RenewSyncWork): Promise<boolean>;
   settleSyncWork(input: SettleSyncWork): Promise<SyncWorkRecord | null>;
+  /**
+   * One stream left the catalog. Drops that member and its phase, and cancels
+   * queued work that is not attached to a sync run. Other members stay.
+   */
+  releaseSyncStream(input: ReleaseSyncStream): Promise<void>;
   hasUnassignedSyncWork(query?: UnassignedSyncWorkQuery): Promise<boolean>;
   listUnassignedSyncWorkIdentities(
     query: Pick<UnassignedSyncWorkQuery, "installation_id"> & {

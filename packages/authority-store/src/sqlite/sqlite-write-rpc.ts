@@ -199,6 +199,7 @@ export const AUTHORITY_WRITE_METHODS = [
   "claimSyncWork",
   "renewSyncWork",
   "settleSyncWork",
+  "releaseSyncStream",
   "wakeUnassignedSyncWork",
   "releaseFinishedExecutorPolls",
   "applySyncCatalogPage",

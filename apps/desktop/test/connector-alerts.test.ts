@@ -308,6 +308,32 @@ describe("connector alerts", () => {
     assert.equal(alerts[0].installationId, null);
   });
 
+  it("does not attach a pull-level missing session to another stream", () => {
+    const view = engine({
+      installations: [
+        installation({ id: "feishu-1", connector_type: "feishu", label: "Feishu" }),
+        installation({ id: "dsh-1", connector_type: "dsh-session", label: "DSH" }),
+      ],
+      pull: pull({
+        last_error: 'session "sess-9" not found',
+        streams: [
+          {
+            stream_key: "feishu-1:chat:oc_1",
+            thread_id: "feishu:oc_1",
+            label: "Feishu",
+            phase: "error",
+            last_error: "token expired",
+          },
+        ],
+      }),
+    });
+    const alerts = bannerAlerts(connectorAnomalies(view));
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].name, "Feishu");
+    assert.equal(alerts[0].message, "Feishu: token expired");
+    assert.deepEqual(releasableStreams(connectorAnomalies(view)), []);
+  });
+
   it("keeps a missing session off the banner and records why it is gone", () => {
     const view = engine({
       installations: [

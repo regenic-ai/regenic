@@ -406,6 +406,17 @@ export class MemorySyncStore implements SyncStore {
     this.states.delete(stateKey(installationId, streamKey));
   }
 
+  omitCatalogMember(installationId: string, streamKey: string): void {
+    const current = this.catalogs.get(installationId);
+    if (!current) {
+      return;
+    }
+    this.catalogs.set(installationId, {
+      members: current.members.filter((member) => member.stream_key !== streamKey),
+      catalog: current.catalog ? { ...current.catalog } : null,
+    });
+  }
+
   clear(installationId?: string): void {
     if (!installationId) {
       this.catalogs.clear();

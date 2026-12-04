@@ -284,30 +284,37 @@ function pullAnomalies(
     return anomalies;
   }
   const gone = sessionGoneId(top);
+  if (gone !== undefined) {
+    const owned = anomalies.some((item) =>
+      item.kind === "resource_gone" &&
+      item.streamKey &&
+      (gone === null || item.detail === gone)
+    );
+    if (!owned) {
+      anomalies.unshift({
+        kind: "resource_gone",
+        installationId: null,
+        connectorName: "",
+        code: "session_gone",
+        detail: gone,
+        streamKey: null,
+        subject: null,
+        note: null,
+      });
+    }
+    return anomalies;
+  }
   const named = anomalies.find((item) => item.installationId) ?? anomalies[0];
-  anomalies.unshift(
-    gone === undefined
-      ? {
-          kind: "stream_failed",
-          installationId: named?.installationId ?? null,
-          connectorName: named?.connectorName ?? "",
-          code: "pull_failed",
-          detail: top,
-          streamKey: null,
-          subject: null,
-          note: pull.last_error_hint ?? pull.network?.hint ?? null,
-        }
-      : {
-          kind: "resource_gone",
-          installationId: named?.installationId ?? null,
-          connectorName: named?.connectorName ?? "",
-          code: "session_gone",
-          detail: gone,
-          streamKey: named?.streamKey ?? null,
-          subject: named?.subject ?? null,
-          note: null,
-        },
-  );
+  anomalies.unshift({
+    kind: "stream_failed",
+    installationId: named?.installationId ?? null,
+    connectorName: named?.connectorName ?? "",
+    code: "pull_failed",
+    detail: top,
+    streamKey: null,
+    subject: null,
+    note: pull.last_error_hint ?? pull.network?.hint ?? null,
+  });
   return anomalies;
 }
 

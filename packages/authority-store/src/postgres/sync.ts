@@ -24,6 +24,7 @@ import type {
   ClaimSyncWork,
   RenewSyncWork,
   SettleSyncWork,
+  ReleaseSyncStream,
   UnassignedSyncWorkQuery,
   SyncWorkIdentity,
   WakeUnassignedSyncWork,
@@ -1654,6 +1655,21 @@ async function streamOutsideCompleteCatalog(db: PgSql, client: PoolClient, insta
     );
     return (member.rowCount ?? 0) === 0;
   }
+
+export async function releaseSyncStream(db: PgSql, input: ReleaseSyncStream): Promise<void> {
+  const streamKey = input.stream_key.trim();
+  if (!streamKey || streamKey === SYNC_CATALOG_STREAM) {
+    return;
+  }
+  await db.withTx(async (client) => {
+    await db.execute(
+      `DELETE FROM connector_stream_members WHERE installation_id = $1 AND stream_key = $2`,
+      [input.installation_id, streamKey],
+      client,
+    );
+    await dropStreamsLeftCatalog(db, client, input.installation_id, [streamKey], input.now);
+  });
+}
 
 async function dropStreamsLeftCatalog(db: PgSql, client: PoolClient, installationId: string, streamKeys: readonly string[], now: string): Promise<void> {
     if (streamKeys.length === 0) {
