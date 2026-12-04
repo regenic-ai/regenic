@@ -453,6 +453,9 @@ async function pollClaimedDueWorkStreams(
         });
         return;
       }
+      if (await settleReleasedStream(state, store, item)) {
+        return;
+      }
       if (item.lane === "live" || item.lane === "interactive") {
         if (item.lane === "interactive") {
           const thread = threadForSyncStream({
@@ -727,6 +730,9 @@ async function pollClaimedDueWorkStreams(
           idleMs,
           error: null as unknown,
         };
+        if (await settleReleasedStream(state, store, item)) {
+          return;
+        }
         state.rememberStreamPace(result);
         await rememberEngineResult(
           engine,
@@ -786,6 +792,9 @@ async function pollClaimedDueWorkStreams(
           acceptedCount: summary.accepted_count,
         });
       } catch (error) {
+        if (await settleReleasedStream(state, store, item)) {
+          return;
+        }
         retryCount += 1;
         if (looksLikeSyncPressure(error)) {
           claimPressure = true;
@@ -883,6 +892,24 @@ async function releaseStaleInteractiveClaim(
   });
 }
 
+async function settleReleasedStream(
+  state: ConnectorState,
+  store: ConnectorRuntimeStore,
+  item: SyncWorkRecord,
+): Promise<boolean> {
+  await state.reinforceReleasedStreams(item.installation_id);
+  if (!state.streamIsReleased(item.installation_id, item.stream_key)) {
+    return false;
+  }
+  await store.settleSyncWork({
+    id: item.id,
+    owner: state.dueWorkOwner,
+    now: new Date().toISOString(),
+    outcome: "cancelled",
+  });
+  return true;
+}
+
 async function settleDueWork(
   state: ConnectorState,
   store: ConnectorRuntimeStore,
@@ -963,6 +990,7 @@ export async function discoverCatalogDueWork(
         });
       }
     }
+    await state.reinforceReleasedStreams(installation.id);
     const head = await store.getSyncCatalogHead(installation.id);
     if (head.member_count === 0) {
       return;
@@ -1128,6 +1156,7 @@ export async function runCatalogTick(state: ConnectorState): Promise<void> {
           pages: catalogRefreshPages({ catalogTick: true }),
           force: false,
         });
+        await state.reinforceReleasedStreams(installation.id);
         await enqueueDueWorkFromCatalog(state,
           store,
           installation.id,

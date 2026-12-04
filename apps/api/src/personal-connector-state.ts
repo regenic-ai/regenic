@@ -98,12 +98,18 @@ export interface ConnectorState {
   ): Promise<ConnectorInstallation>;
   installSecrets(): ConnectorSecrets;
   catchUp(installationId: string): Promise<void>;
+  /** True when the operator stopped this stream and has not opened it since. */
+  streamIsReleased(installationId: string, streamKey: string): boolean;
+  /** Drop released streams again after a catalog refresh tries to bring them back. */
+  reinforceReleasedStreams(installationId: string): Promise<void>;
+  /** Opening that conversation resumes its sync. */
+  resumeReleasedStream(installationId: string, threadId: string): Promise<void>;
 }
 
 type ConnectorDependencies = Pick<ConnectorState,
   "runtime" | "inbox" | "drivers" | "kernelRuntime" | "exclusiveStream" |
   "publishStreams" | "rememberStreamMeta" | "rememberStreamPace" | "requireInstallation" | "installSecrets" | "catchUp" |
-  "refreshSyncSettings"
+  "refreshSyncSettings" | "streamIsReleased" | "reinforceReleasedStreams" | "resumeReleasedStream"
 > & { maintenanceHeld(): boolean; liveRuntimeOwned(): boolean };
 
 export function createConnectorState(input: ConnectorDependencies): ConnectorState {
@@ -168,9 +174,11 @@ export type ConnectorDueWorkState = Pick<ConnectorState,
   "runtime" | "drivers" | "inbox" | "kernelRuntime" | "quota" | "pushGate" | "pushReconcileInflight" | "pushReconcileNotes" | "syncSettings" | "refreshSyncSettings" | "maintenanceHold" | "ownsLiveRuntime" |
   "catalogSizeByInstall" | "dueWorkLimiters" | "dueWorkOwner" | "exclusiveStream" |
   "publishStreams" | "rememberStreamMeta" | "rememberStreamPace" | "requireInstallation" |
+  "streamIsReleased" | "reinforceReleasedStreams" |
   "streamCatchingUp" | "streamPulling" | "streamPullingHistory" | "streamPullingMedia">;
 export type ConnectorLiveState = Pick<ConnectorState,
   "runtime" | "drivers" | "inbox" | "quota" | "maintenanceHold" | "ownsLiveRuntime" | "exclusiveStream" |
   "focusSlot" | "focusGeneration" | "hydrateCooldown" | "liveKickCooldown" |
   "publishStreams" | "rememberStreamMeta" | "rememberStreamPace" | "requireInstallation" |
+  "resumeReleasedStream" |
   "streamMeta" | "streamPulling" | "streamPullingHistory" | "streamPullingMedia">;

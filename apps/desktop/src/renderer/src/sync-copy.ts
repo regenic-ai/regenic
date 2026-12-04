@@ -4,7 +4,7 @@ import {
   isSoftSyncFailure,
   laterCheckMovedPast,
   resolveHardFailure,
-} from "./connector-alerts.ts";
+} from "./connector-anomalies.ts";
 import type {
   EngineInstallationView,
   SyncProgressView,

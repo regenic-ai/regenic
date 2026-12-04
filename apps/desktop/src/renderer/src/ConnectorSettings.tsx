@@ -31,7 +31,7 @@ import {
   syncProgressSummary,
   syncWorkSettled,
 } from "./format";
-import { hardFailureSettled, isSoftSyncFailure } from "./connector-alerts";
+import { hardFailureSettled, isSoftSyncFailure } from "./connector-anomalies";
 import { connectorCardMode } from "./sync-copy";
 import { openExternal } from "./CatalogDocs";
 import { useLocale } from "./LocaleContext";
@@ -59,6 +59,8 @@ export function ConnectorKind({
   onRefresh,
   onUninstall,
   onPairingCode,
+  releases = [],
+  onRelease,
 }: {
   kind: ConnectorCatalogItem;
   installations: EngineInstallationView[];
@@ -79,6 +81,12 @@ export function ConnectorKind({
   onRefresh?: () => Promise<void>;
   onUninstall: (installation: EngineInstallationView) => void;
   onPairingCode?: (id: string, code: string) => void;
+  releases?: Array<{
+    installationId: string;
+    streamKey: string;
+    detail: string | null;
+  }>;
+  onRelease?: (installationId: string, streamKey: string) => void;
 }) {
   const { t } = useLocale();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -128,6 +136,24 @@ export function ConnectorKind({
           ) : null}
         </div>
       </div>
+      {releases.map((item) => (
+        <div className="app-row" key={item.streamKey}>
+          <div className="app-row-copy">
+            <strong>{t("chrome.sessionGone")}</strong>
+            {item.detail ? <p>{item.detail}</p> : null}
+          </div>
+          <div className="app-row-actions">
+            <button
+              type="button"
+              className="ghost"
+              disabled={busyId === item.streamKey}
+              onClick={() => onRelease?.(item.installationId, item.streamKey)}
+            >
+              {t("chrome.stopSync")}
+            </button>
+          </div>
+        </div>
+      ))}
       {kind.import_files ? (
         <ConnectorFileImport
           kind={kind}

@@ -146,6 +146,7 @@ import type {
   NewSyncRun,
   RenewSyncWork,
   SettleSyncWork,
+  ReleaseSyncStream,
   SyncRun,
   ListSyncWorkGapsOptions,
   SyncWorkGap,
@@ -692,6 +693,10 @@ export class SqliteSplitAuthorityStore
     input: SettleSyncWork,
   ): Promise<SyncWorkRecord | null> {
     return this.writer.call("settleSyncWork", [input]);
+  }
+
+  async releaseSyncStream(input: ReleaseSyncStream): Promise<void> {
+    await this.writer.call("releaseSyncStream", [input]);
   }
 
   async hasUnassignedSyncWork(

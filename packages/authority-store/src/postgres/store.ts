@@ -150,6 +150,7 @@ import type {
   ClaimSyncWork,
   RenewSyncWork,
   SettleSyncWork,
+  ReleaseSyncStream,
   UnassignedSyncWorkQuery,
   SyncWorkIdentity,
   WakeUnassignedSyncWork,
@@ -234,6 +235,7 @@ import {
   settleAttempt,
   settleAttemptOn,
   settleSyncWork,
+  releaseSyncStream,
   updateInstallationConfig,
   wakeUnassignedSyncWork,
   releaseFinishedExecutorPolls,
@@ -1865,6 +1867,10 @@ export class PostgresAuthorityStore
     input: SettleSyncWork,
   ): Promise<SyncWorkRecord | null> {
     return settleSyncWork(this.sql, input);
+  }
+
+  async releaseSyncStream(input: ReleaseSyncStream): Promise<void> {
+    return releaseSyncStream(this.sql, input);
   }
 
   async hasUnassignedSyncWork(

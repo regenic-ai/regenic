@@ -102,6 +102,13 @@ export type {
 } from "./personal-connector-types";
 
 const START_PULL_DELAY_MS = 1_000;
+const RELEASED_STREAMS_PREF = "connector.released-streams";
+
+type ReleasedStream = {
+  installationId: string;
+  streamKey: string;
+  threadId: string | null;
+};
 
 @Injectable()
 export class PersonalConnectorService implements OnModuleDestroy, OnApplicationBootstrap {
@@ -125,6 +132,8 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   private backgroundStarted = false;
   private maintenanceHold = false;
   private syncSettingsAccess: Promise<void> = Promise.resolve();
+  private readonly releasedStreams = new Map<string, ReleasedStream>();
+  private releasedLoaded = false;
 
   constructor(
     @Inject(PersonalRuntimeService)
@@ -154,6 +163,12 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       installSecrets: () => this.installSecrets(),
       catchUp: (installationId) => catchUp(this.state, installationId),
       refreshSyncSettings: async () => { await this.getSyncSettings(); },
+      streamIsReleased: (installationId, streamKey) =>
+        this.streamIsReleased(installationId, streamKey),
+      reinforceReleasedStreams: (installationId) =>
+        this.reinforceReleasedStreams(installationId),
+      resumeReleasedStream: (installationId, threadId) =>
+        this.resumeReleasedStream(installationId, threadId),
     });
     drivers.installationLifecycle.setHost(() => asConnectorHost(runtime.requireHost()));
     bindConnectorPush((installation, batch) =>
@@ -194,6 +209,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   async onApplicationBootstrap(): Promise<void> {
     if (this.runtime.isReady()) {
       await this.getSyncSettings();
+      await this.ensureReleasedLoaded();
     }
   }
 
@@ -286,6 +302,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     }
     this.backgroundStarted = true;
     markBackgroundListen();
+    void this.ensureReleasedLoaded();
     void this.startLivePushes();
     const pullMs = pullIntervalMs();
     resetPullStatus();
@@ -1031,6 +1048,163 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     }
   }
 
+  async releaseStream(
+    installationId: string,
+    streamKey: string,
+  ): Promise<{ released: boolean }> {
+    const trimmed = streamKey.trim();
+    if (!trimmed) {
+      throw new PersonalConnectorError("invalid_config", "Stream key is required", 400);
+    }
+    const host = this.runtime.requireHost();
+    const store = host.get("authority");
+    await this.requireInstallation(store, installationId);
+    await this.ensureReleasedLoaded();
+    const connectorHost = asConnectorHost(host);
+    const registry = connectorHost.get("connectors");
+    const raw = trimmed.startsWith(`${installationId}:`)
+      ? trimmed.slice(installationId.length + 1)
+      : trimmed;
+    const mounted = registry.getStream(installationId, raw);
+    const catalog = await store.getSyncCatalog(installationId);
+    const member = catalog.members.find((item) => item.stream_key === raw);
+    const threadId = mounted?.thread_id ?? member?.thread_id ?? null;
+    this.releasedStreams.set(this.releasedKey(installationId, raw), {
+      installationId,
+      streamKey: raw,
+      threadId,
+    });
+    await this.persistReleased();
+    const removed = registry.unregister(installationId, raw);
+    connectorHost.get("egress").unregister(installationId, raw);
+    await this.reinforceReleasedStreams(installationId);
+    return { released: removed };
+  }
+
+  private releasedKey(installationId: string, streamKey: string): string {
+    return `${installationId}\0${streamKey}`;
+  }
+
+  private streamIsReleased(installationId: string, streamKey: string): boolean {
+    const prefix = `${installationId}:`;
+    const raw = streamKey.startsWith(prefix)
+      ? streamKey.slice(prefix.length)
+      : streamKey;
+    return this.releasedStreams.has(this.releasedKey(installationId, raw));
+  }
+
+  private paceIsReleased(paceKey: string): boolean {
+    for (const item of this.releasedStreams.values()) {
+      if (
+        paceKey === item.streamKey ||
+        paceKey === `${item.installationId}:${item.streamKey}`
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async ensureReleasedLoaded(): Promise<void> {
+    if (this.releasedLoaded || !this.runtime.isReady()) {
+      return;
+    }
+    this.releasedLoaded = true;
+    const raw = await this.runtime.requireHost().get("authority").getUiPref(
+      this.runtime.orgId(),
+      RELEASED_STREAMS_PREF,
+    );
+    if (!raw) {
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(parsed)) {
+      return;
+    }
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") {
+        continue;
+      }
+      const installationId = "installationId" in item ? item.installationId : null;
+      const streamKey = "streamKey" in item ? item.streamKey : null;
+      const threadId = "threadId" in item ? item.threadId : null;
+      if (typeof installationId !== "string" || typeof streamKey !== "string" || !installationId || !streamKey) {
+        continue;
+      }
+      this.releasedStreams.set(this.releasedKey(installationId, streamKey), {
+        installationId,
+        streamKey,
+        threadId: typeof threadId === "string" && threadId ? threadId : null,
+      });
+    }
+  }
+
+  private async persistReleased(): Promise<void> {
+    if (!this.runtime.isReady()) {
+      return;
+    }
+    await this.runtime.requireHost().get("authority").putUiPref(
+      this.runtime.orgId(),
+      RELEASED_STREAMS_PREF,
+      JSON.stringify([...this.releasedStreams.values()]),
+      new Date().toISOString(),
+    );
+  }
+
+  private async reinforceReleasedStreams(installationId: string): Promise<void> {
+    await this.ensureReleasedLoaded();
+    const held = [...this.releasedStreams.values()].filter(
+      (item) => item.installationId === installationId,
+    );
+    if (held.length === 0 || !this.runtime.isReady()) {
+      return;
+    }
+    const host = this.runtime.requireHost();
+    const connectorHost = asConnectorHost(host);
+    const registry = connectorHost.get("connectors");
+    const egress = connectorHost.get("egress");
+    const store = host.get("authority");
+    const now = new Date().toISOString();
+    for (const item of held) {
+      registry.unregister(installationId, item.streamKey);
+      egress.unregister(installationId, item.streamKey);
+      this.streamErrors.delete(`${installationId}:${item.streamKey}`);
+      await store.releaseSyncStream({
+        installation_id: installationId,
+        stream_key: item.streamKey,
+        now,
+      });
+    }
+    this.pruneStreamPace(installationId, registry.listStreams(installationId));
+    this.publishStreams();
+  }
+
+  private async resumeReleasedStream(
+    installationId: string,
+    threadId: string,
+  ): Promise<void> {
+    await this.ensureReleasedLoaded();
+    const id = threadId.trim();
+    if (!id) {
+      return;
+    }
+    let changed = false;
+    for (const [key, item] of this.releasedStreams) {
+      if (item.installationId === installationId && item.threadId === id) {
+        this.releasedStreams.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) {
+      await this.persistReleased();
+    }
+  }
+
   private installSecrets() {
     return asConnectorHost(this.runtime.requireHost()).secrets;
   }
@@ -1147,6 +1321,14 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     idleMs?: number;
     error?: unknown;
   }): void {
+    if (this.paceIsReleased(input.key)) {
+      this.streamErrors.delete(input.key);
+      this.state.streamCatchingUp.delete(input.key);
+      this.state.streamPulling.delete(input.key);
+      this.state.streamPullingHistory.delete(input.key);
+      this.state.streamPullingMedia.delete(input.key);
+      return;
+    }
     const softMiss = input.error != null && isSyncSoftMiss(input.error);
     const blobContention = isBlobReservationConflict(input.error);
     if (input.error && !softMiss) {

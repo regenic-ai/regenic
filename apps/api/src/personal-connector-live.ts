@@ -3,6 +3,7 @@ import {
   asConnectorHost,
   driverPolls,
   parseConversationThread,
+  threadIdOf,
   runInSyncLane,
   type ConnectorInstallation,
   type ConnectorRuntimeStore,
@@ -59,6 +60,7 @@ export async function followThread(
   if (!driver || installation.status !== "enabled") {
     return;
   }
+  await state.resumeReleasedStream(installation.id, threadIdOf(thread));
   let stream: ConnectorStream;
   try {
     stream = await driver.resolveThreadStream(
@@ -386,6 +388,7 @@ async function runPullOlderThread(
     if (!driver?.matchesThread(installation, thread)) {
       continue;
     }
+    await state.resumeReleasedStream(installation.id, threadIdOf(thread));
     let stream: ConnectorStream;
     try {
       stream = await driver.resolveThreadStream(
@@ -507,6 +510,7 @@ async function runRecentLiveForThread(
     ) {
       continue;
     }
+    await state.resumeReleasedStream(installation.id, threadIdOf(thread));
     let stream: ConnectorStream;
     try {
       stream = await driver.resolveThreadStream(
@@ -609,6 +613,7 @@ async function runDrainMediaThread(
     if (!driver?.matchesThread(installation, thread)) {
       continue;
     }
+    await state.resumeReleasedStream(installation.id, threadIdOf(thread));
     let stream: ConnectorStream;
     try {
       stream = await driver.resolveThreadStream(

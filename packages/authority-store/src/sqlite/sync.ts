@@ -27,6 +27,7 @@ import type {
   ClaimSyncWork,
   RenewSyncWork,
   SettleSyncWork,
+  ReleaseSyncStream,
   UnassignedSyncWorkQuery,
   SyncWorkIdentity,
   WakeUnassignedSyncWork,
@@ -1740,6 +1741,20 @@ function streamOutsideCompleteCatalog(db: Database.Database, installationId: str
       .get(installationId, streamKey) as { found: number } | undefined;
     return !member;
   }
+
+export async function releaseSyncStream(db: Database.Database, input: ReleaseSyncStream): Promise<void> {
+  const streamKey = input.stream_key.trim();
+  if (!streamKey || streamKey === SYNC_CATALOG_STREAM) {
+    return;
+  }
+  const release = db.transaction(() => {
+    db.prepare(
+      `DELETE FROM connector_stream_members WHERE installation_id = ? AND stream_key = ?`,
+    ).run(input.installation_id, streamKey);
+    dropStreamsLeftCatalog(db, input.installation_id, [streamKey], input.now);
+  });
+  release.immediate();
+}
 
 function dropStreamsLeftCatalog(db: Database.Database, installationId: string, streamKeys: readonly string[], now: string): void {
     for (let offset = 0; offset < streamKeys.length; offset += 200) {

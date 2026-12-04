@@ -444,4 +444,71 @@ describe("durable sync work", () => {
     });
     assert.equal(clean.attempts, 0);
   });
+
+  it("drops one released stream and leaves the rest of the catalog", async () => {
+    const store = await createStore();
+    const now = "2026-09-21T00:00:00.000Z";
+    await store.applySyncCatalogPage({
+      installation_id: "install-1",
+      members: [
+        { stream_key: "session:gone", thread_id: "dsh:gone" },
+        { stream_key: "session:keep", thread_id: "dsh:keep" },
+      ],
+      now,
+      complete: false,
+    });
+    await store.putSyncState({
+      installation_id: "install-1",
+      stream_key: "session:gone",
+      phase: "live",
+      media_pending: false,
+      generation: 1,
+      updated_at: now,
+    });
+    await store.putSyncState({
+      installation_id: "install-1",
+      stream_key: "session:keep",
+      phase: "live",
+      media_pending: false,
+      generation: 1,
+      updated_at: now,
+    });
+    await store.enqueueSyncWork({
+      id: "work-gone",
+      installation_id: "install-1",
+      stream_key: "session:gone",
+      lane: "history",
+      next_due_at: now,
+      generation: 1,
+      now,
+    });
+    await store.enqueueSyncWork({
+      id: "work-keep",
+      installation_id: "install-1",
+      stream_key: "session:keep",
+      lane: "history",
+      next_due_at: now,
+      generation: 1,
+      now,
+    });
+    await store.releaseSyncStream({
+      installation_id: "install-1",
+      stream_key: "session:gone",
+      now,
+    });
+    const catalog = await store.getSyncCatalog("install-1");
+    assert.equal(catalog.catalog.complete, false);
+    assert.deepEqual(catalog.members.map((item) => item.stream_key), ["session:keep"]);
+    assert.equal(await store.getSyncState("install-1", "session:gone"), null);
+    assert.equal((await store.getSyncState("install-1", "session:keep")).phase, "live");
+    const claimed = await store.claimSyncWork({
+      owner: "worker",
+      now,
+      lease_ms: 1_000,
+      limit: 10,
+      installation_id: "install-1",
+    });
+    assert.equal(claimed.some((item) => item.stream_key === "session:gone"), false);
+    assert.equal(claimed.some((item) => item.stream_key === "session:keep"), true);
+  });
 });

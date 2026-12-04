@@ -53,6 +53,7 @@ import {
   type EnqueueSyncWork,
   type ListSyncRunsQuery,
   type NewSyncRun,
+  type ReleaseSyncStream,
   type RenewSyncWork,
   type SettleSyncWork,
   type SyncRun,
@@ -921,6 +922,16 @@ export class MemoryConnectorRuntimeStore implements ConnectorRuntimeStore {
     streamKey: string,
   ): Promise<SyncStreamState | null> {
     return this.sync.getSyncState(installationId, streamKey);
+  }
+
+  async releaseSyncStream(input: ReleaseSyncStream): Promise<void> {
+    const streamKey = input.stream_key.trim();
+    if (!streamKey || streamKey === SYNC_CATALOG_STREAM) {
+      return;
+    }
+    this.sync.omitCatalogMember(input.installation_id, streamKey);
+    this.sync.dropSyncState(input.installation_id, streamKey);
+    this.cancelUnassignedStreams(input.installation_id, [streamKey], input.now);
   }
 
   async putSyncState(state: SyncStreamState): Promise<SyncStreamState> {

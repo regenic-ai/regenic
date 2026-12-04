@@ -1,4 +1,4 @@
-import { isSoftSyncFailure } from "./connector-alerts.ts";
+import { isSoftSyncFailure } from "./connector-anomalies.ts";
 import type {
   EngineInstallationView,
   IngestAttempt,
