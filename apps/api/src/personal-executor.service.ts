@@ -10,6 +10,8 @@ import {
   LocalExecutorPluginRegistry,
   createHttpTaskExecutor,
   createLocalConnectorExecutor,
+  executorLocaleTables,
+  httpExecutorCatalog,
   createSessionTaskExecutor,
   defaultLocalExecutorInstallation,
   executorConfigText,
@@ -646,7 +648,13 @@ export class PersonalExecutorService {
       .join("\n");
     const connectors = installations
       .map((item) =>
-        [item.id, item.connector_type, item.status, item.updated_at].join("\t"),
+        [
+          item.id,
+          item.connector_type,
+          item.status,
+          item.updated_at,
+          JSON.stringify(item.config),
+        ].join("\t"),
       )
       .sort()
       .join("\n");
@@ -920,18 +928,28 @@ export class PersonalExecutorService {
   }
 }
 
-/** Catalog shell for a connector whose live executor is built by bindExecutor. The URL is never requested. */
 function declaredHttpPlugin(
   row: ExecutorInstallation,
   connector: ConnectorInstallation,
 ) {
   const description = manifestDescription(connector);
-  return createHttpTaskExecutor({
+  const catalog = httpExecutorCatalog({
     executor_type: row.id,
     label: row.name,
     ...(description ? { description } : {}),
-    base_url: "http://127.0.0.1",
   });
+  const unavailable = (): never => {
+    throw new Error("Catalog projection cannot run a task");
+  };
+  return {
+    executor_type: row.id,
+    capabilities: () => ({ start: true, resume: true, status: true, prompts: true }),
+    locales: () => executorLocaleTables,
+    catalog: () => catalog,
+    start: unavailable,
+    resume: unavailable,
+    status: unavailable,
+  };
 }
 
 function manifestDescription(installation: ConnectorInstallation): string | undefined {

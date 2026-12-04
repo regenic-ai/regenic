@@ -120,6 +120,7 @@ export function RecipesPage({
   const { t, locale } = useLocale();
   const formRef = useRef<HTMLElement>(null);
   const reloadSeq = useRef(0);
+  const executorEmptyConfirmed = useRef(false);
   const [recipes, setRecipes] = useState<RecipeView[]>(() => recipeListCache ?? []);
   const [composing, setComposing] = useState(false);
   const [executors, setExecutors] = useState<ExecutorCatalogEntry[]>(
@@ -143,6 +144,12 @@ export function RecipesPage({
     const seq = ++reloadSeq.current;
     let recipesError: unknown;
     let executorsError: unknown;
+    const applyExecutors = (nextExecutors: ExecutorCatalogEntry[]) => {
+      executorListCache = nextExecutors;
+      setExecutors(nextExecutors);
+      setExecutorsReady(true);
+      setDraft((current) => withCatalogDefaults(current, nextExecutors));
+    };
     await Promise.all([
       fetchRecipes()
         .then((nextRecipes) => {
@@ -157,14 +164,27 @@ export function RecipesPage({
           recipesError = caught;
         }),
       fetchExecutors()
-        .then((nextExecutors) => {
+        .then(async (nextExecutors) => {
           if (seq !== reloadSeq.current) {
             return;
           }
-          executorListCache = nextExecutors;
-          setExecutors(nextExecutors);
-          setExecutorsReady(true);
-          setDraft((current) => withCatalogDefaults(current, nextExecutors));
+          if (nextExecutors.length === 0 && !executorEmptyConfirmed.current) {
+            try {
+              const again = await fetchExecutors();
+              if (seq !== reloadSeq.current) {
+                return;
+              }
+              executorEmptyConfirmed.current = true;
+              applyExecutors(again);
+            } catch {
+              if (seq !== reloadSeq.current) {
+                return;
+              }
+              applyExecutors(nextExecutors);
+            }
+            return;
+          }
+          applyExecutors(nextExecutors);
         })
         .catch((caught: unknown) => {
           executorsError = caught;
@@ -177,7 +197,6 @@ export function RecipesPage({
       throw recipesError;
     }
     if (executorsError) {
-      setExecutorsReady(true);
       throw executorsError;
     }
   };
