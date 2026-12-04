@@ -57,6 +57,8 @@ describe("extension change feed", () => {
       assert.throws(() => feed.snapshot("garbage", 10, ["message"]), { code: "rebuild_required" });
       assert.equal(feed.resolve("message", "not json"), null);
       assert.ok(feed.resolve("message", '["feishu","om_abc"]')?.event_id);
+      assert.throws(() => feed.read("999999", 10, ["message"]), { code: "rebuild_required" });
+      assert.throws(() => feed.read("abc", 10, ["message"]), { code: "rebuild_required" });
     } finally {
       feed.close?.();
       authorityStore.close?.();

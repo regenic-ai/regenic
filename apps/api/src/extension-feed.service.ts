@@ -44,7 +44,12 @@ export class ExtensionFeedService implements OnModuleDestroy {
   }
 
   resolve(target: string, recordId: string) {
-    return this.open().resolve(target, recordId);
+    try {
+      return this.open().resolve(target, recordId);
+    } catch (error) {
+      if (error instanceof ExtensionFeedUnavailableError) return null;
+      throw error;
+    }
   }
 
   private open(): ExtensionFeedConnection {

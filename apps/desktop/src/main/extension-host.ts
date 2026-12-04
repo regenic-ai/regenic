@@ -220,6 +220,10 @@ async function discover(): Promise<void> {
       extensions.set(manifest.id, failed(manifest, directory, "协议版本不符"));
       continue;
     }
+    if (!manifest.name || !Array.isArray(manifest.subscribe) || manifest.subscribe.length === 0) {
+      extensions.set(manifest.id, failed(manifest, directory, "声明不完整"));
+      continue;
+    }
     if (extensions.has(manifest.id)) continue;
     const port = await freePort();
     const dataDir = join(deps!.getDataRoot(), "extensions", manifest.id);

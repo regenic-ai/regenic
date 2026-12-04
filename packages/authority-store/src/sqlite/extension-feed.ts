@@ -220,7 +220,12 @@ export class ExtensionFeedConnection {
   }
 
   private assertRetained(after: number): void {
-    if (after <= 0) return;
+    if (!Number.isInteger(after) || after < 0) throw new ExtensionFeedRebuildError();
+    if (after === 0) return;
+    const issued = this.database
+      .prepare(`SELECT seq FROM sqlite_sequence WHERE name = 'extension_changes'`)
+      .get() as { seq: number } | undefined;
+    if (after > (issued?.seq ?? 0)) throw new ExtensionFeedRebuildError();
     const oldest = this.database
       .prepare(`SELECT MIN(seq) AS seq FROM extension_changes`)
       .get() as { seq: number | null };
