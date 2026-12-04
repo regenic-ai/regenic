@@ -57,6 +57,7 @@ const extensions = new Map<string, RunningExtension>();
 let deps: ExtensionHostDeps | null = null;
 let removed = new Set<string>();
 let kernelUp = false;
+let waitingForKernel: Promise<void> | null = null;
 
 export function installExtensionHost(next: ExtensionHostDeps): void {
   deps = next;
@@ -67,16 +68,15 @@ export async function noteKernelReady(): Promise<void> {
   kernelUp = true;
   loadRemoved();
   await discover();
-  for (const extension of extensions.values()) {
-    await register(extension);
-    if (!extension.child) startProcess(extension);
-  }
-  publish();
+  await attachAll();
 }
 
 export function noteKernelLost(): void {
   kernelUp = false;
-  void waitForKernel();
+  if (!deps?.localKernel() || waitingForKernel) return;
+  waitingForKernel = waitForKernel().finally(() => {
+    waitingForKernel = null;
+  });
 }
 
 export async function stopExtensionHost(): Promise<void> {
@@ -154,12 +154,14 @@ export function setExtensionBounds(bounds: { x: number; y: number; width: number
 }
 
 export function hideExtension(): void {
+  for (const extension of extensions.values()) detachView(extension);
+}
+
+function detachView(extension: RunningExtension): void {
   const window = deps?.getWindow();
-  for (const extension of extensions.values()) {
-    if (extension.view && window) {
-      window.contentView.removeChildView(extension.view);
-      extension.view = null;
-    }
+  if (extension.view && window) {
+    window.contentView.removeChildView(extension.view);
+    extension.view = null;
   }
 }
 
@@ -257,26 +259,38 @@ function startProcess(extension: RunningExtension): void {
   });
   extension.child = child;
   extension.status = "starting";
+  extension.reason = undefined;
+  publish();
   child.on("exit", () => {
-    extension.child = null;
-    if (!extensions.has(extension.manifest.id) || !kernelUp) return;
+    if (extension.child === child) extension.child = null;
+    if (!extensions.has(extension.manifest.id) || !kernelUp || extension.status === "unavailable") {
+      publish();
+      return;
+    }
     extension.failures += 1;
     if (extension.failures >= 5) {
       extension.status = "unavailable";
+      extension.reason ??= "反复退出，已停止重启";
       publish();
       return;
     }
     const delay = Math.min(30_000, 1000 * 2 ** (extension.failures - 1));
     setTimeout(() => {
-      if (extensions.get(extension.manifest.id) === extension && kernelUp) startProcess(extension);
+      if (
+        extensions.get(extension.manifest.id) === extension
+        && kernelUp
+        && !extension.child
+        && extension.status !== "unavailable"
+      ) startProcess(extension);
     }, delay);
   });
   void waitUntilHealthy(extension);
 }
 
 async function waitUntilHealthy(extension: RunningExtension): Promise<void> {
+  const child = extension.child;
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (extension.child == null) return;
+    if (extension.child !== child || child == null) return;
     const response = await fetch(`http://127.0.0.1:${extension.port}/health`, {
       headers: { "X-Regenic-Page-Secret": extension.pageSecret },
     }).catch(() => null);
@@ -288,12 +302,15 @@ async function waitUntilHealthy(extension: RunningExtension): Promise<void> {
     }
     await delay(250);
   }
+  if (child == null || extension.child !== child) return;
+  extension.reason = "启动后没有响应健康检查";
+  child.kill();
 }
 
-async function register(extension: RunningExtension): Promise<void> {
+async function register(extension: RunningExtension): Promise<boolean> {
   const key = deps?.getPersonalKey();
-  if (!key) return;
-  await fetch(`${deps!.getOrigin()}/v1/me/extensions/${encodeURIComponent(extension.manifest.id)}`, {
+  if (!key) return false;
+  const response = await fetch(`${deps!.getOrigin()}/v1/me/extensions/${encodeURIComponent(extension.manifest.id)}`, {
     method: "PUT",
     headers: {
       "content-type": "application/json",
@@ -304,7 +321,26 @@ async function register(extension: RunningExtension): Promise<void> {
       subscribe: extension.manifest.subscribe ?? [],
       token: extension.token,
     }),
-  }).catch(() => undefined);
+  }).catch(() => null);
+  return Boolean(response?.ok);
+}
+
+async function attachAll(): Promise<void> {
+  for (const extension of extensions.values()) {
+    if (extension.port === 0) continue;
+    if (!await register(extension)) {
+      extension.status = "unavailable";
+      extension.reason = "无法向内核注册";
+      extension.child?.kill();
+      continue;
+    }
+    if (extension.status === "unavailable" && extension.reason === "无法向内核注册") {
+      extension.status = "starting";
+      extension.reason = undefined;
+    }
+    if (!extension.child && extension.status !== "unavailable") startProcess(extension);
+  }
+  publish();
 }
 
 async function retire(extension: RunningExtension, deleteData: boolean): Promise<void> {
@@ -317,25 +353,21 @@ async function retire(extension: RunningExtension, deleteData: boolean): Promise
   }
   extension.child?.kill();
   extension.child = null;
-  hideExtension();
+  detachView(extension);
   if (deleteData) rmSync(extension.dataDir, { recursive: true, force: true });
 }
 
 async function waitForKernel(): Promise<void> {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     await delay(500);
+    if (kernelUp) return;
     if (!deps?.getPersonalKey()) continue;
     const response = await fetch(`${deps.getOrigin()}/v1/me/engine?detail=0`, {
       headers: { "x-regenic-personal-key": deps.getPersonalKey()! },
     }).catch(() => null);
     if (!response?.ok) continue;
     kernelUp = true;
-    for (const extension of extensions.values()) {
-      await register(extension);
-      if (!extension.child && extension.port > 0 && extension.status !== "unavailable") {
-        startProcess(extension);
-      }
-    }
+    await attachAll();
     return;
   }
 }

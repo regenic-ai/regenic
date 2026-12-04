@@ -86,8 +86,13 @@ export class ExtensionFeedConnection {
       return { epoch, changes: [], next: "0", has_more: false };
     }
     const parsed = parseSnapshotCursor(cursor);
+    if (cursor && !parsed) throw new ExtensionFeedRebuildError();
     const snapshotId = parsed?.id ?? this.materialize(epoch, kinds);
     const position = parsed?.position ?? 0;
+    const head = this.database
+      .prepare(`SELECT next_seq AS next, epoch FROM extension_snapshots WHERE id = ?`)
+      .get(snapshotId) as { next: string; epoch: string } | undefined;
+    if (!head || head.epoch !== epoch) throw new ExtensionFeedRebuildError();
     const rows = this.database
       .prepare(
         `
@@ -101,9 +106,6 @@ export class ExtensionFeedConnection {
       .all(snapshotId, position, ...kinds, limit + 1) as SnapshotRow[];
     const page = rows.slice(0, limit);
     const more = rows.length > limit;
-    const head = this.database
-      .prepare(`SELECT next_seq AS next FROM extension_snapshots WHERE id = ?`)
-      .get(snapshotId) as { next: string };
     const nextPosition = page.length ? page[page.length - 1].position + 1 : position;
     return {
       epoch,
@@ -115,7 +117,7 @@ export class ExtensionFeedConnection {
         at: row.at,
         ...(row.record_json ? { record: JSON.parse(row.record_json) as Record<string, unknown> } : {}),
       })),
-      next: head?.next ?? "0",
+      next: head.next,
       has_more: more,
       ...(more ? { cursor: `${snapshotId}:${nextPosition}` } : {}),
     };
@@ -128,8 +130,8 @@ export class ExtensionFeedConnection {
     run_id?: string;
   } | null {
     if (target === "message") {
-      const parsed = JSON.parse(recordId) as unknown;
-      if (!Array.isArray(parsed) || parsed.length !== 2) return null;
+      const parsed = parseMessageRecordId(recordId);
+      if (!parsed) return null;
       const row = this.database
         .prepare(
           `
@@ -272,6 +274,17 @@ function parseSnapshotCursor(cursor: string | undefined): { id: string; position
   const position = Number(cursor.slice(cut + 1));
   if (!Number.isInteger(position) || position < 0) return null;
   return { id: cursor.slice(0, cut), position };
+}
+
+function parseMessageRecordId(recordId: string): [string, string] | null {
+  try {
+    const parsed = JSON.parse(recordId) as unknown;
+    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
+    if (typeof parsed[0] !== "string" || typeof parsed[1] !== "string") return null;
+    return [parsed[0], parsed[1]];
+  } catch {
+    return null;
+  }
 }
 
 function placeholders(values: readonly string[]): string {

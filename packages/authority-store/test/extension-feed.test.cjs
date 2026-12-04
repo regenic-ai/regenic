@@ -43,6 +43,25 @@ describe("extension change feed", () => {
       authorityStore.close?.();
     }
   });
+
+  it("asks for a rebuild when a snapshot cursor is unknown and ignores malformed message ids", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const authorityStore = new SqliteAuthorityStore(path);
+    const service = new IngestionService(new FsBlobStore(join(root, "blobs")), authorityStore);
+    await service.ingest(batch("create"));
+    const feed = new ExtensionFeedConnection(path);
+    try {
+      assert.throws(() => feed.snapshot("missing:1", 10, ["message"]), { code: "rebuild_required" });
+      assert.throws(() => feed.snapshot("garbage", 10, ["message"]), { code: "rebuild_required" });
+      assert.equal(feed.resolve("message", "not json"), null);
+      assert.ok(feed.resolve("message", '["feishu","om_abc"]')?.event_id);
+    } finally {
+      feed.close?.();
+      authorityStore.close?.();
+    }
+  });
 });
 
 function batch(operation) {

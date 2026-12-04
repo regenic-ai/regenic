@@ -1351,7 +1351,10 @@ app.whenReady().then(async () => {
     getPersonalKey: () => personalApiKey,
     getDataRoot: () => currentDataPaths().dataRoot,
     nodeBinary,
-    localKernel: () => loadKernelPreference(settingsFile()).mode !== "custom",
+    localKernel: () => {
+      const preference = loadDesktopPreference(settingsFile());
+      return preference.mode !== "custom" && preference.database?.driver !== "postgres";
+    },
   });
   ipcMain.handle("regenic:extensions-list", () => listExtensions());
   ipcMain.handle("regenic:extension-show", async (_event, input: { extensionId?: string; pageId?: string; query?: string }) => {

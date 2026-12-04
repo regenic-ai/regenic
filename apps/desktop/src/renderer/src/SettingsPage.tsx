@@ -951,7 +951,7 @@ function ExtensionSettings() {
         {items.map((item) => (
           <li key={item.id}>
             <span>{item.name}</span>
-            <span className="muted">{item.status === "ready" ? "运行中" : item.reason ?? "启动中"}</span>
+            <span className="muted">{item.status === "ready" ? "运行中" : item.status === "unavailable" ? item.reason ?? "不可用" : "启动中"}</span>
             <button type="button" className="ghost" onClick={() => void window.regenic.removeExtension(item.id)}>
               移除
             </button>
