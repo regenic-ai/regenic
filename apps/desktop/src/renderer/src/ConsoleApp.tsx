@@ -66,6 +66,7 @@ import {
 } from "./inbox-drafts";
 import type { ComposerDraft } from "./Composer";
 import { t as translate } from "../../shared/i18n.ts";
+import { isMessageKey } from "../../shared/messages.ts";
 import { workStartErrorCopy } from "./recipe-draft";
 import { useLocale } from "./LocaleContext";
 import { InboxWorkspace } from "./InboxWorkspace";
@@ -167,6 +168,7 @@ export function ConsoleApp() {
     pageId: string;
     query?: string;
   } | null>(null);
+  const [extensionNotice, setExtensionNotice] = useState<string | null>(null);
   const extensionSlot = useRef<HTMLDivElement>(null);
   const [askSeed, setAskSeed] = useState<SearchAskRequest | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
@@ -206,7 +208,7 @@ export function ConsoleApp() {
       if (payload.recipe_id) setNav("recipes");
     });
     const stopFailed = window.regenic.onExtensionOpenFailed(() => {
-      setError("这条记录已经不在了");
+      setExtensionNotice(t("extension.openMissing"));
     });
     return () => {
       active = false;
@@ -214,31 +216,49 @@ export function ConsoleApp() {
       stopOpen();
       stopFailed();
     };
+  }, [t]);
+  const publishExtensionBounds = useCallback(() => {
+    const rect = extensionSlot.current?.getBoundingClientRect();
+    if (!rect || rect.width < 1 || rect.height < 1) return;
+    window.regenic.setExtensionBounds({
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+    });
   }, []);
   useEffect(() => {
     if (!extensionPage) {
       window.regenic.hideExtension();
       return;
     }
-    const publish = () => {
-      const rect = extensionSlot.current?.getBoundingClientRect();
-      if (!rect || rect.width < 1 || rect.height < 1) return;
-      window.regenic.setExtensionBounds({
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-      });
-    };
-    void window.regenic.showExtension(extensionPage.extensionId, extensionPage.pageId, extensionPage.query).then(publish);
-    const frame = window.requestAnimationFrame(publish);
-    window.addEventListener("resize", publish);
+    let cancelled = false;
+    void window.regenic.showExtension(extensionPage.extensionId, extensionPage.pageId, extensionPage.query).then(() => {
+      if (!cancelled) publishExtensionBounds();
+    });
     return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("resize", publish);
+      cancelled = true;
       window.regenic.hideExtension();
     };
-  }, [extensionPage, sidebarCollapsed, sidebarWidth]);
+  }, [extensionPage, publishExtensionBounds]);
+  useEffect(() => {
+    if (!extensionPage) return;
+    const extension = extensions.find((item) => item.id === extensionPage.extensionId);
+    if (!extension) return;
+    if (extension.status === "ready" && extension.pages.some((page) => page.id === extensionPage.pageId)) return;
+    const reason = extension.reason && isMessageKey(extension.reason) ? t(extension.reason) : t("extension.unavailable");
+    setExtensionPage(null);
+    setExtensionNotice(reason);
+  }, [extensions, extensionPage, t]);
+  useEffect(() => {
+    if (!extensionPage) return;
+    const frame = window.requestAnimationFrame(publishExtensionBounds);
+    window.addEventListener("resize", publishExtensionBounds);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", publishExtensionBounds);
+    };
+  }, [extensionPage, extensionNotice, publishExtensionBounds, sidebarCollapsed, sidebarWidth]);
   const [reachability, setReachability] = useState<KernelReachability>("live");
   const [creating, setCreating] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -1914,7 +1934,10 @@ export function ConsoleApp() {
             key: `${extension.id}:${page.id}`,
             label: page.label,
             active: extensionPage?.extensionId === extension.id && extensionPage.pageId === page.id,
-            onClick: () => setExtensionPage({ extensionId: extension.id, pageId: page.id }),
+            onClick: () => {
+              setExtensionNotice(null);
+              setExtensionPage({ extensionId: extension.id, pageId: page.id });
+            },
           })) : [],
         )}
         onSearch={openSearch}
@@ -1944,6 +1967,14 @@ export function ConsoleApp() {
             </div>
             <button type="button" className="ghost" onClick={() => setNav("engine")}>
               {t("chrome.connectorAlertAction")}
+            </button>
+          </div>
+        ) : null}
+        {extensionNotice ? (
+          <div className="connector-alert" role="alert">
+            <span className="connector-alert-message">{extensionNotice}</span>
+            <button type="button" className="ghost" onClick={() => setExtensionNotice(null)}>
+              {t("extension.dismiss")}
             </button>
           </div>
         ) : null}
@@ -2048,7 +2079,10 @@ export function ConsoleApp() {
               setSelectedId(threadId);
               setNav("inbox");
             }}
-            onOpenExtension={(page) => setExtensionPage(page)}
+            onOpenExtension={(page) => {
+              setExtensionNotice(null);
+              setExtensionPage(page);
+            }}
           />
         ) : null}
         {!extensionPage && nav === "engine" ? (

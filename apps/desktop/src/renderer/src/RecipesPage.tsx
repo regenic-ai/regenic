@@ -1519,21 +1519,25 @@ function RecipeExtensionSummary({
     };
   }, [recipeId]);
   if (!summary?.items.length) return null;
+  const text = summary.items.map((item) => `${item.label} ${item.value}`).join(" · ");
+  const extensionId = summary.extension_id;
+  const page = summary.page;
+  if (!extensionId || !page) {
+    return <div className="recipe-card-next">{text}</div>;
+  }
   return (
     <button
       type="button"
       className="recipe-card-next"
       onClick={() => {
-        if (summary.extension_id && summary.page) {
-          onOpen?.({
-            extensionId: summary.extension_id,
-            pageId: summary.page.page_id,
-            query: summary.page.query,
-          });
-        }
+        onOpen?.({
+          extensionId,
+          pageId: page.page_id,
+          query: page.query,
+        });
       }}
     >
-      {summary.items.map((item) => `${item.label} ${item.value}`).join(" · ")}
+      {text}
     </button>
   );
 }

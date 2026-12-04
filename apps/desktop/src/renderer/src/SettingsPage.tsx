@@ -945,12 +945,15 @@ function StoreStat({
 }
 
 function ExtensionSettings() {
+  const { t } = useLocale();
   const [items, setItems] = useState<Array<{
     id: string;
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
   }>>([]);
+  const reasonText = (reason?: string) =>
+    reason && isMessageKey(reason) ? t(reason) : reason;
   useEffect(() => {
     let active = true;
     void window.regenic.listExtensions().then((next) => {
@@ -964,16 +967,18 @@ function ExtensionSettings() {
   return (
     <section className="settings-card">
       <header className="settings-card-head">
-        <h2>扩展</h2>
+        <h2>{t("extension.settingsTitle")}</h2>
       </header>
       <ul className="settings-list">
         {items.map((item) => (
           <li key={`${item.id}:${item.reason ?? item.status}`}>
             <span>{item.name}</span>
-            <span className="muted">{item.status === "ready" ? "运行中" : item.status === "unavailable" ? item.reason ?? "不可用" : "启动中"}</span>
-            <button type="button" className="ghost" onClick={() => void window.regenic.removeExtension(item.id)}>
-              移除
-            </button>
+            <span className="muted">{item.status === "ready" ? t("extension.running") : item.status === "unavailable" ? reasonText(item.reason) ?? t("extension.unavailable") : t("extension.starting")}</span>
+            {item.id.startsWith("duplicate:") ? null : (
+              <button type="button" className="ghost" onClick={() => void window.regenic.removeExtension(item.id)}>
+                {t("extension.remove")}
+              </button>
+            )}
           </li>
         ))}
       </ul>

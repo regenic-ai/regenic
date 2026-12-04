@@ -239,11 +239,11 @@ async function discover(): Promise<void> {
     }
     if (!manifest.id || !manifest.start?.command || removed.has(manifest.id)) continue;
     if (!extensionProtocolSupported(manifest.protocol)) {
-      extensions.set(manifest.id, failed(manifest, directory, "协议版本不符"));
+      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.protocol"));
       continue;
     }
     if (!manifest.name || !Array.isArray(manifest.subscribe) || manifest.subscribe.length === 0) {
-      extensions.set(manifest.id, failed(manifest, directory, "声明不完整"));
+      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.manifest"));
       continue;
     }
     if (extensions.has(manifest.id)) {
@@ -300,7 +300,7 @@ function startProcess(extension: RunningExtension): void {
     extension.failures += 1;
     if (extension.failures >= 5) {
       extension.status = "unavailable";
-      extension.reason ??= "反复退出，已停止重启";
+      extension.reason ??= "extension.reason.restart";
       publish();
       return;
     }
@@ -333,7 +333,7 @@ async function waitUntilHealthy(extension: RunningExtension): Promise<void> {
     await delay(250);
   }
   if (child == null || extension.child !== child) return;
-  extension.reason = "启动后没有响应健康检查";
+  extension.reason = "extension.reason.health";
   child.kill();
 }
 
@@ -364,11 +364,11 @@ async function attachAll(): Promise<void> {
     if (extension.port === 0) continue;
     if (!await register(extension)) {
       extension.status = "unavailable";
-      extension.reason = "无法向内核注册";
+      extension.reason = "extension.reason.register";
       extension.child?.kill();
       continue;
     }
-    if (extension.status === "unavailable" && extension.reason === "无法向内核注册") {
+    if (extension.status === "unavailable" && extension.reason === "extension.reason.register") {
       extension.status = "starting";
       extension.reason = undefined;
     }
@@ -449,7 +449,7 @@ function noteDuplicate(manifest: Manifest): void {
     id,
     name: manifest.name || manifest.id,
     status: "unavailable",
-    reason: "标识重复",
+    reason: "extension.reason.duplicate",
     pages: [],
   });
 }
