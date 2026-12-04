@@ -175,26 +175,14 @@ export function connectorAnomalies(
   }
 
   for (const installation of active) {
-    const gone = installation.detail ? sessionGoneId(installation.detail) : undefined;
-    if (installation.status === "needs_attention" && gone === undefined) {
+    // detail is the install subtitle (web, cli, account). Faults come from attempts and streams.
+    if (installation.status === "needs_attention") {
       push({
         kind: "needs_attention",
         installationId: installation.id,
         connectorName: connectorDisplayName(installation),
         code: "needs_attention",
         detail: installation.detail,
-        streamKey: null,
-        subject: null,
-        note: null,
-      });
-    }
-    if (gone !== undefined) {
-      push({
-        kind: "resource_gone",
-        installationId: installation.id,
-        connectorName: connectorDisplayName(installation),
-        code: "session_gone",
-        detail: gone,
         streamKey: null,
         subject: null,
         note: null,

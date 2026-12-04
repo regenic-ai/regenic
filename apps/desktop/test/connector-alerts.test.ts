@@ -334,6 +334,26 @@ describe("connector alerts", () => {
     assert.deepEqual(releasableStreams(connectorAnomalies(view)), []);
   });
 
+  it("keeps an install subtitle on the needs-attention banner", () => {
+    const view = engine({
+      installations: [
+        installation({
+          id: "dsh-1",
+          connector_type: "dsh-session",
+          label: "DSH",
+          status: "needs_attention",
+          detail: 'session "sess-1" not found',
+        }),
+      ],
+    });
+    const alerts = bannerAlerts(connectorAnomalies(view));
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].name, "DSH");
+    assert.equal(alerts[0].message, "Needs attention");
+    assert.equal(alerts[0].hint, 'session "sess-1" not found');
+    assert.deepEqual(releasableStreams(connectorAnomalies(view)), []);
+  });
+
   it("keeps a missing session off the banner and records why it is gone", () => {
     const view = engine({
       installations: [
