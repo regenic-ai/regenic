@@ -2132,7 +2132,11 @@ export function ConsoleApp() {
           <StatusPage status={shellStatus} onOpenConnections={() => setNav("engine")} />
         ) : null}
         {!extensionPage && nav === "settings" ? (
-          <SettingsPage onChanged={refresh} onStoreCleared={resetWorkspace} />
+          <SettingsPage
+            onChanged={refresh}
+            onStoreCleared={resetWorkspace}
+            onKernelChanged={resetWorkspace}
+          />
         ) : null}
       </div>
     </div>

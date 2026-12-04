@@ -732,3 +732,73 @@ test("the unbound default stays hidden until its source can create a session", a
   assert.equal((await mounts.listCatalog()).some((entry) => entry.executor_type === "dsh"), false);
   assert.equal((await mounts.listViews()).some((entry) => entry.id === "dsh"), false);
 });
+
+test("catalog reads the install record and a mid-refresh write is mounted", async () => {
+  const row = {
+    id: "executor", org_id: "org", kind: "local_connector", name: "Agent",
+    status: "enabled", config: { installation_id: "app" }, updated_at: "1",
+  };
+  const connector = {
+    id: "app", org_id: "org", connector_type: "server-app",
+    status: "enabled",
+    config: { manifest: { description: "Installed copy" } },
+    updated_at: "1",
+  };
+  const store = {
+    getUiPref: async () => "1",
+    listExecutorInstallations: async () => [row],
+    putExecutorInstallation: async (value) => value,
+    putUiPref: async () => {},
+    findInstallation: async (id) => (id === connector.id ? connector : null),
+    listInstallations: async () => [connector],
+  };
+  const registry = new MemoryExecutorRegistry();
+  let clears = 0;
+  const clear = registry.clear.bind(registry);
+  registry.clear = () => {
+    clears += 1;
+    clear();
+  };
+  const host = { get: (name) => (name === "authority" ? store : registry) };
+  const runtime = {
+    isReady: () => true, orgId: () => "org", requireHost: () => host, getOptions: () => ({}),
+  };
+  let binds = 0;
+  let release = () => {};
+  const hold = new Promise((resolve) => { release = resolve; });
+  let writer;
+  const driver = {
+    connector_type: "server-app",
+    source: "server-app",
+    capabilities: () => ({ execute: true }),
+    async bindExecutor() {
+      binds += 1;
+      if (binds === 1) {
+        row.updated_at = "2";
+        writer = Promise.resolve().then(() => mounts.ensureMounted());
+        await hold;
+      }
+      return createSessionTaskExecutor({
+        source: "server-app", executor_type: "executor", label: "Agent",
+      });
+    },
+  };
+  const mounts = new PersonalExecutorService(
+    runtime,
+    new ChannelDriverRegistry().register(driver),
+    new LocalExecutorPluginRegistry(),
+  );
+  const catalog = await mounts.listCatalog();
+  assert.equal(binds, 0);
+  assert.equal(catalog[0]?.description, "Installed copy");
+  const first = mounts.ensureMounted();
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await first;
+  await writer;
+  const rebuilt = clears;
+  assert.ok(rebuilt >= 2);
+  assert.equal(registry.get("executor") === undefined, false);
+  await mounts.ensureMounted();
+  assert.equal(clears, rebuilt);
+});
