@@ -2008,6 +2008,12 @@ export class SqliteAuthorityStore
           if (!this.columnExists("thread_heads", "display_name")) {
             this.database.exec(migration.sql);
           }
+        } else if (migration.version === 92 || migration.version === 93) {
+          // Upgrade fixtures rewind user_version on a database that already
+          // has the extension feed. A real older database still receives it.
+          if (!this.extensionFeedStepApplied(migration.version)) {
+            this.database.exec(migration.sql);
+          }
         } else {
           this.database.exec(migration.sql);
         }
@@ -2148,6 +2154,15 @@ export class SqliteAuthorityStore
     const row = this.database
       .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?")
       .get(name) as { ok: number } | undefined;
+    return row !== undefined;
+  }
+
+  private extensionFeedStepApplied(version: 92 | 93): boolean {
+    const name = version === 92 ? "extension_feed_epoch" : "extension_recipe_insert";
+    const type = version === 92 ? "table" : "trigger";
+    const row = this.database
+      .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = ? AND name = ?")
+      .get(type, name) as { ok: number } | undefined;
     return row !== undefined;
   }
 
