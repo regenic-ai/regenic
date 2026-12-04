@@ -447,6 +447,38 @@ for (const driver of drivers.filter((entry) => entry.name.startsWith("sqlite")))
       });
     }
 
+    it("folds from the saved rule when the run has no hide snapshot", async (t) => {
+      const f = await fixture(t, driver, {
+        completion_policy_version: 1, write_back_required: false, trigger_kind: "push",
+      }, true, { startRun: false });
+      const recipe = await f.store.getRecipe(ORG, f.recipe.id);
+      await f.store.putRecipe({ ...recipe, hide_on_success: true });
+      assert.equal(await f.store.claimWorkRunStart({
+        expected_item: f.item, run: f.run,
+      }), true);
+      const pending = await f.store.getWorkRun(ORG, f.run.id);
+      assert.equal(pending.hide_on_success, undefined);
+      const item = await f.store.getWorkItem(ORG, f.item.id);
+      const submitted = await f.store.checkpointWorkRunStart({
+        expected_item: item, expected_run: pending, kind: "submitted",
+        external_run_id: "external-1", now: NOW,
+      });
+      assert.equal(submitted.outcome, "applied");
+      assert.equal(submitted.run.hide_on_success, undefined);
+      assert.equal((await f.store.commitWorkObservation({
+        expected_item: submitted.item,
+        expected_run: submitted.run,
+        handle: {
+          status: "completed", external_run_id: "external-1",
+          result: { summary: "Handled" },
+        },
+        can_write_back: false, trigger_kind: "push", now: LATER,
+      })).outcome, "applied");
+      assert.equal((await f.store.getWorkRun(ORG, f.run.id)).hide_on_success, undefined);
+      assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden, true);
+      assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden_reason, "policy");
+    });
+
     it("rewrites a frozen run when the saved switch is already off", async (t) => {
       const f = await fixture(t, driver, policy);
       const recipe = await f.store.getRecipe(ORG, f.recipe.id);
