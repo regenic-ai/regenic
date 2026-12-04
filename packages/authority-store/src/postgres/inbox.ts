@@ -24,6 +24,7 @@ import {
   headsScanQuery,
   threadExternalIdLike,
   normalizeInboxLimit,
+  conversationAttributesJson,
   conversationDirectoryStatement,
   numberConversationDirectorySql,
   shouldRememberConversationName,
@@ -481,21 +482,33 @@ export async function rememberConversationNames(
 ): Promise<void> {
   for (const name of names) {
     const threadId = name.thread_id.trim();
-    const next = usableConversationName(name.display_name, threadId);
-    if (!threadId || !next) {
-      continue;
-    }
+    if (!threadId) continue;
     const current = await db.queryOne<{ display_name: string | null }>(
       `SELECT display_name FROM thread_heads WHERE org_id = $1 AND thread_id = $2`,
       [orgId, threadId],
     );
-    if (!current || !shouldRememberConversationName(current.display_name, name, threadId)) {
-      continue;
+    if (!current) continue;
+    const next = usableConversationName(name.display_name, threadId);
+    const rename = Boolean(next && shouldRememberConversationName(current.display_name, name, threadId));
+    const replaceAttributes = name.attributes !== undefined;
+    if (!rename && !replaceAttributes) continue;
+    const attributes = conversationAttributesJson(name.attributes);
+    if (rename && replaceAttributes) {
+      await db.query(
+        `UPDATE thread_heads SET display_name = $1, attributes_json = $2::jsonb WHERE org_id = $3 AND thread_id = $4`,
+        [next, attributes, orgId, threadId],
+      );
+    } else if (rename) {
+      await db.query(
+        `UPDATE thread_heads SET display_name = $1 WHERE org_id = $2 AND thread_id = $3`,
+        [next, orgId, threadId],
+      );
+    } else {
+      await db.query(
+        `UPDATE thread_heads SET attributes_json = $1::jsonb WHERE org_id = $2 AND thread_id = $3`,
+        [attributes, orgId, threadId],
+      );
     }
-    await db.query(
-      `UPDATE thread_heads SET display_name = $1 WHERE org_id = $2 AND thread_id = $3`,
-      [next, orgId, threadId],
-    );
   }
 }
 

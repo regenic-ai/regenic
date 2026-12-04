@@ -571,6 +571,47 @@ describe("DshSessionPollConnector", () => {
     );
   });
 
+  it("attaches session projection token totals to a completed turn", async () => {
+    const connector = new DshSessionPollConnector(
+      {
+        async sessionHistory() {
+          return {
+            hasMore: false,
+            events: [
+              {
+                type: "turn/end",
+                seq: 6,
+                time: 1_724_208_004_500,
+                data: { turn: 1, reason: { kind: "completed" } },
+              },
+            ],
+          };
+        },
+        async sessionTokenUsage() {
+          return {
+            uncached_input_tokens: 100,
+            cache_read_tokens: 40,
+            cache_write_tokens: 0,
+            output_tokens: 10,
+          };
+        },
+      },
+      {
+        connector_id: "dsh-session",
+        org_id: "local-owner",
+        session_id: "sess-usage",
+        now: () => "2026-08-21T00:00:00.000Z",
+      },
+    );
+    const result = await connector.poll(null);
+    assert.deepEqual(surfaceOf(result.batch.records[0]).usage, {
+      uncached_input_tokens: 100,
+      cache_read_tokens: 40,
+      cache_write_tokens: 0,
+      output_tokens: 10,
+    });
+  });
+
   it("keeps working after an assistant face while the DSH turn is still open", async () => {
     const connector = new DshSessionPollConnector(
       {

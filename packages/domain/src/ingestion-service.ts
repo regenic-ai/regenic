@@ -1422,6 +1422,7 @@ export class IngestionService {
           ...effects,
         });
         if (!event) throw new Error("Atomic ingestion did not return its revised event");
+        await this.rememberConversationNames(inspected.identity.org_id, [inspected.record]);
         return this.accepted(inspected.record, event);
       }
 

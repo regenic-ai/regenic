@@ -68,6 +68,50 @@ describe("conversation directory names", () => {
     assert.equal(dsh, undefined);
     assert.equal(feishu?.kind, "conversation");
     assert.equal(feishu?.display_name, "项目群");
+    assert.equal(feishu?.attributes, undefined);
+    const attributed = conversationNamesFromRecords([
+      channelRecord({
+        channel: "crm-delivery",
+        kind: "assistant",
+        direction: "inbound",
+        external_id: "order-1:context",
+        occurred_at: "2026-08-21T00:00:00.000Z",
+        actor_id: "order",
+        scope_id: "order-1",
+        scope_name: "订单 A",
+        conversation_attributes: { delivery_status: "待发布", creator_name: "Ada" },
+        text: "达人：Ada",
+      }),
+      channelRecord({
+        channel: "crm-delivery",
+        kind: "user",
+        direction: "inbound",
+        external_id: "order-1:mail",
+        occurred_at: "2026-08-21T00:01:00.000Z",
+        actor_id: "user",
+        scope_id: "order-1",
+        scope_name: "订单 A",
+        text: "后到的信没有这张表",
+      }),
+    ]);
+    const order = attributed.find((item) => item.thread_id === "crm-delivery:order-1");
+    assert.equal(order?.display_name, "订单 A");
+    assert.deepEqual(order?.attributes, { delivery_status: "待发布", creator_name: "Ada" });
+    const cleared = conversationNamesFromRecords([
+      channelRecord({
+        channel: "crm-delivery",
+        kind: "assistant",
+        direction: "inbound",
+        external_id: "order-1:context",
+        occurred_at: "2026-08-21T00:02:00.000Z",
+        actor_id: "order",
+        scope_id: "order-1",
+        scope_name: "订单 A",
+        conversation_attributes: {},
+        text: "清空",
+      }),
+    ]);
+    assert.deepEqual(cleared[0]?.attributes, {});
     assert.equal(shouldRememberConversationName("项目群", {
       display_name: "你好",
       kind: "prompt",

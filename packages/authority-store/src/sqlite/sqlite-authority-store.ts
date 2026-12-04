@@ -2168,6 +2168,11 @@ export class SqliteAuthorityStore
           if (!this.tableExists("thread_revisions")) {
             this.database.exec(migration.sql);
           }
+        } else if (migration.version === 97) {
+          // Rewound upgrade fixtures already have the column and the rebuilt triggers.
+          if (!this.columnExists("thread_heads", "attributes_json")) {
+            this.database.exec(migration.sql);
+          }
         } else if (migration.version === 92 || migration.version === 93) {
           // Upgrade fixtures rewind user_version on a database that already
           // has the extension feed. A real older database still receives it.

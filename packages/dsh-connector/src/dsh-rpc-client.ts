@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { runUsage, type RunUsage } from "@regenic/connector-contract";
 import { DshApiError, type DshHistoryEvent, type DshHistoryPage } from "./dsh-cli-client";
 import {
   dshMuxCancelFrame,
@@ -158,6 +159,13 @@ export class DshWebRpcClient {
       throw new DshApiError("DSH session/create did not return a sessionId");
     }
     return { sessionId };
+  }
+
+  async sessionTokenUsage(sessionId: string): Promise<RunUsage | undefined> {
+    const { value } = await this.call("session/projections", {
+      request: { sessionId },
+    });
+    return tokenUsageFromProjections(value);
   }
 
   async sessionPrompt(input: DshSessionPromptInput): Promise<{
@@ -701,6 +709,21 @@ export function parseStreamFrame(data: string, streamId: string): DshStreamFrame
 
 function isUpgradeUnauthorized(error: unknown): boolean {
   return error instanceof Error && /\b401\b/.test(error.message) && !(error instanceof DshApiError);
+}
+
+/** Session projection totals. `totals` is the cache row; the public value is flat. */
+export function tokenUsageFromProjections(value: unknown): RunUsage | undefined {
+  if (!isObject(value) || !isObject(value.values) || !isObject(value.values.tokenUsage)) {
+    return undefined;
+  }
+  const usage = value.values.tokenUsage;
+  const totals = isObject(usage.totals) ? usage.totals : usage;
+  return runUsage({
+    uncached_input_tokens: totals.uncachedInputTokens,
+    cache_read_tokens: totals.cacheReadTokens,
+    cache_write_tokens: totals.cacheWriteTokens,
+    output_tokens: totals.outputTokens,
+  });
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

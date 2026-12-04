@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 94;
+export const PG_SCHEMA_VERSION = 95;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1072,6 +1072,10 @@ ON CONFLICT DO NOTHING;
         WHERE agent_thread_id IS NOT NULL AND agent_thread_id <> ''
     `,
   },
+  {
+    version: 95,
+    sql: `ALTER TABLE thread_heads ADD COLUMN IF NOT EXISTS attributes_json JSONB`,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1804,6 +1808,7 @@ CREATE TABLE thread_heads (
   face_occurred_at TIMESTAMPTZ NOT NULL,
   has_current_work BOOLEAN NOT NULL,
   display_name TEXT,
+  attributes_json JSONB,
   PRIMARY KEY (org_id, thread_id)
 );
 
