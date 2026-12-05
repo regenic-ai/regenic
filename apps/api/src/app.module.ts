@@ -40,6 +40,7 @@ import { PersonalStoreMaintenanceService } from "./personal-store-maintenance.se
 import { ExtensionRegistry } from "./extension-registry";
 import { ExtensionFeedService } from "./extension-feed.service";
 import { ExtensionFeedController } from "./extension-feed.controller";
+import { ExtensionSourcesController } from "./extension-sources.controller";
 import { ExtensionAdminController } from "./extension-admin.controller";
 
 @Module({
@@ -51,6 +52,7 @@ import { ExtensionAdminController } from "./extension-admin.controller";
     PersonalContextController,
     PersonalAgentContextController,
     ExtensionFeedController,
+    ExtensionSourcesController,
     ExtensionAdminController,
   ],
   providers: [
