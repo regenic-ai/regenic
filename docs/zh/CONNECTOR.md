@@ -238,7 +238,9 @@ Personal API 编排另有编译期能力边界：每个 `PersonalConnectorServic
 最多 8 个键。键以小写字母开头，只含小写字母、数字和下划线，最长 32。值去掉
 首尾空白，最长 200，空值丢掉。Regenic 不解释这些键，也不从正文里摘。个人
 收件箱、会话目录和上下文检索都不返回这张表；扩展只能从变更流的
-`conversation.attributes` 读到。见 [RFC 0012](rfcs/0012-conversation-attributes.md)。
+`conversation.attributes` 读到。键的显示名由连接器在 `subjectCatalog()` 的
+`conversation_fields`（`{ key, label }`，`label` 是文案引用）里声明，扩展经
+`/v1/extension/sources` 读到。见 [RFC 0012](rfcs/0012-conversation-attributes.md)。
 `conversation_kind` 是拓扑（`group` / `direct`），
 只给人看。`unit_kind` 是工单类型，给 Recipe 相等匹配，不是对话名，也不
 是 `record_class`。`activity` 是渠道无关的线程状态：`working`（对端还在
@@ -330,7 +332,10 @@ interface ChannelDriver extends ChannelDriverCore, ChannelSourcePort, Partial<Ch
   installCatalog?(input?): DriverInstallCatalog;
   presentInstall?(installation, input?): { label: CopyRef; detail: CopyRef | null };
   writeBackLabels?(label): string[];
-  subjectCatalog?(): { kinds: Array<{ id: string; label: CopyRef }> };
+  subjectCatalog?(): {
+    kinds: Array<{ id: string; label: CopyRef }>;
+    conversation_fields?: Array<{ key: string; label: CopyRef }>;
+  };
   probeCatalog?(input): Promise<ConnectorCatalogProbe>;
   listCatalogFieldOptions?(input): Promise<ConnectorCatalogProbe["field_options"]>;
 }
@@ -357,7 +362,7 @@ interface ChannelDriver extends ChannelDriverCore, ChannelSourcePort, Partial<Ch
 | `installCatalog` | 可选。引擎页卡片。不写则不出现。DSH、飞书、Cursor 和额外插件用同一个方法。文案字段是 `CopyRef`，不是已译句子。`setup_steps` 是弹层里的编号步骤；桌面渲染已经解析好的字符串。 |
 | `presentInstall` | 可选。已装行的标题和细节（`CopyRef`）。 |
 | `writeBackLabels` | 可选。某个待办选项的精确别名。内核只对结果第一行做匹配。 |
-| `subjectCatalog` | 可选。工单类型词表。规则页按 `id` / `label` 渲染；内核只做相等匹配。不写则该来源没有类型维。 |
+| `subjectCatalog` | 可选。工单类型词表。规则页按 `id` / `label` 渲染；内核只做相等匹配。不写则该来源没有类型维。`conversation_fields` 可选，给本渠道放进 `conversation_attributes` 的键起显示名，最多 8 个，键规则与属性相同。 |
 | `probeCatalog` | 可选。本机服务 / 环境是否就绪。不得在这里枚举来源资源（会话列表、agent 列表）。 |
 | `listCatalogFieldOptions` | 可选。安装/编辑弹层的下拉选项。内核只在用户打开表单时调用，不在 `GET /v1/me/engine` 上调用。 |
 

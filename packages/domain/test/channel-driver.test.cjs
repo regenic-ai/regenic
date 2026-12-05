@@ -1003,6 +1003,43 @@ describe("channel driver registry", () => {
     assert.equal(drivers.unitKindLabel("extra", undefined), undefined);
   });
 
+  it("lists source names and declared conversation fields in the caller's locale", () => {
+    const drivers = new ChannelDriverRegistry().register(
+      stubDriver({
+        connector_type: "extra-review",
+        source: "extra",
+        matchesThread: () => false,
+        ownsThread: () => false,
+        locales: () => [
+          { locale: "en", messages: { "field.status": "Status" } },
+          { locale: "zh", messages: { "field.status": "状态" } },
+        ],
+        installCatalog: () => ({
+          title: "Extra review",
+          description: "Loaded plugin.",
+          credential_hint: "none",
+        }),
+        subjectCatalog: () => ({
+          kinds: [],
+          conversation_fields: [
+            { key: "status", label: "field.status" },
+            { key: "owner", label: { literal: "Owner" } },
+            { key: "Bad-Key", label: "Ignored" },
+            { key: "status", label: "Duplicate" },
+          ],
+        }),
+      }),
+    );
+    assert.deepEqual(drivers.sourceCatalogs(process.env, "zh"), [{
+      source: "extra",
+      label: "Extra review",
+      conversation_fields: [
+        { key: "status", label: "状态" },
+        { key: "owner", label: "Owner" },
+      ],
+    }]);
+  });
+
   it("lists install cards only from drivers that declare them", () => {
     const drivers = new ChannelDriverRegistry()
       .register(

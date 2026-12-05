@@ -100,6 +100,7 @@ interface ExtensionRegistration {
 | GET | `/v1/extension/feed?after=<next>&limit=<n>` | 从某个位置续读 |
 | GET | `/v1/extension/feed/snapshot?cursor=<c>&limit=<n>` | 翻当前全部记录 |
 | GET | `/v1/extension/feed/wait?after=<next>&timeout_ms=<ms>` | 有新变更或超时后返回，用于长轮询 |
+| GET | `/v1/extension/sources?locale=<zh\|en>` | 已加载渠道的显示名，以及它们声明的会话字段名 |
 
 ```ts
 interface ChangeFeedInfo {
@@ -164,6 +165,20 @@ interface RecordChange {
 | `recipe` | `name`、`enabled`、`created_at`、`updated_at`。`record_id` 就是其他种类里的 `recipe_id`，用来把 id 显示成名字。不给匹配条件和执行器配置 |
 
 枚举字段以后可能出现新取值。扩展遇到不认识的取值时按「其他」处理，不报错。
+
+渠道目录：
+
+```ts
+interface SourceCatalog {
+  sources: Array<{
+    source: string;
+    label: string;
+    conversation_fields: Array<{ key: string; label: string }>;
+  }>;
+}
+```
+
+`source` 与变更流里的 `source` 相同。`label` 和字段名由连接器在 `subjectCatalog()` 里声明，内核按 `locale` 解析后原样转交，不解释含义。只有订阅了 `conversation` 的扩展拿得到 `conversation_fields`，否则是空数组。渠道卸载后就不在列表里；没声明的键，扩展直接显示键名。扩展不得按渠道 id 或键名写死显示名。
 
 内核为此要做的事：
 

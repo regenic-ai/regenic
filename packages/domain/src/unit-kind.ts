@@ -2,13 +2,16 @@
 
 import type { CopyRef } from "./copy";
 import {
+  CONVERSATION_ATTRIBUTE_LIMIT,
+  isConversationAttributeKey,
   normalizeUnitKind,
+  type ConversationFieldEntry,
   type SubjectCatalog,
   type UnitKindEntry,
 } from "@regenic/connector-contract";
 
 export { normalizeUnitKind };
-export type { SubjectCatalog, UnitKindEntry };
+export type { ConversationFieldEntry, SubjectCatalog, UnitKindEntry };
 
 export function labelForUnitKind(
   catalogs: ReadonlyArray<{
@@ -37,7 +40,9 @@ export function labelForUnitKind(
   return id;
 }
 
-export function readSubjectCatalog(input?: { kinds?: unknown } | null): SubjectCatalog {
+export function readSubjectCatalog(
+  input?: { kinds?: unknown; conversation_fields?: unknown } | null,
+): SubjectCatalog {
   const raw = Array.isArray(input?.kinds) ? input.kinds : [];
   const seen = new Set<string>();
   const kinds: UnitKindEntry[] = [];
@@ -54,7 +59,27 @@ export function readSubjectCatalog(input?: { kinds?: unknown } | null): SubjectC
     seen.add(id);
     kinds.push({ id, label });
   }
-  return { kinds };
+  const fields = readConversationFields(input?.conversation_fields);
+  return fields.length > 0 ? { kinds, conversation_fields: fields } : { kinds };
+}
+
+function readConversationFields(value: unknown): ConversationFieldEntry[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const fields: ConversationFieldEntry[] = [];
+  for (const entry of value) {
+    if (fields.length >= CONVERSATION_ATTRIBUTE_LIMIT) break;
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as { key?: unknown; label?: unknown };
+    if (!isConversationAttributeKey(record.key) || seen.has(record.key)) continue;
+    const label = readCopyRef(record.label);
+    if (!label) continue;
+    seen.add(record.key);
+    fields.push({ key: record.key, label });
+  }
+  return fields;
 }
 
 function readCopyRef(value: unknown): CopyRef | undefined {

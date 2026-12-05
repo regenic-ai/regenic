@@ -41,8 +41,13 @@ export interface RunUsage {
 }
 
 const ATTRIBUTE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
-const ATTRIBUTE_LIMIT = 8;
+export const CONVERSATION_ATTRIBUTE_LIMIT = 8;
+const ATTRIBUTE_LIMIT = CONVERSATION_ATTRIBUTE_LIMIT;
 const ATTRIBUTE_VALUE_LIMIT = 200;
+
+export function isConversationAttributeKey(value: unknown): value is string {
+  return typeof value === "string" && ATTRIBUTE_KEY.test(value);
+}
 
 /** A small string bag a connector may attach to a conversation. Empty input clears it. */
 export function conversationAttributes(value: unknown): Record<string, string> | undefined {

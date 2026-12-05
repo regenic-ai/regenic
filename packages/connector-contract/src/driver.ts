@@ -37,8 +37,15 @@ export interface UnitKindEntry {
   label: CopyRef;
 }
 
+/** Display name for one key this source puts in `conversation_attributes`. */
+export interface ConversationFieldEntry {
+  key: string;
+  label: CopyRef;
+}
+
 export interface SubjectCatalog {
   kinds: UnitKindEntry[];
+  conversation_fields?: ConversationFieldEntry[];
 }
 
 export interface ConnectorSecrets {
