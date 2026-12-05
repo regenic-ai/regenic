@@ -7,7 +7,9 @@ import {
   savePersonalApiKey,
 } from "./kernel-settings.ts";
 
-const DEFAULT_PROBE_TIMEOUT_MS = 4_000;
+const LOOPBACK_APPLY_TIMEOUT_MS = 4_000;
+const REMOTE_APPLY_TIMEOUT_MS = 15_000;
+const ENGINE_PATH = "/v1/me/engine?detail=0";
 const DESKTOP_ORIGIN = "null";
 
 export interface KernelConnectSnapshot {
@@ -39,61 +41,135 @@ export interface CustomKernelConnection {
 export interface ConnectCustomKernelOptions {
   settingsFile: string;
   pendingKey?: string | null;
+  timeoutMs?: number;
+}
+
+type ProbeResult =
+  | { kind: "ok" }
+  | { kind: "timeout"; check: string }
+  | { kind: "unauthorized" }
+  | { kind: "unreachable" };
+
+/** Loopback Apply stays on the short budget. A remote kernel gets one longer budget. */
+export function customKernelProbeBudget(origin: string): number {
+  let host = "";
+  try {
+    host = new URL(origin).hostname.toLowerCase();
+  } catch {
+    return REMOTE_APPLY_TIMEOUT_MS;
+  }
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "[::1]"
+  ) {
+    return LOOPBACK_APPLY_TIMEOUT_MS;
+  }
+  return REMOTE_APPLY_TIMEOUT_MS;
 }
 
 export async function connectCustomKernel(
   origin: string,
   options: ConnectCustomKernelOptions,
 ): Promise<CustomKernelConnection> {
-  const health = await fetchKernelHealth(origin);
+  const timeoutMs = options.timeoutMs ?? customKernelProbeBudget(origin);
+  const health = await fetchKernelHealth(origin, timeoutMs);
   if (health.mode !== "personal") {
     throw new Error(
       `Kernel at ${origin} is not personal. On that server set REGENIC_PERSONAL_API=1; /v1/me stays off when LISTEN_HOST is not loopback.`,
     );
   }
 
+  const results: ProbeResult[] = [];
   const candidates = uniqueKeys([
     loadSavedPersonalApiKey(options.settingsFile, origin),
     options.pendingKey?.trim() || null,
     process.env.REGENIC_PERSONAL_API_KEY?.trim() || null,
   ]);
   for (const key of candidates) {
-    if (await probePersonalApi(origin, key)) {
-      if (key) {
-        savePersonalApiKey(options.settingsFile, origin, key);
-      }
+    const result = await probePersonalApi(origin, key, timeoutMs);
+    if (result.kind === "ok") {
+      savePersonalApiKey(options.settingsFile, origin, key);
       return { origin, key, paired: false };
     }
+    results.push(result);
+    if (result.kind === "timeout") break;
   }
 
-  if (health.connect?.auth !== "shared-secret") {
-    if (await probePersonalApi(origin, null)) {
+  const answered = !results.some((result) => result.kind === "timeout");
+  if (answered && health.connect?.auth !== "shared-secret") {
+    const result = await probePersonalApi(origin, null, timeoutMs);
+    if (result.kind === "ok") {
       return { origin, key: null, paired: false };
     }
+    results.push(result);
   }
 
   const pairingCode = health.connect?.pairing?.open
     ? health.connect.pairing.code?.trim()
     : undefined;
-  if (pairingCode) {
-    const key = await pairPersonalKernel(origin, pairingCode);
-    savePersonalApiKey(options.settingsFile, origin, key);
-    if (await probePersonalApi(origin, key)) {
-      return { origin, key, paired: true };
+  const stillAnswering = !results.some((result) => result.kind === "timeout");
+  if (stillAnswering && pairingCode) {
+    try {
+      const key = await pairPersonalKernel(origin, pairingCode, timeoutMs);
+      savePersonalApiKey(options.settingsFile, origin, key);
+      const result = await probePersonalApi(origin, key, timeoutMs);
+      if (result.kind === "ok") {
+        return { origin, key, paired: true };
+      }
+      results.push(result);
+    } catch (error) {
+      if (isTimeout(error)) {
+        results.push({ kind: "timeout", check: "/v1/me/connect/pair" });
+      } else {
+        throw error;
+      }
     }
   }
 
-  throw new Error(connectFailureMessage(health, candidates.length > 0));
+  throw new Error(
+    connectFailureMessage(health, candidates.length > 0, results, timeoutMs),
+  );
 }
 
 export async function fetchKernelHealth(
   origin: string,
-  timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
+  timeoutMs = customKernelProbeBudget(origin),
 ): Promise<KernelConnectSnapshot> {
-  return getJson(origin, "/health", timeoutMs);
+  try {
+    return await withTimeoutRetry(() => getJson(origin, "/health", timeoutMs));
+  } catch (error) {
+    if (isTimeout(error)) throw new Error(didNotAnswer("/health", timeoutMs));
+    throw error;
+  }
 }
 
 function connectFailureMessage(
+  health: KernelConnectSnapshot,
+  triedSavedOrManual: boolean,
+  results: ProbeResult[],
+  timeoutMs: number,
+): string {
+  if (results.some((result) => result.kind === "unauthorized")) {
+    return rejectedKeyMessage(health, triedSavedOrManual);
+  }
+  const timeouts = results.flatMap((result) =>
+    result.kind === "timeout" ? [result.check] : [],
+  );
+  if (timeouts.length > 0) {
+    const checks = [...new Set(timeouts)];
+    return checks.length === 1
+      ? didNotAnswer(checks[0], timeoutMs)
+      : didNotAnswer(null, timeoutMs);
+  }
+  if (results.some((result) => result.kind === "unreachable")) {
+    return "Could not reach this kernel. Apply again.";
+  }
+  return rejectedKeyMessage(health, triedSavedOrManual);
+}
+
+function rejectedKeyMessage(
   health: KernelConnectSnapshot,
   triedSavedOrManual: boolean,
 ): string {
@@ -114,40 +190,77 @@ function connectFailureMessage(
   return "Could not authenticate with the remote kernel. Check REGENIC_PERSONAL_API=1 on the server and provide a valid Personal API key.";
 }
 
+function didNotAnswer(check: string | null, timeoutMs: number): string {
+  const seconds = timeoutMs / 1000;
+  const shown = Number.isInteger(seconds) ? String(seconds) : String(seconds);
+  const unit = seconds === 1 ? "second" : "seconds";
+  const target = check ? `${check} ` : "";
+  return `This kernel did not answer ${target}within ${shown} ${unit}. Apply again.`;
+}
+
 async function probePersonalApi(
   origin: string,
   key: string | null,
-  timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
-): Promise<boolean> {
+  timeoutMs: number,
+): Promise<ProbeResult> {
   try {
-    await getJson(
-      origin,
-      "/v1/me/engine?detail=0",
-      timeoutMs,
-      desktopHeaders(key),
+    await withTimeoutRetry(() =>
+      getJson(origin, ENGINE_PATH, timeoutMs, desktopHeaders(key)),
     );
-    return true;
-  } catch {
-    return false;
+    return { kind: "ok" };
+  } catch (error) {
+    if (isTimeout(error)) return { kind: "timeout", check: "/v1/me/engine" };
+    const status = httpStatus(error);
+    if (status === 401 || status === 403) return { kind: "unauthorized" };
+    return { kind: "unreachable" };
   }
 }
 
 async function pairPersonalKernel(
   origin: string,
   code: string,
-  timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
+  timeoutMs: number,
 ): Promise<string> {
-  const body = await postJson<{ personal_api_key?: string }>(
-    origin,
-    "/v1/me/connect/pair",
-    { code },
-    timeoutMs,
+  const body = await withTimeoutRetry(() =>
+    postJson<{ personal_api_key?: string }>(
+      origin,
+      "/v1/me/connect/pair",
+      { code },
+      timeoutMs,
+    ),
   );
   const key = body.personal_api_key?.trim();
   if (!key) {
     throw new Error("Remote kernel did not return a Personal API key.");
   }
   return key;
+}
+
+async function withTimeoutRetry<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!isTimeout(error)) throw error;
+  }
+  return run();
+}
+
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && error.message === "timeout";
+}
+
+function httpStatus(error: unknown): number {
+  if (!(error instanceof Error)) return 0;
+  const status = (error as Error & { statusCode?: number }).statusCode;
+  return typeof status === "number" ? status : 0;
+}
+
+function httpStatusError(statusCode: number, label: string, path: string): Error {
+  const error = new Error(`${label} ${path} failed (${statusCode})`) as Error & {
+    statusCode: number;
+  };
+  error.statusCode = statusCode;
+  return error;
 }
 
 function desktopHeaders(key: string | null): Record<string, string> {
@@ -193,7 +306,7 @@ function getJson<T>(
       (response: IncomingMessage) => {
         readBody(response, (statusCode, text) => {
           if (statusCode >= 400) {
-            reject(new Error(`probe ${path} failed (${statusCode})`));
+            reject(httpStatusError(statusCode, "probe", path));
             return;
           }
           try {
@@ -239,7 +352,7 @@ function postJson<T>(
       (response: IncomingMessage) => {
         readBody(response, (statusCode, text) => {
           if (statusCode >= 400) {
-            reject(new Error(`pair ${path} failed (${statusCode})`));
+            reject(httpStatusError(statusCode, "pair", path));
             return;
           }
           try {
