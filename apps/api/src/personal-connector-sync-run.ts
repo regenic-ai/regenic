@@ -427,7 +427,7 @@ async function executeSyncRunDueWork(
         run.installation_id,
         streamKey,
         async () => undefined,
-        { skipIfBusy: false },
+        { plane: "open", skipIfBusy: false },
       );
     }
   }

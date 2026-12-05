@@ -28,6 +28,8 @@ import type {
   ContextAuthorityReadQuery,
   ContextEventPage,
   ContextEventPageQuery,
+  ThreadWindowRead,
+  ThreadWindowRequest,
   BlobReservation,
   BlobInventoryRecord,
   BlobInventoryPage,
@@ -264,6 +266,7 @@ import {
   putOutboundAttempt,
   repointContentHash,
 } from "./events";
+import { readThreadWindow } from "./thread-window";
 import { lockConversationThreads } from "./conversation-lock";
 import {
   decideArtifact,
@@ -555,6 +558,14 @@ export class PostgresAuthorityStore
     threadId: string,
   ): Promise<ContextAuthorityRead> {
     return openContextReadForThread(this.sql, orgId, threadId);
+  }
+
+  async readThreadWindow(
+    orgId: string,
+    threadId: string,
+    request: ThreadWindowRequest,
+  ): Promise<ThreadWindowRead> {
+    return readThreadWindow(this.sql, orgId, threadId, request);
   }
 
   async openContextEventPage(

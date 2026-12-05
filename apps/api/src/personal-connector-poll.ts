@@ -166,7 +166,8 @@ export async function pollStream(
       lease_duration_ms: LEASE_MS,
       older: options?.older === true,
       latest: options?.latest === true,
-      media: options?.media,
+      // Text pages never download attachments. Only the media lane opts in.
+      media: options?.media === true,
       before: options?.before,
       before_external_id: options?.before_external_id,
       ...(pushWatermark ? { push_watermark: pushWatermark } : {}),

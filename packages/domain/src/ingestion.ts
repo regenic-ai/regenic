@@ -413,6 +413,12 @@ export interface CommitSyncPage {
   disposition_repairs?: DispositionRepair[];
   settle: SettleIngestAttempt;
   prefs?: ConversationPolicyVisibility[];
+  /**
+   * History pages are older than the face already on the thread.
+   * When false, an existing face is left in place. A thread with no face
+   * still gets one from this page.
+   */
+  refresh_thread_faces?: boolean;
 }
 
 export function assertSyncPageAttemptBinding(input: CommitSyncPage): void {

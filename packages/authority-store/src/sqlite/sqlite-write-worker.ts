@@ -18,6 +18,9 @@ let store: SqliteAuthorityStore | undefined;
 try {
   store = new SqliteAuthorityStore(String(workerData.path), {
     readonly,
+    ...(Number.isFinite(workerData?.cacheKiB)
+      ? { cacheSizeKiB: Number(workerData.cacheKiB) }
+      : {}),
   });
 } catch (error) {
   const failure = describeOpenFailure(error);

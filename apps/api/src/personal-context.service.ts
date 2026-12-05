@@ -50,7 +50,6 @@ import {
   type AgentRunOutput,
   type AgentRunRecord,
   type AgentRunStatus,
-  selectContextIndexes,
   ChannelDriverRegistry,
   type SearchAppClass,
   type ContextAuthorityRead,
@@ -75,6 +74,11 @@ import { PersonalRuntimeService } from "./personal-runtime.service";
 import { openEventAttachment } from "./attachment-file";
 import { PersonalContextError } from "./personal-context-error";
 import { PersonalConversationContextService } from "./personal-conversation-context.service";
+import {
+  loadThreadNeighborhood,
+  readLatestThreadMessage,
+  ThreadWindowConflict,
+} from "./personal-thread-window";
 import { PersonalContextProjectionService } from "./personal-context-projection.service";
 import {
   applySearchAppClass,
@@ -262,6 +266,10 @@ export class PersonalContextService {
         event_id: string;
         content_hash: string;
         rank: number;
+        occurred_at: string;
+        source: string;
+        external_id: string;
+        parent_external_id?: string;
       }>>();
       for (const hit of messageHits) {
         const event = await authority.getEvent(this.runtime.orgId(), hit.event_id);
@@ -269,10 +277,15 @@ export class PersonalContextService {
           throw contextChanged();
         }
         const seeds = seedsByThread.get(event.thread_id) ?? [];
+        const parent = stringAttribute(event.attrs, "parent_external_id");
         seeds.push({
           event_id: hit.event_id,
           content_hash: hit.content_hash,
           rank: hit.rank,
+          occurred_at: event.occurred_at,
+          source: event.source,
+          external_id: event.external_id,
+          ...(parent ? { parent_external_id: parent } : {}),
         });
         seedsByThread.set(event.thread_id, seeds);
       }
@@ -286,58 +299,49 @@ export class PersonalContextService {
 
       for (const [threadId, seeds] of threadEntries) {
         const maxThreadMessages = seeds.length + baseExtra + (extraRemainder-- > 0 ? 1 : 0);
-        const { read_epoch, events } = await this.conversations.readThread(threadId);
-        const indexes = new Map(events.map((event, index) => [event.id, index]));
-        for (const seed of seeds) {
-          const index = indexes.get(seed.event_id);
-          if (index === undefined || events[index].content_hash !== seed.content_hash) {
-            throw contextChanged();
-          }
-        }
-
-        const selected = selectContextIndexes(events.map((event) => ({
-          id: event.id,
-          source: event.source,
-          external_id: event.external_id,
-          parent_external_id: stringAttribute(event.attrs, "parent_external_id"),
-        })), seeds.map((seed) => seed.event_id), {
-          before, after, replyDepth, maxMessages: maxThreadMessages,
+        const neighborhood = await loadThreadNeighborhood(
+          this.runtime.requireHost().get("context-authority"),
+          this.runtime.orgId(),
+          threadId,
+          seeds,
+          { before, after, replyDepth, maxMessages: maxThreadMessages },
+        ).catch((error: unknown) => {
+          if (error instanceof ThreadWindowConflict) throw contextChanged();
+          throw error;
         });
         const decoded = await this.conversations.readMessages(
           threadId,
-          events,
-          selected.indexes,
-          selected.reasons,
+          neighborhood.events,
+          neighborhood.indexes,
+          neighborhood.reasons,
         );
         const seedIds = new Set(seeds.map((seed) => seed.event_id));
-        if ([...decoded.unreadable].some((index) => seedIds.has(events[index].id))) {
+        if ([...decoded.unreadable].some((index) => seedIds.has(neighborhood.events[index].id))) {
           throw contextChanged();
         }
-        const { messages, kept, unreadable } = decoded;
+        const { messages, kept } = decoded;
         returnedMessages += messages.length;
-        const readableBetween = (from: number, to: number) => {
-          for (let index = from; index < to; index += 1) {
-            if (!unreadable.has(index)) return true;
-          }
-          return false;
-        };
         const first = kept[0];
         const last = kept.at(-1);
-        const hasEarlier = first !== undefined && readableBetween(0, first);
-        const hasLater = last !== undefined && readableBetween(last + 1, events.length);
-        const gaps = contextGaps(events, kept, unreadable);
         conversations.push({
           thread_id: threadId,
-          read_epoch,
+          read_epoch: neighborhood.read_epoch,
           anchor_event_ids: seeds.sort((left, right) => left.rank - right.rank)
             .map((seed) => seed.event_id),
           messages,
           continuation: {
-            before: hasEarlier ? contextBoundary(events[first!]) : null,
-            after: hasLater ? contextBoundary(events[last!]) : null,
-            gaps,
+            before: first !== undefined && neighborhood.hasBefore
+              ? contextBoundary(neighborhood.events[first])
+              : null,
+            after: last !== undefined && neighborhood.hasAfter
+              ? contextBoundary(neighborhood.events[last])
+              : null,
+            gaps: neighborhood.gaps,
           },
-          truncated: selected.truncated || hasEarlier || hasLater || gaps.length > 0,
+          truncated: neighborhood.truncated
+            || neighborhood.hasBefore
+            || neighborhood.hasAfter
+            || neighborhood.gaps.length > 0,
         });
       }
 
@@ -364,54 +368,62 @@ export class PersonalContextService {
     const after = boundedInteger(input.after ?? 10, "after", 0, 50);
     return this.runContext(async () => {
       const threadId = input.thread_id;
-      const { read_epoch, events } = await this.conversations.readThread(threadId);
-      if (!events.length) {
+      const authority = this.runtime.requireHost().get("authority");
+      const reader = this.runtime.requireHost().get("context-authority");
+      const orgId = this.runtime.orgId();
+      const requested = input.event_id
+        ? await authority.getEvent(orgId, input.event_id)
+        : null;
+      const latest = requested?.thread_id === threadId
+        ? null
+        : await readLatestThreadMessage(reader, orgId, threadId);
+      const anchorEvent = requested?.thread_id === threadId
+        ? requested
+        : latest?.ranges[0]?.[0];
+      if (!anchorEvent) {
         return {
           thread_id: threadId,
-          read_epoch,
+          read_epoch: latest?.read_epoch ?? "thread:0",
           anchor_event_id: null,
           messages: [],
           continuation: { before: null, after: null, gaps: [] },
         };
       }
-      const anchor = (input.event_id
-        ? events.find((event) => event.id === input.event_id)
-        : undefined) ?? events[events.length - 1];
-      const selected = selectContextIndexes(events.map((event) => ({
-        id: event.id,
-        source: event.source,
-        external_id: event.external_id,
-        parent_external_id: stringAttribute(event.attrs, "parent_external_id"),
-      })), [anchor.id], {
+      const parent = stringAttribute(anchorEvent.attrs, "parent_external_id");
+      const neighborhood = await loadThreadNeighborhood(reader, orgId, threadId, [{
+        event_id: anchorEvent.id,
+        occurred_at: anchorEvent.occurred_at,
+        content_hash: anchorEvent.content_hash,
+        source: anchorEvent.source,
+        external_id: anchorEvent.external_id,
+        ...(parent ? { parent_external_id: parent } : {}),
+      }], {
         before, after, replyDepth: 8, maxMessages: before + after + 9,
+      }).catch((error: unknown) => {
+        if (error instanceof ThreadWindowConflict) throw contextChanged();
+        throw error;
       });
-      const { messages, kept, unreadable } = await this.conversations.readMessages(
+      const { messages, kept } = await this.conversations.readMessages(
         threadId,
-        events,
-        selected.indexes,
-        selected.reasons,
+        neighborhood.events,
+        neighborhood.indexes,
+        neighborhood.reasons,
       );
-      const readableBetween = (from: number, to: number) => {
-        for (let index = from; index < to; index += 1) {
-          if (!unreadable.has(index)) return true;
-        }
-        return false;
-      };
       const first = kept[0];
       const last = kept.at(-1);
       return {
         thread_id: threadId,
-        read_epoch,
-        anchor_event_id: anchor.id,
+        read_epoch: neighborhood.read_epoch,
+        anchor_event_id: anchorEvent.id,
         messages,
         continuation: {
-          before: first !== undefined && readableBetween(0, first)
-            ? contextBoundary(events[first])
+          before: first !== undefined && neighborhood.hasBefore
+            ? contextBoundary(neighborhood.events[first])
             : null,
-          after: last !== undefined && readableBetween(last + 1, events.length)
-            ? contextBoundary(events[last])
+          after: last !== undefined && neighborhood.hasAfter
+            ? contextBoundary(neighborhood.events[last])
             : null,
-          gaps: contextGaps(events, kept, unreadable),
+          gaps: neighborhood.gaps,
         },
       };
     });
@@ -1719,32 +1731,6 @@ function boundedInteger(value: unknown, field: string, min: number, max: number)
 
 function contextBoundary(event: ContextAuthorityRead["events"][number]) {
   return { occurred_at: event.occurred_at, event_id: event.id };
-}
-
-function contextGaps(
-  events: ContextAuthorityRead["events"],
-  indexes: number[],
-  unreadable: ReadonlySet<number>,
-): Array<{
-  after: { occurred_at: string; event_id: string };
-  before: { occurred_at: string; event_id: string };
-}> {
-  const gaps = [];
-  for (let index = 1; index < indexes.length; index += 1) {
-    const previous = indexes[index - 1];
-    const current = indexes[index];
-    let skipped = false;
-    for (let between = previous + 1; between < current && !skipped; between += 1) {
-      skipped = !unreadable.has(between);
-    }
-    if (skipped) {
-      gaps.push({
-        after: contextBoundary(events[previous]),
-        before: contextBoundary(events[current]),
-      });
-    }
-  }
-  return gaps;
 }
 
 function stringAttribute(

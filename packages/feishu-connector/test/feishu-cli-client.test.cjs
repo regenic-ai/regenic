@@ -20,8 +20,14 @@ const {
   resetFeishuChatInfoCache,
   resetFeishuUserNameCache,
   resetLarkCliProbeCache,
+  LARK_CLI_HISTORY_SLOTS,
+  LARK_CLI_MEDIA_SLOTS,
+  larkSlotForPoll,
+  larkSlotWaitSnapshot,
   resetLarkCliSlot,
   resetLarkUserTokenCache,
+  runInLarkSlot,
+  withLarkCliSlot,
   resolveLarkCommand,
   unwrapLarkCli,
 } = require("../dist");
@@ -345,12 +351,14 @@ describe("LarkCliClient", () => {
     assert.equal(fetched.length, 1);
   });
 
-  it("falls back to HTTP when CLI download fails", async () => {
+  it("downloads file bytes over HTTP before starting lark-cli", async () => {
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const fetched = [];
+    let spawned = 0;
     const client = new LarkCliClient({
       command: "lark-cli",
       async spawn() {
+        spawned += 1;
         throw new Error("CLI download unavailable");
       },
       userToken: {
@@ -400,6 +408,41 @@ describe("LarkCliClient", () => {
     assert.equal(file.media_type, "image/png");
     assert.equal(file.filename, "shot.png");
     assert.deepEqual(Array.from(file.bytes), Array.from(png));
+    assert.equal(spawned, 0);
+  });
+
+  it("keeps media downloads off the history process slots", async () => {
+    assert.equal(larkSlotForPoll({ older: true, media: false }), "history");
+    assert.equal(larkSlotForPoll({ media: true }), "media");
+    assert.equal(LARK_CLI_HISTORY_SLOTS, 2);
+    assert.equal(LARK_CLI_MEDIA_SLOTS, 2);
+    let releaseHistory;
+    const historyHeld = new Promise((resolve) => {
+      releaseHistory = resolve;
+    });
+    const holders = Array.from({ length: LARK_CLI_HISTORY_SLOTS }, () =>
+      runInLarkSlot("history", () => withLarkCliSlot(() => historyHeld)),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    let mediaStarted = false;
+    await runInLarkSlot("media", () => withLarkCliSlot(async () => {
+      mediaStarted = true;
+    }));
+    assert.equal(mediaStarted, true);
+    let historyStarted = false;
+    const extra = runInLarkSlot("history", () => withLarkCliSlot(async () => {
+      historyStarted = true;
+    }));
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      assert.equal(historyStarted, false);
+      assert.ok(larkSlotWaitSnapshot().some((row) => row.slot === "history"));
+    } finally {
+      releaseHistory();
+    }
+    await Promise.all([...holders, extra]);
+    assert.equal(historyStarted, true);
+    assert.ok(larkSlotWaitSnapshot().find((row) => row.slot === "history").max_ms > 0);
   });
 
   it("falls back to im +messages-resources-download when HTTP returns JSON", async () => {

@@ -26,6 +26,7 @@ import type {
   WeightHints,
 } from "./ingestion";
 import type { ContextEmbeddingMaterial, EmbeddingGeneration } from "./embedding-provider";
+import type { ThreadWindowRead, ThreadWindowRequest } from "./thread-window";
 
 export interface ContextProjectionCapabilities {
   artifact_kinds: ContextArtifactKind[];
@@ -252,6 +253,15 @@ export interface ContextAuthorityReader {
     orgId: string,
     eventIds: string[],
   ): Promise<ContextAuthorityRead["events"]>;
+  /**
+   * Current messages around a boundary, by id, or by source identity.
+   * One short read. It does not scan the thread.
+   */
+  readThreadWindow?(
+    orgId: string,
+    threadId: string,
+    request: ThreadWindowRequest,
+  ): Promise<ThreadWindowRead>;
 }
 
 export interface ContextAuthorityReadQuery {

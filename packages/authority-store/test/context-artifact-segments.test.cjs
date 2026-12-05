@@ -5,7 +5,7 @@ const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { describe, it } = require("node:test");
 const Database = require("better-sqlite3");
-const { canonicalContextJson, conversationId, hashCanonicalContext, hashContextArtifactInputs } = require("@regenic/domain");
+const { canonicalContextJson, contextArtifactEvidenceSnapshot, conversationId, hashCanonicalContext, hashContextArtifactInputs } = require("@regenic/domain");
 const { SqliteAuthorityStore } = require("../dist/sqlite");
 const { MIGRATIONS } = require("../dist/sqlite/migrations");
 const { packContextArtifact, decodeContextArtifacts } = require("../dist/context-artifact-segments");
@@ -234,13 +234,13 @@ describe("shared immutable Context artifact segments", () => {
   it("backfills evidence references from verified immutable shared manifests", async (context) => {
     const { store, database } = await storage(context);
     const value = artifact(65);
-    const evidenceHash = value.input_refs[0].content_hash;
+    const snapshot = contextArtifactEvidenceSnapshot(value);
     await store.putArtifact(value);
     database.prepare(`
       DELETE FROM blob_references
       WHERE owner_org_id = ? AND owner_type = 'context_artifact' AND owner_id = ? AND reference_kind = 'evidence'
     `).run(value.org_id, value.id);
-    database.prepare("DELETE FROM blobs WHERE content_hash = ?").run(evidenceHash);
+    database.prepare("DELETE FROM blobs WHERE content_hash = ?").run(snapshot.content_hash);
 
     await store.backfillArtifactEvidenceReferences({
       org_id: value.org_id,
@@ -258,9 +258,10 @@ describe("shared immutable Context artifact segments", () => {
       expected_input_hash: "stale-input-hash",
     }), /changed during evidence reference backfill/);
 
-    const inventory = await store.inspectBlobInventory([evidenceHash]);
-    assert.equal(inventory.get(evidenceHash).reference_count, 1);
-    assert.equal(inventory.get(evidenceHash).state, "protected");
+    const inventory = await store.inspectBlobInventory([snapshot.content_hash, value.input_refs[0].content_hash]);
+    assert.equal(inventory.get(snapshot.content_hash).reference_count, 1);
+    assert.equal(inventory.get(snapshot.content_hash).state, "protected");
+    assert.equal(inventory.get(value.input_refs[0].content_hash), undefined);
     assert.deepEqual(await store.getArtifact(value.org_id, value.id), value);
   });
 

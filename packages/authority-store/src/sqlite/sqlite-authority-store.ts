@@ -19,6 +19,8 @@ import type {
   ContextAuthorityReadQuery,
   ContextEventPage,
   ContextEventPageQuery,
+  ThreadWindowRead,
+  ThreadWindowRequest,
   BlobReservation,
   BlobInventoryRecord,
   BlobInventoryPage,
@@ -160,6 +162,7 @@ import {
 } from "./push-watermarks";
 import {
   mkdirSync,
+  statSync,
 } from "node:fs";
 import {
   dirname,
@@ -213,6 +216,7 @@ import {
   putOutboundAttempt,
   repointContentHash,
 } from "./events";
+import { readThreadWindow } from "./thread-window";
 import {
   decideArtifact,
   getArtifact,
@@ -417,9 +421,34 @@ export interface SqliteOpenOptions {
   mmapSizeBytes?: number;
   /** Run a passive WAL checkpoint after migrate. Default true for writers. */
   checkpointOnOpen?: boolean;
+  /** Page cache in KiB. SQLite keeps a separate cache per connection. */
+  cacheSizeKiB?: number;
 }
 
 const DEFAULT_SQLITE_MMAP_BYTES = 64 * 1024 * 1024;
+const WAL_CHECKPOINT_BYTES = 32 * 1024 * 1024;
+/** Appends held in one commitSyncPages transaction. A single page is never split. */
+const SYNC_PAGE_COMMIT_ROW_CAP = 200;
+
+function chunkSyncPages(inputs: CommitSyncPage[]): CommitSyncPage[][] {
+  const chunks: CommitSyncPage[][] = [];
+  let current: CommitSyncPage[] = [];
+  let rows = 0;
+  for (const input of inputs) {
+    const count = input.ingest?.appends.length ?? 0;
+    if (current.length > 0 && rows + count > SYNC_PAGE_COMMIT_ROW_CAP) {
+      chunks.push(current);
+      current = [];
+      rows = 0;
+    }
+    current.push(input);
+    rows += count;
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+}
 
 function sqliteMmapSizeBytes(options: SqliteOpenOptions): number {
   if (options.mmapSizeBytes !== undefined) {
@@ -471,6 +500,10 @@ export class SqliteAuthorityStore
       }
       const mmapSize = sqliteMmapSizeBytes(options);
       this.database.pragma(`mmap_size = ${mmapSize}`);
+      if (options.cacheSizeKiB !== undefined) {
+        const kib = Math.max(1, Math.floor(options.cacheSizeKiB));
+        this.database.pragma(`cache_size = -${kib}`);
+      }
       this.database.function(
         "conversation_id",
         (source: string, externalId: string, fallbackId: string) =>
@@ -571,6 +604,14 @@ export class SqliteAuthorityStore
     threadId: string,
   ): Promise<ContextAuthorityRead> {
     return openContextReadForThread(this.database, orgId, threadId);
+  }
+
+  async readThreadWindow(
+    orgId: string,
+    threadId: string,
+    request: ThreadWindowRequest,
+  ): Promise<ThreadWindowRead> {
+    return readThreadWindow(this.database, orgId, threadId, request);
   }
 
   async openContextEventPage(
@@ -1717,6 +1758,7 @@ export class SqliteAuthorityStore
       recordSyncDuration(processSyncMetrics, "database_transaction_ms", startedAt, {
         operation: "commit_sync_page",
       });
+      this.checkpointWalIfNeeded();
     }
   }
 
@@ -1725,20 +1767,63 @@ export class SqliteAuthorityStore
     if (inputs.length === 0) {
       return [];
     }
-    if (inputs.length === 1) {
-      const only = inputs[0];
-      return only ? [await this.commitSyncPage(only)] : [];
+    const results: CommitSyncPageResult[] = [];
+    for (const chunk of chunkSyncPages(inputs)) {
+      if (chunk.length === 1) {
+        const only = chunk[0];
+        if (only) {
+          results.push(await this.commitSyncPage(only));
+        }
+        continue;
+      }
+      const startedAt = Date.now();
+      const commit = this.database.transaction(() =>
+        chunk.map((input) => commitSyncPageUnlocked(this.database, input)),
+      );
+      try {
+        results.push(...commit.immediate());
+      } finally {
+        recordSyncDuration(processSyncMetrics, "database_transaction_ms", startedAt, {
+          operation: "commit_sync_pages",
+        });
+        this.checkpointWalIfNeeded();
+      }
     }
-    const startedAt = Date.now();
-    const commit = this.database.transaction(() =>
-      inputs.map((input) => commitSyncPageUnlocked(this.database, input)),
-    );
+    return results;
+  }
+
+  /** PASSIVE checkpoint after the write transaction, never inside it. */
+  private checkpointWalIfNeeded(): void {
+    let walBytes = 0;
     try {
-      return commit.immediate();
-    } finally {
-      recordSyncDuration(processSyncMetrics, "database_transaction_ms", startedAt, {
-        operation: "commit_sync_pages",
-      });
+      walBytes = statSync(`${this.path}-wal`).size;
+    } catch {
+      return;
+    }
+    processSyncMetrics.record({
+      name: "wal_bytes",
+      value: walBytes,
+      labels: { operation: "commit_sync_page" },
+    });
+    if (walBytes < WAL_CHECKPOINT_BYTES) {
+      return;
+    }
+    try {
+      const rows = this.database.pragma("wal_checkpoint(PASSIVE)") as Array<{
+        busy: number;
+        log: number;
+        checkpointed: number;
+      }>;
+      const busy = rows[0]?.busy ?? 0;
+      if (busy !== 0) {
+        processSyncMetrics.record({
+          name: "wal_blocked_by_reader",
+          value: 1,
+          labels: { operation: "commit_sync_page" },
+        });
+      }
+    } catch {
+      // The page is already committed. A skipped checkpoint retries next time.
     }
   }
 
@@ -2006,6 +2091,10 @@ export class SqliteAuthorityStore
           }
         } else if (migration.version === 90) {
           if (!this.columnExists("thread_heads", "display_name")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 94) {
+          if (!this.tableExists("thread_revisions")) {
             this.database.exec(migration.sql);
           }
         } else if (migration.version === 92 || migration.version === 93) {

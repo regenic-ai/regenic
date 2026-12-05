@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 91;
+export const PG_SCHEMA_VERSION = 92;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1049,6 +1049,17 @@ ON CONFLICT DO NOTHING;
       )
     `,
   },
+  {
+    version: 92,
+    sql: `
+      CREATE TABLE IF NOT EXISTS thread_revisions (
+        org_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        PRIMARY KEY (org_id, thread_id)
+      )
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1782,6 +1793,13 @@ CREATE TABLE thread_heads (
 
 CREATE INDEX thread_heads_org_face_idx
   ON thread_heads (org_id, has_current_work, face_occurred_at DESC, face_event_id DESC);
+
+CREATE TABLE thread_revisions (
+  org_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  PRIMARY KEY (org_id, thread_id)
+);
 
 CREATE TABLE sync_runs (
   id TEXT PRIMARY KEY,

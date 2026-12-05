@@ -101,6 +101,7 @@ export function SettingsPage({
   const [dispatchBusy, setDispatchBusy] = useState(false);
   const [dispatchMessage, setDispatchMessage] = useState<string | null>(null);
   const [dispatchFailed, setDispatchFailed] = useState(false);
+  const [dispatchAttempt, setDispatchAttempt] = useState(0);
   const [savedDispatch, setSavedDispatch] = useState<PersonalDispatchPolicy | null>(null);
   const [savedKernel, setSavedKernel] = useState<{ mode: KernelMode; customOrigin: string }>({
     mode: "local", customOrigin: "http://127.0.0.1:4370",
@@ -144,15 +145,17 @@ export function SettingsPage({
 
   useEffect(() => {
     let cancelled = false;
+    setDispatchFailed(false);
+    setDispatchMessage(null);
     void fetchDispatchPolicy()
       .then((policy) => {
         if (!cancelled) { setDispatchPolicy(policy); setSavedDispatch(policy); }
       })
       .catch(() => {
-        if (!cancelled) { setDispatchMessage(t("settings.dispatchError")); setDispatchFailed(true); }
+        if (!cancelled) { setDispatchMessage(t("settings.dispatchLoadFailed")); setDispatchFailed(true); }
       });
     return () => { cancelled = true; };
-  }, [activeOrigin, t]);
+  }, [activeOrigin, dispatchAttempt, t]);
 
   const savePersonalDispatch = async () => {
     if (!dispatchPolicy) return;
@@ -524,7 +527,12 @@ export function SettingsPage({
               </div>
             ) : null}
             <div className="settings-footer">
-              {dispatchMessage ? <span className={dispatchFailed ? "action-error" : "action-ok"} role="status">{dispatchMessage}</span> : <span />}
+              {dispatchMessage ? <span className={dispatchFailed ? "action-error" : "action-ok"} role={dispatchFailed ? "alert" : "status"}>{dispatchMessage}</span> : <span />}
+              {!dispatchPolicy && dispatchFailed ? (
+                <button type="button" className="secondary" onClick={() => setDispatchAttempt((attempt) => attempt + 1)}>
+                  {t("settings.retry")}
+                </button>
+              ) : null}
               <span className="install-actions">
                 <button type="button" className="ghost" disabled={!dispatchDirty || dispatchBusy}
                   onClick={() => setDispatchPolicy(savedDispatch)}>{t("settings.revert")}</button>

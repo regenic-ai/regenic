@@ -448,9 +448,11 @@ export function ConsoleApp() {
     if (coldOpen) {
       openInFlightSeq.current[threadId] = seq;
     }
-    void focusConversation(openThreadFocusRequest(threadId, coldOpen)).catch(
-      () => undefined,
-    );
+    const refreshOpenedThread = () => {
+      void focusConversation(openThreadFocusRequest(threadId, coldOpen)).catch(
+        () => undefined,
+      );
+    };
     let settleOpen = true;
     if (coldOpen) {
       setOpeningId(threadId);
@@ -518,6 +520,7 @@ export function ConsoleApp() {
             maybeRefreshOpenedReceipts(threadId);
           }
           scheduleMediaDrainIfNeeded(threadId, patched);
+          refreshOpenedThread();
           return patched;
         }
         const next = orderThreadMessages(
@@ -532,11 +535,13 @@ export function ConsoleApp() {
           maybeRefreshOpenedReceipts(threadId);
         }
         scheduleMediaDrainIfNeeded(threadId, next);
+        refreshOpenedThread();
         return next;
       }
       if (olderBusyRef.current.has(threadId)) {
         finishOpen();
         finishSeed();
+        refreshOpenedThread();
         return current;
       }
       let items = await fetchInbox(
@@ -563,8 +568,9 @@ export function ConsoleApp() {
       setMessagesByThread((prev) =>
         rememberThreadMessages(prev, threadId, merged),
       );
-      // Open is done after the local SQLite page — empty is a valid opened state.
+      // The stored page is on screen. Connector refresh stays off this read.
       finishOpen();
+      refreshOpenedThread();
       if (coldOpen) {
         scheduleReceiptRefresh(threadId);
       } else if (loaded) {

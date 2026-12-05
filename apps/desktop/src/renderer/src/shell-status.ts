@@ -116,6 +116,14 @@ export function buildShellStatus(
       { label: translate("engine.database"), value: engine.database_path ?? "—", mono: true },
       { label: translate("engine.pluginDir"), value: engine.plugin_dir ?? "—", mono: true },
     );
+    const lag = engine.pressure?.event_loop_lag_ms;
+    if (typeof lag === "number") {
+      rows.push({
+        label: translate("engine.eventLoop"),
+        value: translate("engine.eventLoopValue", { ms: lag }),
+        tone: lag >= 500 ? "risk" : lag >= 100 ? "warn" : undefined,
+      });
+    }
     if (pull?.last_error) errors.push(pull.last_error);
     const networkHint = networkWatchHint(pull?.last_error_hint ?? pull?.network?.hint);
     if (networkHint) hints.push(networkHint);

@@ -505,7 +505,9 @@ export function commitSyncPageUnlocked(db: Database.Database, input: CommitSyncP
       repairDispositionUnlocked(db, repair);
     }
     const events = input.ingest
-      ? commitIngestUnlocked(db, input.ingest)
+      ? commitIngestUnlocked(db, input.ingest, {
+          refreshExistingFaces: input.refresh_thread_faces !== false,
+        })
       : [];
     for (const observation of input.work_observations ?? []) {
       const result = observeWorkItemUnlocked(db, observation);

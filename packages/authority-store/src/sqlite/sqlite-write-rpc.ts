@@ -17,6 +17,7 @@ export const AUTHORITY_READ_METHODS = [
   "openContextMutationStamp",
   "readCurrentHeadsByIds",
   "openContextReadForThread",
+  "readThreadWindow",
   "openContextEventPage",
   "getArtifact",
   "getArtifactState",

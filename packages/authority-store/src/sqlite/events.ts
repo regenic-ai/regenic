@@ -1031,7 +1031,11 @@ function insertBlobReference(
   ).run(orgId, eventId, kind, contentHash, createdAt);
 }
 
-export function commitIngestUnlocked(db: Database.Database, request: IngestCommitRequest): EventRecord[] {
+export function commitIngestUnlocked(
+  db: Database.Database,
+  request: IngestCommitRequest,
+  options?: { refreshExistingFaces?: boolean },
+): EventRecord[] {
     assertIngestDispositionBindings(request);
     if (request.appends.length === 0 && request.dispositions.length === 0) {
       return [];
@@ -1086,7 +1090,9 @@ export function commitIngestUnlocked(db: Database.Database, request: IngestCommi
       );
     }
     for (const thread of deferredThreads.values()) {
-      refreshThreadHeadWithinTransaction(db, thread.orgId, thread.threadId);
+      refreshThreadHeadWithinTransaction(db, thread.orgId, thread.threadId, {
+        ifAbsent: options?.refreshExistingFaces === false,
+      });
     }
     return events;
   }

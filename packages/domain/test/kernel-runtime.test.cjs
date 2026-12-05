@@ -97,6 +97,14 @@ describe("kernel pressure", () => {
       }).interactive_ready,
       false,
     );
+    assert.equal(
+      kernelPressureView({
+        rss_bytes: 1,
+        heap_used_bytes: 1,
+        event_loop_lag_ms: 12.4,
+      }).event_loop_lag_ms,
+      12,
+    );
   });
 
   it("keeps live ticks running while interactive reads are waiting", () => {

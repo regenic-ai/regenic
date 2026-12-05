@@ -129,21 +129,6 @@ export class PersonalConversationContextService {
     private readonly drivers: ChannelDriverRegistry,
   ) {}
 
-  async readThread(threadId: string) {
-    const read = await this.runtime.requireHost().get("context-authority")
-      .openContextReadForThread(this.runtime.orgId(), threadId);
-    const heads = new Set(read.lifecycle_heads.map((head) => head.head_event_id));
-    const events = read.events
-      .filter((event) =>
-        event.thread_id === threadId
-        && event.operation !== "tombstone"
-        && heads.has(event.id)
-        && event.content_hash
-        && event.content_media_type)
-      .sort(compareEvent);
-    return { read_epoch: read.read_epoch, events };
-  }
-
   async readMessages(
     threadId: string,
     events: ContextAuthorityRead["events"],
@@ -225,47 +210,46 @@ export class PersonalConversationContextService {
       invalid("direction must be before or after");
     }
     const direction = body.direction as "before" | "after";
-    const boundary = boundaryKey(body.boundary, "boundary");
+    const boundary = boundaryPoint(body.boundary, "boundary");
     const until = body.until === undefined
       ? undefined
-      : boundaryKey(body.until, "until");
+      : boundaryPoint(body.until, "until");
     const limit = boundedInteger(body.limit ?? 10, "limit", 1, 50);
-    const { read_epoch, events } = await this.readThread(threadId);
-    if (read_epoch !== expectedEpoch) {
+    const reader = this.runtime.requireHost().get("context-authority");
+    if (!reader.readThreadWindow) {
+      throw new Error("Thread window reads are unavailable");
+    }
+    const read = await reader.readThreadWindow(this.runtime.orgId(), threadId, {
+      ranges: [{
+        direction,
+        boundary,
+        ...(until ? { until } : {}),
+        limit: limit + 1,
+      }],
+    });
+    if (read.read_epoch !== expectedEpoch) {
       throw new PersonalContextError(
         "context_changed",
         HttpStatus.CONFLICT,
         "Conversation context changed; search again",
       );
     }
-    const candidates: number[] = [];
-    events.forEach((event, index) => {
-      const key = eventKey(event);
-      const inRange = direction === "before"
-        ? key < boundary && (until === undefined || key > until)
-        : key > boundary && (until === undefined || key < until);
-      if (inRange) candidates.push(index);
-    });
-    if (direction === "before") candidates.reverse();
-    const messages: ConversationMessage[] = [];
-    let examined = 0;
-    while (messages.length < limit && examined < candidates.length) {
-      const batch = candidates.slice(
-        examined,
-        examined + limit - messages.length,
-      );
-      examined += batch.length;
-      messages.push(...(await this.readMessages(threadId, events, batch)).messages);
-    }
+    const page = read.ranges[0] ?? [];
+    const hasMore = page.length > limit;
+    const events = direction === "before" && hasMore
+      ? page.slice(page.length - limit)
+      : page.slice(0, limit);
+    const indexes = events.map((_, index) => index);
+    const { messages } = await this.readMessages(threadId, events, indexes);
     messages.sort((left, right) => compareEvent(
       { occurred_at: left.occurred_at, id: left.event_id },
       { occurred_at: right.occurred_at, id: right.event_id },
     ));
     return {
       thread_id: threadId,
-      read_epoch,
+      read_epoch: read.read_epoch,
       messages,
-      has_more: examined < candidates.length,
+      has_more: hasMore,
     };
   }
 
@@ -623,7 +607,16 @@ export class PersonalConversationContextService {
       messages: ConversationMessage[];
     }> = [];
     for (const conversation of requested) {
-      const { events } = await this.readThread(conversation.thread_id);
+      const reader = this.runtime.requireHost().get("context-authority");
+      if (!reader.readThreadWindow) {
+        throw new Error("Thread window reads are unavailable");
+      }
+      const read = await reader.readThreadWindow(
+        this.runtime.orgId(),
+        conversation.thread_id,
+        { event_ids: conversation.event_ids },
+      );
+      const events = read.events;
       const wanted = new Set(conversation.event_ids);
       const indexes = events.flatMap((event, index) =>
         wanted.has(event.id) ? [index] : []);
@@ -935,16 +928,19 @@ function compareEvent(
   return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
 }
 
-function boundaryKey(value: unknown, field: string): string {
+function boundaryPoint(
+  value: unknown,
+  field: string,
+): { occurred_at: string; event_id: string } {
   const body = strictObject(
     value,
     new Set(["occurred_at", "event_id"]),
     field,
   );
-  return eventKey({
+  return {
     occurred_at: requiredString(body.occurred_at, `${field}.occurred_at`),
-    id: requiredString(body.event_id, `${field}.event_id`),
-  });
+    event_id: requiredString(body.event_id, `${field}.event_id`),
+  };
 }
 
 function answerConversations(

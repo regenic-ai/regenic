@@ -36,12 +36,20 @@ export class SqliteWriteClient {
   private readonly pageBatch: QueuedPage[] = [];
   private pageTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly recordWait: boolean;
+  private readonly waitMetric: "writer_wait_ms" | "connection_wait_ms";
+  private readonly lane: string | undefined;
 
   private constructor(
     private readonly worker: Worker,
-    options: { recordWait?: boolean } = {},
+    options: {
+      recordWait?: boolean;
+      waitMetric?: "writer_wait_ms" | "connection_wait_ms";
+      lane?: string;
+    } = {},
   ) {
     this.recordWait = options.recordWait === true;
+    this.waitMetric = options.waitMetric ?? "writer_wait_ms";
+    this.lane = options.lane;
     this.worker.on("message", (message: SqliteWriteResponse) => {
       if (!message || typeof message.id !== "number") {
         return;
@@ -79,15 +87,26 @@ export class SqliteWriteClient {
 
   static async open(
     path: string,
-    options: { readonly?: boolean } = {},
+    options: { readonly?: boolean; cacheKiB?: number; lane?: string } = {},
   ): Promise<SqliteWriteClient> {
     const worker = new Worker(resolveWorkerPath(), {
-      workerData: { path, readonly: options.readonly === true },
+      workerData: {
+        path,
+        readonly: options.readonly === true,
+        cacheKiB: options.cacheKiB,
+      },
     });
     await waitForReady(worker);
     return new SqliteWriteClient(worker, {
-      recordWait: options.readonly !== true,
+      recordWait: true,
+      waitMetric: options.readonly === true ? "connection_wait_ms" : "writer_wait_ms",
+      lane: options.lane,
     });
+  }
+
+  /** Requests accepted by this connection and not yet answered. */
+  queueDepth(): number {
+    return this.pending.size + this.pageBatch.length;
   }
 
   call<T>(method: string, args: unknown[] = []): Promise<T> {
@@ -200,9 +219,12 @@ export class SqliteWriteClient {
         ? Math.max(0, Math.min(message.exec_ms ?? 0, total))
         : 0;
       processSyncMetrics.record({
-        name: "writer_wait_ms",
+        name: this.waitMetric,
         value: total - exec,
-        labels: { operation: pending.method },
+        labels: {
+          operation: pending.method,
+          ...(this.lane ? { lane: this.lane } : {}),
+        },
       });
     }
     for (const point of message.metrics ?? []) {

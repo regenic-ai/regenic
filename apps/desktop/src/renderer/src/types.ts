@@ -1077,6 +1077,8 @@ export interface PersonalHeartbeatInstallationPulse {
   id: string;
   sync: SyncProgressView | null;
   last_attempt?: IngestAttempt | null;
+  watermark_updated_at?: string;
+  last_pull_at?: string;
 }
 
 export interface PersonalHeartbeatView {
@@ -1091,6 +1093,7 @@ export interface PersonalHeartbeatView {
     interactive_ready: boolean;
     throttle_history: boolean;
     throttle_media: boolean;
+    event_loop_lag_ms?: number;
   };
   reachability: "live" | "degraded" | "offline";
   pull: Pick<

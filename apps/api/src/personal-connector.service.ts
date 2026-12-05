@@ -6,9 +6,12 @@ import {
   isBlobReservationConflict,
   isSyncSoftMiss,
   asConnectorHost,
+  SyncPlaneGate,
+  type SyncPlane,
   bindConnectorPush,
   bindConnectorPushPressure,
   bindConnectorWatermark,
+  bindConnectorWatermarkNote,
   stopAllConnectorLivePushes,
   type ChannelDriver,
   type ConnectorInstallation,
@@ -51,6 +54,7 @@ import {
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { PersonalApiKeyService } from "./personal-api-key.service";
 import { createConnectorState, type ConnectorState } from "./personal-connector-state";
+import { mountKnownCatalogStreams } from "./catalog-stream-mount";
 import {
   INGEST_TOKEN_HEADER,
   ingestTokenFor,
@@ -113,7 +117,7 @@ type ReleasedStream = {
 @Injectable()
 export class PersonalConnectorService implements OnModuleDestroy, OnApplicationBootstrap {
   private readonly state: ConnectorState;
-  private readonly streamLocks = new Map<string, Promise<void>>();
+  private readonly planeGate = new SyncPlaneGate();
   private readonly streamIdleUntil = new Map<string, number>();
   private readonly streamSeeded = new Set<string>();
   private readonly streamErrors = new Map<string, string>();
@@ -182,6 +186,21 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
         { stream_keys: [streamKey], limit: 1 },
       );
       return rows[0]?.watermark;
+    });
+    bindConnectorWatermarkNote(async (installationId, streamKey, watermark) => {
+      if (!runtime.isReady()) {
+        return;
+      }
+      const value = watermark.trim();
+      if (!value) {
+        return;
+      }
+      await runtime.requireHost().get("authority").recordPushWatermark({
+        installation_id: installationId,
+        stream_key: streamKey,
+        watermark: value,
+        updated_at: new Date().toISOString(),
+      });
     });
     bindConnectorPushPressure(() => kernelRuntime.pressureView().level);
     runtime.beforeDispose(async () => {
@@ -289,6 +308,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
         continue;
       }
       try {
+        await mountKnownCatalogStreams(this.connectorState(), installation);
         await connectorPush.ensureConnectorLivePush(this.connectorState(), installation.id);
       } catch {
         // One install's upstream must not stop the others from pushing.
@@ -820,7 +840,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       this.bootstrapTicking ||
       this.catalogTicking ||
       this.pushReconcileTicking ||
-      this.streamLocks.size > 0 ||
+      this.planeGate.size > 0 ||
       this.state.focusSlot != null
     ) {
       if (Date.now() - started > timeoutMs) {
@@ -1380,7 +1400,10 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       if (meta.thread_id !== threadId) {
         continue;
       }
-      if (this.state.streamPulling.has(key) || this.streamLocks.has(key)) {
+      const split = key.indexOf(":");
+      const installationId = split < 0 ? "" : key.slice(0, split);
+      const streamKey = split < 0 ? key : key.slice(split + 1);
+      if (this.state.streamPulling.has(key) || this.planeGate.busy(installationId, streamKey)) {
         return true;
       }
     }
@@ -1391,33 +1414,21 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     installationId: string,
     streamKey: string,
     work: () => Promise<T>,
-    options?: { skipIfBusy?: boolean; ahead?: boolean },
+    options?: { skipIfBusy?: boolean; plane?: SyncPlane },
   ): Promise<T | undefined> {
-    const lock = `${installationId}:${streamKey}`;
-    if (options?.skipIfBusy && this.streamLocks.has(lock)) {
-      return Promise.resolve(undefined);
-    }
-    const previous = options?.ahead
-      ? Promise.resolve()
-      : (this.streamLocks.get(lock) ?? Promise.resolve());
     const guarded = async () => {
       if (!this.drivers.list().some((driver) => driver.stopInstallation)) return work();
       const store = this.runtime.requireHost().get("authority");
       const installation = await this.requireInstallation(store, installationId);
       return this.drivers.runInstallation(installation, work);
     };
-    const current = previous.then(guarded, guarded);
-    const released = current.then(
-      () => undefined,
-      () => undefined,
+    return this.planeGate.run(
+      options?.plane ?? "open",
+      installationId,
+      streamKey,
+      guarded,
+      { skipIfBusy: options?.skipIfBusy },
     );
-    this.streamLocks.set(lock, released);
-    void released.then(() => {
-      if (this.streamLocks.get(lock) === released) {
-        this.streamLocks.delete(lock);
-      }
-    });
-    return current;
   }
 
   private async reconcileCatchingUp(

@@ -13,6 +13,7 @@ import type {
   ConversationPolicyVisibility,
 } from "@regenic/domain";
 import Database from "better-sqlite3";
+import { bumpThreadRevision } from "./thread-revision";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -883,32 +884,57 @@ export function rememberDeferredThreadHead(
   return true;
 }
 
-/** Keep the list face in sync after ingest/disposition without a full-table scan. */
-export function refreshThreadHeadWithinTransaction(db: Database.Database, orgId: string, threadId: string | null | undefined): void {
+/**
+ * Newest eligible message. Current heads win, then any head. Each lookup
+ * walks events_org_thread_occurred_idx backward and stops at the first row,
+ * so the cost stays flat as the thread grows.
+ */
+function selectThreadFace(
+  db: Database.Database,
+  orgId: string,
+  threadId: string,
+): { face_event_id: string; face_occurred_at: string } | undefined {
+  const sql = (current: boolean) => `
+    SELECT e.id AS face_event_id, e.occurred_at AS face_occurred_at
+    FROM events e
+    JOIN message_dispositions d ON d.event_id = e.id
+    WHERE e.org_id = ?
+      AND e.thread_id = ?
+      AND e.operation != 'tombstone'
+      AND d.reason_codes_json NOT LIKE '%thread_status%'
+      AND ${current ? "" : "NOT "}${isCurrentHeadSql("e")}
+    ORDER BY e.occurred_at DESC, e.id DESC
+    LIMIT 1
+  `;
+  return (db.prepare(sql(true)).get(orgId, threadId) ??
+    db.prepare(sql(false)).get(orgId, threadId)) as
+    | { face_event_id: string; face_occurred_at: string }
+    | undefined;
+}
+
+/** Keep the list face in sync after ingest/disposition without sorting the thread. */
+export function refreshThreadHeadWithinTransaction(
+  db: Database.Database,
+  orgId: string,
+  threadId: string | null | undefined,
+  options?: { ifAbsent?: boolean },
+): void {
     const id = threadId?.trim();
     if (!id) {
       return;
     }
-    const face = db
-      .prepare(
-        `
-          SELECT e.id AS face_event_id, e.occurred_at AS face_occurred_at
-          FROM message_dispositions d
-          JOIN events e ON e.id = d.event_id
-          WHERE e.org_id = ?
-            AND e.thread_id = ?
-            AND e.operation != 'tombstone'
-            AND d.reason_codes_json NOT LIKE '%thread_status%'
-          ORDER BY
-            CASE WHEN ${isCurrentHeadSql("e")} THEN 0 ELSE 1 END,
-            e.occurred_at DESC,
-            e.id DESC
-          LIMIT 1
-        `,
-      )
-      .get(orgId, id) as
-      | { face_event_id: string; face_occurred_at: string }
-      | undefined;
+    bumpThreadRevision(db, orgId, id);
+    if (options?.ifAbsent) {
+      const present = db
+        .prepare(
+          `SELECT 1 AS ok FROM thread_heads WHERE org_id = ? AND thread_id = ?`,
+        )
+        .get(orgId, id) as { ok: number } | undefined;
+      if (present) {
+        return;
+      }
+    }
+    const face = selectThreadFace(db, orgId, id);
     if (!face) {
       db
         .prepare(

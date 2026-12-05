@@ -24,7 +24,7 @@ import type {
 } from "./ingest";
 import type { KeychainSecretRef } from "./credentials";
 import type { ConnectorLivePushHost } from "./live-push";
-import type { SyncCatalogMember, SyncSource } from "./sync";
+import type { SyncCatalogMember, SyncDirectoryMember, SyncSource } from "./sync";
 import type {
   PushIngestAck,
   PushIngestBatch,
@@ -583,6 +583,17 @@ export interface ChannelDriver
   startInstallation?(
     installation: ConnectorInstallation,
     host: ConnectorHost,
+  ): Promise<void>;
+  /**
+   * Hang previously discovered streams back into memory.
+   * Reads no directory and takes no sync-plane lock. The live tail
+   * then sees those streams without anyone opening a conversation.
+   */
+  mountCatalogStreams?(
+    installation: ConnectorInstallation,
+    host: ConnectorHost,
+    env: NodeJS.ProcessEnv,
+    members: readonly SyncDirectoryMember[],
   ): Promise<void>;
   /**
    * Complete an out-of-process connector handshake after the installation is

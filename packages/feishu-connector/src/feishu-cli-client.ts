@@ -153,20 +153,44 @@ export interface LarkCliClientOptions {
   fetch?: typeof fetch;
 }
 
-/** Open thread keeps one process. Latest uses 8, matching lark-cli's own GET /messages fan-out. History uses 4. */
+/** One deadline for a message list, retries included. */
+export const LARK_LIST_MESSAGES_DEADLINE_MS = 20_000;
+/** One deadline for a file download, retries included. */
+export const LARK_DOWNLOAD_DEADLINE_MS = 30_000;
+
+/**
+ * Open thread keeps one process. Latest uses 8, matching lark-cli's own
+ * GET /messages fan-out. History and media each keep 2, and neither can
+ * borrow the other's processes. Every Feishu installation shares this pool.
+ */
 export const LARK_CLI_INTERACTIVE_SLOTS = 1;
 export const LARK_CLI_LIVE_SLOTS = 8;
-export const LARK_CLI_HISTORY_SLOTS = 4;
+export const LARK_CLI_HISTORY_SLOTS = 2;
+export const LARK_CLI_MEDIA_SLOTS = 2;
 export const LARK_CLI_CONCURRENCY =
-  LARK_CLI_INTERACTIVE_SLOTS + LARK_CLI_LIVE_SLOTS + LARK_CLI_HISTORY_SLOTS;
+  LARK_CLI_INTERACTIVE_SLOTS +
+  LARK_CLI_LIVE_SLOTS +
+  LARK_CLI_HISTORY_SLOTS +
+  LARK_CLI_MEDIA_SLOTS;
 export const LARK_CLI_RETRIES = 2;
 
 /** Process-local CLI slots. The host does not pass a lane; callers pick one from poll options. */
-export type LarkCliSlot = "interactive" | "live" | "history";
+export type LarkCliSlot = "interactive" | "live" | "history" | "media";
 
-const LARK_CLI_SLOTS: readonly LarkCliSlot[] = ["interactive", "live", "history"];
+const LARK_CLI_SLOTS: readonly LarkCliSlot[] = ["interactive", "live", "history", "media"];
 const larkSlotContext = new AsyncLocalStorage<LarkCliSlot>();
 const hostAbortContext = new AsyncLocalStorage<AbortSignal>();
+const callDeadlineContext = new AsyncLocalStorage<number>();
+
+interface LarkSlotWaitAggregate {
+  slot: LarkCliSlot;
+  count: number;
+  sum_ms: number;
+  max_ms: number;
+  last_ms: number;
+}
+
+const larkSlotWaits = new Map<LarkCliSlot, LarkSlotWaitAggregate>();
 
 export function runWithHostAbort<T>(signal: AbortSignal, work: () => T): T {
   return hostAbortContext.run(signal, work);
@@ -205,11 +229,14 @@ class LarkCliSlotPool {
 
   private async acquire(slot: LarkCliSlot): Promise<void> {
     if (this.tryAcquire(slot)) {
+      noteLarkSlotWait(slot, 0);
       return;
     }
+    const started = Date.now();
     await new Promise<void>((resolve) => {
       this.waiters.push({ slot, resolve });
     });
+    noteLarkSlotWait(slot, Date.now() - started);
   }
 
   private tryAcquire(slot: LarkCliSlot): boolean {
@@ -268,6 +295,7 @@ const larkCliSlots = new LarkCliSlotPool({
     interactive: LARK_CLI_INTERACTIVE_SLOTS,
     live: LARK_CLI_LIVE_SLOTS,
     history: LARK_CLI_HISTORY_SLOTS,
+    media: LARK_CLI_MEDIA_SLOTS,
   },
 });
 
@@ -286,12 +314,15 @@ export function larkSlotForPoll(options?: {
   latest?: boolean;
   media?: boolean;
 }): LarkCliSlot {
-  // Latest owns the single open-thread slot. Scroll-up is a separate
-  // end_time query and uses a history slot so the two do not queue.
+  // Attachments never share the history processes. Latest owns the single
+  // open-thread slot. Scroll-up is a separate end_time query.
+  if (options?.media === true) {
+    return "media";
+  }
   if (options?.latest === true && options.older !== true) {
     return "interactive";
   }
-  if (options?.media === true || options?.older === true) {
+  if (options?.older === true) {
     return "history";
   }
   return "live";
@@ -336,6 +367,63 @@ function withLocalDeadline<T>(
 export function resetLarkCliSlot(): void {
   larkCliSlots.reset();
   readStatusInflight.clear();
+  larkSlotWaits.clear();
+}
+
+/** Time spent waiting for a free lark-cli process, including zero-wait acquires. */
+export function larkSlotWaitSnapshot(): LarkSlotWaitAggregate[] {
+  return [...larkSlotWaits.values()].map((row) => ({ ...row }));
+}
+
+function noteLarkSlotWait(slot: LarkCliSlot, waitedMs: number): void {
+  const value = Math.max(0, waitedMs);
+  const current = larkSlotWaits.get(slot);
+  if (!current) {
+    larkSlotWaits.set(slot, {
+      slot,
+      count: 1,
+      sum_ms: value,
+      max_ms: value,
+      last_ms: value,
+    });
+    return;
+  }
+  current.count += 1;
+  current.sum_ms += value;
+  current.max_ms = Math.max(current.max_ms, value);
+  current.last_ms = value;
+}
+
+function budgetMs(fallback: number): number {
+  const deadline = callDeadlineContext.getStore();
+  if (deadline === undefined) {
+    return fallback;
+  }
+  return Math.max(1, deadline - Date.now());
+}
+
+function withCallDeadline<T>(timeoutMs: number, work: () => Promise<T>): Promise<T> {
+  const parent = currentHostAbort();
+  const parentDeadline = callDeadlineContext.getStore();
+  const deadline = Math.min(
+    Date.now() + Math.max(1, timeoutMs),
+    parentDeadline ?? Number.POSITIVE_INFINITY,
+  );
+  const controller = new AbortController();
+  const wait = Math.max(0, deadline - Date.now());
+  const timer = setTimeout(() => controller.abort(), wait);
+  const onParent = () => controller.abort();
+  if (parent?.aborted || wait === 0) {
+    controller.abort();
+  } else {
+    parent?.addEventListener("abort", onParent, { once: true });
+  }
+  return callDeadlineContext.run(deadline, () =>
+    runWithHostAbort(controller.signal, work),
+  ).finally(() => {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", onParent);
+  });
 }
 
 export function isMissingLarkShortcutError(error: unknown): boolean {
@@ -358,16 +446,24 @@ export function isTransientLarkError(error: unknown): boolean {
 }
 
 async function retryTransientLark<T>(work: () => Promise<T>): Promise<T> {
+  const signal = currentHostAbort();
   let last: unknown;
   for (let attempt = 0; attempt <= LARK_CLI_RETRIES; attempt += 1) {
+    if (signal?.aborted) {
+      throw last instanceof Error ? last : new LarkDeadlineError("lark call");
+    }
     try {
       return await work();
     } catch (error) {
       last = error;
-      if (attempt === LARK_CLI_RETRIES || !isTransientLarkError(error)) {
+      if (attempt === LARK_CLI_RETRIES || !isTransientLarkError(error) || signal?.aborted) {
         throw error;
       }
-      await delay(250 * (attempt + 1));
+      const pause = 250 * (attempt + 1);
+      if (budgetMs(pause) < pause) {
+        throw error;
+      }
+      await delay(pause);
     }
   }
   throw last;
@@ -407,19 +503,24 @@ export class LarkCliClient implements FeishuImClient {
     cwd?: string;
   }): Promise<FeishuSpawnResult> {
     return retryTransientLark(() =>
-      withLarkCliSlot(() => this.spawn(input)),
+      withLarkCliSlot(() => this.spawn({
+        ...input,
+        timeout_ms: budgetMs(input.timeout_ms),
+      })),
     );
   }
 
   async listMessages(input: FeishuListInput): Promise<FeishuHistoryPage> {
-    try {
-      return await this.listMessagesOnce(input, true);
-    } catch (error) {
-      if (!isRejectedSenderNameParam(error)) {
-        throw error;
+    return withCallDeadline(input.timeout_ms ?? LARK_LIST_MESSAGES_DEADLINE_MS, async () => {
+      try {
+        return await this.listMessagesOnce(input, true);
+      } catch (error) {
+        if (!isRejectedSenderNameParam(error)) {
+          throw error;
+        }
+        return this.listMessagesOnce(input, false);
       }
-      return this.listMessagesOnce(input, false);
-    }
+    });
   }
 
   private async listMessagesOnce(
@@ -788,27 +889,34 @@ export class LarkCliClient implements FeishuImClient {
     if (!messageId || !fileKey) {
       throw new FeishuApiError("Feishu download needs message_id and file_key");
     }
-    try {
-      return await this.downloadResourceViaCli({
+    return withCallDeadline(LARK_DOWNLOAD_DEADLINE_MS, () =>
+      this.downloadResourceWithin({
         message_id: messageId,
         file_key: fileKey,
         type: input.type,
+      }),
+    );
+  }
+
+  private async downloadResourceWithin(
+    input: FeishuDownloadResource,
+  ): Promise<FeishuDownloadedFile> {
+    // User-token HTTP often returns JSON instead of file bytes. A real body
+    // skips the subprocess; anything else falls back to lark-cli.
+    try {
+      const downloaded = await this.requestViaHttpBytes({
+        method: "GET",
+        path: `/open-apis/im/v1/messages/${encodeURIComponent(input.message_id)}/resources/${encodeURIComponent(input.file_key)}`,
+        params: { type: input.type },
+        timeout_ms: budgetMs(LARK_DOWNLOAD_DEADLINE_MS),
       });
-    } catch (cliError) {
-      try {
-        const downloaded = await this.requestViaHttpBytes({
-          method: "GET",
-          path: `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}`,
-          params: { type: input.type },
-        });
-        if (downloaded && downloaded.bytes.byteLength > 0) {
-          return downloaded;
-        }
-      } catch {
-        // User-token HTTP often returns JSON instead of file bytes.
+      if (downloaded && downloaded.bytes.byteLength > 0) {
+        return downloaded;
       }
-      throw cliError;
+    } catch {
+      // Fall through to the subprocess with whatever deadline remains.
     }
+    return this.downloadResourceViaCli(input);
   }
 
   private async downloadResourceViaCli(
@@ -1112,7 +1220,7 @@ export class LarkCliClient implements FeishuImClient {
       token: input.token,
       base_url: feishuOpenApiBaseUrl(brand),
       fetch: this.options.fetch,
-      timeout_ms: input.timeout_ms ?? Math.min(this.timeoutMs, 20_000),
+      timeout_ms: budgetMs(input.timeout_ms ?? Math.min(this.timeoutMs, 20_000)),
       signal: currentHostAbort(),
     });
   }
@@ -1132,7 +1240,8 @@ export class LarkCliClient implements FeishuImClient {
       token: input.token,
       base_url: feishuOpenApiBaseUrl(brand),
       fetch: this.options.fetch,
-      timeout_ms: input.timeout_ms ?? Math.min(this.timeoutMs, 20_000),
+      timeout_ms: input.timeout_ms ?? budgetMs(Math.min(this.timeoutMs, 20_000)),
+      signal: currentHostAbort(),
     });
   }
 

@@ -71,8 +71,7 @@ export async function contextArtifactReferenceBackfillCommand(
         break;
       }
       scanned += 1;
-      evidenceReferences += new Set(artifact.input_refs.flatMap((reference) =>
-        reference.content_hash ? [reference.content_hash] : [])).size;
+      evidenceReferences += artifact.input_refs.length > 0 ? 1 : 0;
       cursor = { recorded_at: artifact.recorded_at, id: artifact.id };
     }
 

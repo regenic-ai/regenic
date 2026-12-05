@@ -26,6 +26,8 @@ import type {
   ContextAuthorityReadQuery,
   ContextEventPage,
   ContextEventPageQuery,
+  ThreadWindowRead,
+  ThreadWindowRequest,
   ContextAuthorityReader,
   ContextBundle,
   ContextBundleLookup,
@@ -163,6 +165,57 @@ export const INGEST_ATTEMPT_KEEP_PER_INSTALLATION = 64;
 export const INGEST_ATTEMPT_PRUNE_BATCH = 5_000;
 export const INGEST_ATTEMPT_PRUNE_INSTALLATIONS = 25;
 
+const BACKGROUND_READS = new Set<string>([
+  "openContextRead",
+  "openContextReadForThread",
+  "openContextReadEpoch",
+  "listContextProjectionJobs",
+  "listSyncStates",
+  "listCursors",
+  "getSyncCatalog",
+  "getSyncCatalogHead",
+  "listSyncPhaseHeads",
+  "listSyncWorkGaps",
+  "listUnassignedSyncWorkIdentities",
+  "hasUnassignedSyncWork",
+  "listAttempts",
+  "listQuarantines",
+  "summarizeStore",
+  "listBlobInventoryPage",
+  "inspectBlobInventory",
+  "listArtifacts",
+  "listArtifactIndexes",
+  "listEvents",
+]);
+
+/** Two short-query connections, plus one connection for scans. No borrowing. */
+class AuthorityReadPool {
+  constructor(
+    private readonly interactive: readonly SqliteWriteClient[],
+    private readonly background: SqliteWriteClient,
+  ) {}
+
+  call<T>(method: string, args: unknown[] = []): Promise<T> {
+    return this.pick(method).call(method, args);
+  }
+
+  async close(): Promise<void> {
+    await Promise.all([
+      ...this.interactive.map((client) => client.close()),
+      this.background.close(),
+    ]);
+  }
+
+  private pick(method: string): SqliteWriteClient {
+    if (BACKGROUND_READS.has(method)) {
+      return this.background;
+    }
+    return this.interactive.reduce((best, client) =>
+      client.queueDepth() < best.queueDepth() ? client : best,
+    );
+  }
+}
+
 export class SqliteSplitAuthorityStore
   implements
     AuthorityStore,
@@ -175,19 +228,41 @@ export class SqliteSplitAuthorityStore
 {
   readonly atomicSyncPage = true;
   private constructor(
-    private readonly reader: SqliteWriteClient,
+    private readonly reader: AuthorityReadPool,
     private readonly writer: SqliteWriteClient,
     private readonly path: string,
   ) {}
 
   static async open(path: string): Promise<SqliteSplitAuthorityStore> {
     const resolved = resolve(path);
-    const writer = await SqliteWriteClient.open(resolved);
+    const opened: SqliteWriteClient[] = [];
     try {
-      const reader = await SqliteWriteClient.open(resolved, { readonly: true });
-      return new SqliteSplitAuthorityStore(reader, writer, resolved);
+      const writer = await SqliteWriteClient.open(resolved, {
+        cacheKiB: 16 * 1024,
+        lane: "writer",
+      });
+      opened.push(writer);
+      const interactive = await Promise.all([0, 1].map(() =>
+        SqliteWriteClient.open(resolved, {
+          readonly: true,
+          cacheKiB: 8 * 1024,
+          lane: "interactive",
+        }),
+      ));
+      opened.push(...interactive);
+      const background = await SqliteWriteClient.open(resolved, {
+        readonly: true,
+        cacheKiB: 2 * 1024,
+        lane: "background",
+      });
+      opened.push(background);
+      return new SqliteSplitAuthorityStore(
+        new AuthorityReadPool(interactive, background),
+        writer,
+        resolved,
+      );
     } catch (error) {
-      await writer.close();
+      await Promise.all(opened.map((client) => client.close().catch(() => undefined)));
       throw error;
     }
   }
@@ -299,6 +374,14 @@ export class SqliteSplitAuthorityStore
     threadId: string,
   ): Promise<ContextAuthorityRead> {
     return this.reader.call("openContextReadForThread", [orgId, threadId]);
+  }
+
+  async readThreadWindow(
+    orgId: string,
+    threadId: string,
+    request: ThreadWindowRequest,
+  ): Promise<ThreadWindowRead> {
+    return this.reader.call("readThreadWindow", [orgId, threadId, request]);
   }
 
   async openContextEventPage(

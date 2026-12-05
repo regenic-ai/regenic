@@ -61,6 +61,8 @@ export interface KernelPressureView {
   interactive_ready: boolean;
   throttle_history: boolean;
   throttle_media: boolean;
+  /** Latest measured stall of the API thread, in milliseconds. */
+  event_loop_lag_ms: number;
 }
 
 export interface SyncBudgetInput {
@@ -95,11 +97,13 @@ export function kernelPressureView(
   thresholds?: KernelPressureThresholds,
 ): KernelPressureView {
   const level = classifyKernelPressure(sample, thresholds);
+  const lag = sample.event_loop_lag_ms ?? 0;
   return {
     level,
     interactive_ready: level === "ok",
     throttle_history: level !== "ok",
     throttle_media: level === "critical",
+    event_loop_lag_ms: Number.isFinite(lag) && lag > 0 ? Math.round(lag) : 0,
   };
 }
 

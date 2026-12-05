@@ -30,16 +30,16 @@ const head = (eventId, extra = {}) => ({
   operation: "create", lineage: [eventId], ...extra,
 });
 const chunk = (vector = [1, 0], ordinal = 0) => ({ ordinal, start: ordinal * 2, end: (ordinal + 1) * 2, text_hash: hash, vector });
-async function fixture(t) {
+async function fixture(t, options) {
   const root = await mkdtemp(join(tmpdir(), "regenic-vector-test-"));
   const path = join(root, "vectors.db");
-  let index = new SqliteContextVectorIndex(path);
+  let index = new SqliteContextVectorIndex(path, options);
   await index.registerGeneration("org", generation);
   t.after(async () => { index.close(); await rm(root, { recursive: true, force: true }); });
   return {
     path,
     get index() { return index; },
-    reopen() { index.close(); index = new SqliteContextVectorIndex(path); return index; },
+    reopen() { index.close(); index = new SqliteContextVectorIndex(path, options); return index; },
   };
 }
 async function reconcile(index, heads, org = "org", gen = generation) {
@@ -100,32 +100,16 @@ describe("SQLite vector projection and independent durable jobs", () => {
   });
 
   it("keeps completed history out of the claim and admits a failure only after its retry time", async (t) => {
-    const f = await fixture(t);
+    const f = await fixture(t, { traceSql: true });
     await reconcile(f.index, [head("old"), head("new"), head("waiting")]);
     const claims = [];
     const claimOne = async (owner, now, order) => {
-      const recorded = [];
-      const execs = [];
-      const originalPrepare = Database.prototype.prepare;
-      const originalExec = Database.prototype.exec;
-      Database.prototype.prepare = function (sql) {
-        recorded.push(sql);
-        return originalPrepare.call(this, sql);
-      };
-      Database.prototype.exec = function (sql) {
-        execs.push(sql);
-        return originalExec.call(this, sql);
-      };
-      try {
-        const jobs = await f.index.claim({
-          org_id: "org", generation: generation.id, owner, now, lease_ms: 60_000, limit: 1, order,
-        });
-        claims.push({ order, recorded, execs });
-        return jobs;
-      } finally {
-        Database.prototype.prepare = originalPrepare;
-        Database.prototype.exec = originalExec;
-      }
+      const jobs = await f.index.claim({
+        org_id: "org", generation: generation.id, owner, now, lease_ms: 60_000, limit: 1, order,
+      });
+      const trace = f.index.sqlTrace();
+      claims.push({ order, recorded: trace.prepare, execs: trace.exec });
+      return jobs;
     };
     const [oldest] = await claimOne("owner", at, "oldest");
     assert.equal(oldest.external_id, "old");
@@ -706,7 +690,15 @@ describe("SQLite vector projection and independent durable jobs", () => {
       result.matched.slice(0, 3).map((value) => value.event_id),
       ["event-00000", "event-00001", "event-00002"],
     );
-    const pagePlan = index.db.prepare(`
+    const planDb = new Database(path);
+    planDb.exec(`
+      CREATE TEMP TABLE vector_knn_backfill_batch (
+        event_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        chunk_rowid INTEGER NOT NULL PRIMARY KEY
+      );
+    `);
+    const pagePlan = planDb.prepare(`
       EXPLAIN QUERY PLAN
       SELECT ch.event_id, ch.ordinal, ch.rowid
       FROM chunks ch
@@ -725,12 +717,13 @@ describe("SQLite vector projection and independent durable jobs", () => {
     assert.match(pagePlan, /sqlite_autoindex_chunks_1/);
     assert.match(pagePlan, /\(event_id,ordinal\)>\(\?,\?\)/);
     assert.doesNotMatch(pagePlan, /TEMP B-TREE|SCAN ch/);
-    const readPlan = index.db.prepare(`
+    const readPlan = planDb.prepare(`
       EXPLAIN QUERY PLAN
       SELECT ch.rowid, ch.vector
       FROM vector_knn_backfill_batch b
       JOIN chunks ch ON ch.rowid = b.chunk_rowid
     `).all().map((row) => row.detail).join("\n");
+    planDb.close();
     assert.match(readPlan, /INTEGER PRIMARY KEY/);
     const implementation = readFileSync(join(__dirname, "../dist/index.js"), "utf8");
     assert.match(implementation, /\(ch\.event_id, ch\.ordinal\) > \(\?, \?\)/);

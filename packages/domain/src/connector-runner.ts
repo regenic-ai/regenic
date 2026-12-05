@@ -547,7 +547,11 @@ export class ConnectorRunner {
   private async commitPage(
     input: Parameters<ConnectorRuntimeStore["commitSyncPage"]>[0],
   ): Promise<void> {
-    await this.runtimeStore.commitSyncPage(input);
+    await this.runtimeStore.commitSyncPage(
+      currentSyncLane() === "history"
+        ? { ...input, refresh_thread_faces: false }
+        : input,
+    );
   }
 
   private settleFromResult(

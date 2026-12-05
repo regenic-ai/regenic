@@ -63,3 +63,70 @@ export function selectContextIndexes(
     truncated: ranked.length > indexes.length,
   };
 }
+
+export interface WindowedContextReply {
+  event: ContextSelectionEvent;
+  depth: number;
+}
+
+export interface WindowedContextSelection {
+  /** Kept ids in priority order, not chronological order. */
+  ids: string[];
+  reasons: Map<string, ContextSelectionReason>;
+  truncated: boolean;
+}
+
+/**
+ * Select hits, reply targets, and neighbors from already bounded windows.
+ * Each window is one contiguous slice around its own seeds. Windows are not
+ * concatenated, so a hole between them cannot look like a neighbor step.
+ */
+export function selectWindowedContext(
+  windows: readonly (readonly ContextSelectionEvent[])[],
+  replies: readonly WindowedContextReply[],
+  seedIds: readonly string[],
+  maxMessages: number,
+): WindowedContextSelection {
+  const seeds = new Set(seedIds);
+  const ranked = new Map<string, { priority: number; distance: number; reason: ContextSelectionReason }>();
+  const offer = (
+    id: string,
+    priority: number,
+    distance: number,
+    reason: ContextSelectionReason,
+  ) => {
+    const current = ranked.get(id);
+    if (
+      !current
+      || priority < current.priority
+      || (priority === current.priority && distance < current.distance)
+    ) {
+      ranked.set(id, { priority, distance, reason });
+    }
+  };
+  for (const window of windows) {
+    for (let seedIndex = 0; seedIndex < window.length; seedIndex += 1) {
+      if (!seeds.has(window[seedIndex].id)) continue;
+      offer(window[seedIndex].id, 0, 0, "hit");
+      for (let index = 0; index < seedIndex; index += 1) {
+        offer(window[index].id, 2, seedIndex - index, "neighbor");
+      }
+      for (let index = seedIndex + 1; index < window.length; index += 1) {
+        offer(window[index].id, 2, index - seedIndex, "neighbor");
+      }
+    }
+  }
+  for (const reply of replies) {
+    offer(reply.event.id, 1, reply.depth, "reply_target");
+  }
+  const ordered = [...ranked.entries()].sort((left, right) =>
+    left[1].priority - right[1].priority
+    || left[1].distance - right[1].distance
+    || (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0));
+  const kept = ordered.slice(0, Math.max(0, maxMessages));
+  return {
+    ids: kept.map(([id]) => id),
+    reasons: new Map(kept.map(([id, item]) => [id, item.reason])),
+    truncated: ordered.length > kept.length,
+  };
+}
