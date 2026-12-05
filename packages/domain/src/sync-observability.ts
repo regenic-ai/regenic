@@ -1,3 +1,5 @@
+import type { ConnectorTimingSample } from "@regenic/connector-contract";
+
 export type SyncMetricName =
   | "lease_wait_ms"
   | "source_poll_ms"
@@ -12,8 +14,8 @@ export type SyncMetricName =
   | "database_transaction_ms"
   | "wal_bytes"
   | "wal_blocked_by_reader"
-  | "lark_slot_wait_ms"
-  | "lark_subprocess_ms"
+  | "connector_slot_wait_ms"
+  | "connector_subprocess_ms"
   | "accepted_records"
   | "duplicate_records"
   | "quarantined_records"
@@ -215,6 +217,177 @@ export function recordPushLag(
     value: Math.max(0, nowMs - ackMs),
     labels,
   });
+}
+
+export interface ConnectorTimingView {
+  source: string;
+  slot_wait_max_ms: number;
+  subprocess_max_ms: number;
+}
+
+export interface ObservationPeak {
+  max_ms: number;
+  lane?: string;
+  connection?: string;
+  operation?: string;
+}
+
+export interface EngineObservation {
+  connector_timing: ConnectorTimingView[];
+  connection_wait?: ObservationPeak;
+  exec?: ObservationPeak;
+  wal_blocked?: ObservationPeak;
+}
+
+const connectorTiming = new Map<string, ConnectorTimingSample[]>();
+
+/** Replace the cumulative snapshot for one connector source. An empty list clears it. */
+export function noteConnectorTiming(
+  source: string,
+  samples: readonly ConnectorTimingSample[],
+): void {
+  const id = source.trim().slice(0, 64);
+  if (!id) {
+    return;
+  }
+  const kept = samples.flatMap((sample) => {
+    const copied = acceptTimingSample(sample);
+    return copied ? [copied] : [];
+  }).slice(0, 32);
+  if (kept.length === 0) {
+    connectorTiming.delete(id);
+    return;
+  }
+  connectorTiming.set(id, kept);
+}
+
+export function clearConnectorTiming(): void {
+  connectorTiming.clear();
+}
+
+export function connectorTimingSummary(): ConnectorTimingView[] {
+  return [...connectorTiming.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .flatMap(([source, samples]) => {
+      if (!samples.some((sample) => sample.count > 0)) {
+        return [];
+      }
+      return [{
+        source,
+        slot_wait_max_ms: maxSeries(samples, "slot_wait"),
+        subprocess_max_ms: maxSeries(samples, "subprocess"),
+      }];
+    });
+}
+
+/** Latest connector snapshots, already aggregated. Do not pass them through `record`. */
+export function connectorTimingAggregates(
+  recordedAt = new Date().toISOString(),
+): SyncMetricAggregate[] {
+  const rows: SyncMetricAggregate[] = [];
+  for (const [source, samples] of [...connectorTiming.entries()].sort(([left], [right]) =>
+    left.localeCompare(right),
+  )) {
+    for (const sample of samples) {
+      rows.push({
+        name: sample.series === "slot_wait" ? "connector_slot_wait_ms" : "connector_subprocess_ms",
+        labels: { source, ...(sample.lane ? { lane: sample.lane } : {}) },
+        count: sample.count,
+        sum: sample.sum_ms,
+        max: sample.max_ms,
+        last: sample.last_ms,
+        recorded_at: recordedAt,
+      });
+    }
+  }
+  return rows;
+}
+
+export function engineObservation(
+  metrics: readonly SyncMetricAggregate[] = processSyncMetrics.snapshot(),
+): EngineObservation {
+  const connectionWait = peakOf(metrics, "connection_wait_ms");
+  const exec = peakOf(metrics, "exec_ms");
+  const walBlocked = peakOf(metrics, "wal_blocked_by_reader");
+  return {
+    connector_timing: connectorTimingSummary(),
+    ...(connectionWait ? { connection_wait: connectionWait } : {}),
+    ...(exec ? { exec } : {}),
+    ...(walBlocked ? { wal_blocked: walBlocked } : {}),
+  };
+}
+
+function acceptTimingSample(sample: ConnectorTimingSample): ConnectorTimingSample | undefined {
+  if (sample.series !== "slot_wait" && sample.series !== "subprocess") {
+    return undefined;
+  }
+  const count = finiteCount(sample.count);
+  const sum = finiteMs(sample.sum_ms);
+  const max = finiteMs(sample.max_ms);
+  const last = finiteMs(sample.last_ms);
+  if (count === undefined || sum === undefined || max === undefined || last === undefined) {
+    return undefined;
+  }
+  const lane = sample.lane?.trim().slice(0, 64);
+  return {
+    series: sample.series,
+    ...(lane ? { lane } : {}),
+    count,
+    sum_ms: sum,
+    max_ms: max,
+    last_ms: last,
+  };
+}
+
+function finiteCount(value: number): number | undefined {
+  if (!Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return Math.floor(value);
+}
+
+function finiteMs(value: number): number | undefined {
+  if (!Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return value;
+}
+
+function maxSeries(
+  samples: readonly ConnectorTimingSample[],
+  series: ConnectorTimingSample["series"],
+): number {
+  return samples.reduce(
+    (max, sample) => sample.series === series ? Math.max(max, sample.max_ms) : max,
+    0,
+  );
+}
+
+function peakOf(
+  metrics: readonly SyncMetricAggregate[],
+  name: SyncMetricName,
+): ObservationPeak | undefined {
+  let best: SyncMetricAggregate | undefined;
+  for (const row of metrics) {
+    if (row.name !== name || !(row.max > 0)) {
+      continue;
+    }
+    if (!best || row.max > best.max) {
+      best = row;
+    }
+  }
+  if (!best) {
+    return undefined;
+  }
+  const lane = best.labels.lane?.trim();
+  const connection = best.labels.connection?.trim();
+  const operation = best.labels.operation?.trim();
+  return {
+    max_ms: best.max,
+    ...(lane ? { lane } : {}),
+    ...(connection ? { connection } : {}),
+    ...(operation ? { operation } : {}),
+  };
 }
 
 function stableLabels(labels?: SyncMetricLabels): SyncMetricLabels {

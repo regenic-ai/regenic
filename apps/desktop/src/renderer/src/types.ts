@@ -1081,6 +1081,26 @@ export interface PersonalHeartbeatInstallationPulse {
   last_pull_at?: string;
 }
 
+export interface ConnectorTimingView {
+  source: string;
+  slot_wait_max_ms: number;
+  subprocess_max_ms: number;
+}
+
+export interface ObservationPeak {
+  max_ms: number;
+  lane?: string;
+  connection?: string;
+  operation?: string;
+}
+
+export interface EngineObservation {
+  connector_timing: ConnectorTimingView[];
+  connection_wait?: ObservationPeak;
+  exec?: ObservationPeak;
+  wal_blocked?: ObservationPeak;
+}
+
 export interface PersonalHeartbeatView {
   kernel: "running" | "stopped";
   org_id: string;
@@ -1105,7 +1125,7 @@ export interface PersonalHeartbeatView {
     | "streams"
   >;
   installations: PersonalHeartbeatInstallationPulse[];
-  lark?: { slot_wait_max_ms: number; subprocess_max_ms: number };
+  observation?: EngineObservation;
 }
 
 export interface PersonalEngineView {
@@ -1126,7 +1146,7 @@ export interface PersonalEngineView {
   executor_catalog: ExecutorKindCatalogItem[];
   plugins?: PluginInventoryItem[];
   plugin_dir?: string | null;
-  lark?: { slot_wait_max_ms: number; subprocess_max_ms: number };
+  observation?: EngineObservation;
 }
 
 export interface StoreView {

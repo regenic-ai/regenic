@@ -52,6 +52,8 @@ import {
   storedPartText,
   shouldQueryInboxChannelOverlays,
   classifyKernelReachability,
+  engineObservation,
+  type EngineObservation,
   type KernelPressureView,
   type SyncStore,
   type SyncRun,
@@ -80,7 +82,6 @@ import {
 import { preferThread, pullStatus, type PullStatusView } from "./personal-pull-status";
 import { noteInteractiveReadFinished } from "./personal-interactive-gate";
 import { processMemoryView } from "./process-memory";
-import { larkTimingSummary } from "./lark-timing-view";
 import { currentSyncReadiness } from "./sync-metrics-view";
 import {
   PUSH_BACKPRESSURE_PREF_KEY,
@@ -301,7 +302,7 @@ export interface PersonalEngineView {
   installations: EngineInstallationView[];
   sync_runs: SyncRun[];
   sync_readiness: SyncReadinessView;
-  lark: { slot_wait_max_ms: number; subprocess_max_ms: number };
+  observation: EngineObservation;
   catalog: ConnectorCatalogItem[];
   executor_installations: EngineExecutorView[];
   executor_catalog: ExecutorKindCatalogItem[];
@@ -337,7 +338,7 @@ export interface PersonalHeartbeatView {
     | "streams"
   >;
   installations: PersonalHeartbeatInstallationPulse[];
-  lark: { slot_wait_max_ms: number; subprocess_max_ms: number };
+  observation: EngineObservation;
 }
 
 
@@ -1070,7 +1071,7 @@ export class PersonalInboxService {
             streams: pullStatus.streams,
           },
           installations: [],
-          lark: larkTimingSummary(),
+          observation: engineObservation(),
         };
       }
       const host = this.runtime.requireHost();
@@ -1125,7 +1126,7 @@ export class PersonalInboxService {
           }
           return pulse;
         })),
-        lark: larkTimingSummary(),
+        observation: engineObservation(),
       };
     } finally {
       this.kernelRuntime.noteInteractiveWaiter(-1);
@@ -1179,7 +1180,7 @@ export class PersonalInboxService {
         executor_catalog: executorCatalog,
         plugins: listPluginInventory(),
         plugin_dir: resolvePluginDirectory(),
-        lark: larkTimingSummary(),
+        observation: engineObservation(),
       };
     }
     const host = this.runtime.requireHost();
@@ -1286,7 +1287,7 @@ export class PersonalInboxService {
         : [],
       plugins: listPluginInventory(),
       plugin_dir: resolvePluginDirectory(),
-      lark: larkTimingSummary(),
+      observation: engineObservation(),
     };
     } finally {
       this.kernelRuntime.noteInteractiveWaiter(-1);

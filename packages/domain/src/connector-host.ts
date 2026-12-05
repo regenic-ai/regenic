@@ -19,7 +19,7 @@ import {
   readInstallSecret,
   writeKeychainSecret,
 } from "./keychain";
-import { processSyncMetrics } from "./sync-observability";
+import { noteConnectorTiming, processSyncMetrics } from "./sync-observability";
 
 export type { ConnectorHost, ConnectorSecrets };
 
@@ -128,6 +128,10 @@ export function asConnectorHost(host: Host | ConnectorHost): ConnectorHost {
         const note = watermarkNote;
         startConnectorLivePush({
           ...input,
+          noteTiming(source, samples) {
+            noteConnectorTiming(source, samples);
+            input.noteTiming?.(source, samples);
+          },
           ...(note
             ? {
                 noteWatermark: (streamKey, watermark) =>

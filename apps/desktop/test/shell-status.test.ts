@@ -33,4 +33,45 @@ describe("shell status", () => {
     const stalledRow = stalled.rows.find((item) => item.value === "500 ms");
     assert.equal(stalledRow?.tone, "risk");
   });
+
+  it("puts connector timing and database peaks in the details", () => {
+    const view = engine(12);
+    view.installations = [{
+      id: "install",
+      connector_type: "feishu-chat",
+      status: "enabled",
+      label: "Feishu",
+      detail: null,
+      syncable: true,
+      can_reply: true,
+      can_create: false,
+      channel: "feishu",
+      channel_label: "Feishu",
+      last_attempt: null,
+    }];
+    view.observation = {
+      connector_timing: [{ source: "feishu", slot_wait_max_ms: 8, subprocess_max_ms: 20 }],
+      connection_wait: { max_ms: 15, connection: "background", operation: "listEvents" },
+      exec: { max_ms: 40, connection: "background", operation: "openContextRead" },
+      wal_blocked: { max_ms: 7, lane: "background", operation: "openContextRead" },
+    };
+    const status = buildShellStatus(view, null, "running", []);
+    assert.equal(status.rows.some((row) => row.label === "Feishu"), false);
+    assert.equal(
+      status.meta.find((row) => row.label === "Feishu")?.value,
+      "wait 8 ms · subprocess 20 ms",
+    );
+    assert.equal(
+      status.meta.find((row) => row.label === "Connection wait")?.value,
+      "background · listEvents · 15 ms",
+    );
+    assert.equal(
+      status.meta.find((row) => row.label === "Read time")?.value,
+      "background · openContextRead · 40 ms",
+    );
+    assert.equal(
+      status.meta.find((row) => row.label === "Checkpoint held")?.value,
+      "background · openContextRead · 7 ms",
+    );
+  });
 });

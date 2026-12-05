@@ -1,3 +1,4 @@
+import type { ConnectorTimingSample } from "./ingest";
 import type { PushIngestAck, PushIngestBatch } from "./push";
 import type { ConnectorStream } from "./driver";
 
@@ -22,6 +23,8 @@ export interface StartConnectorLivePushInput {
   pressure?: () => LivePushPressureLevel;
   /** Observe a failed stream without stopping the rest of the pass. */
   onError?: (error: unknown, streamKey: string) => void;
+  /** Latest cumulative timing from a completed poll. Core replaces by source. */
+  noteTiming?: (source: string, samples: readonly ConnectorTimingSample[]) => void;
 }
 
 export interface ConnectorLivePushHost {
@@ -46,6 +49,7 @@ interface LivePushSession {
   noteWatermark?: (streamKey: string, watermark: string) => Promise<void>;
   pressure?: () => LivePushPressureLevel;
   onError?: (error: unknown, streamKey: string) => void;
+  noteTiming?: (source: string, samples: readonly ConnectorTimingSample[]) => void;
   pollTimeoutMs: number;
   inflight: Map<string, Promise<void>>;
   generation?: string;
@@ -102,6 +106,7 @@ export function startConnectorLivePush(input: StartConnectorLivePushInput): void
     ...(input.noteWatermark ? { noteWatermark: input.noteWatermark } : {}),
     ...(input.pressure ? { pressure: input.pressure } : {}),
     ...(input.onError ? { onError: input.onError } : {}),
+    ...(input.noteTiming ? { noteTiming: input.noteTiming } : {}),
     pollTimeoutMs: input.pollTimeoutMs ?? livePushPollTimeoutMs(),
     inflight: new Map(),
     ...(input.generation ? { generation: input.generation } : {}),
@@ -324,6 +329,9 @@ async function pushStream(
     if (timeoutTimer) {
       clearTimeout(timeoutTimer);
     }
+  }
+  if (result.timing && result.timing.length > 0 && session.noteTiming) {
+    session.noteTiming(stream.connector.source, result.timing);
   }
   const records = result.batch?.records ?? [];
   // An empty page has nothing to retry. A page with records moves only after

@@ -192,12 +192,6 @@ interface LarkSlotWaitAggregate {
 
 const larkSlotWaits = new Map<LarkCliSlot, LarkSlotWaitAggregate>();
 const larkSubprocess = new Map<LarkCliSlot, LarkSlotWaitAggregate>();
-const LARK_TIMING_KEY = Symbol.for("regenic.larkTiming");
-
-export interface LarkTimingSnapshot {
-  slot_wait: LarkSlotWaitAggregate[];
-  subprocess: LarkSlotWaitAggregate[];
-}
 
 export function runWithHostAbort<T>(signal: AbortSignal, work: () => T): T {
   return hostAbortContext.run(signal, work);
@@ -376,7 +370,6 @@ export function resetLarkCliSlot(): void {
   readStatusInflight.clear();
   larkSlotWaits.clear();
   larkSubprocess.clear();
-  publishLarkTiming();
 }
 
 /** Time spent waiting for a free lark-cli process, including zero-wait acquires. */
@@ -418,15 +411,6 @@ function noteLarkTiming(
     current.max_ms = Math.max(current.max_ms, value);
     current.last_ms = value;
   }
-  publishLarkTiming();
-}
-
-function publishLarkTiming(): void {
-  const snapshot: LarkTimingSnapshot = {
-    slot_wait: larkSlotWaitSnapshot(),
-    subprocess: larkSubprocessSnapshot(),
-  };
-  (globalThis as Record<symbol, LarkTimingSnapshot>)[LARK_TIMING_KEY] = snapshot;
 }
 
 function budgetMs(fallback: number): number {

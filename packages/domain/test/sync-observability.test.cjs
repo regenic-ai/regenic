@@ -2,6 +2,10 @@ const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const {
   SyncMetricsRegistry,
+  clearConnectorTiming,
+  connectorTimingAggregates,
+  engineObservation,
+  noteConnectorTiming,
   recordPollFreshness,
   recordPushLag,
   recordWorkQueueLag,
@@ -120,5 +124,58 @@ describe("sync observability", () => {
         ["writer_wait_ms", 2, "commitSyncPage"],
       ],
     );
+  });
+
+  it("replaces a connector timing snapshot instead of adding it again", () => {
+    clearConnectorTiming();
+    try {
+      noteConnectorTiming("feishu", [
+        { series: "slot_wait", lane: "history", count: 2, sum_ms: 30, max_ms: 20, last_ms: 10 },
+        { series: "subprocess", lane: "history", count: 2, sum_ms: 80, max_ms: 50, last_ms: 40 },
+      ]);
+      noteConnectorTiming("feishu", [
+        { series: "slot_wait", lane: "history", count: 3, sum_ms: 34, max_ms: 20, last_ms: 4 },
+        { series: "subprocess", lane: "live", count: 1, sum_ms: 9, max_ms: 9, last_ms: 9 },
+      ]);
+      noteConnectorTiming("dsh", [
+        { series: "slot_wait", lane: "live", count: 1, sum_ms: 5, max_ms: 5, last_ms: 5 },
+        { series: "nope", count: 1, sum_ms: 1, max_ms: 1, last_ms: 1 },
+      ]);
+      const rows = connectorTimingAggregates("2026-12-05T00:00:00.000Z");
+      assert.deepEqual(
+        rows.map((row) => [row.name, row.labels.source, row.labels.lane, row.count, row.max]),
+        [
+          ["connector_slot_wait_ms", "dsh", "live", 1, 5],
+          ["connector_slot_wait_ms", "feishu", "history", 3, 20],
+          ["connector_subprocess_ms", "feishu", "live", 1, 9],
+        ],
+      );
+      assert.equal(rows[1].sum, 34);
+      const observation = engineObservation([
+        { name: "connection_wait_ms", labels: { connection: "interactive-0", operation: "heartbeat" }, count: 1, sum: 2, max: 2, last: 2, recorded_at: "t" },
+        { name: "connection_wait_ms", labels: { connection: "background", operation: "listEvents" }, count: 4, sum: 40, max: 15, last: 15, recorded_at: "t" },
+        { name: "exec_ms", labels: { connection: "background", operation: "openContextRead" }, count: 1, sum: 40, max: 40, last: 40, recorded_at: "t" },
+        { name: "wal_blocked_by_reader", labels: { lane: "background", operation: "openContextRead" }, count: 1, sum: 7, max: 7, last: 7, recorded_at: "t" },
+        { name: "exec_ms", labels: { operation: "idle" }, count: 1, sum: 0, max: 0, last: 0, recorded_at: "t" },
+      ]);
+      assert.deepEqual(observation.connector_timing, [
+        { source: "dsh", slot_wait_max_ms: 5, subprocess_max_ms: 0 },
+        { source: "feishu", slot_wait_max_ms: 20, subprocess_max_ms: 9 },
+      ]);
+      assert.deepEqual(observation.connection_wait, {
+        max_ms: 15,
+        connection: "background",
+        operation: "listEvents",
+      });
+      assert.equal(observation.exec.operation, "openContextRead");
+      assert.equal(observation.wal_blocked.lane, "background");
+      noteConnectorTiming("feishu", []);
+      assert.deepEqual(
+        connectorTimingAggregates().map((row) => row.labels.source),
+        ["dsh"],
+      );
+    } finally {
+      clearConnectorTiming();
+    }
   });
 });

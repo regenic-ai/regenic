@@ -536,4 +536,41 @@ describe("connector live push", () => {
       stopAllConnectorLivePushes();
     }
   });
+
+  it("forwards a poll timing snapshot to the host", async () => {
+    const noted = [];
+    const stream = {
+      stream_key: "chat:time",
+      connector: {
+        source: "feishu",
+        async poll() {
+          return {
+            batch: { records: [] },
+            next_cursor: "cursor-time",
+            timing: [
+              { series: "slot_wait", lane: "live", count: 1, sum_ms: 4, max_ms: 4, last_ms: 4 },
+            ],
+          };
+        },
+      },
+    };
+    startConnectorLivePush({
+      installationId: "install-timing",
+      intervalMs: 0,
+      listStreams: () => [stream],
+      push: async () => undefined,
+      noteTiming(source, samples) {
+        noted.push([source, samples]);
+      },
+    });
+    try {
+      assert.equal(await nudgeConnectorLivePush("install-timing", "chat:time"), true);
+      assert.equal(noted.length, 1);
+      assert.equal(noted[0][0], "feishu");
+      assert.equal(noted[0][1][0].lane, "live");
+      assert.equal(noted[0][1][0].max_ms, 4);
+    } finally {
+      stopAllConnectorLivePushes();
+    }
+  });
 });

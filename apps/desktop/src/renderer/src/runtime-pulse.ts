@@ -92,7 +92,7 @@ export function applyHeartbeatToEngine(
     inbox_digest: heartbeat.inbox_digest,
     memory: heartbeat.memory,
     pressure: heartbeat.pressure,
-    ...(heartbeat.lark ? { lark: heartbeat.lark } : {}),
+    ...(heartbeat.observation ? { observation: heartbeat.observation } : {}),
     pull,
     installations,
   };

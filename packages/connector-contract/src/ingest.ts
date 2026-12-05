@@ -169,6 +169,16 @@ export interface ConnectorPollOptions {
   page_size?: number;
 }
 
+/** Cumulative wait inside one connector. Core stores it by source and does not interpret `lane`. */
+export interface ConnectorTimingSample {
+  series: "slot_wait" | "subprocess";
+  lane?: string;
+  count: number;
+  sum_ms: number;
+  max_ms: number;
+  last_ms: number;
+}
+
 export interface PollResult {
   batch: IngestBatch;
   next_cursor?: string;
@@ -177,6 +187,11 @@ export interface PollResult {
   media_pending?: boolean;
   /** Optional lifecycle hint so core scheduling stays wire-agnostic. Required for poll connectors. */
   poll_hint?: SyncPollHint;
+  /**
+   * Latest cumulative timing for this connector process.
+   * A later poll replaces the previous snapshot for the same source.
+   */
+  timing?: ConnectorTimingSample[];
 }
 
 export interface BackfillRange {
