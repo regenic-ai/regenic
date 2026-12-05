@@ -12,6 +12,8 @@ const {
   IngestionService,
 } = require("@regenic/domain");
 const { createHttpApp } = require("../dist/http-app");
+const { PersonalContextProjectionService } = require("../dist/personal-context-projection.service");
+const { noteInteractiveReadFinished } = require("../dist/personal-interactive-gate");
 const { PersonalWorkService } = require("../dist/personal-work.service");
 
 const roots = [];
@@ -344,6 +346,13 @@ async function startApi(root, model = { driver: "none" }, embedding, seed = inge
   const app = await createHttpApp({ logger: false });
   await app.listen(0, "127.0.0.1");
   apps.push(app);
+  if (seed) {
+    noteInteractiveReadFinished();
+    const projections = app.get(PersonalContextProjectionService);
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      if (!(await projections.runOnce())) break;
+    }
+  }
   return { app, origin: await app.getUrl(), eventId, database };
 }
 
