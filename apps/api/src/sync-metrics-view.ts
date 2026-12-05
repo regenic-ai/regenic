@@ -4,6 +4,7 @@ import {
   type SyncProgressView,
   type SyncReadinessView,
 } from "@regenic/domain";
+import { larkTimingMetrics } from "./lark-timing-view";
 import { processMemoryView, sqliteWalBytes } from "./process-memory";
 
 export interface SyncMetricsView {
@@ -17,7 +18,7 @@ export interface SyncMetricsView {
 export function syncMetricsView(
   progress?: SyncProgressView | null,
 ): SyncMetricsView {
-  const metrics = processSyncMetrics.snapshot();
+  const metrics = [...processSyncMetrics.snapshot(), ...larkTimingMetrics()];
   return {
     generated_at: new Date().toISOString(),
     memory: processMemoryView(),

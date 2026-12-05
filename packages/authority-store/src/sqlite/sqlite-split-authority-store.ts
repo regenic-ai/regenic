@@ -240,13 +240,15 @@ export class SqliteSplitAuthorityStore
       const writer = await SqliteWriteClient.open(resolved, {
         cacheKiB: 16 * 1024,
         lane: "writer",
+        connection: "writer",
       });
       opened.push(writer);
-      const interactive = await Promise.all([0, 1].map(() =>
+      const interactive = await Promise.all([0, 1].map((index) =>
         SqliteWriteClient.open(resolved, {
           readonly: true,
           cacheKiB: 8 * 1024,
           lane: "interactive",
+          connection: `interactive-${index}`,
         }),
       ));
       opened.push(...interactive);
@@ -254,6 +256,7 @@ export class SqliteSplitAuthorityStore
         readonly: true,
         cacheKiB: 2 * 1024,
         lane: "background",
+        connection: "background",
       });
       opened.push(background);
       return new SqliteSplitAuthorityStore(

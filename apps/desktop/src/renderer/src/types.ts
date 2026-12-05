@@ -1105,6 +1105,7 @@ export interface PersonalHeartbeatView {
     | "streams"
   >;
   installations: PersonalHeartbeatInstallationPulse[];
+  lark?: { slot_wait_max_ms: number; subprocess_max_ms: number };
 }
 
 export interface PersonalEngineView {
@@ -1125,6 +1126,7 @@ export interface PersonalEngineView {
   executor_catalog: ExecutorKindCatalogItem[];
   plugins?: PluginInventoryItem[];
   plugin_dir?: string | null;
+  lark?: { slot_wait_max_ms: number; subprocess_max_ms: number };
 }
 
 export interface StoreView {

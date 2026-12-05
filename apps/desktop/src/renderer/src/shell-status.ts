@@ -124,6 +124,15 @@ export function buildShellStatus(
         tone: lag >= 500 ? "risk" : lag >= 100 ? "warn" : undefined,
       });
     }
+    if (engine.lark) {
+      rows.push({
+        label: translate("engine.larkTiming"),
+        value: translate("engine.larkTimingValue", {
+          wait: engine.lark.slot_wait_max_ms,
+          child: engine.lark.subprocess_max_ms,
+        }),
+      });
+    }
     if (pull?.last_error) errors.push(pull.last_error);
     const networkHint = networkWatchHint(pull?.last_error_hint ?? pull?.network?.hint);
     if (networkHint) hints.push(networkHint);

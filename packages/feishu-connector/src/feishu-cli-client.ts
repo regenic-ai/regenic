@@ -191,6 +191,13 @@ interface LarkSlotWaitAggregate {
 }
 
 const larkSlotWaits = new Map<LarkCliSlot, LarkSlotWaitAggregate>();
+const larkSubprocess = new Map<LarkCliSlot, LarkSlotWaitAggregate>();
+const LARK_TIMING_KEY = Symbol.for("regenic.larkTiming");
+
+export interface LarkTimingSnapshot {
+  slot_wait: LarkSlotWaitAggregate[];
+  subprocess: LarkSlotWaitAggregate[];
+}
 
 export function runWithHostAbort<T>(signal: AbortSignal, work: () => T): T {
   return hostAbortContext.run(signal, work);
@@ -368,6 +375,8 @@ export function resetLarkCliSlot(): void {
   larkCliSlots.reset();
   readStatusInflight.clear();
   larkSlotWaits.clear();
+  larkSubprocess.clear();
+  publishLarkTiming();
 }
 
 /** Time spent waiting for a free lark-cli process, including zero-wait acquires. */
@@ -375,23 +384,49 @@ export function larkSlotWaitSnapshot(): LarkSlotWaitAggregate[] {
   return [...larkSlotWaits.values()].map((row) => ({ ...row }));
 }
 
+/** Wall time inside the lark-cli child, not the time spent waiting for a slot. */
+export function larkSubprocessSnapshot(): LarkSlotWaitAggregate[] {
+  return [...larkSubprocess.values()].map((row) => ({ ...row }));
+}
+
 function noteLarkSlotWait(slot: LarkCliSlot, waitedMs: number): void {
+  noteLarkTiming(larkSlotWaits, slot, waitedMs);
+}
+
+function noteLarkSubprocess(slot: LarkCliSlot, elapsedMs: number): void {
+  noteLarkTiming(larkSubprocess, slot, elapsedMs);
+}
+
+function noteLarkTiming(
+  bucket: Map<LarkCliSlot, LarkSlotWaitAggregate>,
+  slot: LarkCliSlot,
+  waitedMs: number,
+): void {
   const value = Math.max(0, waitedMs);
-  const current = larkSlotWaits.get(slot);
+  const current = bucket.get(slot);
   if (!current) {
-    larkSlotWaits.set(slot, {
+    bucket.set(slot, {
       slot,
       count: 1,
       sum_ms: value,
       max_ms: value,
       last_ms: value,
     });
-    return;
+  } else {
+    current.count += 1;
+    current.sum_ms += value;
+    current.max_ms = Math.max(current.max_ms, value);
+    current.last_ms = value;
   }
-  current.count += 1;
-  current.sum_ms += value;
-  current.max_ms = Math.max(current.max_ms, value);
-  current.last_ms = value;
+  publishLarkTiming();
+}
+
+function publishLarkTiming(): void {
+  const snapshot: LarkTimingSnapshot = {
+    slot_wait: larkSlotWaitSnapshot(),
+    subprocess: larkSubprocessSnapshot(),
+  };
+  (globalThis as Record<symbol, LarkTimingSnapshot>)[LARK_TIMING_KEY] = snapshot;
 }
 
 function budgetMs(fallback: number): number {
@@ -503,10 +538,17 @@ export class LarkCliClient implements FeishuImClient {
     cwd?: string;
   }): Promise<FeishuSpawnResult> {
     return retryTransientLark(() =>
-      withLarkCliSlot(() => this.spawn({
-        ...input,
-        timeout_ms: budgetMs(input.timeout_ms),
-      })),
+      withLarkCliSlot(async () => {
+        const started = Date.now();
+        try {
+          return await this.spawn({
+            ...input,
+            timeout_ms: budgetMs(input.timeout_ms),
+          });
+        } finally {
+          noteLarkSubprocess(currentLarkSlot(), Date.now() - started);
+        }
+      }),
     );
   }
 

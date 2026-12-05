@@ -8,9 +8,12 @@ export type SyncMetricName =
   | "api_latency_ms"
   | "writer_wait_ms"
   | "connection_wait_ms"
+  | "exec_ms"
   | "database_transaction_ms"
   | "wal_bytes"
   | "wal_blocked_by_reader"
+  | "lark_slot_wait_ms"
+  | "lark_subprocess_ms"
   | "accepted_records"
   | "duplicate_records"
   | "quarantined_records"
@@ -31,6 +34,8 @@ export interface SyncMetricLabels {
   stream_key?: string;
   source?: string;
   lane?: string;
+  /** Which physical connection recorded the sample, when a lane has more than one. */
+  connection?: string;
   operation?: string;
   status?: string;
 }

@@ -18,6 +18,53 @@ interface PendingCall {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   pages?: QueuedPage[];
+  inflight?: InflightRead;
+  /** Readers already inside SQLite when this writer call was posted. */
+  pinning?: InflightRead[];
+}
+
+/** The reader call that is actually inside SQLite. Later calls on the same connection are only queued. */
+interface InflightRead {
+  connection: string;
+  method: string;
+  startedAt: number;
+}
+
+const inflightReads: InflightRead[] = [];
+
+function beginInflight(
+  connection: string | undefined,
+  lane: string | undefined,
+  method: string,
+  startedAt: number,
+): InflightRead | undefined {
+  if (!lane || lane === "writer") {
+    return undefined;
+  }
+  const row = { connection: connection ?? lane, method, startedAt };
+  inflightReads.push(row);
+  return row;
+}
+
+function endInflight(row: InflightRead | undefined): void {
+  if (!row) {
+    return;
+  }
+  const index = inflightReads.indexOf(row);
+  if (index >= 0) {
+    inflightReads.splice(index, 1);
+  }
+}
+
+function pinningReads(snapshot?: readonly InflightRead[]): InflightRead[] {
+  const byConnection = new Map<string, InflightRead>();
+  for (const row of [...(snapshot ?? []), ...inflightReads]) {
+    const current = byConnection.get(row.connection);
+    if (!current || row.startedAt < current.startedAt) {
+      byConnection.set(row.connection, row);
+    }
+  }
+  return [...byConnection.values()];
 }
 
 const PAGE_BATCH_MAX = 8;
@@ -38,6 +85,7 @@ export class SqliteWriteClient {
   private readonly recordWait: boolean;
   private readonly waitMetric: "writer_wait_ms" | "connection_wait_ms";
   private readonly lane: string | undefined;
+  private readonly connection: string | undefined;
 
   private constructor(
     private readonly worker: Worker,
@@ -45,11 +93,13 @@ export class SqliteWriteClient {
       recordWait?: boolean;
       waitMetric?: "writer_wait_ms" | "connection_wait_ms";
       lane?: string;
+      connection?: string;
     } = {},
   ) {
     this.recordWait = options.recordWait === true;
     this.waitMetric = options.waitMetric ?? "writer_wait_ms";
     this.lane = options.lane;
+    this.connection = options.connection;
     this.worker.on("message", (message: SqliteWriteResponse) => {
       if (!message || typeof message.id !== "number") {
         return;
@@ -60,6 +110,7 @@ export class SqliteWriteClient {
       }
       this.pending.delete(message.id);
       this.recordCallMetrics(pending, message);
+      endInflight(pending.inflight);
       if (pending.pages) {
         this.settlePageBatch(pending, message);
         return;
@@ -87,7 +138,12 @@ export class SqliteWriteClient {
 
   static async open(
     path: string,
-    options: { readonly?: boolean; cacheKiB?: number; lane?: string } = {},
+    options: {
+      readonly?: boolean;
+      cacheKiB?: number;
+      lane?: string;
+      connection?: string;
+    } = {},
   ): Promise<SqliteWriteClient> {
     const worker = new Worker(resolveWorkerPath(), {
       workerData: {
@@ -101,6 +157,7 @@ export class SqliteWriteClient {
       recordWait: true,
       waitMetric: options.readonly === true ? "connection_wait_ms" : "writer_wait_ms",
       lane: options.lane,
+      connection: options.connection,
     });
   }
 
@@ -138,6 +195,8 @@ export class SqliteWriteClient {
       this.pending.set(id, {
         method,
         startedAt,
+        inflight: beginInflight(this.connection, this.lane, method, startedAt),
+        pinning: this.lane === "writer" ? pinningReads().map((row) => ({ ...row })) : undefined,
         resolve: (value) => resolve(value as T),
         reject,
       });
@@ -163,6 +222,13 @@ export class SqliteWriteClient {
       this.pending.set(id, {
         method: "commitSyncPage",
         startedAt: page.startedAt,
+        inflight: beginInflight(
+          this.connection,
+          this.lane,
+          "commitSyncPage",
+          page.startedAt,
+        ),
+        pinning: this.lane === "writer" ? pinningReads().map((row) => ({ ...row })) : undefined,
         resolve: page.resolve,
         reject: page.reject,
       });
@@ -218,17 +284,43 @@ export class SqliteWriteClient {
       const exec = Number.isFinite(message.exec_ms)
         ? Math.max(0, Math.min(message.exec_ms ?? 0, total))
         : 0;
+      const labels = {
+        operation: pending.method,
+        ...(this.lane ? { lane: this.lane } : {}),
+        ...(this.connection ? { connection: this.connection } : {}),
+      };
+      processSyncMetrics.record({
+        name: "exec_ms",
+        value: exec,
+        labels,
+      });
       processSyncMetrics.record({
         name: this.waitMetric,
         value: total - exec,
-        labels: {
-          operation: pending.method,
-          ...(this.lane ? { lane: this.lane } : {}),
-        },
+        labels,
       });
     }
     for (const point of message.metrics ?? []) {
       if (!isSyncMetricPoint(point)) {
+        continue;
+      }
+      if (point.name === "wal_blocked_by_reader") {
+        const readers = pinningReads(pending.pinning);
+        if (readers.length === 0) {
+          processSyncMetrics.record({
+            name: "wal_blocked_by_reader",
+            value: point.value,
+            labels: { lane: "none", operation: "none" },
+          });
+          continue;
+        }
+        for (const reader of readers) {
+          processSyncMetrics.record({
+            name: "wal_blocked_by_reader",
+            value: point.value,
+            labels: { lane: reader.connection, operation: reader.method },
+          });
+        }
         continue;
       }
       processSyncMetrics.record(point);
@@ -239,6 +331,7 @@ export class SqliteWriteClient {
     const pending = [...this.pending.values()];
     this.pending.clear();
     for (const call of pending) {
+      endInflight(call.inflight);
       call.reject(error);
       for (const page of call.pages ?? []) {
         page.reject(error);

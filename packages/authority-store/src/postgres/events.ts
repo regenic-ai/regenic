@@ -385,61 +385,99 @@ export async function getEvent(db: PgSql, orgId: string, eventId: string, client
     return row ? toEvent(db, row) : null;
   }
 
+const EVENT_LIST_PAGE = 500;
+
 export async function listEvents(db: PgSql, orgId: string, query?: EventListQuery): Promise<EventRecord[]> {
-    const params: unknown[] = [];
-    const p = (value: unknown): string => {
-      params.push(value);
-      return `$${params.length}`;
-    };
-    const clauses = [`org_id = ${p(orgId)}`];
-    if (query?.source) {
-      clauses.push(`source = ${p(query.source)}`);
+    if (query?.thread_ids && query.thread_ids.length === 0) {
+      return [];
     }
-    if (query?.target) {
-      clauses.push(
-        `(external_id = ${p(query.target)} OR external_id LIKE ${p(threadExternalIdLike(query.target))} ESCAPE E'\\\\')`,
-      );
-    }
-    if (query?.thread_ids) {
-      if (query.thread_ids.length === 0) {
-        return [];
-      }
-      clauses.push(
-        `thread_id IN (${query.thread_ids.map((id) => p(id)).join(", ")})`,
-      );
-    }
-    if (query?.since) {
-      clauses.push(
-        `(ingested_at > ${p(query.since)} OR (ingested_at = ${p(query.since)} AND id > ${p(query.since_id ?? "")}))`,
-      );
-    }
-    if (query?.occurred_since) {
-      clauses.push(`occurred_at >= ${p(query.occurred_since)}`);
-    }
-    const limit =
+    const requested =
       typeof query?.limit === "number" &&
       Number.isInteger(query.limit) &&
       query.limit > 0
         ? query.limit
         : undefined;
-    const limitSql = limit === undefined ? "" : `LIMIT ${p(limit)}`;
-    const order = query?.order === "recent" ? "DESC" : "ASC";
-    const orderBy = query?.order === "ingested"
-      ? "ingested_at ASC, id ASC"
-      : `sequence ${order}`;
-    const rows = await db.query<EventRow>(
-      `
-        SELECT id, org_id, source, external_id, operation, content_hash,
-               parent_event_id, thread_id, actor_id, required_scope_ids,
-               direction_tags, weight_hints, attrs,
-               occurred_at, ingested_at
-        FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
-        ${limitSql}
-      `,
-      params,
-    );
-    return rows.map((row) => toEvent(db, row));
+    const events: EventRecord[] = [];
+    let afterSequence: string | number | undefined;
+    let afterIngested: { at: unknown; id: string } | undefined;
+    for (;;) {
+      const remaining = requested === undefined ? EVENT_LIST_PAGE : requested - events.length;
+      if (remaining <= 0) break;
+      const take = Math.min(EVENT_LIST_PAGE, remaining);
+      const page = await listEventPage(db, orgId, query, take, {
+        sequence: afterSequence,
+        ingested: afterIngested,
+      });
+      for (const row of page) events.push(toEvent(db, row));
+      if (page.length < take) break;
+      const last = page[page.length - 1];
+      if (!last) break;
+      if (query?.order === "ingested") {
+        if (afterIngested?.id === last.id && afterIngested.at === last.ingested_at) break;
+        afterIngested = { at: last.ingested_at, id: last.id };
+      } else {
+        if (afterSequence === last.sequence) break;
+        afterSequence = last.sequence;
+      }
+    }
+    return events;
   }
+
+async function listEventPage(
+  db: PgSql,
+  orgId: string,
+  query: EventListQuery | undefined,
+  take: number,
+  cursor: { sequence?: string | number; ingested?: { at: unknown; id: string } },
+): Promise<Array<EventRow & { sequence: string | number }>> {
+  const params: unknown[] = [];
+  const p = (value: unknown): string => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+  const clauses = [`org_id = ${p(orgId)}`];
+  if (query?.source) {
+    clauses.push(`source = ${p(query.source)}`);
+  }
+  if (query?.target) {
+    clauses.push(
+      `(external_id = ${p(query.target)} OR external_id LIKE ${p(threadExternalIdLike(query.target))} ESCAPE E'\\\\')`,
+    );
+  }
+  if (query?.thread_ids) {
+    clauses.push(`thread_id IN (${query.thread_ids.map((id) => p(id)).join(", ")})`);
+  }
+  if (query?.since) {
+    clauses.push(
+      `(ingested_at > ${p(query.since)} OR (ingested_at = ${p(query.since)} AND id > ${p(query.since_id ?? "")}))`,
+    );
+  }
+  if (query?.occurred_since) {
+    clauses.push(`occurred_at >= ${p(query.occurred_since)}`);
+  }
+  const order = query?.order === "recent" ? "DESC" : "ASC";
+  if (query?.order === "ingested") {
+    if (cursor.ingested) {
+      clauses.push(
+        `(ingested_at > ${p(cursor.ingested.at)} OR (ingested_at = ${p(cursor.ingested.at)} AND id > ${p(cursor.ingested.id)}))`,
+      );
+    }
+  } else if (cursor.sequence !== undefined) {
+    clauses.push(order === "DESC" ? `sequence < ${p(cursor.sequence)}` : `sequence > ${p(cursor.sequence)}`);
+  }
+  const orderBy = query?.order === "ingested"
+    ? "ingested_at ASC, id ASC"
+    : `sequence ${order}`;
+  return db.query<EventRow & { sequence: string | number }>(
+    `SELECT sequence, id, org_id, source, external_id, operation, content_hash,
+            parent_event_id, thread_id, actor_id, required_scope_ids,
+            direction_tags, weight_hints, attrs,
+            occurred_at, ingested_at
+     FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
+     LIMIT ${p(take)}`,
+    params,
+  );
+}
 
 export async function openContextRead(db: PgSql, orgId: string, query?: ContextAuthorityReadQuery): Promise<ContextAuthorityRead> {
     return openContextReadInternal(db, orgId, query);

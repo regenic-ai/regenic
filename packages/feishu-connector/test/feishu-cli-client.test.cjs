@@ -24,6 +24,7 @@ const {
   LARK_CLI_MEDIA_SLOTS,
   larkSlotForPoll,
   larkSlotWaitSnapshot,
+  larkSubprocessSnapshot,
   resetLarkCliSlot,
   resetLarkUserTokenCache,
   runInLarkSlot,
@@ -504,6 +505,9 @@ describe("LarkCliClient", () => {
     ]);
     assert.equal(file.media_type, "image/png");
     assert.deepEqual(Array.from(file.bytes), Array.from(png));
+    const child = larkSubprocessSnapshot().find((row) => row.count >= 1);
+    assert.ok(child);
+    assert.ok(child.sum_ms >= 0);
   });
 
   it("retries a timed-out history page and then succeeds", async () => {

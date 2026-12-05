@@ -1341,6 +1341,8 @@ export const en = {
   "engine.memory": "Memory",
   "engine.eventLoop": "Event loop",
   "engine.eventLoopValue": "{ms} ms",
+  "engine.larkTiming": "Feishu calls",
+  "engine.larkTimingValue": "wait {wait} ms · subprocess {child} ms",
   "engine.connectors": "Apps",
   "engine.connectorsLead":
     "Install or uninstall apps here. Credentials are read from local environment variables only.",
@@ -3050,6 +3052,8 @@ export const zh: Record<MessageKey, string> = {
   "engine.memory": "内存",
   "engine.eventLoop": "事件循环",
   "engine.eventLoopValue": "{ms} 毫秒",
+  "engine.larkTiming": "飞书调用",
+  "engine.larkTimingValue": "等待 {wait} 毫秒 · 子进程 {child} 毫秒",
   "engine.connectors": "应用",
   "engine.connectorsLead": "在这里安装或卸载应用。凭证只从本机环境变量读取。",
   "market.title": "应用市场",

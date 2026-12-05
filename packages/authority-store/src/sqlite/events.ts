@@ -345,58 +345,95 @@ export async function getEvent(db: Database.Database, orgId: string, eventId: st
     return row ? toEvent(db, row) : null;
   }
 
+const EVENT_LIST_PAGE = 500;
+
 export async function listEvents(db: Database.Database, orgId: string, query?: EventListQuery): Promise<EventRecord[]> {
-    const clauses = ["org_id = ?"];
-    const params: unknown[] = [orgId];
-    if (query?.source) {
-      clauses.push("source = ?");
-      params.push(query.source);
+    if (query?.thread_ids && query.thread_ids.length === 0) {
+      return [];
     }
-    if (query?.target) {
-      clauses.push("(external_id = ? OR external_id LIKE ? ESCAPE '\\')");
-      params.push(query.target, threadExternalIdLike(query.target));
-    }
-    if (query?.thread_ids) {
-      if (query.thread_ids.length === 0) {
-        return [];
-      }
-      clauses.push(
-        `thread_id IN (${query.thread_ids.map(() => "?").join(", ")})`,
-      );
-      params.push(...query.thread_ids);
-    }
-    if (query?.since) {
-      clauses.push("(ingested_at > ? OR (ingested_at = ? AND id > ?))");
-      params.push(query.since, query.since, query.since_id ?? "");
-    }
-    if (query?.occurred_since) {
-      clauses.push("occurred_at >= ?");
-      params.push(query.occurred_since);
-    }
-    const limit =
+    const requested =
       typeof query?.limit === "number" &&
       Number.isInteger(query.limit) &&
       query.limit > 0
         ? query.limit
         : undefined;
-    const order = query?.order === "recent" ? "DESC" : "ASC";
-    const orderBy = query?.order === "ingested"
-      ? "ingested_at ASC, id ASC"
-      : `sequence ${order}`;
-    const rows = db
-      .prepare(
-        `
-          SELECT id, org_id, source, external_id, operation, content_hash,
-               parent_event_id, thread_id, actor_id, required_scope_ids_json,
-               direction_tags_json, weight_hints_json, attrs_json,
-               occurred_at, ingested_at
-          FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
-          ${limit === undefined ? "" : "LIMIT ?"}
-        `,
-      )
-      .all(...(limit === undefined ? params : [...params, limit])) as EventRow[];
-    return rows.map((row) => toEvent(db, row));
+    const events: EventRecord[] = [];
+    let afterSequence: number | undefined;
+    let afterIngested: { at: string; id: string } | undefined;
+    for (;;) {
+      const remaining = requested === undefined ? EVENT_LIST_PAGE : requested - events.length;
+      if (remaining <= 0) break;
+      const take = Math.min(EVENT_LIST_PAGE, remaining);
+      const page = listEventPage(db, orgId, query, take, {
+        sequence: afterSequence,
+        ingested: afterIngested,
+      });
+      for (const row of page) events.push(toEvent(db, row));
+      if (page.length < take) break;
+      const last = page[page.length - 1];
+      if (!last) break;
+      if (query?.order === "ingested") {
+        if (afterIngested?.at === last.ingested_at && afterIngested.id === last.id) break;
+        afterIngested = { at: last.ingested_at, id: last.id };
+      } else {
+        if (afterSequence === last.sequence) break;
+        afterSequence = last.sequence;
+      }
+    }
+    return events;
   }
+
+function listEventPage(
+  db: Database.Database,
+  orgId: string,
+  query: EventListQuery | undefined,
+  take: number,
+  cursor: { sequence?: number; ingested?: { at: string; id: string } },
+): Array<EventRow & { sequence: number }> {
+  const clauses = ["org_id = ?"];
+  const params: unknown[] = [orgId];
+  if (query?.source) {
+    clauses.push("source = ?");
+    params.push(query.source);
+  }
+  if (query?.target) {
+    clauses.push("(external_id = ? OR external_id LIKE ? ESCAPE '\\')");
+    params.push(query.target, threadExternalIdLike(query.target));
+  }
+  if (query?.thread_ids) {
+    clauses.push(`thread_id IN (${query.thread_ids.map(() => "?").join(", ")})`);
+    params.push(...query.thread_ids);
+  }
+  if (query?.since) {
+    clauses.push("(ingested_at > ? OR (ingested_at = ? AND id > ?))");
+    params.push(query.since, query.since, query.since_id ?? "");
+  }
+  if (query?.occurred_since) {
+    clauses.push("occurred_at >= ?");
+    params.push(query.occurred_since);
+  }
+  const order = query?.order === "recent" ? "DESC" : "ASC";
+  if (query?.order === "ingested") {
+    if (cursor.ingested) {
+      clauses.push("(ingested_at > ? OR (ingested_at = ? AND id > ?))");
+      params.push(cursor.ingested.at, cursor.ingested.at, cursor.ingested.id);
+    }
+  } else if (cursor.sequence !== undefined) {
+    clauses.push(order === "DESC" ? "sequence < ?" : "sequence > ?");
+    params.push(cursor.sequence);
+  }
+  const orderBy = query?.order === "ingested"
+    ? "ingested_at ASC, id ASC"
+    : `sequence ${order}`;
+  return db.prepare(
+    `SELECT sequence, id, org_id, source, external_id, operation, content_hash,
+            parent_event_id, thread_id, actor_id, required_scope_ids_json,
+            direction_tags_json, weight_hints_json, attrs_json,
+            occurred_at, ingested_at
+     FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
+     LIMIT ?`,
+  ).all(...params, take) as Array<EventRow & { sequence: number }>;
+}
 
 export async function openContextRead(db: Database.Database, orgId: string, query?: ContextAuthorityReadQuery): Promise<ContextAuthorityRead> {
     return openContextReadInternal(db, orgId, query);
@@ -1092,6 +1129,9 @@ export function commitIngestUnlocked(
     for (const thread of deferredThreads.values()) {
       refreshThreadHeadWithinTransaction(db, thread.orgId, thread.threadId, {
         ifAbsent: options?.refreshExistingFaces === false,
+        candidate: thread.candidate,
+        retracted: thread.retracted,
+        currentWork: thread.currentWork,
       });
     }
     return events;
@@ -1283,11 +1323,18 @@ function insertWithinTransaction(
         const previousThreadId = previous.thread_id ??
           conversationId(previous.source, previous.external_id, input.expected_head_id);
         if (previousThreadId !== threadId) {
-          settleThreadHead(db, deferredThreads, event.org_id, previousThreadId);
+          settleThreadHead(db, deferredThreads, event.org_id, previousThreadId, {
+            replacedEventId: input.expected_head_id,
+          });
         }
       }
     }
-    settleThreadHead(db, deferredThreads, event.org_id, threadId);
+    settleThreadHead(db, deferredThreads, event.org_id, threadId, {
+      candidate: event.operation === "tombstone"
+        ? undefined
+        : { eventId: event.id, occurredAt: event.occurred_at },
+      replacedEventId: input.expected_head_id,
+    });
     return event;
   }
 
@@ -1296,9 +1343,27 @@ function settleThreadHead(
   deferredThreads: DeferredThreadHeads | undefined,
   orgId: string,
   threadId: string,
+  note?: {
+    candidate?: { eventId: string; occurredAt: string };
+    replacedEventId?: string | null;
+  },
 ): void {
-  if (!rememberDeferredThreadHead(deferredThreads, orgId, threadId)) {
-    refreshThreadHeadWithinTransaction(db, orgId, threadId);
+  let retracted = false;
+  const replaced = typeof note?.replacedEventId === "string" ? note.replacedEventId : "";
+  if (replaced) {
+    const face = db.prepare(
+      `SELECT face_event_id FROM thread_heads WHERE org_id = ? AND thread_id = ?`,
+    ).get(orgId, threadId) as { face_event_id: string } | undefined;
+    retracted = face?.face_event_id === replaced;
+  }
+  if (!rememberDeferredThreadHead(deferredThreads, orgId, threadId, {
+    candidate: note?.candidate,
+    retracted,
+  })) {
+    refreshThreadHeadWithinTransaction(db, orgId, threadId, {
+      candidate: note?.candidate,
+      retracted,
+    });
   }
 }
 

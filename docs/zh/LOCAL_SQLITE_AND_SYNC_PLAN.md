@@ -1,6 +1,6 @@
 # 本地库与同步卡顿治理方案
 
-- **状态：** 第 1–6 步、第 8 节界面和证据快照写法已落地。2026-12-05 压缩库已换上 `~/.regenic/regenic.db`（639MB）。内核读过收件箱、设置和大会话窗口后，备份已删除
+- **状态：** 第 1–6 步、第 8 节界面和证据快照写法已落地。2026-12-05 压缩库已换上 `~/.regenic/regenic.db`（639MB）。内核读过收件箱、设置和大会话窗口后，备份已删除。`exec_ms` 按连接和方法记录；`wal_blocked_by_reader` 带上钉住检查点的读连接和方法；`lark_slot_wait_ms` 与子进程耗时进入同步指标、心跳和状态页。实时尾先用主键比较门面，撤回或修订才回落索引查询。`listEvents` 不传 limit 时按 500 行分页。第 9 节里补历史和投影期间的耗时还没有在那些条件下量过
 - **日期：** 2026-12-05
 - **相关：** [#427](https://github.com/regenic-ai/regenic/issues/427)、[#428](https://github.com/regenic-ai/regenic/issues/428)、[#440](https://github.com/regenic-ai/regenic/issues/440)、[采集架构](INGESTION_ARCHITECTURE.md)
 - **库：** `~/.regenic/regenic.db`（WAL）、`regenic.db.lexical.db`、`regenic.db.vector.db`

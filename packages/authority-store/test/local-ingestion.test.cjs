@@ -2392,4 +2392,34 @@ describe("local ingestion persistence", () => {
       store.close();
     }
   });
+
+  it("pages an unbounded event list without dropping rows", async () => {
+    const root = await createRoot();
+    const path = join(root, "authority.db");
+    const store = new SqliteAuthorityStore(path);
+    const db = new Database(path);
+    try {
+      const stamp = "2026-08-24T00:00:00.000Z";
+      const insert = db.prepare(
+        `INSERT INTO events (
+           id, org_id, source, external_id, operation, occurred_at, ingested_at, thread_id
+         ) VALUES (?, 'local-owner', 'synthetic', ?, 'create', ?, ?, 'paged')`,
+      );
+      db.transaction(() => {
+        for (let index = 0; index < 501; index += 1) {
+          const id = `paged-${String(index).padStart(4, "0")}`;
+          insert.run(id, id, stamp, stamp);
+        }
+      })();
+      const events = await store.listEvents("local-owner");
+      assert.equal(events.length, 501);
+      assert.equal(events[0].id, "paged-0000");
+      assert.equal(events[500].id, "paged-0500");
+      const recent = await store.listEvents("local-owner", { order: "recent", limit: 2 });
+      assert.deepEqual(recent.map((event) => event.id), ["paged-0500", "paged-0499"]);
+    } finally {
+      db.close();
+      store.close();
+    }
+  });
 });
