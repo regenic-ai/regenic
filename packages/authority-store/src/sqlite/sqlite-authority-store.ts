@@ -2169,7 +2169,8 @@ export class SqliteAuthorityStore
             this.database.exec(migration.sql);
           }
         } else if (migration.version === 97) {
-          // Rewound upgrade fixtures already have the column and the rebuilt triggers.
+          // This database was already migrated, then its version was rewound
+          // so an older checkout could open it. The column and triggers remain.
           if (!this.columnExists("thread_heads", "attributes_json")) {
             this.database.exec(migration.sql);
           }
