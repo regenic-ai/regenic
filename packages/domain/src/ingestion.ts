@@ -413,6 +413,12 @@ export interface CommitSyncPage {
   disposition_repairs?: DispositionRepair[];
   settle: SettleIngestAttempt;
   prefs?: ConversationPolicyVisibility[];
+  /**
+   * History pages are older than the face already on the thread.
+   * When false, an existing face is left in place. A thread with no face
+   * still gets one from this page.
+   */
+  refresh_thread_faces?: boolean;
 }
 
 export function assertSyncPageAttemptBinding(input: CommitSyncPage): void {
@@ -662,6 +668,12 @@ export interface EventListQuery {
   thread_ids?: string[];
   limit?: number;
   order?: "recent" | "ingested";
+  /**
+   * Continue after this event in the same order and filters.
+   * A caller that passes `limit` gets one page and asks for the next itself.
+   * An unknown id returns no rows.
+   */
+  after_id?: string;
 }
 
 export interface InboxQuery extends EventListQuery {

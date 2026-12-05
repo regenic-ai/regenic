@@ -18,6 +18,9 @@ import type {
 import {
   validateContextArtifact,
   canonicalContextJson,
+  CONTEXT_EVIDENCE_MEDIA_TYPE,
+  contextArtifactBlobHashes,
+  contextArtifactEvidenceSnapshot,
   contextArtifactPreview,
   contextArtifactPreviewFromStored,
   validateContextArtifactQuery,
@@ -81,10 +84,8 @@ export async function putArtifact(
     requireContextValue(validateContextArtifact(artifact), "artifact");
     const { payload, segments } = packContextArtifact(artifact);
     await db.withTx(async (client) => {
-    const referencedHashes = new Set([
-      ...(artifact.body_hash && artifact.body_storage !== "artifact" ? [artifact.body_hash] : []),
-      ...artifact.input_refs.flatMap((reference) => reference.content_hash ? [reference.content_hash] : []),
-    ]);
+    const evidence = contextArtifactEvidenceSnapshot(artifact);
+    const referencedHashes = new Set(contextArtifactBlobHashes(artifact));
     if (blobReservations) {
       assertCompleteArtifactReservations(referencedHashes, blobReservations);
       await completeBlobReservations(db, client, blobReservations, referencedHashes);
@@ -122,14 +123,13 @@ export async function putArtifact(
         throw new Error("Cannot protect context artifact Blob reference");
       }
     }
-    for (const reference of artifact.input_refs) {
-      if (!reference.content_hash) continue;
+    if (evidence) {
       await db.execute(
         `INSERT INTO blobs (
            content_hash, media_type, byte_size, created_at, state
-         ) VALUES ($1, 'application/octet-stream', 0, $2, 'protected')
+         ) VALUES ($1, $2, $3, $4, 'protected')
          ON CONFLICT (content_hash) DO NOTHING`,
-        [reference.content_hash, artifact.recorded_at],
+        [evidence.content_hash, CONTEXT_EVIDENCE_MEDIA_TYPE, Buffer.byteLength(evidence.json), artifact.recorded_at],
         client,
       );
       await db.execute(
@@ -137,7 +137,7 @@ export async function putArtifact(
            owner_org_id, owner_type, owner_id, reference_kind, content_hash, created_at
          ) VALUES ($1, 'context_artifact', $2, 'evidence', $3, $4)
          ON CONFLICT DO NOTHING`,
-        [artifact.org_id, artifact.id, reference.content_hash, artifact.recorded_at],
+        [artifact.org_id, artifact.id, evidence.content_hash, artifact.recorded_at],
         client,
       );
       const updated = await db.execute(
@@ -146,7 +146,7 @@ export async function putArtifact(
           : `UPDATE blobs SET state = 'protected', unreferenced_at = NULL
              WHERE content_hash = $1 AND state IN ('available', 'protected')
                AND write_claim_token IS NULL`,
-        [reference.content_hash],
+        [evidence.content_hash],
         client,
       );
       if (!blobReservations && updated !== 1) {
@@ -251,15 +251,14 @@ export async function backfillArtifactEvidenceReferences(
     if (!artifact || artifact.input_hash !== input.expected_input_hash) {
       throw new Error("Context artifact changed during evidence reference backfill");
     }
-    const hashes = [...new Set(artifact.input_refs.flatMap((reference) =>
-      reference.content_hash ? [reference.content_hash] : []))].sort();
-    for (const hash of hashes) {
+    const evidence = contextArtifactEvidenceSnapshot(artifact);
+    if (evidence) {
       await db.execute(
         `INSERT INTO blobs (
            content_hash, media_type, byte_size, created_at, state
-         ) VALUES ($1, 'application/octet-stream', 0, $2, 'protected')
+         ) VALUES ($1, $2, $3, $4, 'protected')
          ON CONFLICT (content_hash) DO NOTHING`,
-        [hash, artifact.recorded_at],
+        [evidence.content_hash, CONTEXT_EVIDENCE_MEDIA_TYPE, Buffer.byteLength(evidence.json), artifact.recorded_at],
         client,
       );
       const protectedBlob = await db.execute(
@@ -267,16 +266,16 @@ export async function backfillArtifactEvidenceReferences(
            gc_claim_token = NULL, gc_started_at = NULL
          WHERE content_hash = $1 AND state IN ('available', 'protected')
            AND write_claim_token IS NULL`,
-        [hash],
+        [evidence.content_hash],
         client,
       );
-      if (protectedBlob !== 1) throw new BlobReservationConflictError(hash);
+      if (protectedBlob !== 1) throw new BlobReservationConflictError(evidence.content_hash);
       await db.execute(
         `INSERT INTO blob_references (
            owner_org_id, owner_type, owner_id, reference_kind, content_hash, created_at
          ) VALUES ($1, 'context_artifact', $2, 'evidence', $3, $4)
          ON CONFLICT DO NOTHING`,
-        [input.org_id, input.artifact_id, hash, artifact.recorded_at],
+        [input.org_id, input.artifact_id, evidence.content_hash, artifact.recorded_at],
         client,
       );
     }

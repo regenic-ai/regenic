@@ -6,11 +6,14 @@ import {
   type ConnectorPollOptions,
   type ContentPart,
   type IngestBatch,
+  type ConnectorTimingSample,
   type PollResult,
   type SyncPollHint,
 } from "@regenic/connector-contract";
 import {
   larkSlotForPoll,
+  larkSlotWaitSnapshot,
+  larkSubprocessSnapshot,
   runInLarkSlot,
   runWithHostAbort,
   type FeishuChatMode,
@@ -102,6 +105,28 @@ export interface FeishuChatPollConnectorOptions {
   self_user_id?: string;
 }
 
+function attachFeishuTiming(result: PollResult): PollResult {
+  const timing: ConnectorTimingSample[] = [
+    ...larkSlotWaitSnapshot().map((row) => timingSample("slot_wait", row)),
+    ...larkSubprocessSnapshot().map((row) => timingSample("subprocess", row)),
+  ];
+  return timing.length > 0 ? { ...result, timing } : result;
+}
+
+function timingSample(
+  series: ConnectorTimingSample["series"],
+  row: { slot: string; count: number; sum_ms: number; max_ms: number; last_ms: number },
+): ConnectorTimingSample {
+  return {
+    series,
+    lane: row.slot,
+    count: row.count,
+    sum_ms: row.sum_ms,
+    max_ms: row.max_ms,
+    last_ms: row.last_ms,
+  };
+}
+
 export class FeishuChatPollConnector {
   readonly source = FEISHU_SOURCE;
   private readonly pageSize: number;
@@ -165,7 +190,8 @@ export class FeishuChatPollConnector {
       runInLarkSlot(larkSlotForPoll(options), () =>
         this.pollInSlot(cursor, options),
       );
-    return options?.signal ? runWithHostAbort(options.signal, run) : run();
+    const result = options?.signal ? await runWithHostAbort(options.signal, run) : await run();
+    return attachFeishuTiming(result);
   }
 
   private async pollInSlot(

@@ -14,6 +14,7 @@ const {
   IngestionService,
   channelRecord,
   conversationId,
+  contextArtifactEvidenceSnapshot,
   hashCanonicalContext,
   hashContextArtifactInputs,
 } = require("@regenic/domain");
@@ -269,6 +270,29 @@ it("backfills historical Event attachment references from verified content-part 
   assert.equal(await blobStore.exists(attachmentHash), true);
 });
 
+it("compacts a legacy thread summary into a new file and leaves the source in place", async () => {
+  const root = await createRoot();
+  const database = join(root, "authority.db");
+  const backup = join(root, "backup.db");
+  const destination = join(root, "compact.db");
+  const authority = new SqliteAuthorityStore(database);
+  authority.close();
+  const result = await run([
+    "legacy-thread-summary-maintain",
+    "--database", database,
+    "--backup", backup,
+    "--into", destination,
+  ]);
+  assert.equal(result.replaced_database, false);
+  assert.equal(result.deletion_performed, true);
+  assert.equal(result.backup, backup);
+  assert.equal(result.destination, destination);
+  const source = new SqliteAuthorityStore(database, { readonly: true });
+  source.close();
+  const compact = new SqliteAuthorityStore(destination, { readonly: true });
+  compact.close();
+});
+
 it("backfills shared ContextArtifact evidence references through the local CLI", async () => {
   const root = await createRoot();
   const database = join(root, "authority.db");
@@ -314,11 +338,13 @@ it("backfills shared ContextArtifact evidence references through the local CLI",
   assert.equal(result.evidence_references, 1);
   assert.equal(result.blocked, null);
   assert.equal(result.next_cursor, null);
+  const snapshot = contextArtifactEvidenceSnapshot(artifact);
   const reopened = new SqliteAuthorityStore(database, { readonly: true });
-  const inventory = await reopened.inspectBlobInventory([evidenceHash]);
+  const inventory = await reopened.inspectBlobInventory([snapshot.content_hash, evidenceHash]);
   reopened.close();
-  assert.equal(inventory.get(evidenceHash).reference_count, 1);
-  assert.equal(inventory.get(evidenceHash).state, "protected");
+  assert.equal(inventory.get(snapshot.content_hash).reference_count, 1);
+  assert.equal(inventory.get(snapshot.content_hash).state, "protected");
+  assert.equal(inventory.get(evidenceHash), undefined);
 });
 
 describe("regenic-local", () => {

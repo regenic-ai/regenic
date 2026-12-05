@@ -33,6 +33,7 @@ import {
 } from "./connector-invoker";
 import { currentSyncLane } from "./sync-budget";
 import {
+  noteConnectorTiming,
   processSyncMetrics,
   recordSyncDuration,
   type SyncMetricLabels,
@@ -243,6 +244,9 @@ export class ConnectorRunner {
       }
       if (outcome.kind === "error") throw outcome.error;
       pollResult = outcome.result;
+      if (pollResult.timing && pollResult.timing.length > 0) {
+        noteConnectorTiming(this.connector.source, pollResult.timing);
+      }
     } catch (error) {
       await heartbeat.stop();
       await this.runtimeStore.releaseLease({
@@ -547,7 +551,11 @@ export class ConnectorRunner {
   private async commitPage(
     input: Parameters<ConnectorRuntimeStore["commitSyncPage"]>[0],
   ): Promise<void> {
-    await this.runtimeStore.commitSyncPage(input);
+    await this.runtimeStore.commitSyncPage(
+      currentSyncLane() === "history"
+        ? { ...input, refresh_thread_faces: false }
+        : input,
+    );
   }
 
   private settleFromResult(

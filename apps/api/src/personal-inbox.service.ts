@@ -52,6 +52,8 @@ import {
   storedPartText,
   shouldQueryInboxChannelOverlays,
   classifyKernelReachability,
+  engineObservation,
+  type EngineObservation,
   type KernelPressureView,
   type SyncStore,
   type SyncRun,
@@ -300,6 +302,7 @@ export interface PersonalEngineView {
   installations: EngineInstallationView[];
   sync_runs: SyncRun[];
   sync_readiness: SyncReadinessView;
+  observation: EngineObservation;
   catalog: ConnectorCatalogItem[];
   executor_installations: EngineExecutorView[];
   executor_catalog: ExecutorKindCatalogItem[];
@@ -311,6 +314,10 @@ export interface PersonalHeartbeatInstallationPulse {
   id: string;
   sync: import("@regenic/domain").SyncProgressView | null;
   last_attempt?: import("@regenic/domain").IngestAttempt | null;
+  /** Newest persisted live-tail watermark for this installation. */
+  watermark_updated_at?: string;
+  /** Newest connector_sync_state touch, including an empty poll. */
+  last_pull_at?: string;
 }
 
 export interface PersonalHeartbeatView {
@@ -331,6 +338,7 @@ export interface PersonalHeartbeatView {
     | "streams"
   >;
   installations: PersonalHeartbeatInstallationPulse[];
+  observation: EngineObservation;
 }
 
 
@@ -1063,6 +1071,7 @@ export class PersonalInboxService {
             streams: pullStatus.streams,
           },
           installations: [],
+          observation: engineObservation(),
         };
       }
       const host = this.runtime.requireHost();
@@ -1096,17 +1105,28 @@ export class PersonalInboxService {
           last_accepted_count: pullStatus.last_accepted_count,
           streams: pullStatus.streams,
         },
-        installations: installations.map((installation) => {
+        installations: await Promise.all(installations.map(async (installation) => {
+          const [watermarks, lastPullAt] = await Promise.all([
+            authority.summarizePushWatermarks(installation.id),
+            authority.latestSyncTouchAt(installation.id),
+          ]);
           const pulse: PersonalHeartbeatInstallationPulse = {
             id: installation.id,
             sync: this.kernelRuntime.syncSnapshots.peekProgress(installation.id),
           };
+          if (watermarks.last_updated_at) {
+            pulse.watermark_updated_at = watermarks.last_updated_at;
+          }
+          if (lastPullAt) {
+            pulse.last_pull_at = lastPullAt;
+          }
           const attempt = this.kernelRuntime.peekInstallAttempt(installation.id);
           if (attempt) {
             pulse.last_attempt = attempt;
           }
           return pulse;
-        }),
+        })),
+        observation: engineObservation(),
       };
     } finally {
       this.kernelRuntime.noteInteractiveWaiter(-1);
@@ -1160,6 +1180,7 @@ export class PersonalInboxService {
         executor_catalog: executorCatalog,
         plugins: listPluginInventory(),
         plugin_dir: resolvePluginDirectory(),
+        observation: engineObservation(),
       };
     }
     const host = this.runtime.requireHost();
@@ -1266,6 +1287,7 @@ export class PersonalInboxService {
         : [],
       plugins: listPluginInventory(),
       plugin_dir: resolvePluginDirectory(),
+      observation: engineObservation(),
     };
     } finally {
       this.kernelRuntime.noteInteractiveWaiter(-1);

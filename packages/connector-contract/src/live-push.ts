@@ -1,3 +1,4 @@
+import type { ConnectorTimingSample } from "./ingest";
 import type { PushIngestAck, PushIngestBatch } from "./push";
 import type { ConnectorStream } from "./driver";
 
@@ -11,6 +12,8 @@ export interface StartConnectorLivePushInput {
   push: (batch: PushIngestBatch) => Promise<Pick<PushIngestAck, "watermark"> | void>;
   /** Last acked watermark when this process has not polled the stream yet. */
   resumeCursor?: (streamKey: string) => Promise<string | undefined>;
+  /** Persist the tail cursor after a poll, including a page with no records. */
+  noteWatermark?: (streamKey: string, watermark: string) => Promise<void>;
   /** Streams polled on each pass. The rest wait for a later pass. */
   batchSize?: number;
   intervalMs?: number;
@@ -20,12 +23,18 @@ export interface StartConnectorLivePushInput {
   pressure?: () => LivePushPressureLevel;
   /** Observe a failed stream without stopping the rest of the pass. */
   onError?: (error: unknown, streamKey: string) => void;
+  /** Latest cumulative timing from a completed poll. Core replaces by source. */
+  noteTiming?: (source: string, samples: readonly ConnectorTimingSample[]) => void;
 }
 
 export interface ConnectorLivePushHost {
   start(input: StartConnectorLivePushInput): void;
   stop(installationId: string): void;
-  nudge(installationId: string, streamKey: string): Promise<boolean>;
+  nudge(
+    installationId: string,
+    streamKey: string,
+    options?: { skipIfBusy?: boolean },
+  ): Promise<boolean>;
   has(installationId: string): boolean;
   generation(installationId: string): string | undefined;
 }
@@ -37,8 +46,10 @@ interface LivePushSession {
   listStreams: () => readonly ConnectorStream[];
   push: (batch: PushIngestBatch) => Promise<Pick<PushIngestAck, "watermark"> | void>;
   resumeCursor?: (streamKey: string) => Promise<string | undefined>;
+  noteWatermark?: (streamKey: string, watermark: string) => Promise<void>;
   pressure?: () => LivePushPressureLevel;
   onError?: (error: unknown, streamKey: string) => void;
+  noteTiming?: (source: string, samples: readonly ConnectorTimingSample[]) => void;
   pollTimeoutMs: number;
   inflight: Map<string, Promise<void>>;
   generation?: string;
@@ -92,8 +103,10 @@ export function startConnectorLivePush(input: StartConnectorLivePushInput): void
     listStreams: input.listStreams,
     push: input.push,
     ...(input.resumeCursor ? { resumeCursor: input.resumeCursor } : {}),
+    ...(input.noteWatermark ? { noteWatermark: input.noteWatermark } : {}),
     ...(input.pressure ? { pressure: input.pressure } : {}),
     ...(input.onError ? { onError: input.onError } : {}),
+    ...(input.noteTiming ? { noteTiming: input.noteTiming } : {}),
     pollTimeoutMs: input.pollTimeoutMs ?? livePushPollTimeoutMs(),
     inflight: new Map(),
     ...(input.generation ? { generation: input.generation } : {}),
@@ -117,10 +130,14 @@ export function startConnectorLivePush(input: StartConnectorLivePushInput): void
 export async function nudgeConnectorLivePush(
   installationId: string,
   streamKey: string,
+  options?: { skipIfBusy?: boolean },
 ): Promise<boolean> {
   const session = sessions.get(installationId);
   const key = streamKey.trim();
   if (!session || session.abort.signal.aborted || !key) {
+    return false;
+  }
+  if (options?.skipIfBusy && session.inflight.has(key)) {
     return false;
   }
   const stream = session.listStreams().find((item) =>
@@ -313,6 +330,9 @@ async function pushStream(
       clearTimeout(timeoutTimer);
     }
   }
+  if (result.timing && result.timing.length > 0 && session.noteTiming) {
+    session.noteTiming(stream.connector.source, result.timing);
+  }
   const records = result.batch?.records ?? [];
   // An empty page has nothing to retry. A page with records moves only after
   // core echoes the watermark, so a retryable failure is polled again.
@@ -322,6 +342,9 @@ async function pushStream(
       session.idleUntil.set(stream.stream_key, Date.now() + idleMs);
     }
     if (result.next_cursor) {
+      if (session.noteWatermark) {
+        await session.noteWatermark(stream.stream_key, result.next_cursor);
+      }
       session.cursors.set(stream.stream_key, result.next_cursor);
     }
     return;

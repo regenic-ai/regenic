@@ -81,7 +81,7 @@ export async function followThread(
     } catch (error) {
       throw wrapDriverError(error, "sync_failed");
     }
-  });
+  }, { plane: "open" });
 }
 
 export async function hydrateOpenedThread(state: ConnectorState, threadId: string): Promise<void> {
@@ -432,7 +432,7 @@ async function runPullOlderThread(
             ),
           );
         },
-        { ahead: true },
+        { plane: "open" },
       )
       if (pages === undefined || !focusAlive(state, generation, signal)) {
         return true;
@@ -537,20 +537,14 @@ async function runRecentLiveForThread(
       state.streamPulling.add(key);
       state.publishStreams();
       await ensureConnectorLivePush(state, installation.id);
-      const nudged = await state.exclusiveStream(
+      if (!focusAlive(state, generation, signal)) {
+        return;
+      }
+      const nudged = await asConnectorHost(host).livePush?.nudge(
         installation.id,
         stream.stream_key,
-        () => {
-          if (!focusAlive(state, generation, signal)) {
-            return Promise.resolve(false);
-          }
-          return asConnectorHost(host).livePush?.nudge(
-            installation.id,
-            stream.stream_key,
-          ) ?? Promise.resolve(false);
-        },
-        { ahead: true },
-      );
+        { skipIfBusy: true },
+      ) ?? false;
       if (!focusAlive(state, generation, signal)) {
         return;
       }
@@ -653,7 +647,7 @@ async function runDrainMediaThread(
             ),
           );
         },
-        { skipIfBusy: false },
+        { plane: "media" },
       );
       if (pages === undefined || !focusAlive(state, generation, signal)) {
         return;

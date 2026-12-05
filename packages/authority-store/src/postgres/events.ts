@@ -13,6 +13,8 @@ import type {
   ContextAuthorityReadQuery,
   ContextEventPage,
   ContextEventPageQuery,
+  ContextLifecycleHeadPage,
+  ContextLifecycleHeadPageQuery,
   BlobReservation,
   BlobRecord,
   BlobInventoryRecord,
@@ -385,61 +387,111 @@ export async function getEvent(db: PgSql, orgId: string, eventId: string, client
     return row ? toEvent(db, row) : null;
   }
 
+const EVENT_LIST_PAGE = 500;
+
 export async function listEvents(db: PgSql, orgId: string, query?: EventListQuery): Promise<EventRecord[]> {
-    const params: unknown[] = [];
-    const p = (value: unknown): string => {
-      params.push(value);
-      return `$${params.length}`;
-    };
-    const clauses = [`org_id = ${p(orgId)}`];
-    if (query?.source) {
-      clauses.push(`source = ${p(query.source)}`);
+    if (query?.thread_ids && query.thread_ids.length === 0) {
+      return [];
     }
-    if (query?.target) {
-      clauses.push(
-        `(external_id = ${p(query.target)} OR external_id LIKE ${p(threadExternalIdLike(query.target))} ESCAPE E'\\\\')`,
-      );
-    }
-    if (query?.thread_ids) {
-      if (query.thread_ids.length === 0) {
-        return [];
-      }
-      clauses.push(
-        `thread_id IN (${query.thread_ids.map((id) => p(id)).join(", ")})`,
-      );
-    }
-    if (query?.since) {
-      clauses.push(
-        `(ingested_at > ${p(query.since)} OR (ingested_at = ${p(query.since)} AND id > ${p(query.since_id ?? "")}))`,
-      );
-    }
-    if (query?.occurred_since) {
-      clauses.push(`occurred_at >= ${p(query.occurred_since)}`);
-    }
-    const limit =
+    const requested =
       typeof query?.limit === "number" &&
       Number.isInteger(query.limit) &&
       query.limit > 0
         ? query.limit
         : undefined;
-    const limitSql = limit === undefined ? "" : `LIMIT ${p(limit)}`;
-    const order = query?.order === "recent" ? "DESC" : "ASC";
-    const orderBy = query?.order === "ingested"
-      ? "ingested_at ASC, id ASC"
-      : `sequence ${order}`;
-    const rows = await db.query<EventRow>(
-      `
-        SELECT id, org_id, source, external_id, operation, content_hash,
-               parent_event_id, thread_id, actor_id, required_scope_ids,
-               direction_tags, weight_hints, attrs,
-               occurred_at, ingested_at
-        FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
-        ${limitSql}
-      `,
-      params,
-    );
-    return rows.map((row) => toEvent(db, row));
+    const events: EventRecord[] = [];
+    let afterSequence: string | number | undefined;
+    let afterIngested: { at: unknown; id: string } | undefined;
+    if (query?.after_id) {
+      const row = await db.queryOne<{ sequence: string | number; ingested_at: unknown; id: string }>(
+        `SELECT sequence, ingested_at, id FROM events WHERE org_id = $1 AND id = $2`,
+        [orgId, query.after_id],
+      );
+      if (!row) return [];
+      if (query.order === "ingested") {
+        afterIngested = { at: row.ingested_at, id: row.id };
+      } else {
+        afterSequence = row.sequence;
+      }
+    }
+    for (;;) {
+      const remaining = requested === undefined ? EVENT_LIST_PAGE : requested - events.length;
+      if (remaining <= 0) break;
+      const take = Math.min(EVENT_LIST_PAGE, remaining);
+      const page = await listEventPage(db, orgId, query, take, {
+        sequence: afterSequence,
+        ingested: afterIngested,
+      });
+      for (const row of page) events.push(toEvent(db, row));
+      if (page.length < take) break;
+      const last = page[page.length - 1];
+      if (!last) break;
+      if (query?.order === "ingested") {
+        if (afterIngested?.id === last.id && afterIngested.at === last.ingested_at) break;
+        afterIngested = { at: last.ingested_at, id: last.id };
+      } else {
+        if (afterSequence === last.sequence) break;
+        afterSequence = last.sequence;
+      }
+    }
+    return events;
   }
+
+async function listEventPage(
+  db: PgSql,
+  orgId: string,
+  query: EventListQuery | undefined,
+  take: number,
+  cursor: { sequence?: string | number; ingested?: { at: unknown; id: string } },
+): Promise<Array<EventRow & { sequence: string | number }>> {
+  const params: unknown[] = [];
+  const p = (value: unknown): string => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+  const clauses = [`org_id = ${p(orgId)}`];
+  if (query?.source) {
+    clauses.push(`source = ${p(query.source)}`);
+  }
+  if (query?.target) {
+    clauses.push(
+      `(external_id = ${p(query.target)} OR external_id LIKE ${p(threadExternalIdLike(query.target))} ESCAPE E'\\\\')`,
+    );
+  }
+  if (query?.thread_ids) {
+    clauses.push(`thread_id IN (${query.thread_ids.map((id) => p(id)).join(", ")})`);
+  }
+  if (query?.since) {
+    clauses.push(
+      `(ingested_at > ${p(query.since)} OR (ingested_at = ${p(query.since)} AND id > ${p(query.since_id ?? "")}))`,
+    );
+  }
+  if (query?.occurred_since) {
+    clauses.push(`occurred_at >= ${p(query.occurred_since)}`);
+  }
+  const order = query?.order === "recent" ? "DESC" : "ASC";
+  if (query?.order === "ingested") {
+    if (cursor.ingested) {
+      clauses.push(
+        `(ingested_at > ${p(cursor.ingested.at)} OR (ingested_at = ${p(cursor.ingested.at)} AND id > ${p(cursor.ingested.id)}))`,
+      );
+    }
+  } else if (cursor.sequence !== undefined) {
+    clauses.push(order === "DESC" ? `sequence < ${p(cursor.sequence)}` : `sequence > ${p(cursor.sequence)}`);
+  }
+  const orderBy = query?.order === "ingested"
+    ? "ingested_at ASC, id ASC"
+    : `sequence ${order}`;
+  return db.query<EventRow & { sequence: string | number }>(
+    `SELECT sequence, id, org_id, source, external_id, operation, content_hash,
+            parent_event_id, thread_id, actor_id, required_scope_ids,
+            direction_tags, weight_hints, attrs,
+            occurred_at, ingested_at
+     FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
+     LIMIT ${p(take)}`,
+    params,
+  );
+}
 
 export async function openContextRead(db: PgSql, orgId: string, query?: ContextAuthorityReadQuery): Promise<ContextAuthorityRead> {
     return openContextReadInternal(db, orgId, query);
@@ -464,7 +516,11 @@ export async function openContextEventPage(
   if (!Number.isInteger(query?.limit) || query.limit < 1 || query.limit > 1_000) {
     throw new Error("Context event page limit is invalid");
   }
+  if (query.thread_id !== undefined && !query.thread_id.trim()) {
+    throw new Error("Context event page thread id is invalid");
+  }
   const after = query.after_event_id?.trim() || null;
+  const threadId = query.thread_id?.trim();
   const afterRow = after
     ? await db.queryOne<{ sequence: string | number }>(
       `SELECT sequence FROM events WHERE org_id = $1 AND id = $2`,
@@ -472,21 +528,43 @@ export async function openContextEventPage(
     )
     : undefined;
   const afterSequence = afterRow ? Number(afterRow.sequence) : -1;
-  const rows = await db.query<ContextEventRow>(
-    `
-      SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
-             e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-             e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs,
-             e.occurred_at, e.ingested_at,
-             b.media_type AS content_media_type
-      FROM events e
-      LEFT JOIN blobs b ON b.content_hash = e.content_hash
-      WHERE e.org_id = $1 AND e.sequence > $2
-      ORDER BY e.sequence ASC, e.id ASC
-      LIMIT $3
-    `,
-    [orgId, afterSequence, query.limit + 1],
-  );
+  const columns = `
+    e.id, e.org_id, e.source, e.external_id, e.operation,
+    e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
+    e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs,
+    e.occurred_at, e.ingested_at,
+    b.media_type AS content_media_type
+  `;
+  const rows = threadId
+    ? await db.query<ContextEventRow>(
+      `
+        WITH selected_identities AS (
+          SELECT DISTINCT org_id, source, external_id
+          FROM events
+          WHERE org_id = $1 AND thread_id = $2
+        )
+        SELECT ${columns}
+        FROM events e
+        JOIN selected_identities s
+          ON s.org_id = e.org_id AND s.source = e.source AND s.external_id = e.external_id
+        LEFT JOIN blobs b ON b.content_hash = e.content_hash
+        WHERE e.sequence > $3
+        ORDER BY e.sequence ASC, e.id ASC
+        LIMIT $4
+      `,
+      [orgId, threadId, afterSequence, query.limit + 1],
+    )
+    : await db.query<ContextEventRow>(
+      `
+        SELECT ${columns}
+        FROM events e
+        LEFT JOIN blobs b ON b.content_hash = e.content_hash
+        WHERE e.org_id = $1 AND e.sequence > $2
+        ORDER BY e.sequence ASC, e.id ASC
+        LIMIT $3
+      `,
+      [orgId, afterSequence, query.limit + 1],
+    );
   const done = rows.length <= query.limit;
   return {
     events: rows.slice(0, query.limit).map((row) => ({
@@ -495,6 +573,104 @@ export async function openContextEventPage(
     })),
     done,
   };
+}
+
+const EVENT_ID_LOOKUP_CHUNK = 200;
+
+export async function readEventsByIds(
+  db: PgSql,
+  orgId: string,
+  eventIds: string[],
+): Promise<ContextAuthorityRead["events"]> {
+  const ids = [...new Set(eventIds.filter((id) => id.trim()))];
+  if (!orgId.trim() || ids.length === 0) return [];
+  const found: ContextAuthorityRead["events"] = [];
+  for (let offset = 0; offset < ids.length; offset += EVENT_ID_LOOKUP_CHUNK) {
+    const chunk = ids.slice(offset, offset + EVENT_ID_LOOKUP_CHUNK);
+    const rows = await db.query<ContextEventRow>(
+      `
+        SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
+               e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
+               e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs,
+               e.occurred_at, e.ingested_at,
+               b.media_type AS content_media_type
+        FROM events e
+        LEFT JOIN blobs b ON b.content_hash = e.content_hash
+        WHERE e.org_id = $1 AND e.id = ANY($2::text[])
+      `,
+      [orgId, chunk],
+    );
+    for (const row of rows) {
+      found.push({
+        ...toEvent(db, row),
+        ...(row.content_media_type ? { content_media_type: row.content_media_type } : {}),
+      });
+    }
+  }
+  return found;
+}
+
+export async function openContextLifecycleHeadPage(
+  db: PgSql,
+  orgId: string,
+  query: ContextLifecycleHeadPageQuery,
+): Promise<ContextLifecycleHeadPage> {
+  if (!orgId.trim()) {
+    throw new Error("Context head page organization is required");
+  }
+  if (!Number.isInteger(query?.limit) || query.limit < 1 || query.limit > 1_000) {
+    throw new Error("Context head page limit is invalid");
+  }
+  if (query.thread_id !== undefined && !query.thread_id.trim()) {
+    throw new Error("Context head page thread id is invalid");
+  }
+  const hasSource = query.after_source !== undefined;
+  const hasExternal = query.after_external_id !== undefined;
+  if (
+    hasSource !== hasExternal
+    || (query.after_source !== undefined && !query.after_source.trim())
+    || (query.after_external_id !== undefined && !query.after_external_id.trim())
+  ) {
+    throw new Error("Context head page cursor is invalid");
+  }
+  const threadId = query.thread_id?.trim();
+  const afterSource = query.after_source?.trim() || null;
+  const afterExternalId = query.after_external_id?.trim() || null;
+  const rows = threadId
+    ? await db.query<ContextAuthorityRead["lifecycle_heads"][number]>(
+      `
+        WITH selected_identities AS (
+          SELECT DISTINCT org_id, source, external_id
+          FROM events
+          WHERE org_id = $1 AND thread_id = $2
+        )
+        SELECT sh.source, sh.external_id, sh.current_event_id AS head_event_id
+        FROM source_heads sh
+        JOIN selected_identities s
+          ON s.org_id = sh.org_id AND s.source = sh.source AND s.external_id = sh.external_id
+        WHERE ($3::text IS NULL OR sh.source > $3 OR (sh.source = $3 AND sh.external_id > $4))
+        ORDER BY sh.source ASC, sh.external_id ASC
+        LIMIT $5
+      `,
+      [orgId, threadId, afterSource, afterExternalId, query.limit + 1],
+    )
+    : await db.query<ContextAuthorityRead["lifecycle_heads"][number]>(
+      `
+        SELECT sh.source, sh.external_id, sh.current_event_id AS head_event_id
+        FROM source_heads sh
+        WHERE sh.org_id = $1
+          AND EXISTS (
+            SELECT 1 FROM events e
+            WHERE e.org_id = sh.org_id AND e.source = sh.source AND e.external_id = sh.external_id
+          )
+          AND ($2::text IS NULL OR sh.source > $2 OR (sh.source = $2 AND sh.external_id > $3))
+        ORDER BY sh.source ASC, sh.external_id ASC
+        LIMIT $4
+      `,
+      [orgId, afterSource, afterExternalId, query.limit + 1],
+    );
+  const done = rows.length <= query.limit;
+  return { heads: rows.slice(0, query.limit), done };
 }
 
 async function openContextReadInternal(db: PgSql, orgId: string, query?: ContextAuthorityReadQuery): Promise<ContextAuthorityRead> {

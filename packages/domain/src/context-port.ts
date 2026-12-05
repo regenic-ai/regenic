@@ -26,6 +26,7 @@ import type {
   WeightHints,
 } from "./ingestion";
 import type { ContextEmbeddingMaterial, EmbeddingGeneration } from "./embedding-provider";
+import type { ThreadWindowRead, ThreadWindowRequest } from "./thread-window";
 
 export interface ContextProjectionCapabilities {
   artifact_kinds: ContextArtifactKind[];
@@ -211,7 +212,24 @@ export interface ContextAuthorityRead {
 
 export interface ContextEventPageQuery {
   after_event_id?: string;
+  /**
+   * Identities that have at least one event in this thread, then every event
+   * of those identities. Same set as openContextReadForThread, one page at a time.
+   */
+  thread_id?: string;
   limit: number;
+}
+
+export interface ContextLifecycleHeadPageQuery {
+  thread_id?: string;
+  after_source?: string;
+  after_external_id?: string;
+  limit: number;
+}
+
+export interface ContextLifecycleHeadPage {
+  heads: ContextLifecycleHead[];
+  done: boolean;
 }
 
 export interface ContextEventPage {
@@ -245,6 +263,16 @@ export interface ContextAuthorityReader {
     orgId: string,
     query: ContextEventPageQuery,
   ): Promise<ContextEventPage>;
+  /**
+   * One page of lifecycle heads in `(source, external_id)` order.
+   * Absent means projection falls back to a full authority read.
+   */
+  openContextLifecycleHeadPage?(
+    orgId: string,
+    query: ContextLifecycleHeadPageQuery,
+  ): Promise<ContextLifecycleHeadPage>;
+  /** `thread:<revision>` from the thread revision row. Absent reads as a full thread scan. */
+  openThreadRevisionEpoch?(orgId: string, threadId: string): Promise<string>;
   /** On-disk authority file. Absent for hosted databases and in-memory stores. */
   databasePath?(): string;
   /** Current heads for these ids only. Ids that are not current heads are omitted. */
@@ -252,6 +280,23 @@ export interface ContextAuthorityReader {
     orgId: string,
     eventIds: string[],
   ): Promise<ContextAuthorityRead["events"]>;
+  /**
+   * These event ids only, including revisions that are not the current head.
+   * Does not expand to the rest of the identity or the thread.
+   */
+  readEventsByIds?(
+    orgId: string,
+    eventIds: string[],
+  ): Promise<ContextAuthorityRead["events"]>;
+  /**
+   * Current messages around a boundary, by id, or by source identity.
+   * One short read. It does not scan the thread.
+   */
+  readThreadWindow?(
+    orgId: string,
+    threadId: string,
+    request: ThreadWindowRequest,
+  ): Promise<ThreadWindowRead>;
 }
 
 export interface ContextAuthorityReadQuery {

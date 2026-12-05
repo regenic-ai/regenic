@@ -103,6 +103,107 @@ describe("connector live push", () => {
     }
   });
 
+  it("skips a nudge while that stream is already in flight", async () => {
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    let polls = 0;
+    const stream = {
+      stream_key: "chat:held",
+      connector: {
+        source: "fake",
+        async poll() {
+          polls += 1;
+          await held;
+          return { batch: { records: [] }, next_cursor: "cursor-held" };
+        },
+      },
+    };
+    startConnectorLivePush({
+      installationId: "install-busy",
+      intervalMs: 0,
+      listStreams: () => [stream],
+      push: async () => undefined,
+    });
+    try {
+      const first = nudgeConnectorLivePush("install-busy", "chat:held");
+      const deadline = Date.now() + 1_000;
+      while (polls === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.equal(await nudgeConnectorLivePush(
+        "install-busy",
+        "chat:held",
+        { skipIfBusy: true },
+      ), false);
+      assert.equal(polls, 1);
+      release();
+      assert.equal(await first, true);
+    } finally {
+      stopAllConnectorLivePushes();
+    }
+  });
+
+  it("persists an empty page watermark before moving the in-memory cursor", async () => {
+    const seen = [];
+    const noted = [];
+    const stream = {
+      stream_key: "chat:9",
+      connector: {
+        source: "fake",
+        async poll(cursor) {
+          seen.push(cursor?.value);
+          return {
+            batch: { records: [] },
+            next_cursor: cursor?.value === "cursor-2" ? "cursor-3" : "cursor-2",
+          };
+        },
+      },
+    };
+    startConnectorLivePush({
+      installationId: "install-empty-fail",
+      intervalMs: 0,
+      listStreams: () => [stream],
+      push: async () => {
+        throw new Error("empty page must not ingest");
+      },
+      noteWatermark: async () => {
+        throw new Error("disk full");
+      },
+    });
+    try {
+      await assert.rejects(
+        () => nudgeConnectorLivePush("install-empty-fail", "chat:9"),
+        /disk full/,
+      );
+      await assert.rejects(
+        () => nudgeConnectorLivePush("install-empty-fail", "chat:9"),
+        /disk full/,
+      );
+      assert.deepEqual(seen, [undefined, undefined]);
+      startConnectorLivePush({
+        installationId: "install-empty-ok",
+        intervalMs: 0,
+        listStreams: () => [stream],
+        push: async () => {
+          throw new Error("empty page must not ingest");
+        },
+        noteWatermark: async (streamKey, watermark) => {
+          noted.push([streamKey, watermark]);
+        },
+      });
+      assert.equal(await nudgeConnectorLivePush("install-empty-ok", "chat:9"), true);
+      assert.equal(await nudgeConnectorLivePush("install-empty-ok", "chat:9"), true);
+      assert.deepEqual(noted, [
+        ["chat:9", "cursor-2"],
+        ["chat:9", "cursor-3"],
+      ]);
+    } finally {
+      stopAllConnectorLivePushes();
+    }
+  });
+
   it("retries the same cursor when the ack does not echo a watermark", async () => {
     const seen = [];
     const stream = {
@@ -431,6 +532,43 @@ describe("connector live push", () => {
       await assert.rejects(nudgeConnectorLivePush("install-hung", "chat:9"));
       assert.equal(await nudgeConnectorLivePush("install-hung", "chat:9"), true);
       assert.equal(calls, 2);
+    } finally {
+      stopAllConnectorLivePushes();
+    }
+  });
+
+  it("forwards a poll timing snapshot to the host", async () => {
+    const noted = [];
+    const stream = {
+      stream_key: "chat:time",
+      connector: {
+        source: "feishu",
+        async poll() {
+          return {
+            batch: { records: [] },
+            next_cursor: "cursor-time",
+            timing: [
+              { series: "slot_wait", lane: "live", count: 1, sum_ms: 4, max_ms: 4, last_ms: 4 },
+            ],
+          };
+        },
+      },
+    };
+    startConnectorLivePush({
+      installationId: "install-timing",
+      intervalMs: 0,
+      listStreams: () => [stream],
+      push: async () => undefined,
+      noteTiming(source, samples) {
+        noted.push([source, samples]);
+      },
+    });
+    try {
+      assert.equal(await nudgeConnectorLivePush("install-timing", "chat:time"), true);
+      assert.equal(noted.length, 1);
+      assert.equal(noted[0][0], "feishu");
+      assert.equal(noted[0][1][0].lane, "live");
+      assert.equal(noted[0][1][0].max_ms, 4);
     } finally {
       stopAllConnectorLivePushes();
     }

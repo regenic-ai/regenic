@@ -13,6 +13,8 @@ import type {
   ContextAuthorityReadQuery,
   ContextEventPage,
   ContextEventPageQuery,
+  ContextLifecycleHeadPage,
+  ContextLifecycleHeadPageQuery,
   BlobReservation,
   BlobRecord,
   BlobInventoryRecord,
@@ -345,58 +347,106 @@ export async function getEvent(db: Database.Database, orgId: string, eventId: st
     return row ? toEvent(db, row) : null;
   }
 
+const EVENT_LIST_PAGE = 500;
+
 export async function listEvents(db: Database.Database, orgId: string, query?: EventListQuery): Promise<EventRecord[]> {
-    const clauses = ["org_id = ?"];
-    const params: unknown[] = [orgId];
-    if (query?.source) {
-      clauses.push("source = ?");
-      params.push(query.source);
+    if (query?.thread_ids && query.thread_ids.length === 0) {
+      return [];
     }
-    if (query?.target) {
-      clauses.push("(external_id = ? OR external_id LIKE ? ESCAPE '\\')");
-      params.push(query.target, threadExternalIdLike(query.target));
-    }
-    if (query?.thread_ids) {
-      if (query.thread_ids.length === 0) {
-        return [];
-      }
-      clauses.push(
-        `thread_id IN (${query.thread_ids.map(() => "?").join(", ")})`,
-      );
-      params.push(...query.thread_ids);
-    }
-    if (query?.since) {
-      clauses.push("(ingested_at > ? OR (ingested_at = ? AND id > ?))");
-      params.push(query.since, query.since, query.since_id ?? "");
-    }
-    if (query?.occurred_since) {
-      clauses.push("occurred_at >= ?");
-      params.push(query.occurred_since);
-    }
-    const limit =
+    const requested =
       typeof query?.limit === "number" &&
       Number.isInteger(query.limit) &&
       query.limit > 0
         ? query.limit
         : undefined;
-    const order = query?.order === "recent" ? "DESC" : "ASC";
-    const orderBy = query?.order === "ingested"
-      ? "ingested_at ASC, id ASC"
-      : `sequence ${order}`;
-    const rows = db
-      .prepare(
-        `
-          SELECT id, org_id, source, external_id, operation, content_hash,
-               parent_event_id, thread_id, actor_id, required_scope_ids_json,
-               direction_tags_json, weight_hints_json, attrs_json,
-               occurred_at, ingested_at
-          FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
-          ${limit === undefined ? "" : "LIMIT ?"}
-        `,
-      )
-      .all(...(limit === undefined ? params : [...params, limit])) as EventRow[];
-    return rows.map((row) => toEvent(db, row));
+    const events: EventRecord[] = [];
+    let afterSequence: number | undefined;
+    let afterIngested: { at: string; id: string } | undefined;
+    if (query?.after_id) {
+      const row = db.prepare(
+        `SELECT sequence, ingested_at, id FROM events WHERE org_id = ? AND id = ?`,
+      ).get(orgId, query.after_id) as { sequence: number; ingested_at: string; id: string } | undefined;
+      if (!row) return [];
+      if (query.order === "ingested") {
+        afterIngested = { at: row.ingested_at, id: row.id };
+      } else {
+        afterSequence = row.sequence;
+      }
+    }
+    for (;;) {
+      const remaining = requested === undefined ? EVENT_LIST_PAGE : requested - events.length;
+      if (remaining <= 0) break;
+      const take = Math.min(EVENT_LIST_PAGE, remaining);
+      const page = listEventPage(db, orgId, query, take, {
+        sequence: afterSequence,
+        ingested: afterIngested,
+      });
+      for (const row of page) events.push(toEvent(db, row));
+      if (page.length < take) break;
+      const last = page[page.length - 1];
+      if (!last) break;
+      if (query?.order === "ingested") {
+        if (afterIngested?.at === last.ingested_at && afterIngested.id === last.id) break;
+        afterIngested = { at: last.ingested_at, id: last.id };
+      } else {
+        if (afterSequence === last.sequence) break;
+        afterSequence = last.sequence;
+      }
+    }
+    return events;
   }
+
+function listEventPage(
+  db: Database.Database,
+  orgId: string,
+  query: EventListQuery | undefined,
+  take: number,
+  cursor: { sequence?: number; ingested?: { at: string; id: string } },
+): Array<EventRow & { sequence: number }> {
+  const clauses = ["org_id = ?"];
+  const params: unknown[] = [orgId];
+  if (query?.source) {
+    clauses.push("source = ?");
+    params.push(query.source);
+  }
+  if (query?.target) {
+    clauses.push("(external_id = ? OR external_id LIKE ? ESCAPE '\\')");
+    params.push(query.target, threadExternalIdLike(query.target));
+  }
+  if (query?.thread_ids) {
+    clauses.push(`thread_id IN (${query.thread_ids.map(() => "?").join(", ")})`);
+    params.push(...query.thread_ids);
+  }
+  if (query?.since) {
+    clauses.push("(ingested_at > ? OR (ingested_at = ? AND id > ?))");
+    params.push(query.since, query.since, query.since_id ?? "");
+  }
+  if (query?.occurred_since) {
+    clauses.push("occurred_at >= ?");
+    params.push(query.occurred_since);
+  }
+  const order = query?.order === "recent" ? "DESC" : "ASC";
+  if (query?.order === "ingested") {
+    if (cursor.ingested) {
+      clauses.push("(ingested_at > ? OR (ingested_at = ? AND id > ?))");
+      params.push(cursor.ingested.at, cursor.ingested.at, cursor.ingested.id);
+    }
+  } else if (cursor.sequence !== undefined) {
+    clauses.push(order === "DESC" ? "sequence < ?" : "sequence > ?");
+    params.push(cursor.sequence);
+  }
+  const orderBy = query?.order === "ingested"
+    ? "ingested_at ASC, id ASC"
+    : `sequence ${order}`;
+  return db.prepare(
+    `SELECT sequence, id, org_id, source, external_id, operation, content_hash,
+            parent_event_id, thread_id, actor_id, required_scope_ids_json,
+            direction_tags_json, weight_hints_json, attrs_json,
+            occurred_at, ingested_at
+     FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
+     LIMIT ?`,
+  ).all(...params, take) as Array<EventRow & { sequence: number }>;
+}
 
 export async function openContextRead(db: Database.Database, orgId: string, query?: ContextAuthorityReadQuery): Promise<ContextAuthorityRead> {
     return openContextReadInternal(db, orgId, query);
@@ -446,6 +496,38 @@ export function readCurrentHeadsByIds(
   }));
 }
 
+const EVENT_ID_LOOKUP_CHUNK = 200;
+
+export function readEventsByIds(
+  db: Database.Database,
+  orgId: string,
+  eventIds: string[],
+): ContextAuthorityRead["events"] {
+  const ids = [...new Set(eventIds.filter((id) => id.trim()))];
+  if (!orgId.trim() || ids.length === 0) return [];
+  const found: ContextAuthorityRead["events"] = [];
+  for (let offset = 0; offset < ids.length; offset += EVENT_ID_LOOKUP_CHUNK) {
+    const chunk = ids.slice(offset, offset + EVENT_ID_LOOKUP_CHUNK);
+    const rows = db.prepare(`
+      SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
+        e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
+        e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+        e.occurred_at, e.ingested_at,
+        b.media_type AS content_media_type
+      FROM events e
+      LEFT JOIN blobs b ON b.content_hash = e.content_hash
+      WHERE e.org_id = ? AND e.id IN (SELECT value FROM json_each(?))
+    `).all(orgId, JSON.stringify(chunk)) as ContextEventRow[];
+    for (const row of rows) {
+      found.push({
+        ...toEvent(db, row),
+        ...(row.content_media_type ? { content_media_type: row.content_media_type } : {}),
+      });
+    }
+  }
+  return found;
+}
+
 export async function openContextReadForThread(db: Database.Database, orgId: string, threadId: string): Promise<ContextAuthorityRead> {
     const scopedThreadId = threadId.trim();
     if (!scopedThreadId) {
@@ -461,26 +543,41 @@ export async function openContextEventPage(
 ): Promise<ContextEventPage> {
   assertEventPage(orgId, query);
   const after = query.after_event_id?.trim() || null;
+  const threadId = query.thread_id?.trim();
   const read = db.transaction(() => {
     const afterSequence = after
       ? (db.prepare(
         `SELECT sequence FROM events WHERE org_id = ? AND id = ?`,
       ).get(orgId, after) as { sequence: number } | undefined)?.sequence
       : undefined;
-    const rows = db.prepare(
-      `
-        SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
-          e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-          e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
-          e.occurred_at, e.ingested_at,
-          b.media_type AS content_media_type
-        FROM events e
-        LEFT JOIN blobs b ON b.content_hash = e.content_hash
-        WHERE e.org_id = ? AND e.sequence > ?
-        ORDER BY e.sequence ASC, e.id ASC
-        LIMIT ?
-      `,
-    ).all(orgId, afterSequence ?? -1, query.limit + 1) as ContextEventRow[];
+    const rows = (threadId
+      ? db.prepare(
+        `
+          WITH selected_identities AS (
+            SELECT DISTINCT org_id, source, external_id
+            FROM events
+            WHERE org_id = ? AND thread_id = ?
+          )
+          SELECT ${CONTEXT_EVENT_COLUMNS}
+          FROM events e
+          JOIN selected_identities s
+            ON s.org_id = e.org_id AND s.source = e.source AND s.external_id = e.external_id
+          LEFT JOIN blobs b ON b.content_hash = e.content_hash
+          WHERE e.sequence > ?
+          ORDER BY e.sequence ASC, e.id ASC
+          LIMIT ?
+        `,
+      ).all(orgId, threadId, afterSequence ?? -1, query.limit + 1)
+      : db.prepare(
+        `
+          SELECT ${CONTEXT_EVENT_COLUMNS}
+          FROM events e
+          LEFT JOIN blobs b ON b.content_hash = e.content_hash
+          WHERE e.org_id = ? AND e.sequence > ?
+          ORDER BY e.sequence ASC, e.id ASC
+          LIMIT ?
+        `,
+      ).all(orgId, afterSequence ?? -1, query.limit + 1)) as ContextEventRow[];
     const done = rows.length <= query.limit;
     return {
       events: rows.slice(0, query.limit).map((row) => ({
@@ -499,6 +596,93 @@ function assertEventPage(orgId: string, query: ContextEventPageQuery): void {
   }
   if (!Number.isInteger(query?.limit) || query.limit < 1 || query.limit > 1_000) {
     throw new Error("Context event page limit is invalid");
+  }
+  if (query.thread_id !== undefined && !query.thread_id.trim()) {
+    throw new Error("Context event page thread id is invalid");
+  }
+}
+
+const CONTEXT_EVENT_COLUMNS = `
+  e.id, e.org_id, e.source, e.external_id, e.operation,
+  e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
+  e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+  e.occurred_at, e.ingested_at,
+  b.media_type AS content_media_type
+`;
+
+export function openContextLifecycleHeadPage(
+  db: Database.Database,
+  orgId: string,
+  query: ContextLifecycleHeadPageQuery,
+): ContextLifecycleHeadPage {
+  assertHeadPage(orgId, query);
+  const threadId = query.thread_id?.trim();
+  const afterSource = query.after_source?.trim() || null;
+  const afterExternalId = query.after_external_id?.trim() || null;
+  const rows = (threadId
+    ? db.prepare(`
+        WITH selected_identities AS (
+          SELECT DISTINCT org_id, source, external_id
+          FROM events
+          WHERE org_id = ? AND thread_id = ?
+        )
+        SELECT sh.source, sh.external_id, sh.current_event_id AS head_event_id
+        FROM source_heads sh
+        JOIN selected_identities s
+          ON s.org_id = sh.org_id AND s.source = sh.source AND s.external_id = sh.external_id
+        WHERE (? IS NULL OR sh.source > ? OR (sh.source = ? AND sh.external_id > ?))
+        ORDER BY sh.source ASC, sh.external_id ASC
+        LIMIT ?
+      `).all(
+        orgId,
+        threadId,
+        afterSource,
+        afterSource,
+        afterSource,
+        afterExternalId,
+        query.limit + 1,
+      )
+    : db.prepare(`
+        SELECT sh.source, sh.external_id, sh.current_event_id AS head_event_id
+        FROM source_heads sh
+        WHERE sh.org_id = ?
+          AND EXISTS (
+            SELECT 1 FROM events e
+            WHERE e.org_id = sh.org_id AND e.source = sh.source AND e.external_id = sh.external_id
+          )
+          AND (? IS NULL OR sh.source > ? OR (sh.source = ? AND sh.external_id > ?))
+        ORDER BY sh.source ASC, sh.external_id ASC
+        LIMIT ?
+      `).all(
+        orgId,
+        afterSource,
+        afterSource,
+        afterSource,
+        afterExternalId,
+        query.limit + 1,
+      )) as ContextAuthorityRead["lifecycle_heads"];
+  const done = rows.length <= query.limit;
+  return { heads: rows.slice(0, query.limit), done };
+}
+
+function assertHeadPage(orgId: string, query: ContextLifecycleHeadPageQuery): void {
+  if (!orgId.trim()) {
+    throw new Error("Context head page organization is required");
+  }
+  if (!Number.isInteger(query?.limit) || query.limit < 1 || query.limit > 1_000) {
+    throw new Error("Context head page limit is invalid");
+  }
+  if (query.thread_id !== undefined && !query.thread_id.trim()) {
+    throw new Error("Context head page thread id is invalid");
+  }
+  const hasSource = query.after_source !== undefined;
+  const hasExternal = query.after_external_id !== undefined;
+  if (
+    hasSource !== hasExternal
+    || (query.after_source !== undefined && !query.after_source.trim())
+    || (query.after_external_id !== undefined && !query.after_external_id.trim())
+  ) {
+    throw new Error("Context head page cursor is invalid");
   }
 }
 
@@ -1031,7 +1215,11 @@ function insertBlobReference(
   ).run(orgId, eventId, kind, contentHash, createdAt);
 }
 
-export function commitIngestUnlocked(db: Database.Database, request: IngestCommitRequest): EventRecord[] {
+export function commitIngestUnlocked(
+  db: Database.Database,
+  request: IngestCommitRequest,
+  options?: { refreshExistingFaces?: boolean },
+): EventRecord[] {
     assertIngestDispositionBindings(request);
     if (request.appends.length === 0 && request.dispositions.length === 0) {
       return [];
@@ -1086,7 +1274,12 @@ export function commitIngestUnlocked(db: Database.Database, request: IngestCommi
       );
     }
     for (const thread of deferredThreads.values()) {
-      refreshThreadHeadWithinTransaction(db, thread.orgId, thread.threadId);
+      refreshThreadHeadWithinTransaction(db, thread.orgId, thread.threadId, {
+        ifAbsent: options?.refreshExistingFaces === false,
+        candidate: thread.candidate,
+        retracted: thread.retracted,
+        currentWork: thread.currentWork,
+      });
     }
     return events;
   }
@@ -1277,11 +1470,18 @@ function insertWithinTransaction(
         const previousThreadId = previous.thread_id ??
           conversationId(previous.source, previous.external_id, input.expected_head_id);
         if (previousThreadId !== threadId) {
-          settleThreadHead(db, deferredThreads, event.org_id, previousThreadId);
+          settleThreadHead(db, deferredThreads, event.org_id, previousThreadId, {
+            replacedEventId: input.expected_head_id,
+          });
         }
       }
     }
-    settleThreadHead(db, deferredThreads, event.org_id, threadId);
+    settleThreadHead(db, deferredThreads, event.org_id, threadId, {
+      candidate: event.operation === "tombstone"
+        ? undefined
+        : { eventId: event.id, occurredAt: event.occurred_at },
+      replacedEventId: input.expected_head_id,
+    });
     return event;
   }
 
@@ -1290,9 +1490,27 @@ function settleThreadHead(
   deferredThreads: DeferredThreadHeads | undefined,
   orgId: string,
   threadId: string,
+  note?: {
+    candidate?: { eventId: string; occurredAt: string };
+    replacedEventId?: string | null;
+  },
 ): void {
-  if (!rememberDeferredThreadHead(deferredThreads, orgId, threadId)) {
-    refreshThreadHeadWithinTransaction(db, orgId, threadId);
+  let retracted = false;
+  const replaced = typeof note?.replacedEventId === "string" ? note.replacedEventId : "";
+  if (replaced) {
+    const face = db.prepare(
+      `SELECT face_event_id FROM thread_heads WHERE org_id = ? AND thread_id = ?`,
+    ).get(orgId, threadId) as { face_event_id: string } | undefined;
+    retracted = face?.face_event_id === replaced;
+  }
+  if (!rememberDeferredThreadHead(deferredThreads, orgId, threadId, {
+    candidate: note?.candidate,
+    retracted,
+  })) {
+    refreshThreadHeadWithinTransaction(db, orgId, threadId, {
+      candidate: note?.candidate,
+      retracted,
+    });
   }
 }
 

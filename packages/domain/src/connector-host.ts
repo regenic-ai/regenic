@@ -19,7 +19,7 @@ import {
   readInstallSecret,
   writeKeychainSecret,
 } from "./keychain";
-import { processSyncMetrics } from "./sync-observability";
+import { noteConnectorTiming, processSyncMetrics } from "./sync-observability";
 
 export type { ConnectorHost, ConnectorSecrets };
 
@@ -39,6 +39,14 @@ type ConnectorWatermarkLookup = (
 
 let watermarkLookup: ConnectorWatermarkLookup | undefined;
 
+type ConnectorWatermarkNote = (
+  installationId: string,
+  streamKey: string,
+  watermark: string,
+) => Promise<void>;
+
+let watermarkNote: ConnectorWatermarkNote | undefined;
+
 type ConnectorPushPressureLookup = () => "ok" | "elevated" | "critical";
 
 let pushPressureLookup: ConnectorPushPressureLookup | undefined;
@@ -51,6 +59,11 @@ export function bindConnectorPush(submit: ConnectorPushSubmit): void {
 /** API binds the durable watermark read. Drivers resume a tail from it. */
 export function bindConnectorWatermark(lookup: ConnectorWatermarkLookup): void {
   watermarkLookup = lookup;
+}
+
+/** API binds the durable watermark write. Empty tail pages persist here too. */
+export function bindConnectorWatermarkNote(note: ConnectorWatermarkNote): void {
+  watermarkNote = note;
 }
 
 /** API binds core pressure so connector-owned tails can yield to interaction. */
@@ -112,8 +125,19 @@ export function asConnectorHost(host: Host | ConnectorHost): ConnectorHost {
     },
     livePush: {
       start(input) {
+        const note = watermarkNote;
         startConnectorLivePush({
           ...input,
+          noteTiming(source, samples) {
+            noteConnectorTiming(source, samples);
+            input.noteTiming?.(source, samples);
+          },
+          ...(note
+            ? {
+                noteWatermark: (streamKey, watermark) =>
+                  note(input.installationId, streamKey, watermark),
+              }
+            : {}),
           onError(error, streamKey) {
             processSyncMetrics.record({
               name: "push_tail_errors",
@@ -236,9 +260,9 @@ export function scopeConnectorInstallations(
               assertInstallationId(allowed, installationId);
               return host.livePush!.stop(installationId);
             },
-            nudge(installationId, streamKey) {
+            nudge(installationId, streamKey, options) {
               assertInstallationId(allowed, installationId);
-              return host.livePush!.nudge(installationId, streamKey);
+              return host.livePush!.nudge(installationId, streamKey, options);
             },
             has(installationId) {
               assertInstallationId(allowed, installationId);

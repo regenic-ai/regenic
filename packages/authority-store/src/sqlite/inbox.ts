@@ -13,6 +13,7 @@ import type {
   ConversationPolicyVisibility,
 } from "@regenic/domain";
 import Database from "better-sqlite3";
+import { bumpThreadRevision } from "./thread-revision";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -305,7 +306,9 @@ export function putDispositionWithinTransaction(
     const row = db
       .prepare(`SELECT thread_id FROM events WHERE id = ?`)
       .get(decision.event_id) as { thread_id: string | null } | undefined;
-    if (!rememberDeferredThreadHead(deferredThreads, decision.org_id, row?.thread_id)) {
+    if (!rememberDeferredThreadHead(deferredThreads, decision.org_id, row?.thread_id, {
+      currentWork: decision.disposition === "current_work",
+    })) {
       refreshThreadHeadWithinTransaction(db, decision.org_id, row?.thread_id);
     }
     return toDisposition(db, saved);
@@ -860,9 +863,17 @@ export function setConversationPolicyVisibilityUnlocked(
   return { outcome: "applied", pref };
 }
 
+export interface FaceCandidate {
+  eventId: string;
+  occurredAt: string;
+}
+
 export interface DeferredThreadHead {
   orgId: string;
   threadId: string;
+  candidate?: FaceCandidate;
+  currentWork: boolean;
+  retracted: boolean;
 }
 
 /** Threads whose list face is recomputed once after an ingest batch. */
@@ -871,44 +882,200 @@ export type DeferredThreadHeads = Map<string, DeferredThreadHead>;
 /**
  * Record a thread for a later face refresh. Returns true when the caller
  * must not refresh now, including when the id is blank.
+ * A later note merges into the same thread: the newest candidate wins,
+ * current work sticks, and a retraction is not cleared.
  */
 export function rememberDeferredThreadHead(
   threads: DeferredThreadHeads | undefined,
   orgId: string,
   threadId: string | null | undefined,
+  note?: {
+    candidate?: FaceCandidate;
+    currentWork?: boolean;
+    retracted?: boolean;
+  },
 ): boolean {
   if (!threads) return false;
   const id = threadId?.trim();
-  if (id) threads.set(`${orgId}\0${id}`, { orgId, threadId: id });
+  if (!id) return true;
+  const key = `${orgId}\0${id}`;
+  const existing = threads.get(key) ?? {
+    orgId,
+    threadId: id,
+    currentWork: false,
+    retracted: false,
+  };
+  if (note?.retracted) existing.retracted = true;
+  if (note?.currentWork) existing.currentWork = true;
+  if (note?.candidate) {
+    existing.candidate = laterFace(existing.candidate, note.candidate);
+  }
+  threads.set(key, existing);
   return true;
 }
 
-/** Keep the list face in sync after ingest/disposition without a full-table scan. */
-export function refreshThreadHeadWithinTransaction(db: Database.Database, orgId: string, threadId: string | null | undefined): void {
+function laterFace(current: FaceCandidate | undefined, next: FaceCandidate): FaceCandidate {
+  if (!current) return next;
+  if (next.occurredAt > current.occurredAt) return next;
+  if (next.occurredAt < current.occurredAt) return current;
+  return next.eventId > current.eventId ? next : current;
+}
+
+/**
+ * Newest eligible message. Current heads win, then any head. Each lookup
+ * walks events_org_thread_occurred_idx backward and stops at the first row,
+ * so the cost stays flat as the thread grows.
+ */
+function selectThreadFace(
+  db: Database.Database,
+  orgId: string,
+  threadId: string,
+): { face_event_id: string; face_occurred_at: string } | undefined {
+  const sql = (current: boolean) => `
+    SELECT e.id AS face_event_id, e.occurred_at AS face_occurred_at
+    FROM events e
+    JOIN message_dispositions d ON d.event_id = e.id
+    WHERE e.org_id = ?
+      AND e.thread_id = ?
+      AND e.operation != 'tombstone'
+      AND d.reason_codes_json NOT LIKE '%thread_status%'
+      AND ${current ? "" : "NOT "}${isCurrentHeadSql("e")}
+    ORDER BY e.occurred_at DESC, e.id DESC
+    LIMIT 1
+  `;
+  return (db.prepare(sql(true)).get(orgId, threadId) ??
+    db.prepare(sql(false)).get(orgId, threadId)) as
+    | { face_event_id: string; face_occurred_at: string }
+    | undefined;
+}
+
+interface StoredThreadFace {
+  face_event_id: string;
+  face_occurred_at: string;
+  has_current_work: number;
+}
+
+/**
+ * A new current message replaces the face by primary key. The indexed
+ * fallback runs only when this returns false: no eligible candidate, or
+ * the stored face itself was retracted.
+ */
+function promoteThreadFace(
+  db: Database.Database,
+  orgId: string,
+  threadId: string,
+  candidate: FaceCandidate,
+  currentWork: boolean,
+): boolean {
+  const existing = db
+    .prepare(
+      `SELECT face_event_id, face_occurred_at, has_current_work
+       FROM thread_heads WHERE org_id = ? AND thread_id = ?`,
+    )
+    .get(orgId, threadId) as StoredThreadFace | undefined;
+  const eligible = candidateCanBeFace(db, candidate.eventId);
+  const hasCurrentWork = existing?.has_current_work || currentWork || eligible.currentWork ? 1 : 0;
+  if (eligible.ok && (!existing || faceIsOlder(existing, candidate))) {
+    writeThreadFace(db, orgId, threadId, candidate.eventId, candidate.occurredAt, hasCurrentWork);
+    return true;
+  }
+  if (existing && (eligible.ok || existing.face_event_id !== candidate.eventId)) {
+    if (hasCurrentWork && !existing.has_current_work) {
+      db.prepare(
+        `UPDATE thread_heads SET has_current_work = 1 WHERE org_id = ? AND thread_id = ?`,
+      ).run(orgId, threadId);
+    }
+    return true;
+  }
+  return false;
+}
+
+function faceIsOlder(face: StoredThreadFace, candidate: FaceCandidate): boolean {
+  if (candidate.occurredAt > face.face_occurred_at) return true;
+  if (candidate.occurredAt < face.face_occurred_at) return false;
+  return candidate.eventId > face.face_event_id;
+}
+
+function candidateCanBeFace(
+  db: Database.Database,
+  eventId: string,
+): { ok: boolean; currentWork: boolean } {
+  const row = db.prepare(
+    `SELECT e.operation AS operation,
+            d.disposition AS disposition,
+            d.reason_codes_json AS reason_codes_json,
+            EXISTS (SELECT 1 FROM source_heads h WHERE h.current_event_id = e.id) AS current_head
+     FROM events e
+     LEFT JOIN message_dispositions d ON d.event_id = e.id
+     WHERE e.id = ?`,
+  ).get(eventId) as {
+    operation: string;
+    disposition: string | null;
+    reason_codes_json: string | null;
+    current_head: number;
+  } | undefined;
+  if (!row || row.operation === "tombstone" || !row.disposition || !row.current_head) {
+    return { ok: false, currentWork: false };
+  }
+  if (String(row.reason_codes_json ?? "").includes("thread_status")) {
+    return { ok: false, currentWork: false };
+  }
+  return { ok: true, currentWork: row.disposition === "current_work" };
+}
+
+function writeThreadFace(
+  db: Database.Database,
+  orgId: string,
+  threadId: string,
+  eventId: string,
+  occurredAt: string,
+  hasCurrentWork: number,
+): void {
+  db.prepare(
+    `INSERT INTO thread_heads (
+       org_id, thread_id, face_event_id, face_occurred_at, has_current_work
+     ) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(org_id, thread_id) DO UPDATE SET
+       face_event_id = excluded.face_event_id,
+       face_occurred_at = excluded.face_occurred_at,
+       has_current_work = excluded.has_current_work`,
+  ).run(orgId, threadId, eventId, occurredAt, hasCurrentWork);
+}
+
+/** Keep the list face in sync after ingest/disposition without sorting the thread. */
+export function refreshThreadHeadWithinTransaction(
+  db: Database.Database,
+  orgId: string,
+  threadId: string | null | undefined,
+  options?: {
+    ifAbsent?: boolean;
+    candidate?: FaceCandidate;
+    retracted?: boolean;
+    currentWork?: boolean;
+  },
+): void {
     const id = threadId?.trim();
     if (!id) {
       return;
     }
-    const face = db
-      .prepare(
-        `
-          SELECT e.id AS face_event_id, e.occurred_at AS face_occurred_at
-          FROM message_dispositions d
-          JOIN events e ON e.id = d.event_id
-          WHERE e.org_id = ?
-            AND e.thread_id = ?
-            AND e.operation != 'tombstone'
-            AND d.reason_codes_json NOT LIKE '%thread_status%'
-          ORDER BY
-            CASE WHEN ${isCurrentHeadSql("e")} THEN 0 ELSE 1 END,
-            e.occurred_at DESC,
-            e.id DESC
-          LIMIT 1
-        `,
-      )
-      .get(orgId, id) as
-      | { face_event_id: string; face_occurred_at: string }
-      | undefined;
+    bumpThreadRevision(db, orgId, id);
+    if (options?.ifAbsent) {
+      const present = db
+        .prepare(
+          `SELECT 1 AS ok FROM thread_heads WHERE org_id = ? AND thread_id = ?`,
+        )
+        .get(orgId, id) as { ok: number } | undefined;
+      if (present) {
+        return;
+      }
+    } else if (
+      !options?.retracted &&
+      options?.candidate &&
+      promoteThreadFace(db, orgId, id, options.candidate, options.currentWork === true)
+    ) {
+      return;
+    }
+    const face = selectThreadFace(db, orgId, id);
     if (!face) {
       db
         .prepare(
@@ -932,25 +1099,14 @@ export function refreshThreadHeadWithinTransaction(db: Database.Database, orgId:
         `,
       )
       .get(orgId, id) as { ok: number } | undefined;
-    db
-      .prepare(
-        `
-          INSERT INTO thread_heads (
-            org_id, thread_id, face_event_id, face_occurred_at, has_current_work
-          ) VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT(org_id, thread_id) DO UPDATE SET
-            face_event_id = excluded.face_event_id,
-            face_occurred_at = excluded.face_occurred_at,
-            has_current_work = excluded.has_current_work
-        `,
-      )
-      .run(
-        orgId,
-        id,
-        face.face_event_id,
-        face.face_occurred_at,
-        currentWork ? 1 : 0,
-      );
+    writeThreadFace(
+      db,
+      orgId,
+      id,
+      face.face_event_id,
+      face.face_occurred_at,
+      currentWork ? 1 : 0,
+    );
   }
 
 function inboxSql(db: Database.Database, orgId: string, query?: InboxQuery): { sql: string; params: unknown[] } {

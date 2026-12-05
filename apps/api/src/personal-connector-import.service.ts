@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { ChannelDriverRegistry } from "@regenic/domain";
+import { ChannelDriverRegistry, readAllEvents } from "@regenic/domain";
 import { PersonalConnectorError } from "./personal-errors";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 
@@ -56,7 +56,7 @@ export class PersonalConnectorImportService {
     const host = this.runtime.requireHost();
     const ingest = host.get("ingest");
     const authority = host.get("authority");
-    const existing = await authority.listEvents(orgId, { source: driver.source });
+    const existing = await readAllEvents(authority, orgId, { source: driver.source });
     const imported = await driver.parseImport({
       content: input.content,
       file_name: input.file_name,

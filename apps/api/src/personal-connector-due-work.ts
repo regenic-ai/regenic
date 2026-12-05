@@ -683,7 +683,10 @@ async function pollClaimedDueWorkStreams(
                 state.quota,
               ),
             ),
-          { skipIfBusy: true },
+          {
+            skipIfBusy: true,
+            plane: item.lane === "media" ? "media" : "history",
+          },
         );
         if (polled === undefined) {
           retryCount += 1;

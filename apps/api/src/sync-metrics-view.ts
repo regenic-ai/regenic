@@ -1,4 +1,5 @@
 import {
+  connectorTimingAggregates,
   estimateSyncReadiness,
   processSyncMetrics,
   type SyncProgressView,
@@ -17,7 +18,7 @@ export interface SyncMetricsView {
 export function syncMetricsView(
   progress?: SyncProgressView | null,
 ): SyncMetricsView {
-  const metrics = processSyncMetrics.snapshot();
+  const metrics = [...processSyncMetrics.snapshot(), ...connectorTimingAggregates()];
   return {
     generated_at: new Date().toISOString(),
     memory: processMemoryView(),

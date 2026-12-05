@@ -160,6 +160,32 @@ export function hashContextArtifactInputs(artifact: Pick<ContextArtifact, "input
   return hashContextEvidenceReferences(artifact.input_refs);
 }
 
+/** One blob for the messages an artifact read. Not one row per message. */
+export const CONTEXT_EVIDENCE_MEDIA_TYPE = "application/vnd.regenic.context-evidence+json";
+
+export function contextArtifactEvidenceSnapshot(
+  artifact: Pick<ContextArtifact, "input_refs">,
+): { content_hash: string; json: string } | undefined {
+  if (artifact.input_refs.length === 0) {
+    return undefined;
+  }
+  const sorted = sortedEvidence(artifact.input_refs);
+  return {
+    content_hash: hashCanonicalContext(sorted),
+    json: canonicalContextJson(sorted),
+  };
+}
+
+export function contextArtifactBlobHashes(
+  artifact: Pick<ContextArtifact, "body_hash" | "body_storage" | "input_refs">,
+): string[] {
+  const snapshot = contextArtifactEvidenceSnapshot(artifact);
+  return [
+    ...(artifact.body_hash && artifact.body_storage !== "artifact" ? [artifact.body_hash] : []),
+    ...(snapshot ? [snapshot.content_hash] : []),
+  ];
+}
+
 export function hashContextSnapshot(snapshot: ContextSnapshot): string {
   const { id: _id, content_hash: _contentHash, ...semantic } = snapshot;
   return hashCanonicalContext({

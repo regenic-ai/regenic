@@ -56,6 +56,7 @@ import {
   toIso,
   toIsoOrNull,
 } from "./sql";
+import { bumpThreadRevision } from "./thread-revision";
 
 interface DispositionRow {
   event_id: string;
@@ -953,6 +954,7 @@ export async function refreshThreadHeadWithinTransaction(db: PgSql, orgId: strin
     if (!id) {
       return;
     }
+    await bumpThreadRevision(db, orgId, id, client);
     const face = await db.queryOne<{
       face_event_id: string;
       face_occurred_at: unknown;

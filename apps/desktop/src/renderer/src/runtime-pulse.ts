@@ -7,6 +7,16 @@ import type {
   PullStatusView,
 } from "./types.ts";
 
+function laterIso(current: string | undefined, next: string | undefined): string | undefined {
+  if (!next) {
+    return current;
+  }
+  if (!current || next > current) {
+    return next;
+  }
+  return current;
+}
+
 function notePulseAttempt(
   installation: EngineInstallationView,
   attempt: IngestAttempt | null | undefined,
@@ -60,10 +70,17 @@ export function applyHeartbeatToEngine(
           if (!pulse) {
             return installation;
           }
+          const lastPushAt = laterIso(installation.last_push_at, pulse.watermark_updated_at);
+          const lastCheckedAt = laterIso(
+            laterIso(installation.last_checked_at, pulse.last_pull_at),
+            pulse.watermark_updated_at,
+          );
           return {
             ...installation,
             ...(pulse.sync ? { sync: pulse.sync } : {}),
             ...notePulseAttempt(installation, pulse.last_attempt),
+            ...(lastPushAt ? { last_push_at: lastPushAt } : {}),
+            ...(lastCheckedAt ? { last_checked_at: lastCheckedAt } : {}),
           };
         });
   return {
@@ -75,6 +92,7 @@ export function applyHeartbeatToEngine(
     inbox_digest: heartbeat.inbox_digest,
     memory: heartbeat.memory,
     pressure: heartbeat.pressure,
+    ...(heartbeat.observation ? { observation: heartbeat.observation } : {}),
     pull,
     installations,
   };

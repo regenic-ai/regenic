@@ -1077,6 +1077,28 @@ export interface PersonalHeartbeatInstallationPulse {
   id: string;
   sync: SyncProgressView | null;
   last_attempt?: IngestAttempt | null;
+  watermark_updated_at?: string;
+  last_pull_at?: string;
+}
+
+export interface ConnectorTimingView {
+  source: string;
+  slot_wait_max_ms: number;
+  subprocess_max_ms: number;
+}
+
+export interface ObservationPeak {
+  max_ms: number;
+  lane?: string;
+  connection?: string;
+  operation?: string;
+}
+
+export interface EngineObservation {
+  connector_timing: ConnectorTimingView[];
+  connection_wait?: ObservationPeak;
+  exec?: ObservationPeak;
+  wal_blocked?: ObservationPeak;
 }
 
 export interface PersonalHeartbeatView {
@@ -1091,6 +1113,7 @@ export interface PersonalHeartbeatView {
     interactive_ready: boolean;
     throttle_history: boolean;
     throttle_media: boolean;
+    event_loop_lag_ms?: number;
   };
   reachability: "live" | "degraded" | "offline";
   pull: Pick<
@@ -1102,6 +1125,7 @@ export interface PersonalHeartbeatView {
     | "streams"
   >;
   installations: PersonalHeartbeatInstallationPulse[];
+  observation?: EngineObservation;
 }
 
 export interface PersonalEngineView {
@@ -1122,6 +1146,7 @@ export interface PersonalEngineView {
   executor_catalog: ExecutorKindCatalogItem[];
   plugins?: PluginInventoryItem[];
   plugin_dir?: string | null;
+  observation?: EngineObservation;
 }
 
 export interface StoreView {

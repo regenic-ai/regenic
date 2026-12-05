@@ -1,3 +1,5 @@
+import type { ConnectorTimingSample } from "./ingest";
+
 /**
  * Serializable boundary between Sync Core and a connector host.
  *
@@ -104,6 +106,7 @@ export interface ConnectorPollResultPayload<TBatch extends ConnectorJson = Conne
     history_pending?: boolean;
   };
   retry_after_ms?: number;
+  timing?: ConnectorTimingSample[];
 }
 
 export interface ConnectorInvoker {

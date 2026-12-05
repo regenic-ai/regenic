@@ -9,6 +9,7 @@ const {
   CONTEXT_SNAPSHOT_SCHEMA_VERSION,
   MemoryContextArtifactStore,
   conversationId,
+  contextArtifactEvidenceSnapshot,
   hashCanonicalContext,
   hashContextArtifactInputs,
   hashContextBundle,
@@ -25,6 +26,15 @@ const { LATEST_SCHEMA_VERSION, MIGRATIONS } = require("../dist/sqlite/migrations
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
+
+function evidenceReservation(value) {
+  const snapshot = contextArtifactEvidenceSnapshot(value);
+  return {
+    content_hash: snapshot.content_hash,
+    media_type: "application/vnd.regenic.context-evidence+json",
+    byte_size: Buffer.byteLength(snapshot.json),
+  };
+}
 const roots = [];
 
 afterEach(async () => {
@@ -469,6 +479,23 @@ describe("SQLite context artifact store", () => {
       (await split.openContextEventPage("example-org", { limit: 1 })).events.map((event) => event.id),
       [ids[0]],
     );
+    const threaded = await split.openContextEventPage("example-org", {
+      thread_id: "thread-1",
+      limit: 1,
+    });
+    assert.equal(threaded.done, false);
+    assert.deepEqual(threaded.events.map((event) => event.id), [ids[0]]);
+    assert.deepEqual(
+      (await split.readEventsByIds("example-org", [ids[2], "missing"])).map((event) => event.id),
+      [ids[2]],
+    );
+    const heads = await split.openContextLifecycleHeadPage("example-org", {
+      thread_id: "thread-1",
+      limit: 10,
+    });
+    assert.equal(heads.done, true);
+    assert.equal(heads.heads.length, 3);
+    assert.equal(await split.openThreadRevisionEpoch("example-org", "thread-1"), "thread:3");
     await split.close();
   });
 
@@ -1337,7 +1364,7 @@ describe("SQLite context artifact store", () => {
             owner_type: "context_artifact",
             owner_id: value.id,
             reference_kind: "evidence",
-            content_hash: HASH_A,
+            content_hash: contextArtifactEvidenceSnapshot(value).content_hash,
           },
         ],
       );
@@ -1367,7 +1394,7 @@ describe("SQLite context artifact store", () => {
       lease_duration_ms: 60_000,
       blobs: [
         { content_hash: value.body_hash, media_type: "application/vnd.regenic.context-artifact+json", byte_size: Buffer.byteLength(JSON.stringify(attrs)) },
-        { content_hash: HASH_A, media_type: "application/octet-stream", byte_size: 0 },
+        evidenceReservation(value),
       ],
     };
     try {
@@ -1383,7 +1410,7 @@ describe("SQLite context artifact store", () => {
         "available",
       );
       assert.equal(
-        inspect.prepare(`SELECT state FROM blobs WHERE content_hash = ?`).get(HASH_A).state,
+        inspect.prepare(`SELECT state FROM blobs WHERE content_hash = ?`).get(contextArtifactEvidenceSnapshot(value).content_hash).state,
         "protected",
       );
       assert.equal(
@@ -1416,7 +1443,7 @@ describe("SQLite context artifact store", () => {
         lease_duration_ms: 60_000,
         blobs: [
           { content_hash: value.body_hash, media_type: "application/vnd.regenic.context-artifact+json", byte_size: Buffer.byteLength(JSON.stringify(attrs)) },
-          { content_hash: HASH_A, media_type: "application/octet-stream", byte_size: 0 },
+          evidenceReservation(value),
         ],
       });
       await split.putArtifact(value, reservations);

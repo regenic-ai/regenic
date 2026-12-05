@@ -56,7 +56,8 @@ export interface SqliteContextLexicalIndexOptions {
   force_unavailable?: boolean;
 }
 
-export class SqliteContextLexicalIndex implements ContextLexicalIndex {
+/** The connection and its temp tables stay inside one worker. */
+export class SqliteContextLexicalEngine implements ContextLexicalIndex {
   private readonly database: Database.Database;
   private readonly available: boolean;
   /** One ranked-head sync at a time. Search waits instead of scanning twice. */

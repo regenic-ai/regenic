@@ -19,6 +19,9 @@ import type {
 import {
   validateContextArtifact,
   canonicalContextJson,
+  CONTEXT_EVIDENCE_MEDIA_TYPE,
+  contextArtifactBlobHashes,
+  contextArtifactEvidenceSnapshot,
   contextArtifactPreview,
   contextArtifactPreviewFromStored,
   validateContextArtifactQuery,
@@ -54,10 +57,8 @@ export async function putArtifact(
     
     const { payload, segments } = packContextArtifact(artifact);
     db.transaction(() => {
-    const referencedHashes = new Set([
-      ...(artifact.body_hash && artifact.body_storage !== "artifact" ? [artifact.body_hash] : []),
-      ...artifact.input_refs.flatMap((reference) => reference.content_hash ? [reference.content_hash] : []),
-    ]);
+    const evidence = contextArtifactEvidenceSnapshot(artifact);
+    const referencedHashes = new Set(contextArtifactBlobHashes(artifact));
     if (blobReservations) {
       assertCompleteArtifactReservations(referencedHashes, blobReservations);
       completeBlobReservations(db, blobReservations, referencedHashes);
@@ -87,25 +88,29 @@ export async function putArtifact(
         throw new Error("Cannot protect context artifact Blob reference");
       }
     }
-    for (const reference of artifact.input_refs) {
-      if (!reference.content_hash) continue;
+    if (evidence) {
       db.prepare(
         `INSERT OR IGNORE INTO blobs (
            content_hash, media_type, byte_size, created_at, state
-         ) VALUES (?, 'application/octet-stream', 0, ?, 'protected')`,
-      ).run(reference.content_hash, artifact.recorded_at);
+         ) VALUES (?, ?, ?, ?, 'protected')`,
+      ).run(
+        evidence.content_hash,
+        CONTEXT_EVIDENCE_MEDIA_TYPE,
+        Buffer.byteLength(evidence.json),
+        artifact.recorded_at,
+      );
       db.prepare(
         `INSERT OR IGNORE INTO blob_references (
            owner_org_id, owner_type, owner_id, reference_kind, content_hash, created_at
          ) VALUES (?, 'context_artifact', ?, 'evidence', ?, ?)`,
-      ).run(artifact.org_id, artifact.id, reference.content_hash, artifact.recorded_at);
+      ).run(artifact.org_id, artifact.id, evidence.content_hash, artifact.recorded_at);
       const protectedBlob = db.prepare(
         blobReservations
           ? `UPDATE blobs SET unreferenced_at = NULL WHERE content_hash = ?`
           : `UPDATE blobs SET state = 'protected', unreferenced_at = NULL
              WHERE content_hash = ? AND state IN ('available', 'protected')
                AND write_claim_token IS NULL`,
-      ).run(reference.content_hash);
+      ).run(evidence.content_hash);
       if (!blobReservations && protectedBlob.changes !== 1) {
         throw new Error("Cannot protect context artifact evidence Blob reference");
       }
@@ -202,25 +207,30 @@ export function backfillArtifactEvidenceReferences(
     if (artifact.input_hash !== input.expected_input_hash) {
       throw new Error("Context artifact changed during evidence reference backfill");
     }
-    for (const hash of [...new Set(artifact.input_refs.flatMap((reference) =>
-      reference.content_hash ? [reference.content_hash] : []))].sort()) {
+    const evidence = contextArtifactEvidenceSnapshot(artifact);
+    if (evidence) {
       db.prepare(
         `INSERT OR IGNORE INTO blobs (
            content_hash, media_type, byte_size, created_at, state
-         ) VALUES (?, 'application/octet-stream', 0, ?, 'protected')`,
-      ).run(hash, artifact.recorded_at);
+         ) VALUES (?, ?, ?, ?, 'protected')`,
+      ).run(
+        evidence.content_hash,
+        CONTEXT_EVIDENCE_MEDIA_TYPE,
+        Buffer.byteLength(evidence.json),
+        artifact.recorded_at,
+      );
       const protectedBlob = db.prepare(
         `UPDATE blobs SET state = 'protected', unreferenced_at = NULL,
            gc_claim_token = NULL, gc_started_at = NULL
          WHERE content_hash = ? AND state IN ('available', 'protected')
            AND write_claim_token IS NULL`,
-      ).run(hash);
-      if (protectedBlob.changes !== 1) throw new BlobReservationConflictError(hash);
+      ).run(evidence.content_hash);
+      if (protectedBlob.changes !== 1) throw new BlobReservationConflictError(evidence.content_hash);
       db.prepare(
         `INSERT OR IGNORE INTO blob_references (
            owner_org_id, owner_type, owner_id, reference_kind, content_hash, created_at
          ) VALUES (?, 'context_artifact', ?, 'evidence', ?, ?)`,
-      ).run(input.org_id, input.artifact_id, hash, artifact.recorded_at);
+      ).run(input.org_id, input.artifact_id, evidence.content_hash, artifact.recorded_at);
     }
   }).immediate();
 }

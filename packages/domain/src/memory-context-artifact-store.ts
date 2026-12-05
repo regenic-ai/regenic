@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { canonicalContextJson } from "./context-canonical";
+import { canonicalContextJson, contextArtifactBlobHashes, contextArtifactEvidenceSnapshot } from "./context-canonical";
 import type { ContextArtifact } from "./context-artifact";
 import type {
   BlobMetaInput,
@@ -132,7 +132,7 @@ export class MemoryContextArtifactStore implements ContextArtifactStore {
     blobReservations?: readonly BlobReservation[],
   ): Promise<ContextArtifact> {
     requireValid(validateContextArtifact(artifact), "artifact");
-    const referencedHashes = artifactBlobHashes(artifact);
+    const referencedHashes = new Set(contextArtifactBlobHashes(artifact));
     if (blobReservations) {
       const reservationHashes = new Set(blobReservations.map((reservation) => reservation.content_hash));
       if (reservationHashes.size !== blobReservations.length
@@ -222,8 +222,8 @@ export class MemoryContextArtifactStore implements ContextArtifactStore {
     if (!artifact || artifact.input_hash !== input.expected_input_hash) {
       throw new Error("Context artifact changed during evidence reference backfill");
     }
-    const hashes = [...new Set(artifact.input_refs.flatMap((reference) =>
-      reference.content_hash ? [reference.content_hash] : []))].sort();
+    const snapshot = contextArtifactEvidenceSnapshot(artifact);
+    const hashes = snapshot ? [snapshot.content_hash] : [];
     for (const hash of hashes) {
       const current = this.blobStates.get(hash);
       if (current?.state === "deleting" || current?.state === "reserved" ||
@@ -406,13 +406,6 @@ export class MemoryContextArtifactStore implements ContextArtifactStore {
     }
     return state;
   }
-}
-
-function artifactBlobHashes(artifact: ContextArtifact): Set<string> {
-  return new Set([
-    ...(artifact.body_hash && artifact.body_storage !== "artifact" ? [artifact.body_hash] : []),
-    ...artifact.input_refs.flatMap((reference) => reference.content_hash ? [reference.content_hash] : []),
-  ]);
 }
 
 function isValidBlobMeta(blob: BlobMetaInput): boolean {

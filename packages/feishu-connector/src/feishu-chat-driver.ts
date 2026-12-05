@@ -30,7 +30,11 @@ import { FEISHU_SOURCE } from "./feishu-message";
 import { FeishuChatPollConnector } from "./feishu-chat-poll-connector";
 import { feishuLocaleTables } from "./locales";
 import { feishuChatPlugin } from "./plugin";
-import { feishuChatIdFromStreamKey, feishuStreamKey } from "./feishu-streams";
+import {
+  feishuChatIdFromStreamKey,
+  feishuChatIdFromThreadId,
+  feishuStreamKey,
+} from "./feishu-streams";
 import {
   feishuPullingAttachmentLocators,
   feishuQueuedAttachmentLocators,
@@ -281,6 +285,27 @@ export const feishuChatDriver: ChannelDriver = {
 
   async stopInstallation(installation, host) {
     host.livePush?.stop(installation.id);
+  },
+
+  async mountCatalogStreams(installation, host, env, members) {
+    const chats: FeishuChat[] = [];
+    for (const member of members) {
+      const chatId =
+        feishuChatIdFromStreamKey(member.stream_key) ??
+        (member.thread_id ? feishuChatIdFromThreadId(member.thread_id) : undefined);
+      if (!chatId) {
+        continue;
+      }
+      const name = member.label?.trim();
+      chats.push({
+        chat_id: chatId,
+        ...(name && name !== chatId ? { name } : {}),
+      });
+    }
+    if (chats.length === 0) {
+      return;
+    }
+    await mountFeishuChats(host, installation, chats, env, larkClient(env), false);
   },
 
   writeBackLabels(label) {

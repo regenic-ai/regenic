@@ -81,7 +81,7 @@ export interface ConnectorState {
     installationId: string,
     streamKey: string,
     work: () => Promise<T>,
-    options?: { skipIfBusy?: boolean; ahead?: boolean },
+    options?: { skipIfBusy?: boolean; plane?: import("@regenic/domain").SyncPlane },
   ): Promise<T | undefined>;
   publishStreams(): void;
   rememberStreamMeta(key: string, stream: ConnectorStream): void;

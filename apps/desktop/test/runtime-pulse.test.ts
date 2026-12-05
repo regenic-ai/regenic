@@ -175,4 +175,26 @@ describe("runtime pulse", () => {
     assert.equal(next.installations[0]?.sync?.discovered, 326);
     assert.equal(next.installations[0]?.sync?.bootstrap_pending, 115);
   });
+
+  it("moves watermark and pull times forward and leaves an older stamp in place", () => {
+    const current = {
+      ...baseEngine,
+      installations: [{
+        ...baseEngine.installations[0]!,
+        last_push_at: "2026-12-05T00:00:00.000Z",
+        last_checked_at: "2026-12-05T00:02:00.000Z",
+      }],
+    };
+    const next = applyHeartbeatToEngine(current, {
+      ...heartbeat,
+      installations: [{
+        id: "feishu-1",
+        sync: null,
+        watermark_updated_at: "2026-12-05T00:03:00.000Z",
+        last_pull_at: "2026-12-05T00:01:00.000Z",
+      }],
+    });
+    assert.equal(next.installations[0]?.last_push_at, "2026-12-05T00:03:00.000Z");
+    assert.equal(next.installations[0]?.last_checked_at, "2026-12-05T00:03:00.000Z");
+  });
 });

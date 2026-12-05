@@ -7,6 +7,7 @@ const Database = require("better-sqlite3");
 const { FsBlobStore } = require("@regenic/blob-store");
 const {
   conversationId,
+  hashCanonicalContext,
   INGEST_SCHEMA_VERSION,
   IngestionService,
 } = require("@regenic/domain");
@@ -2392,4 +2393,133 @@ describe("local ingestion persistence", () => {
       store.close();
     }
   });
+
+  it("pages an unbounded event list without dropping rows", async () => {
+    const root = await createRoot();
+    const path = join(root, "authority.db");
+    const store = new SqliteAuthorityStore(path);
+    const db = new Database(path);
+    try {
+      const stamp = "2026-08-24T00:00:00.000Z";
+      const insert = db.prepare(
+        `INSERT INTO events (
+           id, org_id, source, external_id, operation, occurred_at, ingested_at, thread_id
+         ) VALUES (?, 'local-owner', 'synthetic', ?, 'create', ?, ?, 'paged')`,
+      );
+      db.transaction(() => {
+        for (let index = 0; index < 501; index += 1) {
+          const id = `paged-${String(index).padStart(4, "0")}`;
+          insert.run(id, id, stamp, stamp);
+        }
+      })();
+      const events = await store.listEvents("local-owner");
+      assert.equal(events.length, 501);
+      assert.equal(events[0].id, "paged-0000");
+      assert.equal(events[500].id, "paged-0500");
+      const recent = await store.listEvents("local-owner", { order: "recent", limit: 2 });
+      assert.deepEqual(recent.map((event) => event.id), ["paged-0500", "paged-0499"]);
+      const first = await store.listEvents("local-owner", { limit: 2 });
+      const second = await store.listEvents("local-owner", {
+        limit: 2,
+        after_id: first[1].id,
+      });
+      assert.deepEqual(first.map((event) => event.id), ["paged-0000", "paged-0001"]);
+      assert.deepEqual(second.map((event) => event.id), ["paged-0002", "paged-0003"]);
+      const older = await store.listEvents("local-owner", {
+        order: "recent",
+        limit: 2,
+        after_id: "paged-0499",
+      });
+      assert.deepEqual(older.map((event) => event.id), ["paged-0498", "paged-0497"]);
+      assert.deepEqual(await store.listEvents("local-owner", { limit: 2, after_id: "missing" }), []);
+    } finally {
+      db.close();
+      store.close();
+    }
+  });
+
+  it("pages a thread read to the same epoch as the full read", async () => {
+    const root = await createRoot();
+    const path = join(root, "authority.db");
+    const store = new SqliteAuthorityStore(path);
+    const db = new Database(path);
+    try {
+      const stamp = "2026-08-24T00:00:00.000Z";
+      db.prepare(
+        `INSERT INTO events (
+           id, org_id, source, external_id, operation, occurred_at, ingested_at, thread_id
+         ) VALUES
+           ('a1', 'local-owner', 'synthetic', 'msg-1', 'create', ?, ?, 'thread-a'),
+           ('a2', 'local-owner', 'synthetic', 'msg-1', 'revise', ?, ?, 'thread-b'),
+           ('b1', 'local-owner', 'synthetic', 'msg-2', 'create', ?, ?, 'thread-b')`,
+      ).run(stamp, stamp, stamp, stamp, stamp, stamp);
+      db.prepare(
+        `INSERT INTO source_heads (org_id, source, external_id, current_event_id) VALUES
+           ('local-owner', 'synthetic', 'msg-1', 'a2'),
+           ('local-owner', 'synthetic', 'msg-2', 'b1')`,
+      ).run();
+      db.prepare(
+        `INSERT INTO thread_revisions (org_id, thread_id, revision) VALUES ('local-owner', 'thread-a', 4)`,
+      ).run();
+
+      const full = await store.openContextReadForThread("local-owner", "thread-a");
+      const paged = await assembleContextPages(store, "local-owner", "thread-a");
+      assert.deepEqual(paged.events.map((event) => event.id), ["a1", "a2"]);
+      assert.deepEqual(full.events.map((event) => event.id), ["a1", "a2"]);
+      assert.equal(paged.epoch, full.read_epoch);
+      assert.deepEqual(paged.heads, full.lifecycle_heads);
+
+      const org = await store.openContextRead("local-owner");
+      const orgPaged = await assembleContextPages(store, "local-owner");
+      assert.deepEqual(orgPaged.events.map((event) => event.id), org.events.map((event) => event.id));
+      assert.equal(orgPaged.epoch, org.read_epoch);
+      assert.deepEqual(orgPaged.heads, org.lifecycle_heads);
+
+      const lookedUp = await store.readEventsByIds("local-owner", ["a2", "missing", "a2"]);
+      assert.deepEqual(lookedUp.map((event) => event.id), ["a2"]);
+      assert.equal(await store.openThreadRevisionEpoch("local-owner", "thread-a"), "thread:4");
+      assert.equal(await store.openThreadRevisionEpoch("local-owner", "thread-b"), "thread:0");
+    } finally {
+      db.close();
+      store.close();
+    }
+  });
 });
+
+async function assembleContextPages(store, orgId, threadId) {
+  const events = [];
+  let after;
+  for (;;) {
+    const page = await store.openContextEventPage(orgId, {
+      limit: 1,
+      ...(threadId ? { thread_id: threadId } : {}),
+      ...(after ? { after_event_id: after } : {}),
+    });
+    events.push(...page.events);
+    if (page.done) break;
+    after = page.events.at(-1).id;
+  }
+  const heads = [];
+  let cursor;
+  for (;;) {
+    const page = await store.openContextLifecycleHeadPage(orgId, {
+      limit: 1,
+      ...(threadId ? { thread_id: threadId } : {}),
+      ...(cursor
+        ? { after_source: cursor.source, after_external_id: cursor.external_id }
+        : {}),
+    });
+    heads.push(...page.heads);
+    if (page.done) break;
+    cursor = page.heads.at(-1);
+  }
+  return {
+    events,
+    heads,
+    epoch: `authority:${hashCanonicalContext({
+      org_id: orgId,
+      events,
+      lifecycle_heads: heads,
+    })}`,
+  };
+}

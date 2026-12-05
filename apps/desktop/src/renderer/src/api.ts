@@ -82,6 +82,8 @@ const INBOX_FETCH_MS = 30_000;
 /** Engine snapshot is local + cached probes. Do not wait on catalog listing. */
 const ENGINE_FETCH_MS = 8_000;
 const HEARTBEAT_FETCH_MS = 3_000;
+/** Settings reads share the interactive reader. Do not wait out a stuck call. */
+const SETTINGS_FETCH_MS = 3_000;
 
 export type InboxFetchInit = {
   signal?: AbortSignal;
@@ -2066,7 +2068,9 @@ export async function fetchPersonalContextHistory(
 }
 
 export async function fetchDispatchPolicy(): Promise<PersonalDispatchPolicy> {
-  const response = await fetch(`${origin()}/v1/me/dispatch-policy`);
+  const response = await fetch(`${origin()}/v1/me/dispatch-policy`, {
+    signal: AbortSignal.timeout(SETTINGS_FETCH_MS),
+  });
   if (!response.ok) {
     throw new Error(`dispatch policy ${response.status}`);
   }
@@ -2074,7 +2078,9 @@ export async function fetchDispatchPolicy(): Promise<PersonalDispatchPolicy> {
 }
 
 export async function fetchSyncSettings(): Promise<PersonalSyncSettingsView> {
-  const response = await fetch(`${origin()}/v1/me/sync-settings`);
+  const response = await fetch(`${origin()}/v1/me/sync-settings`, {
+    signal: AbortSignal.timeout(SETTINGS_FETCH_MS),
+  });
   if (!response.ok) throw new Error(`sync settings ${response.status}`);
   return response.json() as Promise<PersonalSyncSettingsView>;
 }

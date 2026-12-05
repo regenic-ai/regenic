@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 93;
+export const LATEST_SCHEMA_VERSION = 94;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2057,6 +2057,17 @@ export const MIGRATIONS = [
           (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
         );
       END;
+    `,
+  },
+  {
+    version: 94,
+    sql: `
+      CREATE TABLE thread_revisions (
+        org_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        PRIMARY KEY (org_id, thread_id)
+      );
     `,
   },
 ] as const;

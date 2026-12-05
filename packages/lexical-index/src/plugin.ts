@@ -1,5 +1,5 @@
 import { definePlugin } from "@regenic/plugin-host";
-import { SqliteContextLexicalIndex } from "./sqlite-context-lexical-index";
+import { SqliteContextLexicalIndex } from "./sqlite-lexical-client";
 
 export interface SqliteContextLexicalIndexPluginConfig {
   path: string;

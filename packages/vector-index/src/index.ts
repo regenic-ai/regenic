@@ -33,6 +33,7 @@ import {
   authorityHeadPageSql,
   authorityHeadQualifyFrom,
 } from "@regenic/domain";
+import { isVectorIndexOpenFailure, SqliteContextVectorIndex } from "./sqlite-vector-client";
 
 export class VectorIndexSchemaError extends Error {}
 
@@ -100,7 +101,7 @@ interface NativeVectorCandidateRow {
   distance: number;
 }
 
-export class SqliteContextVectorIndex implements ContextVectorIndex, ContextVectorGenerationStore, EmbeddingJobStore {
+export class SqliteContextVectorEngine implements ContextVectorIndex, ContextVectorGenerationStore, EmbeddingJobStore {
   private readonly db: Database.Database;
   private readonly nativeVectors: boolean;
   /** Stamp, filters, and generation already staged into the temp knn table. */
@@ -111,8 +112,10 @@ export class SqliteContextVectorIndex implements ContextVectorIndex, ContextVect
   private knnMaintenance: Promise<void> | null = null;
   /** One ranked-index build at a time, shared by startup and search. */
   private rankedWarm: Promise<void> | null = null;
+  /** Statements from the current call. Tests read them; production leaves this off. */
+  private sqlTrace: { prepare: string[]; exec: string[] } | undefined;
 
-  constructor(path: string) {
+  constructor(path: string, options?: { traceSql?: boolean }) {
     mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
     try {
@@ -316,9 +319,33 @@ export class SqliteContextVectorIndex implements ContextVectorIndex, ContextVect
       this.db.close();
       throw error;
     }
+    if (options?.traceSql) this.installSqlTrace();
   }
 
   close(): void { if (this.db.open) this.db.close(); }
+
+  takeSqlTrace(): { prepare: string[]; exec: string[] } {
+    if (!this.sqlTrace) return { prepare: [], exec: [] };
+    return {
+      prepare: this.sqlTrace.prepare.splice(0),
+      exec: this.sqlTrace.exec.splice(0),
+    };
+  }
+
+  private installSqlTrace(): void {
+    const trace = { prepare: [] as string[], exec: [] as string[] };
+    this.sqlTrace = trace;
+    const prepare = this.db.prepare.bind(this.db);
+    const exec = this.db.exec.bind(this.db);
+    this.db.prepare = ((sql: string) => {
+      trace.prepare.push(sql);
+      return prepare(sql);
+    }) as Database.Database["prepare"];
+    this.db.exec = ((sql: string) => {
+      trace.exec.push(sql);
+      return exec(sql);
+    }) as Database.Database["exec"];
+  }
 
   private immediate<T>(work: () => T): T {
     return this.db.inTransaction ? work() : this.db.transaction(work).immediate();
@@ -2330,8 +2357,8 @@ export class SqliteContextVectorIndex implements ContextVectorIndex, ContextVect
     const authorize = this.db.prepare(
       "INSERT INTO vector_authorized (event_id, content_hash, body_length) VALUES (?, ?, ?)",
     );
-    for (let offset = 0; offset < input.authorized.length; offset += SqliteContextVectorIndex.knnBackfillBatch) {
-      const batch = input.authorized.slice(offset, offset + SqliteContextVectorIndex.knnBackfillBatch);
+    for (let offset = 0; offset < input.authorized.length; offset += SqliteContextVectorEngine.knnBackfillBatch) {
+      const batch = input.authorized.slice(offset, offset + SqliteContextVectorEngine.knnBackfillBatch);
       this.db.transaction(() => {
         for (const key of batch) authorize.run(key.event_id, key.content_hash, key.body_length ?? null);
       })();
@@ -2380,7 +2407,7 @@ export class SqliteContextVectorIndex implements ContextVectorIndex, ContextVect
   }
 
   private async backfillAuthorizedKnn(orgId: string, generation: string): Promise<void> {
-    const batch = SqliteContextVectorIndex.knnBackfillBatch;
+    const batch = SqliteContextVectorEngine.knnBackfillBatch;
     const coveredChunks = `
       FROM chunks ch
       JOIN coverage c
@@ -2706,14 +2733,12 @@ export const sqliteContextVectorIndexPlugin = definePlugin<{
 }>({
   name: "context-vector-index-sqlite",
   async apply(ctx, options) {
-    let index: SqliteContextVectorIndex;
+    const index = new SqliteContextVectorIndex(options.path);
     try {
-      index = new SqliteContextVectorIndex(options.path);
+      await index.ready();
     } catch (error) {
-      if (!(error instanceof Database.SqliteError) && !(error instanceof VectorIndexSchemaError) &&
-        !(error instanceof Error && "code" in error && ["EACCES", "EPERM", "ENOSPC", "EROFS", "ENOENT"].includes(String(error.code)))) {
-        throw error;
-      }
+      await index.close();
+      if (!isVectorIndexOpenFailure(error)) throw error;
       console.error("Vector index unavailable", "vector_index_unavailable");
       ctx.provide("context-vector-status", { status: "unavailable", error_code: "vector_index_unavailable" });
       return;
@@ -2723,16 +2748,20 @@ export const sqliteContextVectorIndexPlugin = definePlugin<{
         await index.setVisualEnabled(options.org_id, options.visual_enabled === true);
       }
     } catch (error) {
-      index.close();
+      await index.close();
       throw error;
     }
     ctx.provide("context-vector-status", { status: "ready" });
     ctx.provide("context-vector-index", index);
     ctx.provide("context-vector-generations", index);
     ctx.provide("context-embedding-jobs", index);
-    ctx.effect(() => () => index.close());
+    ctx.effect(() => () => {
+      void index.close();
+    });
   },
 });
+
+export { SqliteContextVectorIndex } from "./sqlite-vector-client";
 
 function jobFromRow(row: JobRow): EmbeddingJob {
   return {

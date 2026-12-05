@@ -37,7 +37,12 @@ export interface ContextProjectionRun {
 
 type AuthorityEvent = ContextAuthorityRead["events"][number];
 
+const PROJECTION_READ_PAGE = 400;
+const LEXICAL_EVENT_LOOKUP = 200;
+
 export class ContextProjectionCoordinator implements ContextProjectionRunner {
+  private readonly projectionFresh = new Map<string, string>();
+
   constructor(
     private readonly authority: ContextAuthorityReader,
     private readonly artifacts: ContextArtifactStore,
@@ -48,8 +53,21 @@ export class ContextProjectionCoordinator implements ContextProjectionRunner {
 
   async project(orgId: string, generation: string): Promise<ContextProjectionRun[]> {
     requireProjectionNamespace(orgId, generation);
-    const read = structuredClone(await this.authority.openContextRead(orgId));
-    return this.projectRead(orgId, generation, read);
+    const key = `${orgId}\0${generation}`;
+    const before = await this.mutationStamp();
+    if (before && this.projectionFresh.get(key) === before) {
+      const unchanged = await this.unchangedProjection(orgId, generation);
+      if (unchanged) return unchanged;
+    }
+    const paged = await this.loadProjectionRead(orgId);
+    const after = await this.mutationStamp();
+    const stable = !before || before === after;
+    const read = stable
+      ? paged
+      : structuredClone(await this.authority.openContextRead(orgId));
+    const runs = await this.projectRead(orgId, generation, read);
+    if (stable && before) this.projectionFresh.set(key, before);
+    return runs;
   }
 
   async projectThread(
@@ -59,10 +77,21 @@ export class ContextProjectionCoordinator implements ContextProjectionRunner {
   ): Promise<ContextProjectionRun[]> {
     requireProjectionNamespace(orgId, generation);
     const scopedGeneration = threadProjectionGeneration(generation, threadId);
-    const read = structuredClone(
-      await this.authority.openContextReadForThread(orgId, threadId),
-    );
-    return this.projectRead(orgId, scopedGeneration, read, orgId);
+    const key = `${orgId}\0${scopedGeneration}`;
+    const before = await this.threadRevisionEpoch(orgId, threadId);
+    if (before && this.projectionFresh.get(key) === before) {
+      const unchanged = await this.unchangedProjection(orgId, scopedGeneration);
+      if (unchanged) return unchanged;
+    }
+    const paged = await this.loadProjectionRead(orgId, threadId);
+    const after = await this.threadRevisionEpoch(orgId, threadId);
+    const stable = !before || before === after;
+    const read = stable
+      ? paged
+      : structuredClone(await this.authority.openContextReadForThread(orgId, threadId));
+    const runs = await this.projectRead(orgId, scopedGeneration, read, orgId);
+    if (stable && before) this.projectionFresh.set(key, before);
+    return runs;
   }
 
   async syncLexicalIndex(
@@ -127,9 +156,7 @@ export class ContextProjectionCoordinator implements ContextProjectionRunner {
     generation: string,
     eventIds: string[],
   ): Promise<void> {
-    const read = structuredClone(await this.authority.openContextRead(orgId, {
-      anchors: eventIds.map((id) => ({ kind: "event", id })),
-    }));
+    const read = await this.readLexicalEvents(orgId, eventIds);
     validateProjectionRead(read, orgId);
     const requested = new Set(eventIds);
     const sourceEvents = await toSourceEvents(
@@ -287,6 +314,116 @@ export class ContextProjectionCoordinator implements ContextProjectionRunner {
       });
     }
     return runs;
+  }
+
+  private async mutationStamp(): Promise<string | undefined> {
+    if (!this.authority.openContextMutationStamp) return undefined;
+    const stamp = await this.authority.openContextMutationStamp();
+    return typeof stamp === "string" && stamp.trim() ? stamp : undefined;
+  }
+
+  private async threadRevisionEpoch(orgId: string, threadId: string): Promise<string | undefined> {
+    if (!this.authority.openThreadRevisionEpoch) return undefined;
+    const epoch = await this.authority.openThreadRevisionEpoch(orgId, threadId);
+    return typeof epoch === "string" && epoch.trim() ? epoch : undefined;
+  }
+
+  private async unchangedProjection(
+    orgId: string,
+    generation: string,
+  ): Promise<ContextProjectionRun[] | undefined> {
+    const runs: ContextProjectionRun[] = [];
+    for (const projector of this.projectors.list()) {
+      const previous = await this.artifacts.getCheckpoint(orgId, projector.id, generation);
+      if (!previous || previous.algorithm_version !== projector.algorithm_version) return undefined;
+      runs.push({
+        projector_id: projector.id,
+        projected_events: 0,
+        stored_artifacts: 0,
+        checkpoint_sequence: previous.sequence,
+      });
+    }
+    return runs;
+  }
+
+  private async loadProjectionRead(orgId: string, threadId?: string): Promise<ContextAuthorityRead> {
+    const eventsPage = this.authority.openContextEventPage;
+    const headsPage = this.authority.openContextLifecycleHeadPage;
+    if (!eventsPage || !headsPage) {
+      const read = threadId
+        ? await this.authority.openContextReadForThread(orgId, threadId)
+        : await this.authority.openContextRead(orgId);
+      return structuredClone(read);
+    }
+    const events: ContextAuthorityRead["events"] = [];
+    let afterEventId: string | undefined;
+    for (;;) {
+      const page = await eventsPage.call(this.authority, orgId, {
+        limit: PROJECTION_READ_PAGE,
+        ...(threadId ? { thread_id: threadId } : {}),
+        ...(afterEventId ? { after_event_id: afterEventId } : {}),
+      });
+      if (page.events.some((event) => event.org_id !== orgId)) {
+        throw new Error("Context projection authority read contains an Event from another organization");
+      }
+      events.push(...page.events);
+      if (page.done || page.events.length === 0) break;
+      const last = page.events[page.events.length - 1];
+      if (!last || last.id === afterEventId) break;
+      afterEventId = last.id;
+    }
+    const lifecycleHeads: ContextAuthorityRead["lifecycle_heads"] = [];
+    let afterSource: string | undefined;
+    let afterExternalId: string | undefined;
+    for (;;) {
+      const page = await headsPage.call(this.authority, orgId, {
+        limit: PROJECTION_READ_PAGE,
+        ...(threadId ? { thread_id: threadId } : {}),
+        ...(afterSource && afterExternalId
+          ? { after_source: afterSource, after_external_id: afterExternalId }
+          : {}),
+      });
+      lifecycleHeads.push(...page.heads);
+      if (page.done || page.heads.length === 0) break;
+      const last = page.heads[page.heads.length - 1];
+      if (!last || (last.source === afterSource && last.external_id === afterExternalId)) break;
+      afterSource = last.source;
+      afterExternalId = last.external_id;
+    }
+    return {
+      read_epoch: `authority:${hashCanonicalContext({
+        org_id: orgId,
+        events,
+        lifecycle_heads: lifecycleHeads,
+      })}`,
+      recorded_at: new Date().toISOString(),
+      events,
+      lifecycle_heads: lifecycleHeads,
+    };
+  }
+
+  private async readLexicalEvents(
+    orgId: string,
+    eventIds: string[],
+  ): Promise<ContextAuthorityRead> {
+    if (!this.authority.readEventsByIds) {
+      return structuredClone(await this.authority.openContextRead(orgId, {
+        anchors: eventIds.map((id) => ({ kind: "event", id })),
+      }));
+    }
+    const events: ContextAuthorityRead["events"] = [];
+    for (let offset = 0; offset < eventIds.length; offset += LEXICAL_EVENT_LOOKUP) {
+      events.push(...await this.authority.readEventsByIds(
+        orgId,
+        eventIds.slice(offset, offset + LEXICAL_EVENT_LOOKUP),
+      ));
+    }
+    return {
+      read_epoch: `events:${hashCanonicalContext([...eventIds].sort())}`,
+      recorded_at: new Date().toISOString(),
+      events,
+      lifecycle_heads: [],
+    };
   }
 }
 
@@ -477,6 +614,10 @@ async function lexicalReadEpoch(
   authority: ContextAuthorityReader,
   orgId: string,
 ): Promise<string> {
+  if (authority.openContextMutationStamp) {
+    const stamp = await authority.openContextMutationStamp();
+    if (typeof stamp === "string" && stamp.trim()) return `stamp:${stamp}`;
+  }
   if (authority.openContextReadEpoch) {
     return authority.openContextReadEpoch(orgId);
   }

@@ -1,4 +1,4 @@
-import { t, type Translate } from "../../shared/i18n.ts";
+import { t, type MessageKey, type Translate } from "../../shared/i18n.ts";
 import type { HostStats, HostWatchKind } from "../../shared/host-watch.ts";
 import type { ConnectorAlert } from "./connector-alerts.ts";
 import {
@@ -16,7 +16,11 @@ import {
   syncProgressTone,
   syncReadinessTone,
 } from "./format.ts";
-import type { EngineChipState, PersonalEngineView } from "./types.ts";
+import type {
+  EngineChipState,
+  ObservationPeak,
+  PersonalEngineView,
+} from "./types.ts";
 
 export type StatusTone = "ok" | "warn" | "risk";
 
@@ -53,6 +57,62 @@ function networkTone(kind: string | undefined): StatusTone | undefined {
 
 function quiet(tone: StatusTone | undefined): StatusTone | undefined {
   return tone === "ok" ? undefined : tone;
+}
+
+function observationRows(
+  engine: PersonalEngineView,
+  translate: Translate,
+): ShellStatusRow[] {
+  const observation = engine.observation;
+  if (!observation) {
+    return [];
+  }
+  const rows: ShellStatusRow[] = [];
+  for (const item of observation.connector_timing) {
+    rows.push({
+      label: connectorTimingLabel(engine, item.source),
+      value: translate("engine.connectorTimingValue", {
+        wait: item.slot_wait_max_ms,
+        child: item.subprocess_max_ms,
+      }),
+    });
+  }
+  const peaks: Array<[MessageKey, ObservationPeak | undefined]> = [
+    ["engine.connectionWait", observation.connection_wait],
+    ["engine.readHold", observation.exec],
+    ["engine.checkpointHeld", observation.wal_blocked],
+  ];
+  for (const [label, peak] of peaks) {
+    if (!peak) {
+      continue;
+    }
+    rows.push({ label: translate(label), value: peakValue(peak, translate) });
+  }
+  return rows;
+}
+
+function connectorTimingLabel(engine: PersonalEngineView, source: string): string {
+  const installed = engine.installations.find(
+    (item) => item.channel === source && item.channel_label?.trim(),
+  );
+  if (installed?.channel_label) {
+    return installed.channel_label;
+  }
+  const catalog = engine.catalog.find((item) => item.source === source && item.title.trim());
+  if (catalog?.title) {
+    return catalog.title;
+  }
+  return source;
+}
+
+function peakValue(peak: ObservationPeak, translate: Translate): string {
+  const where = [peak.connection ?? peak.lane, peak.operation]
+    .map((part) => part?.trim())
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
+  return where
+    ? translate("engine.observationWhere", { where, ms: peak.max_ms })
+    : translate("engine.observationMs", { ms: peak.max_ms });
 }
 
 export function buildShellStatus(
@@ -116,6 +176,15 @@ export function buildShellStatus(
       { label: translate("engine.database"), value: engine.database_path ?? "—", mono: true },
       { label: translate("engine.pluginDir"), value: engine.plugin_dir ?? "—", mono: true },
     );
+    const lag = engine.pressure?.event_loop_lag_ms;
+    if (typeof lag === "number") {
+      rows.push({
+        label: translate("engine.eventLoop"),
+        value: translate("engine.eventLoopValue", { ms: lag }),
+        tone: lag >= 500 ? "risk" : lag >= 100 ? "warn" : undefined,
+      });
+    }
+    meta.push(...observationRows(engine, translate));
     if (pull?.last_error) errors.push(pull.last_error);
     const networkHint = networkWatchHint(pull?.last_error_hint ?? pull?.network?.hint);
     if (networkHint) hints.push(networkHint);
