@@ -61,6 +61,7 @@ export {
   stageConversationWorkspace,
   taskInstructionOf,
   withUnattendedReplyRules,
+  resultCarriesUsageOnly,
   workOutboundReply,
   WORK_REPLY_SEND,
   WORK_REPLY_SILENCE,

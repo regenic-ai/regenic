@@ -32,6 +32,70 @@ export interface MessageTurn {
   reason?: string;
 }
 
+/** Token counts an executor reports for one run. Absent fields were not reported. */
+export interface RunUsage {
+  uncached_input_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  output_tokens?: number;
+}
+
+const ATTRIBUTE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+export const CONVERSATION_ATTRIBUTE_LIMIT = 8;
+const ATTRIBUTE_LIMIT = CONVERSATION_ATTRIBUTE_LIMIT;
+const ATTRIBUTE_VALUE_LIMIT = 200;
+
+export function isConversationAttributeKey(value: unknown): value is string {
+  return typeof value === "string" && ATTRIBUTE_KEY.test(value);
+}
+
+/** A small string bag a connector may attach to a conversation. Empty input clears it. */
+export function conversationAttributes(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const attributes: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (Object.keys(attributes).length >= ATTRIBUTE_LIMIT) break;
+    if (!ATTRIBUTE_KEY.test(key) || typeof raw !== "string") continue;
+    const text = raw.trim().slice(0, ATTRIBUTE_VALUE_LIMIT);
+    if (!text) continue;
+    attributes[key] = text;
+  }
+  return Object.keys(attributes).length > 0 ? attributes : undefined;
+}
+
+/** `{}` clears the bag. A bag whose keys are all invalid is ignored. */
+function storedConversationAttributes(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const attributes = conversationAttributes(value);
+  if (attributes) return attributes;
+  return Object.keys(value).length === 0 ? {} : undefined;
+}
+
+export function runUsage(value: unknown): RunUsage | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const usage: RunUsage = {};
+  const uncached = tokenCount(raw.uncached_input_tokens);
+  const cacheRead = tokenCount(raw.cache_read_tokens);
+  const cacheWrite = tokenCount(raw.cache_write_tokens);
+  const output = tokenCount(raw.output_tokens);
+  if (uncached !== undefined) usage.uncached_input_tokens = uncached;
+  if (cacheRead !== undefined) usage.cache_read_tokens = cacheRead;
+  if (cacheWrite !== undefined) usage.cache_write_tokens = cacheWrite;
+  if (output !== undefined) usage.output_tokens = output;
+  return Object.keys(usage).length > 0 ? usage : undefined;
+}
+
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 1_000_000_000
+    ? value
+    : undefined;
+}
+
 export interface MessageSurface {
   channel: ChannelId;
   kind: MessageKind;
@@ -44,6 +108,9 @@ export interface MessageSurface {
   thread_facet?: ThreadFacet;
   type?: string;
   turn?: MessageTurn;
+  /** Present, including `{}`, when this record replaces the conversation's string bag. */
+  conversation_attributes?: Record<string, string>;
+  usage?: RunUsage;
   forwarded_from?: ForwardedFrom;
   forwarded_to?: ForwardedTo;
 }
@@ -58,6 +125,8 @@ export function channelRecord(input: {
   actor_label?: string;
   activity?: ThreadActivity;
   turn?: MessageTurn;
+  conversation_attributes?: Record<string, string>;
+  usage?: unknown;
   scope_id: string;
   scope_name?: string;
   conversation_kind?: string;
@@ -73,6 +142,10 @@ export function channelRecord(input: {
   forwarded_to?: ForwardedTo;
 }): IngestRecord {
   const unitKind = normalizeUnitKind(input.unit_kind);
+  const usage = runUsage(input.usage);
+  const attributes = input.conversation_attributes !== undefined
+    ? storedConversationAttributes(input.conversation_attributes)
+    : undefined;
   const surface: MessageSurface = {
     channel: input.channel,
     kind: input.kind,
@@ -85,6 +158,8 @@ export function channelRecord(input: {
     ...(input.actor_label ? { actor_label: input.actor_label } : {}),
     ...(input.activity ? { activity: input.activity } : {}),
     ...(input.turn ? { turn: input.turn } : {}),
+    ...(attributes !== undefined ? { conversation_attributes: attributes } : {}),
+    ...(usage ? { usage } : {}),
     ...(input.thread_facet ? { thread_facet: input.thread_facet } : {}),
     ...(input.type ? { type: input.type } : {}),
     ...(input.forwarded_from ? { forwarded_from: input.forwarded_from } : {}),
@@ -220,6 +295,10 @@ function readSurface(value: MessageSurface): MessageSurface {
   const actorLabel = optionalLabel(value.actor_label);
   const activity = isActivity(value.activity) ? value.activity : undefined;
   const turn = readTurn(value.turn);
+  const attributes = Object.prototype.hasOwnProperty.call(value, "conversation_attributes")
+    ? storedConversationAttributes(value.conversation_attributes)
+    : undefined;
+  const usage = runUsage(value.usage);
   const forwardedFrom = readForwardedFrom(value.forwarded_from);
   const forwardedTo = readForwardedTo(value.forwarded_to);
   return {
@@ -236,6 +315,8 @@ function readSurface(value: MessageSurface): MessageSurface {
       ? { type: value.type.trim() }
       : {}),
     ...(turn ? { turn } : {}),
+    ...(attributes !== undefined ? { conversation_attributes: attributes } : {}),
+    ...(usage ? { usage } : {}),
     ...(forwardedFrom ? { forwarded_from: forwardedFrom } : {}),
     ...(forwardedTo ? { forwarded_to: forwardedTo } : {}),
   };

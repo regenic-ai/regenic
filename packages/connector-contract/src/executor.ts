@@ -2,7 +2,7 @@ import type { PluginLocaleTable, CopyRef } from "./copy";
 import type { PromptAnswer, ThreadPrompt } from "./attention";
 import type { ConversationThread } from "./driver";
 import type { ContentPart, JsonValue } from "./ingest";
-import type { MessageKind, MessageTurn } from "./message";
+import type { MessageKind, MessageTurn, RunUsage } from "./message";
 
 /** Plan 9 con vs rx; CTSS foreground vs absentee. */
 export type AttachMode = "interactive" | "absentee";
@@ -12,6 +12,7 @@ export interface Transcript {
   text?: string;
   activity?: string;
   turn?: MessageTurn;
+  usage?: RunUsage;
 }
 
 /**
@@ -51,6 +52,8 @@ export interface ResultEnvelope {
   summary: string;
   content?: ContentPart[];
   evidence_event_ids?: string[];
+  /** Reported by the executor. Regenic does not price a run that omits this. */
+  usage?: RunUsage;
 }
 
 export interface WorkRun {
@@ -376,10 +379,11 @@ function exitedFromTranscript(
   ok: boolean,
 ): WaitStatus {
   const summary = transcript?.text?.trim();
+  const usage = transcript?.usage;
   return {
     state: "exited",
     ok,
-    result: summary ? { summary } : undefined,
+    result: summary || usage ? { summary: summary ?? "", ...(usage ? { usage } : {}) } : undefined,
     transcript,
   };
 }
@@ -489,6 +493,13 @@ export function workOutboundReply(summary: string | undefined): WorkOutboundRepl
   // A note with no chat text is evidence, not a message. An ordinary answer is unchanged.
   if (parsed.note && !parsed.message) return { kind: "silent" };
   return { kind: "unmarked", text: parsed.message };
+}
+
+/** Usage with no visible answer. It is recorded, and nothing is sent back. */
+export function resultCarriesUsageOnly(
+  result: { summary?: string; usage?: RunUsage } | null | undefined,
+): boolean {
+  return !result?.summary?.trim() && Boolean(result?.usage && Object.keys(result.usage).length > 0);
 }
 
 export function wrapEvidenceSection(

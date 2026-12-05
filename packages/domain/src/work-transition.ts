@@ -17,7 +17,7 @@ import {
 } from "./work";
 import type { WorkDeliveryPayload } from "./work-delivery";
 import { planWorkDeliveryCommand, enqueueWriteBack } from "./work-delivery";
-import { workOutboundReply } from "./executor";
+import { resultCarriesUsageOnly, workOutboundReply } from "./executor";
 import { workStatusFromRun } from "./work-policy";
 import type { ConversationReadCursorPatch } from "./ingestion";
 
@@ -1322,9 +1322,10 @@ export function planWorkObservation(input: {
     : { ...item, status, version: (item.version ?? 0) + 1, updated_at: now };
   const outbound = workOutboundReply(nextRun.result?.summary);
   const writeBack = run.write_back_required ?? input.can_write_back;
+  const usageOnly = resultCarriesUsageOnly(nextRun.result);
   const delivery: ObservedWorkDelivery = item.status === "skipped" || handle.status !== "completed" || run.status === "completed"
     ? { kind: "keep" }
-    : !writeBack || outbound.kind === "silent" || outbound.kind === "hold"
+    : !writeBack || outbound.kind === "silent" || outbound.kind === "hold" || usageOnly
       ? writeBack ? { kind: "keep" } : { kind: "abandon" }
       : {
           kind: "enqueue",

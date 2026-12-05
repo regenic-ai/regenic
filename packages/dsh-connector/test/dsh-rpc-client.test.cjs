@@ -427,6 +427,51 @@ describe("DshWebRpcClient", () => {
     });
   });
 
+  it("reads token totals from session/projections", async () => {
+    const calls = [];
+    const client = new DshWebRpcClient({
+      base_url: "http://127.0.0.1:3080",
+      createId: () => "rpc-1",
+      async fetch(url, init) {
+        calls.push({ url, body: JSON.parse(init.body) });
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              type: "server-response",
+              rpcId: "rpc-1",
+              result: {
+                ok: true,
+                value: {
+                  kind: "sequenced",
+                  values: {
+                    tokenUsage: {
+                      uncachedInputTokens: 28073,
+                      outputTokens: 3032,
+                      cacheReadTokens: 151680,
+                      cacheWriteTokens: 0,
+                    },
+                  },
+                },
+              },
+            };
+          },
+        };
+      },
+    });
+
+    const usage = await client.sessionTokenUsage("sess-1");
+    assert.deepEqual(usage, {
+      uncached_input_tokens: 28073,
+      cache_read_tokens: 151680,
+      cache_write_tokens: 0,
+      output_tokens: 3032,
+    });
+    assert.equal(calls[0].url, "http://127.0.0.1:3080/api/session/projections");
+    assert.deepEqual(calls[0].body.payload.args, { request: { sessionId: "sess-1" } });
+  });
+
   it("creates a session with an empty payload", async () => {
     const calls = [];
     const client = new DshWebRpcClient({

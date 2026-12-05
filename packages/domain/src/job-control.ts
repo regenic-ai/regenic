@@ -1,6 +1,7 @@
 import type {
   AttachMode,
   InferiorRef,
+  RunUsage,
   Transcript,
   WaitStatus,
 } from "@regenic/connector-contract";
@@ -50,6 +51,7 @@ export function transcriptFromAbsenteeLive(input: {
   visibleKind?: MessageKind;
   visibleText?: string;
   visibleActivity?: string;
+  usage?: RunUsage;
 }): Transcript {
   if (input.liveTurn?.state === "open" || input.liveActivity === "working") {
     return {
@@ -63,6 +65,7 @@ export function transcriptFromAbsenteeLive(input: {
       kind: input.visibleKind ?? "system",
       text: input.visibleText,
       turn: input.liveTurn,
+      ...(input.usage ? { usage: input.usage } : {}),
     };
   }
   return {

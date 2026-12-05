@@ -31,6 +31,7 @@ import {
   type WorkFace,
 } from "@regenic/domain";
 import {
+  publishedInboxBody,
   resolveInboxBodies,
   resolveInboxBody,
   type InboxAttachment,
@@ -98,7 +99,8 @@ export function decorateInboxItem(
   workFace?: WorkInboxFace,
   locale: CopyLocale = DEFAULT_COPY_LOCALE,
 ): InboxViewItem {
-  const surface = messageSurfaceOf(item.event, body);
+  const visible = publishedInboxBody(body);
+  const surface = messageSurfaceOf(item.event, visible);
   const thread = threadOf(item.event);
   const threadId = threadIdOf(thread);
   const prompts = promptsByThread.get(threadId) ?? [];
@@ -112,7 +114,7 @@ export function decorateInboxItem(
   });
   return {
     ...item,
-    ...body,
+    ...visible,
     channel: surface.channel,
     channel_label: drivers.sourceLabel(surface.channel, process.env, locale),
     kind: surface.kind,

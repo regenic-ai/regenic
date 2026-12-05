@@ -1129,6 +1129,19 @@ describe("work observation transitions", () => {
     });
   });
 
+  it("records usage without enqueueing an empty reply", () => {
+    const input = fixture();
+    input.handle.result = { summary: "", usage: { output_tokens: 3 } };
+    assert.equal(planWorkObservation(input).delivery.kind, "keep");
+    const observed = planWorkObservation(input);
+    observed.run.status = "completed";
+    observed.run.completion_policy_version = 1;
+    observed.run.write_back_required = true;
+    observed.item.status = "done";
+    observed.item.current_run_id = observed.run.id;
+    assert.equal(automaticWorkCompletionReady(observed.item, observed.run, null), true);
+  });
+
   it("does not recreate or abandon delivery on repeated completion after recipe edits", () => {
     for (const can_write_back of [true, false]) {
       const input = fixture();
