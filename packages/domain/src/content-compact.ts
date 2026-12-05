@@ -8,6 +8,7 @@ import {
   storedPartText,
   type StoredContentPart,
 } from "./content-parts";
+import { readAllEvents } from "./event-pages";
 import type {
   AuthorityStore,
   BlobObject,
@@ -43,7 +44,7 @@ export async function compactEmbeddedContent(
   orgId: string,
   options: ContentCompactOptions = {},
 ): Promise<ContentCompactResult> {
-  const events = await authority.listEvents(orgId);
+  const events = await readAllEvents(authority, orgId);
   const hashes = [
     ...new Set(
       events.flatMap((event) =>

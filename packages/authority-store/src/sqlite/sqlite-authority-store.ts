@@ -19,6 +19,8 @@ import type {
   ContextAuthorityReadQuery,
   ContextEventPage,
   ContextEventPageQuery,
+  ContextLifecycleHeadPage,
+  ContextLifecycleHeadPageQuery,
   ThreadWindowRead,
   ThreadWindowRequest,
   BlobReservation,
@@ -210,13 +212,16 @@ import {
   openContextRead,
   contextMutationStamp,
   readCurrentHeadsByIds,
+  readEventsByIds,
   openContextReadEpoch,
   openContextReadForThread,
   openContextEventPage,
+  openContextLifecycleHeadPage,
   putOutboundAttempt,
   repointContentHash,
 } from "./events";
 import { readThreadWindow } from "./thread-window";
+import { openThreadRevisionEpoch } from "./thread-revision";
 import {
   decideArtifact,
   getArtifact,
@@ -599,6 +604,17 @@ export class SqliteAuthorityStore
     return readCurrentHeadsByIds(this.database, orgId, eventIds);
   }
 
+  async readEventsByIds(
+    orgId: string,
+    eventIds: string[],
+  ): Promise<ContextAuthorityRead["events"]> {
+    return readEventsByIds(this.database, orgId, eventIds);
+  }
+
+  async openThreadRevisionEpoch(orgId: string, threadId: string): Promise<string> {
+    return openThreadRevisionEpoch(this.database, orgId, threadId);
+  }
+
   async openContextReadForThread(
     orgId: string,
     threadId: string,
@@ -619,6 +635,13 @@ export class SqliteAuthorityStore
     query: ContextEventPageQuery,
   ): Promise<ContextEventPage> {
     return openContextEventPage(this.database, orgId, query);
+  }
+
+  async openContextLifecycleHeadPage(
+    orgId: string,
+    query: ContextLifecycleHeadPageQuery,
+  ): Promise<ContextLifecycleHeadPage> {
+    return openContextLifecycleHeadPage(this.database, orgId, query);
   }
 
   async putArtifact(

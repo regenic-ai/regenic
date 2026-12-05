@@ -28,6 +28,8 @@ import type {
   ContextAuthorityReadQuery,
   ContextEventPage,
   ContextEventPageQuery,
+  ContextLifecycleHeadPage,
+  ContextLifecycleHeadPageQuery,
   ThreadWindowRead,
   ThreadWindowRequest,
   BlobReservation,
@@ -263,10 +265,13 @@ import {
   openContextRead,
   openContextReadForThread,
   openContextEventPage,
+  openContextLifecycleHeadPage,
+  readEventsByIds,
   putOutboundAttempt,
   repointContentHash,
 } from "./events";
 import { readThreadWindow } from "./thread-window";
+import { openThreadRevisionEpoch } from "./thread-revision";
 import { lockConversationThreads } from "./conversation-lock";
 import {
   decideArtifact,
@@ -573,6 +578,24 @@ export class PostgresAuthorityStore
     query: ContextEventPageQuery,
   ): Promise<ContextEventPage> {
     return openContextEventPage(this.sql, orgId, query);
+  }
+
+  async openContextLifecycleHeadPage(
+    orgId: string,
+    query: ContextLifecycleHeadPageQuery,
+  ): Promise<ContextLifecycleHeadPage> {
+    return openContextLifecycleHeadPage(this.sql, orgId, query);
+  }
+
+  async readEventsByIds(
+    orgId: string,
+    eventIds: string[],
+  ): Promise<ContextAuthorityRead["events"]> {
+    return readEventsByIds(this.sql, orgId, eventIds);
+  }
+
+  async openThreadRevisionEpoch(orgId: string, threadId: string): Promise<string> {
+    return openThreadRevisionEpoch(this.sql, orgId, threadId);
   }
 
   async putArtifact(

@@ -44,9 +44,13 @@ export async function publishEvidenceBundle(
   createId: () => string,
 ): Promise<void> {
   await withLocalHost({ database: requirePath(options, "database") }, async (host) => {
-    const events = await host.get("authority").listEvents(requireOption(options, "org"));
+    const maxEvents = requirePositiveInteger(options, "max-events", 100);
+    const recent = await host.get("authority").listEvents(requireOption(options, "org"), {
+      order: "recent",
+      limit: maxEvents,
+    });
+    const events = [...recent].reverse();
     const evidence = events
-      .slice(-requirePositiveInteger(options, "max-events", 100))
       .map((event) => ({
         event_id: event.id,
         source: event.source,

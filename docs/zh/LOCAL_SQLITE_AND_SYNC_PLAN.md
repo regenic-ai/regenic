@@ -1,6 +1,6 @@
 # 本地库与同步卡顿治理方案
 
-- **状态：** 第 1–6 步、第 8 节界面和证据快照写法已落地。2026-12-05 压缩库已换上 `~/.regenic/regenic.db`（639MB）。内核读过收件箱、设置和大会话窗口后，备份已删除。`exec_ms` 按连接和方法记录；`wal_blocked_by_reader` 带上钉住检查点的读连接和方法；`lark_slot_wait_ms` 与子进程耗时进入同步指标、心跳和状态页。实时尾先用主键比较门面，撤回或修订才回落索引查询。`listEvents` 不传 limit 时按 500 行分页。第 9 节里补历史和投影期间的耗时还没有在那些条件下量过
+- **状态：** 第 1–6 步、第 8 节界面和证据快照写法已落地。2026-12-05 压缩库已换上 `~/.regenic/regenic.db`（639MB）。内核读过收件箱、设置和大会话窗口后，备份已删除。`exec_ms` 按连接和方法记录；`wal_blocked_by_reader` 带上钉住检查点的读连接和方法；`lark_slot_wait_ms` 与子进程耗时进入同步指标、心跳和状态页。实时尾先用主键比较门面，撤回或修订才回落索引查询。`listEvents` 不传 limit 时按 500 行分页。投影和词法收尾在调用方按页读，提交戳或会话版本没变就不再扫表。搜索补全按事件主键取正文。导入、导出和压缩由调用方翻页。第 9 节里补历史和投影期间的耗时还没有在那些条件下量过
 - **日期：** 2026-12-05
 - **相关：** [#427](https://github.com/regenic-ai/regenic/issues/427)、[#428](https://github.com/regenic-ai/regenic/issues/428)、[#440](https://github.com/regenic-ai/regenic/issues/440)、[采集架构](INGESTION_ARCHITECTURE.md)
 - **库：** `~/.regenic/regenic.db`（WAL）、`regenic.db.lexical.db`、`regenic.db.vector.db`
@@ -99,7 +99,7 @@
 
 连接数解决「谁挡住谁」。一次读出 12.6 万行仍然会占住一个连接，并在物化这些行期间钉住检查点。下面两处改的是单次读事务的大小。
 
-- **窗口读替换 `readThread`。** 搜索展开、任务会话和继续翻页走 `readThreadWindow`：按 `(org_id, thread_id, occurred_at, id)` 取锚点前后的几十行，单次不超过 100 行。前面还有没有、中间有没有缺口，用窗口外多取的一行判断。投影仍用 `openContextReadForThread`，不走这条读路径。
+- **窗口读替换 `readThread`。** 搜索展开、任务会话和继续翻页走 `readThreadWindow`：按 `(org_id, thread_id, occurred_at, id)` 取锚点前后的几十行，单次不超过 100 行。前面还有没有、中间有没有缺口，用窗口外多取的一行判断。投影在调用方按 `sequence` 翻页，拼出的事件和生命周期头与整段读相同，所以产物不变。会话版本没变就只读 `thread_revisions` 主键。词法增量按事件主键取那几条，不再为几条新消息展开整段会话。
 - **会话版本号替换全量哈希。** 版本在 `thread_revisions`，和 `thread_heads` 的门面分开。写事务每次碰到该会话就加 1。历史页不改门面，但仍然加 1。打开着的窗口比较 `thread:<revision>`，不再对整段消息做哈希。
 
 ### 4.4 词法库和向量库

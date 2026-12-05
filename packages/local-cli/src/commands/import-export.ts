@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import {
   createGenericImport,
+  readAllEvents,
   type GenericImportDefaults,
   type GenericImportFormat,
   type GenericImportMapping,
@@ -60,7 +61,7 @@ export async function exportJsonl(
   stdout: CliOutput,
 ): Promise<void> {
   await withLocalHost({ database: requirePath(options, "database") }, async (host) => {
-    const events = await host.get("authority").listEvents(requireOption(options, "org"));
+    const events = await readAllEvents(host.get("authority"), requireOption(options, "org"));
     const output = events
       .map((event) => JSON.stringify({ schema_version: "1.0", kind: "event", event }))
       .join("\n");
@@ -79,7 +80,7 @@ export async function renderDigest(
   }, async (host) => {
     const store = host.get("authority");
     const blobStore = host.get("blobs");
-    const events = await store.listEvents(requireOption(options, "org"));
+    const events = await readAllEvents(store, requireOption(options, "org"));
     const installations = await store.listInstallations(requireOption(options, "org"));
     const quarantines = (await Promise.all(
       installations.map((installation) => store.listQuarantines(installation.id)),

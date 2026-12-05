@@ -679,11 +679,12 @@ export class PersonalConversationContextService {
     const evidenceLedger = result.bundle.budget_ledger.sections
       .find((section) => section.kind === "evidence");
     const truncated = evidenceLedger?.truncated_items ?? 0;
-    const read = await host.get("context-authority").openContextRead(
+    const metadata = new Map((await readAnswerEvents(
+      host.get("context-authority"),
       this.runtime.orgId(),
-      { filters },
-    );
-    const metadata = new Map(read.events.map((event) => [event.id, event]));
+      items.map((item) => item.resource_id),
+      filters,
+    )).map((event) => [event.id, event]));
     const bodies = await host.get("blobs").getMany(items.flatMap((item) => {
       const contentHash = metadata.get(item.resource_id)?.content_hash;
       return contentHash ? [contentHash] : [];
@@ -1136,6 +1137,38 @@ function stringList(value: unknown, name: string): string[] {
     invalid(`${name} must be a non-empty list of unique strings`);
   }
   return value as string[];
+}
+
+const ANSWER_EVENT_LOOKUP = 200;
+
+async function readAnswerEvents(
+  authority: {
+    openContextRead(
+      orgId: string,
+      query?: { filters?: ContextRequestFilters },
+    ): Promise<{ events: ContextAuthorityRead["events"] }>;
+    readEventsByIds?(
+      orgId: string,
+      eventIds: string[],
+    ): Promise<ContextAuthorityRead["events"]>;
+  },
+  orgId: string,
+  eventIds: string[],
+  filters: ContextRequestFilters,
+): Promise<ContextAuthorityRead["events"]> {
+  const ids = [...new Set(eventIds.filter((id) => id.trim()))];
+  if (ids.length === 0) return [];
+  if (!authority.readEventsByIds) {
+    return (await authority.openContextRead(orgId, { filters })).events;
+  }
+  const events: ContextAuthorityRead["events"] = [];
+  for (let offset = 0; offset < ids.length; offset += ANSWER_EVENT_LOOKUP) {
+    events.push(...await authority.readEventsByIds(
+      orgId,
+      ids.slice(offset, offset + ANSWER_EVENT_LOOKUP),
+    ));
+  }
+  return events;
 }
 
 function requiredTimestamp(value: unknown, name: string): string {

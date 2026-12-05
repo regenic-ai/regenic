@@ -879,6 +879,11 @@ export class MemoryAuthorityStore
     } else if (query?.order === "recent") {
       matched.reverse();
     }
+    if (query?.after_id) {
+      const index = matched.findIndex((event) => event.id === query.after_id);
+      if (index < 0) return [];
+      matched.splice(0, index + 1);
+    }
     const limit = query?.limit;
     if (typeof limit === "number" && Number.isInteger(limit) && limit > 0) {
       return matched.slice(0, limit);

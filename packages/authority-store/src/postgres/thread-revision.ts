@@ -1,3 +1,4 @@
+import { threadReadEpoch } from "@regenic/domain";
 import type { PoolClient } from "pg";
 import type { PgSql } from "./sql";
 
@@ -32,4 +33,16 @@ export async function readThreadRevision(
     client,
   );
   return row?.revision ?? 0;
+}
+
+export async function openThreadRevisionEpoch(
+  db: PgSql,
+  orgId: string,
+  threadId: string,
+): Promise<string> {
+  const thread = threadId.trim();
+  if (!orgId.trim() || !thread) {
+    throw new Error("Thread revision epoch requires an organization and a thread");
+  }
+  return threadReadEpoch(await readThreadRevision(db, orgId, thread));
 }

@@ -599,4 +599,116 @@ describe("ContextProjectionCoordinator", () => {
       ["event-2"],
     ]);
   });
+
+  it("skips a second projection when the authority stamp is unchanged", async () => {
+    let pages = 0;
+    const coordinator = new ContextProjectionCoordinator({
+      async openContextRead() { throw new Error("full read"); },
+      async openContextReadForThread() { throw new Error("thread read"); },
+      async openContextMutationStamp() { return "4:4"; },
+      async openContextEventPage() {
+        pages += 1;
+        return { events: [], done: true };
+      },
+      async openContextLifecycleHeadPage() {
+        return { heads: [], done: true };
+      },
+    }, new MemoryContextArtifactStore(), new MemoryContextProjectorRegistry());
+
+    assert.deepEqual(await coordinator.project("example-org", "generation-1"), []);
+    assert.deepEqual(await coordinator.project("example-org", "generation-1"), []);
+    assert.equal(pages, 1);
+  });
+
+  it("skips a second thread projection when the thread revision is unchanged", async () => {
+    let revision = "thread:3";
+    let pages = 0;
+    const coordinator = new ContextProjectionCoordinator({
+      async openContextRead() { throw new Error("full read"); },
+      async openContextReadForThread() { throw new Error("thread read"); },
+      async openThreadRevisionEpoch() { return revision; },
+      async openContextEventPage() {
+        pages += 1;
+        return { events: [], done: true };
+      },
+      async openContextLifecycleHeadPage() {
+        return { heads: [], done: true };
+      },
+    }, new MemoryContextArtifactStore(), new MemoryContextProjectorRegistry());
+
+    await coordinator.projectThread("example-org", "continuous-v1", "thread-1");
+    await coordinator.projectThread("example-org", "continuous-v1", "thread-1");
+    assert.equal(pages, 1);
+    revision = "thread:4";
+    await coordinator.projectThread("example-org", "continuous-v1", "thread-1");
+    assert.equal(pages, 2);
+  });
+
+  it("indexes requested events by id without a context scan", async () => {
+    const reads = [];
+    const upserts = [];
+    const coordinator = new ContextProjectionCoordinator({
+      async openContextRead() { throw new Error("full read"); },
+      async readEventsByIds(_orgId, ids) {
+        reads.push(ids);
+        return [{ ...event, id: ids[0], content_media_type: "text/plain" }];
+      },
+    }, artifactsWithExistingEventBlob(), new MemoryContextProjectorRegistry(), {
+      async getMany() { return new Map([[HASH, Buffer.from("Indexed body")]]); },
+    }, {
+      async getStatus() {
+        return {
+          available: true,
+          algorithm_version: "segment-bm25-v1",
+          generation: "continuous-v1",
+          watermark: "authority:1",
+        };
+      },
+      async needsTextRebuild() { return false; },
+      async upsertDocuments(input) { upserts.push(structuredClone(input)); },
+    });
+
+    await coordinator.syncLexicalIndex("example-org", "continuous-v1", ["event-1"], "thread-1");
+
+    assert.deepEqual(reads, [["event-1"]]);
+    assert.deepEqual(upserts[0].documents, [{
+      event_id: "event-1",
+      content_hash: HASH,
+      text: "Indexed body",
+    }]);
+  });
+
+  it("finishes a lexical rebuild from the mutation stamp", async () => {
+    let epochReads = 0;
+    const upserts = [];
+    const coordinator = new ContextProjectionCoordinator({
+      async openContextRead() { throw new Error("full read"); },
+      async openContextReadEpoch() {
+        epochReads += 1;
+        return "authority:full";
+      },
+      async openContextMutationStamp() { return "9:9"; },
+      async openContextEventPage() {
+        return { events: [{ ...event, content_media_type: "text/plain" }], done: true };
+      },
+    }, artifactsWithExistingEventBlob(), new MemoryContextProjectorRegistry(), {
+      async getMany() { return new Map([[HASH, Buffer.from("Indexed body")]]); },
+    }, {
+      async getStatus() {
+        return { available: true, algorithm_version: "segment-bm25-v1" };
+      },
+      async ensureGeneration() {},
+      async rebuildCursor() { return null; },
+      async noteRebuildCursor() {},
+      async needsTextRebuild() { return true; },
+      async upsertDocuments(input) { upserts.push(structuredClone(input)); },
+      async replaceOrganization() { throw new Error("replace"); },
+    });
+
+    await coordinator.syncLexicalIndex("example-org", "continuous-v1");
+
+    assert.equal(epochReads, 0);
+    assert.equal(upserts[0].watermark, "stamp:9:9");
+    assert.equal(upserts[0].documents[0].event_id, "event-1");
+  });
 });

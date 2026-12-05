@@ -26,6 +26,8 @@ import type {
   ContextAuthorityReadQuery,
   ContextEventPage,
   ContextEventPageQuery,
+  ContextLifecycleHeadPage,
+  ContextLifecycleHeadPageQuery,
   ThreadWindowRead,
   ThreadWindowRequest,
   ContextAuthorityReader,
@@ -186,6 +188,7 @@ const BACKGROUND_READS = new Set<string>([
   "listArtifacts",
   "listArtifactIndexes",
   "listEvents",
+  "openContextLifecycleHeadPage",
 ]);
 
 /** Two short-query connections, plus one connection for scans. No borrowing. */
@@ -372,6 +375,17 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("readCurrentHeadsByIds", [orgId, eventIds]);
   }
 
+  async readEventsByIds(
+    orgId: string,
+    eventIds: string[],
+  ): Promise<ContextAuthorityRead["events"]> {
+    return this.reader.call("readEventsByIds", [orgId, eventIds]);
+  }
+
+  async openThreadRevisionEpoch(orgId: string, threadId: string): Promise<string> {
+    return this.reader.call("openThreadRevisionEpoch", [orgId, threadId]);
+  }
+
   async openContextReadForThread(
     orgId: string,
     threadId: string,
@@ -392,6 +406,13 @@ export class SqliteSplitAuthorityStore
     query: ContextEventPageQuery,
   ): Promise<ContextEventPage> {
     return this.reader.call("openContextEventPage", [orgId, query]);
+  }
+
+  async openContextLifecycleHeadPage(
+    orgId: string,
+    query: ContextLifecycleHeadPageQuery,
+  ): Promise<ContextLifecycleHeadPage> {
+    return this.reader.call("openContextLifecycleHeadPage", [orgId, query]);
   }
 
   async putArtifact(

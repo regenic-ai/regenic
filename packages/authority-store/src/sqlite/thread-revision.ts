@@ -1,3 +1,4 @@
+import { threadReadEpoch } from "@regenic/domain";
 import type Database from "better-sqlite3";
 
 /** Advance the thread version by one. Independent of the list face. */
@@ -25,4 +26,16 @@ export function readThreadRevision(
     `SELECT revision FROM thread_revisions WHERE org_id = ? AND thread_id = ?`,
   ).get(orgId, threadId) as { revision: number } | undefined;
   return row?.revision ?? 0;
+}
+
+export function openThreadRevisionEpoch(
+  db: Database.Database,
+  orgId: string,
+  threadId: string,
+): string {
+  const thread = threadId.trim();
+  if (!orgId.trim() || !thread) {
+    throw new Error("Thread revision epoch requires an organization and a thread");
+  }
+  return threadReadEpoch(readThreadRevision(db, orgId, thread));
 }

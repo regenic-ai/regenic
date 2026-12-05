@@ -13,6 +13,8 @@ import type {
   ContextAuthorityReadQuery,
   ContextEventPage,
   ContextEventPageQuery,
+  ContextLifecycleHeadPage,
+  ContextLifecycleHeadPageQuery,
   BlobReservation,
   BlobRecord,
   BlobInventoryRecord,
@@ -360,6 +362,17 @@ export async function listEvents(db: Database.Database, orgId: string, query?: E
     const events: EventRecord[] = [];
     let afterSequence: number | undefined;
     let afterIngested: { at: string; id: string } | undefined;
+    if (query?.after_id) {
+      const row = db.prepare(
+        `SELECT sequence, ingested_at, id FROM events WHERE org_id = ? AND id = ?`,
+      ).get(orgId, query.after_id) as { sequence: number; ingested_at: string; id: string } | undefined;
+      if (!row) return [];
+      if (query.order === "ingested") {
+        afterIngested = { at: row.ingested_at, id: row.id };
+      } else {
+        afterSequence = row.sequence;
+      }
+    }
     for (;;) {
       const remaining = requested === undefined ? EVENT_LIST_PAGE : requested - events.length;
       if (remaining <= 0) break;
@@ -483,6 +496,38 @@ export function readCurrentHeadsByIds(
   }));
 }
 
+const EVENT_ID_LOOKUP_CHUNK = 200;
+
+export function readEventsByIds(
+  db: Database.Database,
+  orgId: string,
+  eventIds: string[],
+): ContextAuthorityRead["events"] {
+  const ids = [...new Set(eventIds.filter((id) => id.trim()))];
+  if (!orgId.trim() || ids.length === 0) return [];
+  const found: ContextAuthorityRead["events"] = [];
+  for (let offset = 0; offset < ids.length; offset += EVENT_ID_LOOKUP_CHUNK) {
+    const chunk = ids.slice(offset, offset + EVENT_ID_LOOKUP_CHUNK);
+    const rows = db.prepare(`
+      SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
+        e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
+        e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+        e.occurred_at, e.ingested_at,
+        b.media_type AS content_media_type
+      FROM events e
+      LEFT JOIN blobs b ON b.content_hash = e.content_hash
+      WHERE e.org_id = ? AND e.id IN (SELECT value FROM json_each(?))
+    `).all(orgId, JSON.stringify(chunk)) as ContextEventRow[];
+    for (const row of rows) {
+      found.push({
+        ...toEvent(db, row),
+        ...(row.content_media_type ? { content_media_type: row.content_media_type } : {}),
+      });
+    }
+  }
+  return found;
+}
+
 export async function openContextReadForThread(db: Database.Database, orgId: string, threadId: string): Promise<ContextAuthorityRead> {
     const scopedThreadId = threadId.trim();
     if (!scopedThreadId) {
@@ -498,26 +543,41 @@ export async function openContextEventPage(
 ): Promise<ContextEventPage> {
   assertEventPage(orgId, query);
   const after = query.after_event_id?.trim() || null;
+  const threadId = query.thread_id?.trim();
   const read = db.transaction(() => {
     const afterSequence = after
       ? (db.prepare(
         `SELECT sequence FROM events WHERE org_id = ? AND id = ?`,
       ).get(orgId, after) as { sequence: number } | undefined)?.sequence
       : undefined;
-    const rows = db.prepare(
-      `
-        SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
-          e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-          e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
-          e.occurred_at, e.ingested_at,
-          b.media_type AS content_media_type
-        FROM events e
-        LEFT JOIN blobs b ON b.content_hash = e.content_hash
-        WHERE e.org_id = ? AND e.sequence > ?
-        ORDER BY e.sequence ASC, e.id ASC
-        LIMIT ?
-      `,
-    ).all(orgId, afterSequence ?? -1, query.limit + 1) as ContextEventRow[];
+    const rows = (threadId
+      ? db.prepare(
+        `
+          WITH selected_identities AS (
+            SELECT DISTINCT org_id, source, external_id
+            FROM events
+            WHERE org_id = ? AND thread_id = ?
+          )
+          SELECT ${CONTEXT_EVENT_COLUMNS}
+          FROM events e
+          JOIN selected_identities s
+            ON s.org_id = e.org_id AND s.source = e.source AND s.external_id = e.external_id
+          LEFT JOIN blobs b ON b.content_hash = e.content_hash
+          WHERE e.sequence > ?
+          ORDER BY e.sequence ASC, e.id ASC
+          LIMIT ?
+        `,
+      ).all(orgId, threadId, afterSequence ?? -1, query.limit + 1)
+      : db.prepare(
+        `
+          SELECT ${CONTEXT_EVENT_COLUMNS}
+          FROM events e
+          LEFT JOIN blobs b ON b.content_hash = e.content_hash
+          WHERE e.org_id = ? AND e.sequence > ?
+          ORDER BY e.sequence ASC, e.id ASC
+          LIMIT ?
+        `,
+      ).all(orgId, afterSequence ?? -1, query.limit + 1)) as ContextEventRow[];
     const done = rows.length <= query.limit;
     return {
       events: rows.slice(0, query.limit).map((row) => ({
@@ -536,6 +596,93 @@ function assertEventPage(orgId: string, query: ContextEventPageQuery): void {
   }
   if (!Number.isInteger(query?.limit) || query.limit < 1 || query.limit > 1_000) {
     throw new Error("Context event page limit is invalid");
+  }
+  if (query.thread_id !== undefined && !query.thread_id.trim()) {
+    throw new Error("Context event page thread id is invalid");
+  }
+}
+
+const CONTEXT_EVENT_COLUMNS = `
+  e.id, e.org_id, e.source, e.external_id, e.operation,
+  e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
+  e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+  e.occurred_at, e.ingested_at,
+  b.media_type AS content_media_type
+`;
+
+export function openContextLifecycleHeadPage(
+  db: Database.Database,
+  orgId: string,
+  query: ContextLifecycleHeadPageQuery,
+): ContextLifecycleHeadPage {
+  assertHeadPage(orgId, query);
+  const threadId = query.thread_id?.trim();
+  const afterSource = query.after_source?.trim() || null;
+  const afterExternalId = query.after_external_id?.trim() || null;
+  const rows = (threadId
+    ? db.prepare(`
+        WITH selected_identities AS (
+          SELECT DISTINCT org_id, source, external_id
+          FROM events
+          WHERE org_id = ? AND thread_id = ?
+        )
+        SELECT sh.source, sh.external_id, sh.current_event_id AS head_event_id
+        FROM source_heads sh
+        JOIN selected_identities s
+          ON s.org_id = sh.org_id AND s.source = sh.source AND s.external_id = sh.external_id
+        WHERE (? IS NULL OR sh.source > ? OR (sh.source = ? AND sh.external_id > ?))
+        ORDER BY sh.source ASC, sh.external_id ASC
+        LIMIT ?
+      `).all(
+        orgId,
+        threadId,
+        afterSource,
+        afterSource,
+        afterSource,
+        afterExternalId,
+        query.limit + 1,
+      )
+    : db.prepare(`
+        SELECT sh.source, sh.external_id, sh.current_event_id AS head_event_id
+        FROM source_heads sh
+        WHERE sh.org_id = ?
+          AND EXISTS (
+            SELECT 1 FROM events e
+            WHERE e.org_id = sh.org_id AND e.source = sh.source AND e.external_id = sh.external_id
+          )
+          AND (? IS NULL OR sh.source > ? OR (sh.source = ? AND sh.external_id > ?))
+        ORDER BY sh.source ASC, sh.external_id ASC
+        LIMIT ?
+      `).all(
+        orgId,
+        afterSource,
+        afterSource,
+        afterSource,
+        afterExternalId,
+        query.limit + 1,
+      )) as ContextAuthorityRead["lifecycle_heads"];
+  const done = rows.length <= query.limit;
+  return { heads: rows.slice(0, query.limit), done };
+}
+
+function assertHeadPage(orgId: string, query: ContextLifecycleHeadPageQuery): void {
+  if (!orgId.trim()) {
+    throw new Error("Context head page organization is required");
+  }
+  if (!Number.isInteger(query?.limit) || query.limit < 1 || query.limit > 1_000) {
+    throw new Error("Context head page limit is invalid");
+  }
+  if (query.thread_id !== undefined && !query.thread_id.trim()) {
+    throw new Error("Context head page thread id is invalid");
+  }
+  const hasSource = query.after_source !== undefined;
+  const hasExternal = query.after_external_id !== undefined;
+  if (
+    hasSource !== hasExternal
+    || (query.after_source !== undefined && !query.after_source.trim())
+    || (query.after_external_id !== undefined && !query.after_external_id.trim())
+  ) {
+    throw new Error("Context head page cursor is invalid");
   }
 }
 

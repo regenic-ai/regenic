@@ -479,6 +479,23 @@ describe("SQLite context artifact store", () => {
       (await split.openContextEventPage("example-org", { limit: 1 })).events.map((event) => event.id),
       [ids[0]],
     );
+    const threaded = await split.openContextEventPage("example-org", {
+      thread_id: "thread-1",
+      limit: 1,
+    });
+    assert.equal(threaded.done, false);
+    assert.deepEqual(threaded.events.map((event) => event.id), [ids[0]]);
+    assert.deepEqual(
+      (await split.readEventsByIds("example-org", [ids[2], "missing"])).map((event) => event.id),
+      [ids[2]],
+    );
+    const heads = await split.openContextLifecycleHeadPage("example-org", {
+      thread_id: "thread-1",
+      limit: 10,
+    });
+    assert.equal(heads.done, true);
+    assert.equal(heads.heads.length, 3);
+    assert.equal(await split.openThreadRevisionEpoch("example-org", "thread-1"), "thread:3");
     await split.close();
   });
 

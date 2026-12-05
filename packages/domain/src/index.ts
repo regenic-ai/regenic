@@ -25,6 +25,7 @@ export * from "./memory-egress-queue";
 export * from "./message-contract";
 export * from "./forward-packet";
 export * from "./content-compact";
+export * from "./event-pages";
 export * from "./thread-surface";
 export * from "./inbox-query";
 export * from "./conversation-directory";

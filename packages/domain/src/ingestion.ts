@@ -668,6 +668,12 @@ export interface EventListQuery {
   thread_ids?: string[];
   limit?: number;
   order?: "recent" | "ingested";
+  /**
+   * Continue after this event in the same order and filters.
+   * A caller that passes `limit` gets one page and asks for the next itself.
+   * An unknown id returns no rows.
+   */
+  after_id?: string;
 }
 
 export interface InboxQuery extends EventListQuery {

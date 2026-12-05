@@ -1536,33 +1536,42 @@ export class IngestionService {
     if (!needle) {
       return null;
     }
-    const events = await this.authorityStore.listEvents(orgId);
-    const candidates = events.filter(
-      (event) =>
+    let afterId: string | undefined;
+    for (;;) {
+      const page = await this.authorityStore.listEvents(orgId, {
+        source: record.source,
+        limit: 500,
+        ...(needle.text ? {} : { order: "recent" as const }),
+        ...(afterId ? { after_id: afterId } : {}),
+      });
+      const candidates = page.filter((event) =>
         event.source === record.source &&
         isLocalOutboundId(event.external_id) &&
         conversationId(event.source, event.external_id, event.id) ===
           needle.conversation,
-    );
-    const ordered = needle.text ? candidates : [...candidates].reverse();
-    for (const event of ordered) {
-      if (needle.text) {
-        const existing = await this.readEventText(event);
-        if (!existing || normalizeUtterance(existing) !== needle.text) {
+      );
+      for (const event of candidates) {
+        if (needle.text) {
+          const existing = await this.readEventText(event);
+          if (!existing || normalizeUtterance(existing) !== needle.text) {
+            continue;
+          }
+          const existingAttachments = await this.readEventAttachments(event);
+          if (echoAttachmentsAgree(needle.attachments, existingAttachments)) {
+            return event;
+          }
           continue;
         }
-        const existingAttachments = await this.readEventAttachments(event);
-        if (echoAttachmentsAgree(needle.attachments, existingAttachments)) {
+        const existing = await this.readEventAttachments(event);
+        if (attachmentsCoveredBy(needle.attachments, existing)) {
           return event;
         }
-        continue;
       }
-      const existing = await this.readEventAttachments(event);
-      if (attachmentsCoveredBy(needle.attachments, existing)) {
-        return event;
-      }
+      if (page.length < 500) return null;
+      const last = page[page.length - 1];
+      if (!last || last.id === afterId) return null;
+      afterId = last.id;
     }
-    return null;
   }
 
   private async readEventText(
