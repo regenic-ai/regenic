@@ -43,7 +43,7 @@ function fixture(
   syncLexicalIndex = async () => undefined,
   lexicalMaintenanceIdle,
 ) {
-  const calls = { claims: [], projects: [], indexSyncs: [], completes: [], failures: [] };
+  const calls = { claims: [], projects: [], indexSyncs: [], completes: [], failures: [], renews: [] };
   const outbox = {
     async claimContextProjectionJobs(input) {
       calls.claims.push(input);
@@ -57,7 +57,8 @@ function fixture(
       calls.failures.push(input);
       return true;
     },
-    async renewContextProjectionJob() {
+    async renewContextProjectionJob(input) {
+      calls.renews.push(input);
       return true;
     },
   };
@@ -213,7 +214,7 @@ describe("PersonalContextProjectionService", () => {
     assert.equal((await host.get("context-projection-outbox").listContextProjectionJobs("example-org"))[0].status, "succeeded");
   });
 
-  it("indexes a committed message for search while background projection is held", async (t) => {
+  it("indexes a committed message after background projection is released", async (t) => {
     resetInteractiveGate();
     const root = await mkdtemp(join(tmpdir(), "regenic-context-projection-"));
     const host = await createPersonalHost({
@@ -264,11 +265,66 @@ describe("PersonalContextProjectionService", () => {
       [],
     );
 
-    await service.catchUpForSearch();
+    noteInteractiveReadFinished();
+    await service.runOnce();
     assert.deepEqual(
       (await host.get("context-lexical-index").matchAuthorized(query)).matched,
       [{ event_id: event.id, content_hash: contentHash }],
     );
+  });
+
+  it("indexes the queue after a search returns, not while the search is running", async () => {
+    const { observeSearch } = require("@regenic/domain");
+    const { service, calls } = fixture(
+      [job()],
+      async () => [],
+      async (orgId, eventId) => eventRecord(orgId, eventId, "thread-1"),
+    );
+    await observeSearch(async () => {
+      service.noteSearchFinished();
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      assert.equal(calls.claims.length, 0);
+    });
+    service.noteSearchFinished();
+    for (let attempt = 0; attempt < 20 && calls.completes.length === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    assert.deepEqual(calls.completes.map((value) => value.id), ["job-1"]);
+    await service.onModuleDestroy();
+  });
+
+  it("returns an unfinished batch when a search takes the index", async () => {
+    const { observeSearch } = require("@regenic/domain");
+    let releaseSearch;
+    const searching = new Promise((resolve) => { releaseSearch = resolve; });
+    const jobs = Array.from({ length: 16 }, (_, index) => job({
+      id: `job-${index}`,
+      event_id: `event-${index}`,
+    }));
+    let indexedChunks = 0;
+    const { service, calls } = fixture(
+      jobs,
+      async () => [],
+      async (orgId, eventId) => eventRecord(orgId, eventId, "thread-1"),
+      async () => {
+        indexedChunks += 1;
+        if (indexedChunks === 2) void observeSearch(() => searching);
+      },
+    );
+
+    await service.runOnce(new Date("2026-08-30T00:01:00.000Z"));
+    releaseSearch();
+    await searching;
+
+    const indexed = calls.indexSyncs.filter((sync) => sync.eventIds);
+    assert.equal(indexed.length, 1);
+    assert.equal(indexed[0].eventIds.length, 8);
+    assert.equal(calls.completes.length, 0);
+    assert.equal(calls.renews.length, 16);
+    assert.ok(calls.renews.every((renewal) => renewal.lease_ms === 1));
+    await service.onModuleDestroy();
   });
 
   it("indexes each thread's messages and completes every claimed job", async () => {

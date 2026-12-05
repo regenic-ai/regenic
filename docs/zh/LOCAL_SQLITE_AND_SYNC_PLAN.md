@@ -1,6 +1,6 @@
 # 本地库与同步卡顿治理方案
 
-- **状态：** 第 1–6 步、第 8 节界面和证据快照写法已落地。2026-12-05 压缩库已换上 `~/.regenic/regenic.db`（639MB）。内核读过收件箱、设置和大会话窗口后，备份已删除。`exec_ms` 按连接和方法记录；`wal_blocked_by_reader` 带上钉住检查点的读连接和方法。连接器耗时随轮询结果交上，核心记成 `connector_slot_wait_ms` 和 `connector_subprocess_ms`，按来源和 lane 区分，状态详情里各来源一行。数据库的连接等待、读取占用和检查点也在同一块详情里。实时尾先用主键比较门面，撤回或修订才回落索引查询。`listEvents` 不传 limit 时按 500 行分页。投影和词法收尾在调用方按页读，提交戳或会话版本没变就不再扫表。搜索补全按事件主键取正文。导入、导出和压缩由调用方翻页。第 9 节里补历史和投影期间的耗时还没有在那些条件下量过
+- **状态：** 第 1–6 步、第 8 节界面和证据快照写法已落地。2026-12-05 压缩库已换上 `~/.regenic/regenic.db`（639MB）。内核读过收件箱、设置和大会话窗口后，备份已删除。`exec_ms` 按连接和方法记录；`wal_blocked_by_reader` 带上钉住检查点的读连接和方法。连接器耗时随轮询结果交上，核心记成 `connector_slot_wait_ms` 和 `connector_subprocess_ms`，按来源和 lane 区分，状态详情里各来源一行。数据库的连接等待、读取占用和检查点也在同一块详情里。实时尾先用主键比较门面，撤回或修订才回落索引查询。`listEvents` 不传 limit 时按 500 行分页。投影和词法收尾在调用方按页读，提交戳或会话版本没变就不再扫表。搜索补全按事件主键取正文。搜索先用已有索引出结果，补索引在结果返回后按后台切片继续，不再挡住这次查询。导入、导出和压缩由调用方翻页。第 9 节里补历史和投影期间的耗时还没有在那些条件下量过
 - **日期：** 2026-12-05
 - **相关：** [#427](https://github.com/regenic-ai/regenic/issues/427)、[#428](https://github.com/regenic-ai/regenic/issues/428)、[#440](https://github.com/regenic-ai/regenic/issues/440)、[采集架构](INGESTION_ARCHITECTURE.md)
 - **库：** `~/.regenic/regenic.db`（WAL）、`regenic.db.lexical.db`、`regenic.db.vector.db`

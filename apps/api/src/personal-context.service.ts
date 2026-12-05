@@ -59,6 +59,7 @@ import {
   storedPartContentHash,
   storedPartBytes,
   observeSearch,
+  searchInProgress,
   searchObservationActive,
   timeSearchStage,
 } from "@regenic/domain";
@@ -193,13 +194,16 @@ export class PersonalContextService {
   }
 
   async search(input: unknown) {
-    if (searchObservationActive()) return this.searchObserved(input);
-    const { value, timing } = await observeSearch(() => this.searchObserved(input));
-    return { ...value, timing };
+    try {
+      if (searchObservationActive()) return await this.searchObserved(input);
+      const { value, timing } = await observeSearch(() => this.searchObserved(input));
+      return { ...value, timing };
+    } finally {
+      this.resumeProjection();
+    }
   }
 
   private async searchObserved(input: unknown) {
-    await this.projections?.catchUpForSearch();
     return this.runContext(async () => {
       const { appClass, body } = splitSearchAppClass(input);
       const request = contextSearchRequest(await timeSearchStage("read", () => this.filtersForSearch(body, appClass)), {
@@ -220,9 +224,19 @@ export class PersonalContextService {
       if (!present || result.conversations.length === 0) return result;
       return timeSearchStage("labels", () => present(result));
     };
-    if (searchObservationActive()) return run();
-    const { value, timing } = await observeSearch(run);
-    return { ...value, timing };
+    try {
+      if (searchObservationActive()) return await run();
+      const { value, timing } = await observeSearch(run);
+      return { ...value, timing };
+    } finally {
+      this.resumeProjection();
+    }
+  }
+
+  /** Indexing follows the result. A search still inside this call keeps the index connection. */
+  private resumeProjection(): void {
+    if (searchInProgress()) return;
+    this.projections?.noteSearchFinished();
   }
 
   private async searchExpandedObserved(input: unknown) {

@@ -11,6 +11,7 @@ const { EmbeddingError } = require("@regenic/domain");
 const { ContextEngineError } = require("@regenic/context-engine");
 const { PersonalContextService } = require("../dist/personal-context.service");
 const { PersonalContextProjectionService } = require("../dist/personal-context-projection.service");
+const { noteInteractiveReadFinished, resetInteractiveGate } = require("../dist/personal-interactive-gate");
 
 it("expands file-only searches without false message anchors and reauthorizes the exact part on open", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "regenic-api-search-files-"));
@@ -20,7 +21,11 @@ it("expands file-only searches without false message anchors and reauthorizes th
     blobs: { plugin: fsBlobPlugin, config: { root: join(root, "blobs") } },
     orgId: "owner", lexicalDatabase: `${database}.lexical.db`,
   });
-  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => {
+    resetInteractiveGate();
+    await host.dispose();
+    await rm(root, { recursive: true, force: true });
+  });
   const runtime = { orgId: () => "owner", isReady: () => true, requireHost: () => host };
   const projections = new PersonalContextProjectionService(runtime, {
     shouldDeferHistorySync: () => false,
@@ -40,6 +45,8 @@ it("expands file-only searches without false message anchors and reauthorizes th
     { role: "attachment", media_type: "text/plain", source_filename: "budget.txt", bytes: Buffer.from("invoice content") },
     { role: "attachment", media_type: "text/plain", source_filename: "other.txt", bytes: Buffer.from("other") },
   ]);
+  noteInteractiveReadFinished();
+  await projections.runOnce();
   const result = await service.searchExpanded({ query: "budget.txt", kind: "files" });
   assert.equal(result.items.length, 1);
   assert.deepEqual(result.conversations, []);
@@ -56,6 +63,33 @@ it("expands file-only searches without false message anchors and reauthorizes th
   await assert.rejects(service.searchSource({ ...reference, part_index: 100 }), (error) => error.code === "not_found");
   await ingest("tombstone");
   await assert.rejects(service.searchSource(reference), (error) => error.code === "not_found");
+});
+
+it("returns the search before indexing and resumes the queue once", async () => {
+  let resumed = 0;
+  let resumedAtSearch = -1;
+  const projections = { noteSearchFinished() { resumed += 1; } };
+  const runtime = {
+    orgId: () => "owner",
+    requireHost: () => ({
+      get(name) {
+        if (name !== "context") throw new Error(`unexpected ${name}`);
+        return {
+          async assemble() {
+            resumedAtSearch = resumed;
+            throw new Error("search body reached");
+          },
+        };
+      },
+    }),
+  };
+  const service = new PersonalContextService(runtime, undefined, undefined, projections);
+  await assert.rejects(service.search({ query: "密码" }), /search body reached/);
+  assert.equal(resumedAtSearch, 0);
+  assert.equal(resumed, 1);
+  await assert.rejects(service.searchExpanded({ query: "密码" }), /search body reached/);
+  assert.equal(resumedAtSearch, 1);
+  assert.equal(resumed, 2);
 });
 
 it("maps observed Authority races to 503 and invalid embedding queries to 400", async () => {

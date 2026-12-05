@@ -27,8 +27,6 @@ const PROJECTION_CLAIM_LIMIT = 100;
  * The idle timer still waits PROJECTION_TICK_MS once a claim comes back short.
  */
 const PROJECTION_SLICE_MS = 80;
-/** Bound a search's wait for messages that are committed but not yet indexed. */
-const SEARCH_CATCHUP_MS = 1_000;
 /** Let the event loop run between lexical writes of one claimed batch. */
 const PROJECTION_LEXICAL_CHUNK = 8;
 const PROJECTION_HEARTBEAT_MS = 10_000;
@@ -44,6 +42,8 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
   private stopping = false;
   private bootstrapped = false;
   private resumeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A search finished, or a slice asked to continue, while a slice was still running. */
+  private resumePending = false;
 
   constructor(
     @Inject(PersonalRuntimeService)
@@ -80,36 +80,31 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
   }
 
   /**
-   * Index pending outbox jobs before a search reads them. The background
-   * worker stays paused until the first UI read, so this is the only way a
-   * search issued in that window can see a message that was just committed.
-   * Text-version maintenance stays on the background worker.
+   * The search result is already on its way. Index the queue in the normal
+   * background slices, after this call returns.
    */
-  async catchUpForSearch(now = new Date()): Promise<void> {
-    const deadline = Date.now() + SEARCH_CATCHUP_MS;
-    while (!this.stopping && Date.now() < deadline) {
-      if (this.running) {
-        await yieldToEventLoop();
-        continue;
-      }
-      const more = await this.runOnce(now, { catchUp: true });
-      if (!more) return;
-    }
+  noteSearchFinished(): void {
+    if (this.stopping) return;
+    this.resumePending = true;
+    this.continueSoon();
   }
 
-  async runOnce(now = new Date(), options?: { catchUp?: boolean }): Promise<boolean> {
-    const catchUp = options?.catchUp === true;
-    if (this.running || this.stopping || !this.runtime.isReady()) {
+  async runOnce(now = new Date()): Promise<boolean> {
+    if (this.stopping || !this.runtime.isReady()) {
       return false;
     }
-    // Search and projection share one authority reader. Yield the slice
-    // instead of waiting behind each other. The outbox keeps the jobs.
-    // A search catch-up is that search, so it does not yield to itself.
-    if (!catchUp && this.shouldYield()) {
+    if (this.running) {
+      this.resumePending = true;
+      return false;
+    }
+    // Search and projection share the index connection. A search that has
+    // already started keeps it; this slice waits for the next turn.
+    if (this.shouldYield()) {
       return false;
     }
     this.running = true;
-    const deadline = Date.now() + (catchUp ? SEARCH_CATCHUP_MS : PROJECTION_SLICE_MS);
+    this.resumePending = false;
+    const deadline = Date.now() + PROJECTION_SLICE_MS;
     const held: ContextProjectionJobGroup[] = [];
     const leased: ContextProjectionJob[] = [];
     let more = false;
@@ -122,7 +117,7 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
       outbox = host.get("context-projection-outbox") as ContextProjectionOutboxStore;
       const runner = host.get("context-projections") as ContextProjectionRunner;
       heartbeat = startProjectionLeaseHeartbeat(outbox, () => leased, this.owner);
-      if (!catchUp && !this.bootstrapped) {
+      if (!this.bootstrapped) {
         await this.advanceLexicalMaintenance(runner);
       }
       const phaseIndexByOrg = new Map<
@@ -130,7 +125,7 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
         Awaited<ReturnType<typeof loadOrgSyncPhaseIndex>>
       >();
       while (!this.stopping && Date.now() < deadline) {
-        if (!catchUp && this.shouldYield()) {
+        if (this.shouldYield()) {
           yielded = true;
           break;
         }
@@ -142,7 +137,7 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
         });
         leased.push(...claimed);
         if (claimed.length === 0) {
-          if (!catchUp && !this.bootstrapped && Date.now() < deadline) {
+          if (!this.bootstrapped && Date.now() < deadline) {
             await this.advanceLexicalMaintenance(runner);
             if (!this.bootstrapped) {
               more = true;
@@ -166,11 +161,16 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
             continue;
           }
           try {
-            await indexLexicalChunk(
+            const paused = await indexLexicalChunk(
               runner,
               group,
               PROJECTION_GENERATION,
+              () => searchInProgress(),
             );
+            if (paused) {
+              yielded = true;
+              break;
+            }
             held.push(group);
           } catch (error) {
             if (error instanceof ProjectionLeaseLostError) {
@@ -180,10 +180,11 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
           }
           await yieldToEventLoop();
         }
+        if (yielded) break;
         if (claimed.length < PROJECTION_CLAIM_LIMIT) {
           // Caught up with ingest. Use the rest of the slice to publish a
           // text-version walk, then stop until the idle timer.
-          if (!catchUp && !this.bootstrapped) {
+          if (!this.bootstrapped) {
             more = true;
             continue;
           }
@@ -192,8 +193,13 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
         }
         more = true;
       }
-      if (!catchUp && !yielded && !this.bootstrapped) {
+      if (!yielded && !this.bootstrapped) {
         more = true;
+      }
+      if (outbox && yielded) {
+        await heartbeat?.stop();
+        heartbeat = undefined;
+        await this.returnUnsettled(outbox, leased, held);
       }
       if (outbox) {
         await this.settleThreads(outbox, held);
@@ -205,7 +211,9 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
     } finally {
       await heartbeat?.stop();
       this.running = false;
-      if (!catchUp && more && !yielded && !this.stopping) {
+      const followUp = this.resumePending || (more && !yielded);
+      this.resumePending = false;
+      if (followUp && !this.stopping) {
         this.continueSoon();
       }
     }
@@ -216,6 +224,29 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
     return !backgroundSyncReleased()
       || this.kernelRuntime.shouldDeferHistorySync()
       || searchInProgress();
+  }
+
+  /**
+   * Jobs left unindexed when a search takes the index connection. The lease
+   * ends immediately so the slice after the search can claim them again.
+   * Completed jobs are left for settleThreads.
+   */
+  private async returnUnsettled(
+    outbox: ContextProjectionOutboxStore,
+    leased: readonly ContextProjectionJob[],
+    held: readonly ContextProjectionJobGroup[],
+  ): Promise<void> {
+    const done = new Set(held.flatMap((group) => group.jobs.map((job) => job.id)));
+    const now = new Date().toISOString();
+    for (const job of leased) {
+      if (done.has(job.id)) continue;
+      await outbox.renewContextProjectionJob({
+        id: job.id,
+        owner: this.owner,
+        now,
+        lease_ms: 1,
+      }).catch(() => undefined);
+    }
   }
 
   private continueSoon(): void {
@@ -345,10 +376,12 @@ async function indexLexicalChunk(
   runner: ContextProjectionRunner,
   group: ContextProjectionJobGroup,
   generation: string,
-): Promise<void> {
+  pause: () => boolean,
+): Promise<boolean> {
   const ids = group.jobs.map((job) => job.event_id);
   const threadId = group.thread_id ?? undefined;
   for (let offset = 0; offset < ids.length; offset += PROJECTION_LEXICAL_CHUNK) {
+    if (pause()) return true;
     await runner.syncLexicalIndex(
       group.org_id,
       generation,
@@ -359,6 +392,7 @@ async function indexLexicalChunk(
       await yieldToEventLoop();
     }
   }
+  return false;
 }
 
 export interface ContextProjectionJobGroup {
