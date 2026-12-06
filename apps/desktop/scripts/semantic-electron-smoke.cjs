@@ -347,8 +347,23 @@ async function main() {
     await waitFor(() => evaluate('Boolean(document.querySelector("#context-query"))'), "search page");
     await evaluate('document.querySelector("#context-query").focus(); document.querySelector("#context-query").select()');
     await command("Input.insertText", { text: "RG-SMOKE" });
-    await evaluate('document.querySelector(".semantic-search-form").requestSubmit()');
-    await waitFor(() => evaluate('document.querySelectorAll(".semantic-results > li").length === 1'), "search results");
+    // Search reads the index that already exists. A message committed before
+    // that index is ready shows up on a later submit, once the background
+    // slice has written it. Wait until the request settles before trying
+    // again, so the two do not share the index connection.
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      await evaluate('document.querySelector(".semantic-search-form").requestSubmit()');
+      const settled = await waitFor(() => evaluate(`(() => {
+        if (document.querySelector(".semantic-results.is-loading")) return false;
+        if (document.querySelectorAll(".semantic-results > li").length === 1) return "hit";
+        if (document.querySelector(".semantic-search-meta")) return "empty";
+        return false;
+      })()`), "search settled", Math.max(1_000, deadline - Date.now())).catch(() => false);
+      if (settled === "hit") return;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    throw new Error("Timed out: search results");
   }
   async function connectRenderer() {
     const target = await waitFor(async () => {
