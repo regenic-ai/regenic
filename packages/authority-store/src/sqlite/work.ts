@@ -204,11 +204,19 @@ function recipeHidesOnSuccess(recipe: Recipe): boolean {
 
 function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe, flagChanged: boolean): void {
   const hide = recipe.hide_on_success === true ? 1 : 0;
+  // An unset snapshot still follows the recipe. Only an explicit value can disagree
+  // with a save that left the switch unchanged.
   const updated = db.prepare(`UPDATE work_runs SET hide_on_success = ?
     WHERE org_id = ? AND recipe_id = ?
-      AND (hide_on_success IS NULL OR hide_on_success <> ?)`)
+      AND hide_on_success IS NOT NULL
+      AND hide_on_success <> ?`)
     .run(hide, recipe.org_id, recipe.id, hide);
-  if (!flagChanged && updated.changes === 0) return;
+  const filled = flagChanged
+    ? db.prepare(`UPDATE work_runs SET hide_on_success = ?
+        WHERE org_id = ? AND recipe_id = ? AND hide_on_success IS NULL`)
+      .run(hide, recipe.org_id, recipe.id)
+    : { changes: 0 };
+  if (!flagChanged && updated.changes === 0 && filled.changes === 0) return;
   const threads = db.prepare(`SELECT DISTINCT thread_id AS thread_id FROM work_items
     WHERE org_id = ? AND recipe_id = ?`).all(recipe.org_id, recipe.id) as { thread_id: string }[];
   const hidingItem = db.prepare(`SELECT i.visibility_intent_version AS version

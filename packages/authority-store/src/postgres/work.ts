@@ -236,11 +236,21 @@ async function rewriteRecipeHideOnSuccess(
   const updated = await db.execute(
     `UPDATE work_runs SET hide_on_success = $1
      WHERE org_id = $2 AND recipe_id = $3
+       AND hide_on_success IS NOT NULL
        AND hide_on_success IS DISTINCT FROM $1`,
     [hide, recipe.org_id, recipe.id],
     client,
   );
-  if (!flagChanged && updated === 0) return;
+  const filled = flagChanged
+    ? await db.execute(
+      `UPDATE work_runs SET hide_on_success = $1
+       WHERE org_id = $2 AND recipe_id = $3
+         AND hide_on_success IS NULL`,
+      [hide, recipe.org_id, recipe.id],
+      client,
+    )
+    : 0;
+  if (!flagChanged && updated === 0 && filled === 0) return;
   const threads = await db.query<{ thread_id: string }>(
     `SELECT DISTINCT thread_id FROM work_items WHERE org_id = $1 AND recipe_id = $2`,
     [recipe.org_id, recipe.id],

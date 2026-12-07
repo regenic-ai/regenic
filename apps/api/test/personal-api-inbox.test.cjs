@@ -252,6 +252,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       status: "done",
       resultSummary: "Handled",
       writeBackRequired: false,
+      hideOnSuccess: true,
     });
     await authority.close();
     const { app, origin } = await startPersonalApi(database, blobRoot);
@@ -365,7 +366,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     }
   });
 
-  it("lists a tombstoned thread on the hidden list after policy fold", async () => {
+  it("leaves a removed message off the hidden list", async () => {
     const root = await createRoot();
     const database = join(root, "authority.db");
     const blobRoot = join(root, "blobs");
@@ -423,11 +424,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
         await fetch(`${origin}/v1/me/inbox?heads=1&list=hidden`)
       ).json();
       assert.equal(shown.length, 0);
-      assert.equal(hidden.length, 1);
-      assert.equal(hidden[0].event.external_id, "order-9");
-      assert.notEqual(hidden[0].event.operation, "tombstone");
-      assert.equal(hidden[0].hidden, true);
-      assert.match(hidden[0].body_text ?? "", /order has been archived/);
+      assert.equal(hidden.length, 0);
     } finally {
       await app.close();
     }

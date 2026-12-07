@@ -320,6 +320,7 @@ async function seedHostedWork(authority, input) {
     executor_config: {},
     can_write_back: true,
     include_context: false,
+    hide_on_success: input.hideOnSuccess === true,
     enabled: true,
     created_at: now,
     updated_at: now,

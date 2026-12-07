@@ -1000,14 +1000,15 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
         const visibleResponse = await fetch(`${origin}/v1/me/inbox?heads=1`);
         assert.equal(visibleResponse.status, 200);
         const visible = await visibleResponse.json();
-        assert.equal(visible.some((row) => row.thread_id === event.thread_id), false);
+        const row = visible.find((entry) => entry.thread_id === event.thread_id);
+        assert.ok(row);
+        assert.notEqual(row.hidden, true);
+        assert.equal(row.work.status, "skipped");
+        assert.equal(row.work.run_id, run.id);
         const hiddenResponse = await fetch(`${origin}/v1/me/inbox?heads=1&list=hidden`);
         assert.equal(hiddenResponse.status, 200);
-        const hidden = (await hiddenResponse.json()).filter((row) => row.thread_id === event.thread_id);
-        assert.equal(hidden.length, 1);
-        assert.equal(hidden[0].hidden, true);
-        assert.equal(hidden[0].work.status, "skipped");
-        assert.equal(hidden[0].work.run_id, run.id);
+        const hidden = (await hiddenResponse.json()).filter((entry) => entry.thread_id === event.thread_id);
+        assert.equal(hidden.length, 0);
       };
       const second = await startApi();
       await checkInbox(second.origin);
@@ -1111,6 +1112,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
         workId: `work-ack-crash-${driver}`, runId: `run-ack-crash-${driver}`,
         recipeId: `recipe-ack-crash-${driver}`, threadId: event.thread_id,
         eventId: event.id, status: "done", writeBackRequired: false,
+        hideOnSuccess: true,
         resultSummary: "Result committed before the response was lost",
       });
       await seed.close();
@@ -1320,6 +1322,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       workId: "work-ack-precommit", runId: "run-ack-precommit",
       recipeId: "recipe-ack-precommit", threadId: event.thread_id,
       eventId: event.id, status: "done", writeBackRequired: false,
+      hideOnSuccess: true,
       resultSummary: "Result acknowledgment must roll back before commit",
     });
     await seed.close();
@@ -1413,6 +1416,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       workId: "work-ack-write-failure", runId: "run-ack-write-failure",
       recipeId: "recipe-ack-write-failure", threadId: event.thread_id,
       eventId: event.id, status: "done", writeBackRequired: false,
+      hideOnSuccess: true,
       resultSummary: "Acknowledgment must remain atomic after a storage error",
     });
     await seed.close();
@@ -1512,7 +1516,8 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     await seedHostedWork(authority, {
       workId: "work-ack-1", runId: "run-ack-1", recipeId: "recipe-ack",
       threadId: "feishu:oc_ack", eventId: ingested.records[0].event_id,
-      status: "done", writeBackRequired: false, resultSummary: "Reviewed",
+      status: "done", writeBackRequired: false, hideOnSuccess: true,
+      resultSummary: "Reviewed",
     });
     authority.close();
     const { app, origin } = await startPersonalApi(database, blobRoot);
