@@ -312,7 +312,12 @@ export class ChannelDriverRegistry {
   ): Array<{
     source: string;
     label: string;
-    conversation_fields: Array<{ key: string; label: string }>;
+    conversation_fields: Array<{
+      key: string;
+      label: string;
+      type?: "date" | "enum";
+      options?: Array<{ value: string; label: string }>;
+    }>;
   }> {
     const seen = new Set<string>();
     return this.list().flatMap((driver) => {
@@ -321,13 +326,22 @@ export class ChannelDriverRegistry {
       }
       seen.add(driver.source);
       const tables = driver.locales?.() ?? [];
+      const text = (ref: CopyRef, fallback: string) =>
+        resolveCopyText(tables, locale, ref).replace(/\s+/g, " ").trim() || fallback;
       const fields = readSubjectCatalog(driver.subjectCatalog?.()).conversation_fields ?? [];
       return [{
         source: driver.source,
         label: sourceLabelFromCatalog(driver.source, driver.installCatalog?.({ env }), tables, locale),
         conversation_fields: fields.map((field) => ({
           key: field.key,
-          label: resolveCopyText(tables, locale, field.label).replace(/\s+/g, " ").trim() || field.key,
+          label: text(field.label, field.key),
+          ...(field.type === "date" ? { type: "date" as const } : {}),
+          ...(field.type === "enum" && field.options?.length
+            ? {
+                type: "enum" as const,
+                options: field.options.map((option) => ({ value: option.value, label: text(option.label, option.value) })),
+              }
+            : {}),
         })),
       }];
     });

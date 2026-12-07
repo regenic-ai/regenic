@@ -3,15 +3,19 @@
 import type { CopyRef } from "./copy";
 import {
   CONVERSATION_ATTRIBUTE_LIMIT,
+  CONVERSATION_ATTRIBUTE_VALUE_LIMIT,
+  CONVERSATION_FIELD_OPTION_LIMIT,
   isConversationAttributeKey,
   normalizeUnitKind,
   type ConversationFieldEntry,
+  type ConversationFieldOption,
+  type ConversationFieldType,
   type SubjectCatalog,
   type UnitKindEntry,
 } from "@regenic/connector-contract";
 
 export { normalizeUnitKind };
-export type { ConversationFieldEntry, SubjectCatalog, UnitKindEntry };
+export type { ConversationFieldEntry, ConversationFieldOption, ConversationFieldType, SubjectCatalog, UnitKindEntry };
 
 export function labelForUnitKind(
   catalogs: ReadonlyArray<{
@@ -72,14 +76,38 @@ function readConversationFields(value: unknown): ConversationFieldEntry[] {
   for (const entry of value) {
     if (fields.length >= CONVERSATION_ATTRIBUTE_LIMIT) break;
     if (!entry || typeof entry !== "object") continue;
-    const record = entry as { key?: unknown; label?: unknown };
+    const record = entry as { key?: unknown; label?: unknown; type?: unknown; options?: unknown };
     if (!isConversationAttributeKey(record.key) || seen.has(record.key)) continue;
     const label = readCopyRef(record.label);
     if (!label) continue;
     seen.add(record.key);
-    fields.push({ key: record.key, label });
+    if (record.type === "date") {
+      fields.push({ key: record.key, label, type: "date" });
+      continue;
+    }
+    const options = record.type === "enum" ? readFieldOptions(record.options) : [];
+    // An enum without one usable option is compared as text.
+    fields.push(options.length > 0 ? { key: record.key, label, type: "enum", options } : { key: record.key, label });
   }
   return fields;
+}
+
+function readFieldOptions(value: unknown): ConversationFieldOption[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const options: ConversationFieldOption[] = [];
+  for (const entry of value) {
+    if (options.length >= CONVERSATION_FIELD_OPTION_LIMIT) break;
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as { value?: unknown; label?: unknown };
+    const code = typeof record.value === "string" ? record.value.trim() : "";
+    if (!code || code.length > CONVERSATION_ATTRIBUTE_VALUE_LIMIT || seen.has(code)) continue;
+    const label = readCopyRef(record.label);
+    if (!label) continue;
+    seen.add(code);
+    options.push({ value: code, label });
+  }
+  return options;
 }
 
 function readCopyRef(value: unknown): CopyRef | undefined {

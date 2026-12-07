@@ -42,8 +42,11 @@ export interface RunUsage {
 
 const ATTRIBUTE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
 export const CONVERSATION_ATTRIBUTE_LIMIT = 8;
+/** Most stable values one `enum` field may declare. */
+export const CONVERSATION_FIELD_OPTION_LIMIT = 50;
 const ATTRIBUTE_LIMIT = CONVERSATION_ATTRIBUTE_LIMIT;
 const ATTRIBUTE_VALUE_LIMIT = 200;
+export const CONVERSATION_ATTRIBUTE_VALUE_LIMIT = ATTRIBUTE_VALUE_LIMIT;
 
 export function isConversationAttributeKey(value: unknown): value is string {
   return typeof value === "string" && ATTRIBUTE_KEY.test(value);

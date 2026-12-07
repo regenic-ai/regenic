@@ -1040,6 +1040,55 @@ describe("channel driver registry", () => {
     }]);
   });
 
+  it("passes declared field types and enum options to extensions", () => {
+    const drivers = new ChannelDriverRegistry().register(
+      stubDriver({
+        connector_type: "extra-review",
+        source: "extra",
+        matchesThread: () => false,
+        ownsThread: () => false,
+        locales: () => [
+          { locale: "en", messages: { "state.open": "Open" } },
+          { locale: "zh", messages: { "state.open": "进行中" } },
+        ],
+        installCatalog: () => ({ title: "Extra review", description: "Loaded plugin.", credential_hint: "none" }),
+        subjectCatalog: () => ({
+          kinds: [],
+          conversation_fields: [
+            {
+              key: "state",
+              label: { literal: "State" },
+              type: "enum",
+              options: [
+                { value: " OPEN ", label: "state.open" },
+                { value: "OPEN", label: "Duplicate" },
+                { value: "", label: "Empty" },
+                { value: "CLOSED", label: { literal: "Closed" } },
+              ],
+            },
+            { key: "due_on", label: { literal: "Due" }, type: "date", options: [{ value: "x", label: "ignored" }] },
+            { key: "no_options", label: { literal: "Loose" }, type: "enum", options: [] },
+            { key: "later", label: { literal: "Later" }, type: "number" },
+          ],
+        }),
+      }),
+    );
+    assert.deepEqual(drivers.sourceCatalogs(process.env, "zh")[0].conversation_fields, [
+      {
+        key: "state",
+        label: "State",
+        type: "enum",
+        options: [
+          { value: "OPEN", label: "进行中" },
+          { value: "CLOSED", label: "Closed" },
+        ],
+      },
+      { key: "due_on", label: "Due", type: "date" },
+      { key: "no_options", label: "Loose" },
+      { key: "later", label: "Later" },
+    ]);
+  });
+
   it("lists install cards only from drivers that declare them", () => {
     const drivers = new ChannelDriverRegistry()
       .register(

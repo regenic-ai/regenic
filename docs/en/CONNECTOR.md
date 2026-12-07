@@ -316,8 +316,14 @@ Regenic does not interpret the keys and does not extract them from message
 text. The personal inbox, conversation directory and context search do not
 return the bag. An extension reads it only as `conversation.attributes` on
 the change feed. The connector names its keys in `subjectCatalog()` under
-`conversation_fields` (`{ key, label }`, where `label` is a copy reference).
-Extensions read those names from `/v1/extension/sources`. See
+`conversation_fields` (`{ key, label, type?, options? }`, where `label` is a
+copy reference). `type` is optional: omitted or `text` means plain text,
+`date` means the value is written as `YYYY-MM-DD`, and `enum` means the value
+is the `value` of one of `options`. Use `enum` for fields people filter on,
+such as a status: write the stable code on the record and put the display
+text in the option `label`. Values stay strings and Regenic does not
+validate them. Extensions read those names from
+`/v1/extension/sources`. See
 [RFC 0012](../zh/rfcs/0012-conversation-attributes.md).
  `conversation_kind` is topology
 (`group` / `direct`) for display. `unit_kind` is the work-unit type for
@@ -454,7 +460,12 @@ interface ChannelDriver extends ChannelDriverCore, ChannelSourcePort, Partial<Ch
   writeBackLabels?(label): string[];
   subjectCatalog?(): {
     kinds: Array<{ id: string; label: CopyRef }>;
-    conversation_fields?: Array<{ key: string; label: CopyRef }>;
+    conversation_fields?: Array<{
+      key: string;
+      label: CopyRef;
+      type?: "text" | "date" | "enum";
+      options?: Array<{ value: string; label: CopyRef }>;
+    }>;
   };
   probeCatalog?(input): Promise<ConnectorCatalogProbe>;
   listCatalogFieldOptions?(input): Promise<ConnectorCatalogProbe["field_options"]>;
@@ -482,7 +493,7 @@ interface ChannelDriver extends ChannelDriverCore, ChannelSourcePort, Partial<Ch
 | `installCatalog` | Optional. Engine card. Absent means this driver does not appear. DSH, Feishu, Cursor, and extra plugins use this same method. Copy fields are `CopyRef`s, not translated sentences. `setup_steps` are the numbered steps in the dialog; the desktop renders already-resolved strings. |
 | `presentInstall` | Optional. Label and detail for an installed row (`CopyRef`). |
 | `writeBackLabels` | Optional. Exact aliases for a prompt option. The kernel matches the first result line. |
-| `subjectCatalog` | Optional. Work-unit type vocabulary. The Recipes page renders `id` / `label`. The kernel only equality-matches. Omit it when the source has no type dimension. Optional `conversation_fields` names the keys this source puts in `conversation_attributes`: at most 8, with the same key rule as the attributes. |
+| `subjectCatalog` | Optional. Work-unit type vocabulary. The Recipes page renders `id` / `label`. The kernel only equality-matches. Omit it when the source has no type dimension. Optional `conversation_fields` names the keys this source puts in `conversation_attributes` and may declare a `type` (`text`, `date` or `enum`, where `enum` carries up to 50 `options`): at most 8, with the same key rule as the attributes. |
 | `probeCatalog` | Optional. Local service / env readiness. Must not enumerate source resources (chat lists, agents). |
 | `listCatalogFieldOptions` | Optional. Dropdown options for the install/edit dialog. The kernel calls this when the user opens the form, never on `GET /v1/me/engine`. |
 
