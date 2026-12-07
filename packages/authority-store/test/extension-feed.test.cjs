@@ -14,6 +14,24 @@ afterEach(async () => {
 });
 
 describe("extension change feed", () => {
+  it("indexes change time so retention deletes do not scan the log", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const authorityStore = new SqliteAuthorityStore(path);
+    const Database = require("better-sqlite3");
+    const raw = new Database(path);
+    try {
+      const index = raw.prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'extension_changes_at_idx'`).get();
+      assert.match(index.sql, /ON extension_changes \(at\)/);
+      const plan = raw.prepare(`EXPLAIN QUERY PLAN DELETE FROM extension_changes WHERE at < ?`).all("2026-01-01T00:00:00.000Z");
+      assert.match(plan.map((row) => row.detail).join(" "), /extension_changes_at_idx/);
+    } finally {
+      raw.close();
+      authorityStore.close?.();
+    }
+  });
+
   it("publishes an utterance once and deletes it on tombstone", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
     roots.push(root);
