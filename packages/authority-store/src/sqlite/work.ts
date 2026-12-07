@@ -637,17 +637,16 @@ export async function listWorkRuns(db: Database.Database, orgId: string, workIte
   }
 
 const LATEST_RECIPE_RUNS = `
-  SELECT * FROM (
-    SELECT r.*, i.thread_id AS head_thread_id,
-           ROW_NUMBER() OVER (
-             PARTITION BY r.recipe_id
-             ORDER BY r.updated_at DESC, r.id DESC
-           ) AS rn
-    FROM work_runs r
-    LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
-    WHERE r.org_id = ?
-  ) ranked
-  WHERE ranked.rn = 1
+  SELECT r.*, i.thread_id AS head_thread_id
+  FROM recipes p
+  JOIN work_runs r ON r.org_id = p.org_id AND r.id = (
+    SELECT id FROM work_runs
+    WHERE org_id = p.org_id AND recipe_id = p.id
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 1
+  )
+  LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+  WHERE p.org_id = ?
 `;
 
 const RECIPE_RUNS = `
