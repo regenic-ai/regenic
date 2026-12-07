@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 93;
+export const PG_SCHEMA_VERSION = 94;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1064,6 +1064,14 @@ ON CONFLICT DO NOTHING;
     version: 93,
     sql: `CREATE INDEX IF NOT EXISTS work_runs_recipe_idx ON work_runs (org_id, recipe_id, updated_at, id)`,
   },
+  {
+    version: 94,
+    sql: `
+      CREATE INDEX IF NOT EXISTS work_items_recipe_idx ON work_items (org_id, recipe_id, thread_id);
+      CREATE INDEX IF NOT EXISTS work_runs_agent_thread_idx ON work_runs (org_id, agent_thread_id)
+        WHERE agent_thread_id IS NOT NULL AND agent_thread_id <> ''
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1335,6 +1343,7 @@ CREATE TABLE work_items (
 
 CREATE INDEX work_items_org_status_idx ON work_items (org_id, status, updated_at);
 CREATE INDEX work_items_session_idx ON work_items (org_id, thread_id, updated_at);
+CREATE INDEX work_items_recipe_idx ON work_items (org_id, recipe_id, thread_id);
 
 CREATE TABLE work_runs (
   id TEXT PRIMARY KEY,
@@ -1367,6 +1376,8 @@ ALTER TABLE work_runs ADD COLUMN version INTEGER NOT NULL DEFAULT 0 CHECK (versi
 
 CREATE INDEX work_runs_item_idx ON work_runs (org_id, work_item_id, updated_at);
 CREATE INDEX work_runs_recipe_idx ON work_runs (org_id, recipe_id, updated_at, id);
+CREATE INDEX work_runs_agent_thread_idx ON work_runs (org_id, agent_thread_id)
+  WHERE agent_thread_id IS NOT NULL AND agent_thread_id <> '';
 CREATE UNIQUE INDEX work_runs_org_id_idx ON work_runs (org_id, id);
 
 CREATE TABLE search_answers (

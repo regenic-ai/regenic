@@ -277,6 +277,14 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       .map((item) => ({ ...item }));
   }
 
+  async listWorkItemsByThreads(orgId: string, threadIds: readonly string[]): Promise<WorkItem[]> {
+    const ids = new Set(threadIds);
+    if (ids.size === 0) return [];
+    return [...this.items.values()]
+      .filter((item) => item.org_id === orgId && ids.has(item.thread_id))
+      .map((item) => ({ ...item }));
+  }
+
   async getWorkItem(orgId: string, id: string): Promise<WorkItem | null> {
     const item = this.items.get(id);
     return item && item.org_id === orgId ? { ...item } : null;
@@ -505,6 +513,14 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
           run.org_id === orgId &&
           (workItemId === undefined || run.work_item_id === workItemId),
       )
+      .map((run) => cloneRun(run));
+  }
+
+  async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
+    const ids = new Set(runIds);
+    if (ids.size === 0) return [];
+    return [...this.runs.values()]
+      .filter((run) => run.org_id === orgId && ids.has(run.id))
       .map((run) => cloneRun(run));
   }
 
@@ -1038,6 +1054,38 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     return [...hidden];
   }
 
+  async listBoundPromptThreads(
+    orgId: string,
+  ): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
+    const sources = new Set(
+      [...this.items.values()]
+        .filter((item) => item.org_id === orgId)
+        .map((item) => item.thread_id),
+    );
+    const newest = new Map<string, { thread_id: string; agent_thread_id: string; updated_at: string; id: string }>();
+    for (const run of this.runs.values()) {
+      if (run.org_id !== orgId || !run.agent_thread_id || sources.has(run.agent_thread_id)) continue;
+      const item = this.items.get(run.work_item_id);
+      if (!item || item.org_id !== orgId || item.recipe_id?.startsWith("system:")) continue;
+      const current = newest.get(item.thread_id);
+      const older = !current
+        || run.updated_at < current.updated_at
+        || (run.updated_at === current.updated_at && run.id > current.id);
+      if (older) {
+        newest.set(item.thread_id, {
+          thread_id: item.thread_id,
+          agent_thread_id: run.agent_thread_id,
+          updated_at: run.updated_at,
+          id: run.id,
+        });
+      }
+    }
+    return [...newest.values()].map(({ thread_id, agent_thread_id }) => ({
+      thread_id,
+      agent_thread_id,
+    }));
+  }
+
   async listWorkDeliveries(orgId: string): Promise<WorkDelivery[]> {
     return [...this.deliveries.values()]
       .filter((item) => item.org_id === orgId)
@@ -1052,6 +1100,17 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     if (ids.size === 0) return [];
     return [...this.deliveries.values()]
       .filter((item) => item.org_id === orgId && item.run_id !== undefined && ids.has(item.run_id))
+      .map((item) => cloneDelivery(item));
+  }
+
+  async listWorkDeliveriesForItems(
+    orgId: string,
+    itemIds: readonly string[],
+  ): Promise<WorkDelivery[]> {
+    const ids = new Set(itemIds);
+    if (ids.size === 0) return [];
+    return [...this.deliveries.values()]
+      .filter((item) => item.org_id === orgId && ids.has(item.work_item_id))
       .map((item) => cloneDelivery(item));
   }
 

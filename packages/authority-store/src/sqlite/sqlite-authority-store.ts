@@ -366,12 +366,16 @@ import {
   putRecipeIfUnchanged,
   listDueWorkDeliveries,
   listHiddenExecutorThreadIds,
+  listBoundPromptThreads,
   listWorkDeliveries,
   listWorkDeliveriesForRuns,
+  listWorkDeliveriesForItems,
   listWorkItems,
+  listWorkItemsByThreads,
   listLatestRecipeRuns,
   listRecipeRuns,
   listWorkRuns,
+  listWorkRunsByIds,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1398,6 +1402,10 @@ export class SqliteAuthorityStore
     return listWorkItems(this.database, orgId, options);
   }
 
+  async listWorkItemsByThreads(orgId: string, threadIds: readonly string[]): Promise<WorkItem[]> {
+    return listWorkItemsByThreads(this.database, orgId, threadIds);
+  }
+
   async getWorkItem(orgId: string, id: string): Promise<WorkItem | null> {
     return getWorkItem(this.database, orgId, id);
   }
@@ -1421,6 +1429,10 @@ export class SqliteAuthorityStore
     return listWorkRuns(this.database, orgId, workItemId);
   }
 
+  async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
+    return listWorkRunsByIds(this.database, orgId, runIds);
+  }
+
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
     return listLatestRecipeRuns(this.database, orgId);
   }
@@ -1442,6 +1454,12 @@ export class SqliteAuthorityStore
 
   async listHiddenExecutorThreadIds(orgId: string): Promise<string[]> {
     return listHiddenExecutorThreadIds(this.database, orgId);
+  }
+
+  async listBoundPromptThreads(
+    orgId: string,
+  ): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
+    return listBoundPromptThreads(this.database, orgId);
   }
 
   async getWorkRunStartReplay(command: WorkRunStartCommand): Promise<WorkRunStartReplay> {
@@ -1576,6 +1594,13 @@ export class SqliteAuthorityStore
     runIds: readonly string[],
   ): Promise<WorkDelivery[]> {
     return listWorkDeliveriesForRuns(this.database, orgId, runIds);
+  }
+
+  async listWorkDeliveriesForItems(
+    orgId: string,
+    itemIds: readonly string[],
+  ): Promise<WorkDelivery[]> {
+    return listWorkDeliveriesForItems(this.database, orgId, itemIds);
   }
 
   async listDueWorkDeliveries(orgId: string, now: string): Promise<WorkDelivery[]> {

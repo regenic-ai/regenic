@@ -417,12 +417,16 @@ import {
   putRecipeIfUnchanged,
   listDueWorkDeliveries,
   listHiddenExecutorThreadIds,
+  listBoundPromptThreads,
   listWorkDeliveries,
   listWorkDeliveriesForRuns,
+  listWorkDeliveriesForItems,
   listWorkItems,
+  listWorkItemsByThreads,
   listLatestRecipeRuns,
   listRecipeRuns,
   listWorkRuns,
+  listWorkRunsByIds,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1328,6 +1332,10 @@ export class PostgresAuthorityStore
     return listWorkItems(this.sql, orgId, options);
   }
 
+  async listWorkItemsByThreads(orgId: string, threadIds: readonly string[]): Promise<WorkItem[]> {
+    return listWorkItemsByThreads(this.sql, orgId, threadIds);
+  }
+
   async getWorkItem(orgId: string, id: string): Promise<WorkItem | null> {
     return getWorkItem(this.sql, orgId, id);
   }
@@ -1351,6 +1359,10 @@ export class PostgresAuthorityStore
     return listWorkRuns(this.sql, orgId, workItemId);
   }
 
+  async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
+    return listWorkRunsByIds(this.sql, orgId, runIds);
+  }
+
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
     return listLatestRecipeRuns(this.sql, orgId);
   }
@@ -1372,6 +1384,12 @@ export class PostgresAuthorityStore
 
   async listHiddenExecutorThreadIds(orgId: string): Promise<string[]> {
     return listHiddenExecutorThreadIds(this.sql, orgId);
+  }
+
+  async listBoundPromptThreads(
+    orgId: string,
+  ): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
+    return listBoundPromptThreads(this.sql, orgId);
   }
 
   async getWorkRunStartReplay(command: WorkRunStartCommand): Promise<WorkRunStartReplay> {
@@ -1489,6 +1507,13 @@ export class PostgresAuthorityStore
     runIds: readonly string[],
   ): Promise<WorkDelivery[]> {
     return listWorkDeliveriesForRuns(this.sql, orgId, runIds);
+  }
+
+  async listWorkDeliveriesForItems(
+    orgId: string,
+    itemIds: readonly string[],
+  ): Promise<WorkDelivery[]> {
+    return listWorkDeliveriesForItems(this.sql, orgId, itemIds);
   }
 
   async listDueWorkDeliveries(orgId: string, now: string): Promise<WorkDelivery[]> {

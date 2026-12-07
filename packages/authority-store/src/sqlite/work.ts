@@ -129,7 +129,9 @@ export async function putRecipe(db: Database.Database, recipe: Recipe): Promise<
       const row = db.prepare(`SELECT * FROM recipes WHERE id = ?`).get(recipe.id) as RecipeRow | undefined;
       const previous = row ? toRecipe(row) : null;
       writeRecipe(db, recipe);
-      if (previous) rewriteRecipeHideOnSuccess(db, recipe);
+      if (previous && recipeHidesOnSuccess(previous) !== recipeHidesOnSuccess(recipe)) {
+        rewriteRecipeHideOnSuccess(db, recipe);
+      }
     }).immediate();
     return recipe;
   }
@@ -159,7 +161,9 @@ export async function putRecipeIfUnchanged(
     if (!writeRecipe(db, input.recipe, input.expected_recipe === null)) {
       return { outcome: "conflict" as const };
     }
-    if (current) rewriteRecipeHideOnSuccess(db, input.recipe);
+    if (current && recipeHidesOnSuccess(current) !== recipeHidesOnSuccess(input.recipe)) {
+      rewriteRecipeHideOnSuccess(db, input.recipe);
+    }
     return { outcome: "applied" as const, recipe: input.recipe };
   }).immediate();
 }
@@ -183,6 +187,10 @@ export async function advanceRecipePullSchedule(
       );
     return true;
   }).immediate();
+}
+
+function recipeHidesOnSuccess(recipe: Recipe): boolean {
+  return recipe.hide_on_success === true;
 }
 
 function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe): void {
@@ -373,6 +381,55 @@ export async function listWorkItems(db: Database.Database, orgId: string, option
           .all(orgId) as WorkItemRow[]);
     return rows.map(toWorkItem);
   }
+
+const LOOKUP_CHUNK = 200;
+
+function lookupChunks(ids: readonly string[]): string[][] {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    unique.push(id);
+  }
+  const chunks: string[][] = [];
+  for (let index = 0; index < unique.length; index += LOOKUP_CHUNK) {
+    chunks.push(unique.slice(index, index + LOOKUP_CHUNK));
+  }
+  return chunks;
+}
+
+export async function listWorkItemsByThreads(
+  db: Database.Database,
+  orgId: string,
+  threadIds: readonly string[],
+): Promise<WorkItem[]> {
+  const items: WorkItem[] = [];
+  const statement = (placeholders: string) => db.prepare(
+    `SELECT * FROM work_items WHERE org_id = ? AND thread_id IN (${placeholders})
+     ORDER BY updated_at DESC, id`,
+  );
+  for (const chunk of lookupChunks(threadIds)) {
+    const rows = statement(chunk.map(() => "?").join(", ")).all(orgId, ...chunk) as WorkItemRow[];
+    items.push(...rows.map(toWorkItem));
+  }
+  return items;
+}
+
+export async function listWorkRunsByIds(
+  db: Database.Database,
+  orgId: string,
+  runIds: readonly string[],
+): Promise<WorkRun[]> {
+  const runs: WorkRun[] = [];
+  for (const chunk of lookupChunks(runIds)) {
+    const rows = db.prepare(
+      `SELECT * FROM work_runs WHERE org_id = ? AND id IN (${chunk.map(() => "?").join(", ")})`,
+    ).all(orgId, ...chunk) as WorkRunRow[];
+    runs.push(...rows.map(toWorkRun));
+  }
+  return runs;
+}
 
 export async function getWorkItem(db: Database.Database, orgId: string, id: string): Promise<WorkItem | null> {
     const row = db
@@ -702,6 +759,22 @@ export async function listWorkDeliveriesForRuns(
   return rows.map(toWorkDelivery);
 }
 
+export async function listWorkDeliveriesForItems(
+  db: Database.Database,
+  orgId: string,
+  itemIds: readonly string[],
+): Promise<WorkDelivery[]> {
+  const deliveries: WorkDelivery[] = [];
+  for (const chunk of lookupChunks(itemIds)) {
+    const rows = db.prepare(
+      `SELECT * FROM work_deliveries WHERE org_id = ? AND work_item_id IN (${chunk.map(() => "?").join(", ")})
+       ORDER BY updated_at DESC, id`,
+    ).all(orgId, ...chunk) as WorkDeliveryRow[];
+    deliveries.push(...rows.map(toWorkDelivery));
+  }
+  return deliveries;
+}
+
 export async function getWorkRun(db: Database.Database, orgId: string, id: string): Promise<WorkRun | null> {
     const row = db
       .prepare(`SELECT * FROM work_runs WHERE org_id = ? AND id = ?`)
@@ -741,6 +814,34 @@ export async function listHiddenExecutorThreadIds(db: Database.Database, orgId: 
       .all(orgId) as Array<{ thread_id: string }>;
     return rows.map((row) => row.thread_id);
   }
+
+export async function listBoundPromptThreads(
+  db: Database.Database,
+  orgId: string,
+): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
+  const rows = db.prepare(`
+    SELECT thread_id, agent_thread_id FROM (
+      SELECT i.thread_id AS thread_id,
+             r.agent_thread_id AS agent_thread_id,
+             ROW_NUMBER() OVER (
+               PARTITION BY i.thread_id
+               ORDER BY r.updated_at ASC, r.id DESC
+             ) AS n
+      FROM work_runs r
+      JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+      WHERE r.org_id = ?
+        AND r.agent_thread_id IS NOT NULL
+        AND r.agent_thread_id <> ''
+        AND (i.recipe_id IS NULL OR i.recipe_id NOT LIKE 'system:%')
+        AND NOT EXISTS (
+          SELECT 1 FROM work_items w
+          WHERE w.org_id = r.org_id AND w.thread_id = r.agent_thread_id
+        )
+    )
+    WHERE n = 1
+  `).all(orgId) as Array<{ thread_id: string; agent_thread_id: string }>;
+  return rows;
+}
 
 async function putWorkRun(db: Database.Database, run: WorkRun): Promise<WorkRun> {
     return db.transaction(() => {

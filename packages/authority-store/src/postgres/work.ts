@@ -132,7 +132,9 @@ export async function putRecipe(db: PgSql, recipe: Recipe): Promise<Recipe> {
       );
       const previous = row ? toRecipe(row) : null;
       await writeRecipe(db, recipe, client);
-      if (previous) await rewriteRecipeHideOnSuccess(db, client, recipe);
+      if (previous && recipeHidesOnSuccess(previous) !== recipeHidesOnSuccess(recipe)) {
+        await rewriteRecipeHideOnSuccess(db, client, recipe);
+      }
     });
     return recipe;
   }
@@ -176,7 +178,9 @@ export async function putRecipeIfUnchanged(
     if (written === 0) {
       return { outcome: "conflict" };
     }
-    if (current) await rewriteRecipeHideOnSuccess(db, client, input.recipe);
+    if (current && recipeHidesOnSuccess(current) !== recipeHidesOnSuccess(input.recipe)) {
+      await rewriteRecipeHideOnSuccess(db, client, input.recipe);
+    }
     return { outcome: "applied", recipe: input.recipe };
   });
 }
@@ -206,6 +210,10 @@ export async function advanceRecipePullSchedule(
     );
     return true;
   });
+}
+
+function recipeHidesOnSuccess(recipe: Recipe): boolean {
+  return recipe.hide_on_success === true;
 }
 
 async function rewriteRecipeHideOnSuccess(db: PgSql, client: PoolClient, recipe: Recipe): Promise<void> {
@@ -429,6 +437,58 @@ export async function listWorkItems(db: PgSql, orgId: string, options?: { status
     );
     return rows.map(toWorkItem);
   }
+
+const LOOKUP_CHUNK = 200;
+
+function lookupChunks(ids: readonly string[]): string[][] {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    unique.push(id);
+  }
+  const chunks: string[][] = [];
+  for (let index = 0; index < unique.length; index += LOOKUP_CHUNK) {
+    chunks.push(unique.slice(index, index + LOOKUP_CHUNK));
+  }
+  return chunks;
+}
+
+export async function listWorkItemsByThreads(
+  db: PgSql,
+  orgId: string,
+  threadIds: readonly string[],
+): Promise<WorkItem[]> {
+  const items: WorkItem[] = [];
+  for (const chunk of lookupChunks(threadIds)) {
+    const marks = chunk.map((_, index) => `$${index + 2}`).join(", ");
+    const rows = await db.query<WorkItemRow>(
+      `SELECT * FROM work_items WHERE org_id = $1 AND thread_id IN (${marks})
+       ORDER BY updated_at DESC, id`,
+      [orgId, ...chunk],
+    );
+    items.push(...rows.map(toWorkItem));
+  }
+  return items;
+}
+
+export async function listWorkRunsByIds(
+  db: PgSql,
+  orgId: string,
+  runIds: readonly string[],
+): Promise<WorkRun[]> {
+  const runs: WorkRun[] = [];
+  for (const chunk of lookupChunks(runIds)) {
+    const marks = chunk.map((_, index) => `$${index + 2}`).join(", ");
+    const rows = await db.query<WorkRunRow>(
+      `SELECT * FROM work_runs WHERE org_id = $1 AND id IN (${marks})`,
+      [orgId, ...chunk],
+    );
+    runs.push(...rows.map(toWorkRun));
+  }
+  return runs;
+}
 
 export async function getWorkItem(db: PgSql, orgId: string, id: string): Promise<WorkItem | null> {
     const row = await db.queryOne<WorkItemRow>(
@@ -837,6 +897,25 @@ export async function listWorkDeliveriesForRuns(
   return rows.map(toWorkDelivery);
 }
 
+export async function listWorkDeliveriesForItems(
+  db: PgSql,
+  orgId: string,
+  itemIds: readonly string[],
+): Promise<WorkDelivery[]> {
+  const deliveries: WorkDelivery[] = [];
+  for (const chunk of lookupChunks(itemIds)) {
+    const marks = chunk.map((_, index) => `$${index + 2}`).join(", ");
+    const rows = await db.query<WorkDeliveryRow>(
+      `SELECT * FROM work_deliveries
+       WHERE org_id = $1 AND work_item_id IN (${marks})
+       ORDER BY updated_at DESC, id`,
+      [orgId, ...chunk],
+    );
+    deliveries.push(...rows.map(toWorkDelivery));
+  }
+  return deliveries;
+}
+
 export async function getWorkRun(db: PgSql, orgId: string, id: string): Promise<WorkRun | null> {
     const row = await db.queryOne<WorkRunRow>(
       `SELECT * FROM work_runs WHERE org_id = $1 AND id = $2`,
@@ -874,6 +953,34 @@ export async function listHiddenExecutorThreadIds(db: PgSql, orgId: string): Pro
     );
     return rows.map((row) => row.thread_id);
   }
+
+export async function listBoundPromptThreads(
+  db: PgSql,
+  orgId: string,
+): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
+  return db.query<{ thread_id: string; agent_thread_id: string }>(
+    `SELECT thread_id, agent_thread_id FROM (
+       SELECT i.thread_id AS thread_id,
+              r.agent_thread_id AS agent_thread_id,
+              ROW_NUMBER() OVER (
+                PARTITION BY i.thread_id
+                ORDER BY r.updated_at ASC, r.id DESC
+              ) AS n
+       FROM work_runs r
+       JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+       WHERE r.org_id = $1
+         AND r.agent_thread_id IS NOT NULL
+         AND r.agent_thread_id <> ''
+         AND (i.recipe_id IS NULL OR i.recipe_id NOT LIKE 'system:%')
+         AND NOT EXISTS (
+           SELECT 1 FROM work_items w
+           WHERE w.org_id = r.org_id AND w.thread_id = r.agent_thread_id
+         )
+     ) ranked
+     WHERE n = 1`,
+    [orgId],
+  );
+}
 
 async function putWorkRun(
   db: PgSql,

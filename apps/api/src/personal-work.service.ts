@@ -13,7 +13,6 @@ import {
   parseFlowConfig,
   recipeFieldsFromFlow,
   diagnoseWorkItemRunIdentity,
-  hiddenExecutorThreadIds,
   isActiveWorkStatus,
   ACTIVE_WORK_STATUSES,
   isDeadLetter,
@@ -1664,24 +1663,32 @@ export class PersonalWorkService implements OnModuleDestroy {
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const authority = host.get("authority");
-    const [items, runs, recipes, deliveries, stops] = await Promise.all([
-      authority.listWorkItems(orgId),
-      authority.listWorkRuns(orgId),
+    const threads = [...new Set(threadIds)];
+    if (threads.length === 0) return new Map();
+    const [items, recipes, stops] = await Promise.all([
+      authority.listWorkItemsByThreads(orgId, threads),
       authority.listRecipes(orgId),
-      authority.listWorkDeliveries(orgId),
       authority.listRecipeStops(orgId),
     ]);
     const visibleItems = items.filter((item) => !isSystemRecipeId(item.recipe_id));
-    const visibleItemIds = new Set(visibleItems.map((item) => item.id));
+    const runIds = visibleItems.flatMap((item) => item.current_run_id ? [item.current_run_id] : []);
+    const [runs, deliveries] = await Promise.all([
+      authority.listWorkRunsByIds(orgId, runIds),
+      authority.listWorkDeliveriesForItems(orgId, visibleItems.map((item) => item.id)),
+    ]);
+    const threadSet = new Set(threads);
     return workInboxFaces({
-      threadIds,
+      threadIds: threads,
       items: visibleItems,
-      runs: runs.filter((run) => visibleItemIds.has(run.work_item_id)),
+      runs,
       recipes: recipes.filter((recipe) => !isSystemRecipeId(recipe.id)),
-      deliveries: deliveries.filter((delivery) =>
-        visibleItemIds.has(delivery.work_item_id)),
+      deliveries,
       extraPrompts,
-      stops: new Set(stops.map((stop) => `${stop.recipe_id}\0${stop.thread_id}`)),
+      stops: new Set(
+        stops
+          .filter((stop) => threadSet.has(stop.thread_id))
+          .map((stop) => `${stop.recipe_id}\0${stop.thread_id}`),
+      ),
     });
   }
 
@@ -1692,11 +1699,10 @@ export class PersonalWorkService implements OnModuleDestroy {
     const items = await this.runtime
       .requireHost()
       .get("authority")
-      .listWorkItems(this.runtime.orgId());
+      .listWorkItems(this.runtime.orgId(), { statuses: [...ACTIVE_WORK_STATUSES] });
     return new Set(
       items
-        .filter((item) =>
-          isActiveWorkStatus(item.status) && !isSystemRecipeId(item.recipe_id))
+        .filter((item) => !isSystemRecipeId(item.recipe_id))
         .map((item) => item.thread_id),
     );
   }
@@ -1705,35 +1711,22 @@ export class PersonalWorkService implements OnModuleDestroy {
     if (!this.runtime.isReady()) {
       return new Set();
     }
-    const host = this.runtime.requireHost();
-    const orgId = this.runtime.orgId();
-    const [items, runs] = await Promise.all([
-      host.get("authority").listWorkItems(orgId),
-      host.get("authority").listWorkRuns(orgId),
-    ]);
-    return hiddenExecutorThreadIds(items, runs);
+    const ids = await this.runtime
+      .requireHost()
+      .get("authority")
+      .listHiddenExecutorThreadIds(this.runtime.orgId());
+    return new Set(ids);
   }
 
   async boundPromptThreads(): Promise<Map<string, string>> {
-    const hidden = await this.hiddenThreadIds();
-    if (hidden.size === 0) {
+    if (!this.runtime.isReady()) {
       return new Map();
     }
-    const host = this.runtime.requireHost();
-    const runs = await host.get("authority").listWorkRuns(this.runtime.orgId());
-    const items = await host.get("authority").listWorkItems(this.runtime.orgId());
-    const itemById = new Map(items.map((item) => [item.id, item]));
-    const bound = new Map<string, string>();
-    for (const run of runs) {
-      if (!run.agent_thread_id || !hidden.has(run.agent_thread_id)) {
-        continue;
-      }
-      const item = itemById.get(run.work_item_id);
-      if (item && !isSystemRecipeId(item.recipe_id)) {
-        bound.set(item.thread_id, run.agent_thread_id);
-      }
-    }
-    return bound;
+    const rows = await this.runtime
+      .requireHost()
+      .get("authority")
+      .listBoundPromptThreads(this.runtime.orgId());
+    return new Map(rows.map((row) => [row.thread_id, row.agent_thread_id]));
   }
 
   async promptTargetThread(
