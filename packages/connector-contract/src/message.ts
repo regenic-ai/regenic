@@ -110,7 +110,6 @@ export interface MessageSurface {
   turn?: MessageTurn;
   /** Present, including `{}`, when this record replaces the conversation's string bag. */
   conversation_attributes?: Record<string, string>;
-  usage?: RunUsage;
   forwarded_from?: ForwardedFrom;
   forwarded_to?: ForwardedTo;
 }
@@ -126,7 +125,6 @@ export function channelRecord(input: {
   activity?: ThreadActivity;
   turn?: MessageTurn;
   conversation_attributes?: Record<string, string>;
-  usage?: unknown;
   scope_id: string;
   scope_name?: string;
   conversation_kind?: string;
@@ -142,7 +140,6 @@ export function channelRecord(input: {
   forwarded_to?: ForwardedTo;
 }): IngestRecord {
   const unitKind = normalizeUnitKind(input.unit_kind);
-  const usage = runUsage(input.usage);
   const attributes = input.conversation_attributes !== undefined
     ? storedConversationAttributes(input.conversation_attributes)
     : undefined;
@@ -159,7 +156,6 @@ export function channelRecord(input: {
     ...(input.activity ? { activity: input.activity } : {}),
     ...(input.turn ? { turn: input.turn } : {}),
     ...(attributes !== undefined ? { conversation_attributes: attributes } : {}),
-    ...(usage ? { usage } : {}),
     ...(input.thread_facet ? { thread_facet: input.thread_facet } : {}),
     ...(input.type ? { type: input.type } : {}),
     ...(input.forwarded_from ? { forwarded_from: input.forwarded_from } : {}),
@@ -298,7 +294,6 @@ function readSurface(value: MessageSurface): MessageSurface {
   const attributes = Object.prototype.hasOwnProperty.call(value, "conversation_attributes")
     ? storedConversationAttributes(value.conversation_attributes)
     : undefined;
-  const usage = runUsage(value.usage);
   const forwardedFrom = readForwardedFrom(value.forwarded_from);
   const forwardedTo = readForwardedTo(value.forwarded_to);
   return {
@@ -316,7 +311,6 @@ function readSurface(value: MessageSurface): MessageSurface {
       : {}),
     ...(turn ? { turn } : {}),
     ...(attributes !== undefined ? { conversation_attributes: attributes } : {}),
-    ...(usage ? { usage } : {}),
     ...(forwardedFrom ? { forwarded_from: forwardedFrom } : {}),
     ...(forwardedTo ? { forwarded_to: forwardedTo } : {}),
   };

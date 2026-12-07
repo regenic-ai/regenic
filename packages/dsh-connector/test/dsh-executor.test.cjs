@@ -317,4 +317,33 @@ describe("dshTaskExecutor", () => {
       unbindLate();
     }
   });
+
+  it("gives one session counter to one run at a time", async () => {
+    const totals = {
+      uncached_input_tokens: 100,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      output_tokens: 10,
+    };
+    const unbind = bindDshSessionUsage("sess-share", async () => ({ ...totals }));
+    const open = { kind: "assistant", text: "Looking.", turn: { state: "open" } };
+    const ended = { kind: "assistant", text: "Done.", turn: { state: "ended", ok: true } };
+    const run = (id) => ({ id, agent_thread_id: "dsh:sess-share", status: "running" });
+    try {
+      await dshTaskExecutor.status(run("run-a"), ctx({ readTranscript: async () => open }));
+      await dshTaskExecutor.status(run("run-b"), ctx({ readTranscript: async () => open }));
+      totals.uncached_input_tokens = 130;
+      totals.output_tokens = 16;
+      const first = await dshTaskExecutor.status(run("run-a"), ctx({ readTranscript: async () => ended }));
+      assert.deepEqual(first.result.usage, { uncached_input_tokens: 30, output_tokens: 6 });
+      const early = await dshTaskExecutor.status(run("run-c"), ctx({ readTranscript: async () => ended }));
+      assert.equal(early.result?.usage, undefined);
+      totals.uncached_input_tokens = 150;
+      totals.output_tokens = 20;
+      const second = await dshTaskExecutor.status(run("run-b"), ctx({ readTranscript: async () => ended }));
+      assert.deepEqual(second.result.usage, { uncached_input_tokens: 20, output_tokens: 4 });
+    } finally {
+      unbind();
+    }
+  });
 });

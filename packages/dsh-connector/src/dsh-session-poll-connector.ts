@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import {
   INGEST_SCHEMA_VERSION,
   channelRecord,
-  runUsage,
   type ConnectorCursor,
   type IngestBatch,
   type IngestRecord,
@@ -10,7 +9,6 @@ import {
   type MessageKind,
   type MessageTurn,
   type PollResult,
-  type RunUsage,
   type SyncPollHint,
   type ThreadActivity,
 } from "@regenic/connector-contract";
@@ -29,7 +27,6 @@ export interface DshSurfaceEvent {
   actor_id: string;
   activity?: ThreadActivity;
   turn?: MessageTurn;
-  usage?: RunUsage;
   data: { content: Array<{ type: "text"; text: string }> };
 }
 
@@ -233,7 +230,6 @@ export class DshSessionPollConnector {
       actor_id: event.actor_id,
       activity: event.activity,
       turn: event.turn,
-      ...(event.usage ? { usage: event.usage } : {}),
       scope_id: this.options.session_id,
       type:
         event.activity === "working" || event.turn
@@ -313,7 +309,6 @@ export function toSurfaceEvent(event: DshHistoryEvent): DshSurfaceEvent[] {
       actor_id: classified.actor_id,
       activity: classified.activity,
       turn: classified.turn,
-      ...(classified.usage ? { usage: classified.usage } : {}),
       data: { content: [{ type: "text", text: classified.text }] },
     },
   ];
@@ -335,7 +330,6 @@ export function classifyDshHistoryEvent(event: DshHistoryEvent): {
   text: string;
   activity?: ThreadActivity;
   turn?: MessageTurn;
-  usage?: RunUsage;
 } | undefined {
   if (event.type === "user/message") {
     const text = extractTextBlocks(userMessageFromData(event.data));
@@ -386,7 +380,6 @@ export function classifyDshHistoryEvent(event: DshHistoryEvent): {
   }
   if (event.type === "turn/end") {
     const reason = turnEndReasonKind(event.data);
-    const usage = usageFromTurnEnd(event.data);
     return {
       type: "assistant/message",
       kind: "system",
@@ -398,7 +391,6 @@ export function classifyDshHistoryEvent(event: DshHistoryEvent): {
         ok: reason === "completed" || reason === "max-tokens",
         ...(reason ? { reason } : {}),
       },
-      ...(usage ? { usage } : {}),
     };
   }
   if (event.type === "tool/call") {
@@ -480,11 +472,6 @@ function workingMarker(latest: DshHistoryEvent): DshSurfaceEvent {
     turn: { state: "open" },
     data: { content: [{ type: "text", text: "Still working." }] },
   };
-}
-
-function usageFromTurnEnd(data: unknown): RunUsage | undefined {
-  if (!isObject(data)) return undefined;
-  return runUsage(data.usage) ?? (isObject(data.turn) ? runUsage(data.turn.usage) : undefined);
 }
 
 function turnEndReasonKind(data: unknown): string | undefined {

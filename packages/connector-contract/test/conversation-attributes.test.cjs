@@ -14,18 +14,17 @@ describe("conversation attributes and run usage", () => {
       scope_id: "order-1",
       text: "订单",
       conversation_attributes: { delivery_status: "待发布", "Bad-Key": "no", "": "no" },
-      usage: {
-        uncached_input_tokens: 2,
-        output_tokens: 1,
-        input_tokens: 9,
-        cost_amount: "1.00",
-        cost_currency: "USD",
-        model: "hidden",
-      },
     });
     const surface = surfaceFromParts(record.content);
     assert.deepEqual(surface.conversation_attributes, { delivery_status: "待发布" });
-    assert.deepEqual(surface.usage, { uncached_input_tokens: 2, output_tokens: 1 });
+    assert.equal("usage" in surface, false);
+    assert.equal(runUsage({
+      uncached_input_tokens: 2,
+      output_tokens: 1,
+      cost_amount: "1.00",
+      cost_currency: "USD",
+      model: "hidden",
+    }).uncached_input_tokens, 2);
     assert.equal(runUsage({ cost_amount: "1.00", cost_currency: "USD" }), undefined);
   });
 

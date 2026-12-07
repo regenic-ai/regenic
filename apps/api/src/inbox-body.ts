@@ -139,10 +139,10 @@ function presentInboxBodies(
   return next;
 }
 
-/** Inbox responses keep the visible surface and drop the conversation bag and run usage. */
+/** Inbox responses keep the visible surface and drop the conversation bag. A legacy usage field on an old message is dropped too. */
 export function publishedInboxBody(body: InboxBody): InboxBody {
-  const surface = body.surface;
-  if (!surface || (!("conversation_attributes" in surface) && !("usage" in surface))) {
+  const surface = body.surface as (InboxBody["surface"] & { usage?: unknown }) | undefined;
+  if (!surface || (!("conversation_attributes" in surface) && surface.usage === undefined)) {
     return body;
   }
   const { conversation_attributes: _attributes, usage: _usage, ...rest } = surface;

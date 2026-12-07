@@ -9,7 +9,9 @@ import { runUsage, type RunUsage } from "@regenic/connector-contract";
 const readers = new Map<string, { reads: Array<() => Promise<RunUsage | undefined>> }>();
 const baselines = new Map<string, RunUsage>();
 const reported = new Map<string, RunUsage>();
+const settled = new Set<string>();
 const unmeasured = new Set<string>();
+const ledgers = new Map<string, { owner?: string; waiting: string[] }>();
 
 const USAGE_KEYS = [
   "uncached_input_tokens",
@@ -40,8 +42,10 @@ export function bindDshSessionUsage(
 }
 
 /**
- * Capture the session total for this run. A later status keeps that total
- * unless `refresh` starts the run again. A failed read leaves the previous total.
+ * Capture the session total for this run. One session has one open measurement.
+ * A second run waits, then starts from the total left by the run that finishes
+ * first. A later status keeps that total unless `refresh` starts the run again.
+ * A failed read leaves the previous total.
  */
 export async function rememberDshUsageBaseline(
   sessionId: string,
@@ -51,20 +55,28 @@ export async function rememberDshUsageBaseline(
   const slot = runSlot(sessionId, runId);
   if (options?.refresh) {
     reported.delete(slot);
+    settled.delete(slot);
     unmeasured.delete(slot);
-  } else if (baselines.has(slot)) {
+  } else if (baselines.has(slot) || unmeasured.has(slot) || settled.has(slot)) {
+    return;
+  }
+  const ledger = ledgerFor(sessionId);
+  if (ledger.owner && ledger.owner !== runId) {
+    if (!ledger.waiting.includes(runId)) ledger.waiting.push(runId);
     return;
   }
   const totals = await readTotals(sessionId);
   if (!totals) return;
+  ledger.owner = runId;
   baselines.set(slot, totals);
 }
 
 /**
  * Increase since this run's baseline. Repeated completion polls return the
- * same increase. A run first seen after it ended is left uncounted, so a
- * later poll cannot turn the session total into this run. A failed read
- * before the first report means this run has no count.
+ * same increase. A run that ends before it owns the session counter is left
+ * uncounted. A run first seen after it ended is left uncounted, so a later
+ * poll cannot turn the session total into this run. A failed read before the
+ * first report means this run has no count.
  */
 export async function takeDshRunUsage(
   sessionId: string,
@@ -74,18 +86,46 @@ export async function takeDshRunUsage(
   if (unmeasured.has(slot)) return undefined;
   const already = reported.get(slot);
   if (already) return already;
-  const totals = await readTotals(sessionId);
-  if (!totals) return undefined;
+  if (settled.has(slot)) return undefined;
   const previous = baselines.get(slot);
   if (!previous) {
-    baselines.set(slot, totals);
+    const totals = await readTotals(sessionId);
+    if (!totals) return undefined;
     unmeasured.add(slot);
+    releaseIfOwner(sessionId, runId, totals);
     return undefined;
   }
+  const totals = await readTotals(sessionId);
+  if (!totals) return undefined;
   const delta = usageSince(previous, totals);
-  if (delta) reported.set(slot, delta);
   baselines.set(slot, totals);
+  settled.add(slot);
+  if (delta) reported.set(slot, delta);
+  releaseIfOwner(sessionId, runId, totals);
   return delta;
+}
+
+function ledgerFor(sessionId: string): { owner?: string; waiting: string[] } {
+  const current = ledgers.get(sessionId);
+  if (current) return current;
+  const created = { waiting: [] as string[] };
+  ledgers.set(sessionId, created);
+  return created;
+}
+
+function releaseIfOwner(sessionId: string, runId: string, totals: RunUsage): void {
+  const ledger = ledgers.get(sessionId);
+  if (!ledger) return;
+  ledger.waiting = ledger.waiting.filter((id) => id !== runId);
+  if (ledger.owner !== runId) return;
+  while (ledger.waiting.length > 0) {
+    const next = ledger.waiting.shift();
+    if (!next || unmeasured.has(runSlot(sessionId, next))) continue;
+    ledger.owner = next;
+    baselines.set(runSlot(sessionId, next), totals);
+    return;
+  }
+  ledger.owner = undefined;
 }
 
 function runSlot(sessionId: string, runId: string): string {
@@ -100,9 +140,13 @@ function dropRunSlots(sessionId: string): void {
   for (const slot of reported.keys()) {
     if (slot.startsWith(prefix)) reported.delete(slot);
   }
+  for (const slot of settled) {
+    if (slot.startsWith(prefix)) settled.delete(slot);
+  }
   for (const slot of unmeasured) {
     if (slot.startsWith(prefix)) unmeasured.delete(slot);
   }
+  ledgers.delete(sessionId);
 }
 
 async function readTotals(sessionId: string): Promise<RunUsage | undefined> {
