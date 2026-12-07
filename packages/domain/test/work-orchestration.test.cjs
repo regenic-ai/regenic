@@ -967,11 +967,13 @@ describe("session job face and wait status", () => {
         kind: "assistant",
         text: "The travel request is approved.",
         turn: { state: "ended", ok: true, reason: "completed" },
+        usage: { output_tokens: 9 },
       },
     });
     assert.equal(ended.state, "exited");
     assert.equal(ended.ok, true);
     assert.equal(ended.result.summary, "The travel request is approved.");
+    assert.equal(ended.result.usage, undefined);
 
     const failed = waitFromAbsentee({
       prompts: [],

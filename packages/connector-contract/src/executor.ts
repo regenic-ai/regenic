@@ -7,12 +7,12 @@ import type { MessageKind, MessageTurn, RunUsage } from "./message";
 /** Plan 9 con vs rx; CTSS foreground vs absentee. */
 export type AttachMode = "interactive" | "absentee";
 
+/** Conversation face for absentee wait. Usage belongs on the run result. */
 export interface Transcript {
   kind: MessageKind;
   text?: string;
   activity?: string;
   turn?: MessageTurn;
-  usage?: RunUsage;
 }
 
 /**
@@ -379,11 +379,10 @@ function exitedFromTranscript(
   ok: boolean,
 ): WaitStatus {
   const summary = transcript?.text?.trim();
-  const usage = transcript?.usage;
   return {
     state: "exited",
     ok,
-    result: summary || usage ? { summary: summary ?? "", ...(usage ? { usage } : {}) } : undefined,
+    ...(summary ? { result: { summary } } : {}),
     transcript,
   };
 }

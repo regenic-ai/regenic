@@ -127,11 +127,11 @@ Each executor must:
   ship a private HTTP client.
 - Use `WaitStatus` (wait / notify) as the completion contract. Words in a
   bubble are not exit.
-- When the run reports usage, put four non-negative integers on `result.usage`
-  or the ended turn's `transcript.usage`: `uncached_input_tokens`,
-  `cache_read_tokens`, `cache_write_tokens`, `output_tokens`. An omitted count
-  stays absent. Do not report an amount, a currency or a model. Regenic does
-  not price a run.
+- When the run reports usage, put four non-negative integers on the returned
+  `result.usage`: `uncached_input_tokens`, `cache_read_tokens`,
+  `cache_write_tokens`, `output_tokens`. An omitted count stays absent. The
+  conversation face does not carry usage. Do not report an amount, a currency
+  or a model. Regenic does not price a run.
 - Read credentials from environment variables, or from a name that points
   at one. The install form does not accept tokens.
 - Fail independently. One install must not stall another.
