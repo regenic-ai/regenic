@@ -38,6 +38,10 @@ const presenters: Partial<
     message: streamBannerMessage(anomaly),
     hint: anomaly.note,
   }),
+  pull_failed: (anomaly) => ({
+    message: anomaly.detail?.trim() || t("chrome.connectorStreamError"),
+    hint: anomaly.note,
+  }),
 };
 
 export function bannerAlerts(anomalies: readonly ConnectorAnomaly[]): ConnectorAlert[] {
@@ -45,7 +49,7 @@ export function bannerAlerts(anomalies: readonly ConnectorAnomaly[]): ConnectorA
   const seen = new Set<string>();
   for (const anomaly of anomalies) {
     const present = presenters[anomaly.kind];
-    if (!present) {
+    if (!present || pullDetailAlreadyOnStream(anomaly, anomalies)) {
       continue;
     }
     const copy = present(anomaly);
@@ -63,6 +67,22 @@ export function bannerAlerts(anomalies: readonly ConnectorAnomaly[]): ConnectorA
     alerts.push(alert);
   }
   return alerts;
+}
+
+function pullDetailAlreadyOnStream(
+  anomaly: ConnectorAnomaly,
+  anomalies: readonly ConnectorAnomaly[],
+): boolean {
+  if (anomaly.kind !== "pull_failed") {
+    return false;
+  }
+  const detail = anomaly.detail?.trim() ?? "";
+  if (!detail) {
+    return false;
+  }
+  return anomalies.some((other) =>
+    other.kind === "stream_failed" && other.detail?.trim() === detail
+  );
 }
 
 export function hasBanner(anomalies: readonly ConnectorAnomaly[]): boolean {

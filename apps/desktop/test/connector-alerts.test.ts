@@ -391,6 +391,67 @@ describe("connector alerts", () => {
     ]);
   });
 
+  it("does not give a pull-wide error the connector of a different stream failure", () => {
+    const view = engine({
+      installations: [
+        installation({
+          id: "feishu-1",
+          connector_type: "feishu",
+          label: "Feishu",
+          channel_label: "飞书",
+        }),
+        installation({ id: "dsh-1", connector_type: "dsh-session", label: "DSH" }),
+      ],
+      pull: pull({
+        last_error: "Cannot reach upstream: fetch failed",
+        streams: [
+          {
+            stream_key: "feishu-1:chat:oc_1",
+            thread_id: "feishu:oc_1",
+            label: "重点项目进度通知群",
+            phase: "error",
+            last_error: "Push ingest queue is full (installation)",
+          },
+        ],
+      }),
+    });
+    const facts = connectorAnomalies(view);
+    const pullFact = facts.find((item) => item.kind === "pull_failed");
+    assert.equal(pullFact?.installationId, null);
+    assert.equal(pullFact?.connectorName, "");
+    const alerts = bannerAlerts(facts);
+    const pullAlert = alerts.find((item) => item.message === "Cannot reach upstream: fetch failed");
+    assert.equal(pullAlert?.name, "app");
+    assert.equal(pullAlert?.installationId, null);
+    assert.equal(
+      alerts.find((item) => item.message.includes("Push ingest"))?.name,
+      "飞书",
+    );
+  });
+
+  it("does not repeat a pull error already shown on its stream", () => {
+    const view = engine({
+      pull: pull({
+        last_error: "token expired",
+        streams: [
+          {
+            stream_key: "inst-1:chat:oc_1",
+            thread_id: null,
+            label: "陈静",
+            phase: "error",
+            last_error: "token expired",
+          },
+        ],
+      }),
+    });
+    const facts = connectorAnomalies(view);
+    assert.equal(facts.some((item) => item.kind === "pull_failed"), true);
+    const alerts = bannerAlerts(facts);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].name, "Feishu");
+    assert.equal(alerts[0].message, "陈静: token expired");
+  });
+
   it("prefers channel_label for display names", () => {
     assert.equal(
       connectorDisplayName(installation({ channel_label: "Feishu 飞书" })),
