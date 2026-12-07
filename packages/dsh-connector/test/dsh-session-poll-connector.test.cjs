@@ -571,29 +571,27 @@ describe("DshSessionPollConnector", () => {
     );
   });
 
-  it("attaches session projection token totals to a completed turn", async () => {
+  it("reports the increase since the last session total, on the newest ended turn", async () => {
+    let reads = 0;
     const connector = new DshSessionPollConnector(
       {
         async sessionHistory() {
-          return {
-            hasMore: false,
-            events: [
-              {
-                type: "turn/end",
-                seq: 6,
-                time: 1_724_208_004_500,
-                data: { turn: 1, reason: { kind: "completed" } },
-              },
-            ],
-          };
+          if (reads === 0) {
+            return {
+              hasMore: false,
+              events: [
+                turnEnd(4),
+                turnEnd(6),
+              ],
+            };
+          }
+          return { hasMore: false, events: [turnEnd(8)] };
         },
         async sessionTokenUsage() {
-          return {
-            uncached_input_tokens: 100,
-            cache_read_tokens: 40,
-            cache_write_tokens: 0,
-            output_tokens: 10,
-          };
+          reads += 1;
+          return reads === 1
+            ? { uncached_input_tokens: 100, cache_read_tokens: 40, cache_write_tokens: 0, output_tokens: 10 }
+            : { uncached_input_tokens: 130, cache_read_tokens: 40, cache_write_tokens: 1, output_tokens: 16 };
         },
       },
       {
@@ -603,13 +601,57 @@ describe("DshSessionPollConnector", () => {
         now: () => "2026-08-21T00:00:00.000Z",
       },
     );
-    const result = await connector.poll(null);
-    assert.deepEqual(surfaceOf(result.batch.records[0]).usage, {
-      uncached_input_tokens: 100,
-      cache_read_tokens: 40,
-      cache_write_tokens: 0,
-      output_tokens: 10,
+    const first = await connector.poll(null);
+    assert.equal(surfaceOf(first.batch.records[0]).usage, undefined);
+    assert.equal(surfaceOf(first.batch.records[1]).usage, undefined);
+    assert.equal(first.next_cursor, "6+100,40,0,10");
+
+    const second = await connector.poll({ value: first.next_cursor });
+    assert.deepEqual(surfaceOf(second.batch.records[0]).usage, {
+      uncached_input_tokens: 30,
+      cache_write_tokens: 1,
+      output_tokens: 6,
     });
+    assert.equal(second.next_cursor, "8+130,40,1,16");
+  });
+
+  it("keeps an ended turn when the session total cannot be read", async () => {
+    let fail = true;
+    const connector = new DshSessionPollConnector(
+      {
+        async sessionHistory() {
+          return {
+            hasMore: false,
+            events: [
+              {
+                type: "user/message",
+                seq: 7,
+                time: 1_724_208_004_000,
+                data: { content: [{ type: "text", text: "继续" }] },
+              },
+              turnEnd(8),
+            ],
+          };
+        },
+        async sessionTokenUsage() {
+          if (fail) throw new Error("projections down");
+          return { uncached_input_tokens: 100, cache_read_tokens: 40, cache_write_tokens: 0, output_tokens: 12 };
+        },
+      },
+      {
+        connector_id: "dsh-session",
+        org_id: "local-owner",
+        session_id: "sess-usage",
+        now: () => "2026-08-21T00:00:00.000Z",
+      },
+    );
+    const held = await connector.poll({ value: "6+100,40,0,10" });
+    assert.deepEqual(held.batch.records.map((record) => record.external_id), ["sess-usage:7"]);
+    assert.equal(held.next_cursor, "7+100,40,0,10");
+    fail = false;
+    const retried = await connector.poll({ value: held.next_cursor });
+    assert.equal(retried.batch.records[0].external_id, "sess-usage:8");
+    assert.deepEqual(surfaceOf(retried.batch.records[0]).usage, { output_tokens: 2 });
   });
 
   it("keeps working after an assistant face while the DSH turn is still open", async () => {
@@ -777,6 +819,15 @@ function surfaceKind(record) {
 
 function surfaceActivity(record) {
   return surfaceOf(record).activity;
+}
+
+function turnEnd(seq) {
+  return {
+    type: "turn/end",
+    seq,
+    time: 1_724_208_004_500,
+    data: { turn: 1, reason: { kind: "completed" } },
+  };
 }
 
 function surfaceOf(record) {

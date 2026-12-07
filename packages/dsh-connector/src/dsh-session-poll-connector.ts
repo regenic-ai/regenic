@@ -66,6 +66,8 @@ export class DshSessionPollConnector {
   private readonly pageSize: number;
   private readonly maxHistoryPages: number;
   private readonly now: () => string;
+  /** Last session totals successfully read. The cursor carries the same baseline. */
+  private usageBaseline: RunUsage | undefined;
 
   constructor(
     private readonly client: DshSessionHistoryClient,
@@ -107,10 +109,14 @@ export class DshSessionPollConnector {
     if (live) {
       return live;
     }
-    const { afterSeq, resumeBefore } = parseCursor(cursor);
-    const collected = await this.collectHistoryAfter(afterSeq, resumeBefore);
+    const parsed = readCursor(cursor);
+    this.rememberBaseline(parsed.baseline);
+    const collected = await this.collectHistoryAfter(parsed.afterSeq, parsed.resumeBefore);
     if (!collected.reached) {
-      const nextCursor = formatResumeCursor(afterSeq, collected.resumeBefore);
+      const nextCursor = decorateCursor(
+        formatResumeCursor(parsed.afterSeq, collected.resumeBefore),
+        this.usageBaseline,
+      );
       this.lastSurfacePage = { events: [], hasMore: true };
       return {
         ...this.toPollResult(cursor?.value, nextCursor, []),
@@ -118,30 +124,38 @@ export class DshSessionPollConnector {
         poll_hint: dshPollHint(nextCursor, true),
       };
     }
-    const surface = toSurfaceEvents(collected.events).filter((event) => event.seq > afterSeq);
+    const surface = toSurfaceEvents(collected.events).filter((event) => event.seq > parsed.afterSeq);
     const window = surface.slice(0, this.pageSize);
-    await this.attachTokenUsage(window);
+    const attached = await this.attachTokenUsage(window, this.usageBaseline);
+    this.rememberBaseline(attached.baseline);
+    const holdFromSeq = attached.holdFromSeq;
+    const emit = holdFromSeq === undefined
+      ? window
+      : window.filter((event) => event.seq < holdFromSeq);
     // Prefer surface progress; if everything was invisible, still advance past
     // the raw history we walked so tip polls do not restart from seq -1.
+    // A usage read that failed keeps the ended turn for the next poll.
     const collectedSeqs = collected.events
       .map((event) => event.seq)
       .filter((seq) => Number.isInteger(seq));
     const maxCollected =
       collectedSeqs.length > 0 ? Math.max(...collectedSeqs) : undefined;
-    const nextCursor = window.length > 0
-      ? String(window[window.length - 1].seq)
-      : maxCollected !== undefined
-        ? String(maxCollected)
-        : afterSeq >= 0
-          ? String(afterSeq)
-          : "-1";
-    this.lastSurfacePage = {
-      events: window,
-      hasMore: surface.length > window.length,
-    };
+    const rawNext = holdFromSeq !== undefined && emit.length === 0
+      ? parsed.bare
+      : emit.length > 0
+        ? String(emit[emit.length - 1].seq)
+        : maxCollected !== undefined
+          ? String(maxCollected)
+          : parsed.afterSeq >= 0
+            ? String(parsed.afterSeq)
+            : "-1";
+    const nextCursor = decorateCursor(rawNext, this.usageBaseline);
+    const moreHistory = surface.length > window.length || holdFromSeq !== undefined;
+    this.lastSurfacePage = { events: emit, hasMore: moreHistory };
     return {
-      ...this.toPollResult(cursor?.value, nextCursor, window),
-      poll_hint: dshPollHint(nextCursor, surface.length > window.length),
+      ...this.toPollResult(cursor?.value, nextCursor, emit),
+      ...(holdFromSeq !== undefined && emit.length === 0 ? { has_more: true } : {}),
+      poll_hint: dshPollHint(nextCursor, moreHistory),
     };
   }
 
@@ -188,20 +202,31 @@ export class DshSessionPollConnector {
   }
 
   private async pollLive(cursor: ConnectorCursor | null): Promise<PollResult | undefined> {
-    const events = this.options.live?.drain(this.options.session_id) ?? [];
-    if (events.length === 0) {
-      return undefined;
-    }
-    const { afterSeq } = parseCursor(cursor);
-    const surface = toSurfaceEvents(events).filter((event) => event.seq > afterSeq);
+    const live = this.options.live;
+    if (!live) return undefined;
+    const buffered = live.peek(this.options.session_id);
+    if (buffered.length === 0) return undefined;
+    const parsed = readCursor(cursor);
+    this.rememberBaseline(parsed.baseline);
+    const surface = toSurfaceEvents(buffered).filter((event) => event.seq > parsed.afterSeq);
     if (surface.length === 0) {
+      live.consume(this.options.session_id, new Set(buffered.map((event) => event.seq)));
       return undefined;
     }
-    await this.attachTokenUsage(surface);
-    this.lastSurfacePage = { events: surface, hasMore: false };
-    const keepCursor = cursor?.value;
+    const attached = await this.attachTokenUsage(surface, this.usageBaseline);
+    this.rememberBaseline(attached.baseline);
+    const holdFromSeq = attached.holdFromSeq;
+    const emit = holdFromSeq === undefined
+      ? surface
+      : surface.filter((event) => event.seq < holdFromSeq);
+    const consumed = buffered.filter((event) =>
+      holdFromSeq === undefined || event.seq < holdFromSeq);
+    live.consume(this.options.session_id, new Set(consumed.map((event) => event.seq)));
+    if (emit.length === 0) return undefined;
+    this.lastSurfacePage = { events: emit, hasMore: false };
+    const keepCursor = decorateCursor(cursor?.value, this.usageBaseline);
     return {
-      ...this.toPollResult(keepCursor, keepCursor, surface, true),
+      ...this.toPollResult(keepCursor, keepCursor, emit, true),
       poll_hint: dshPollHint(keepCursor, false),
     };
   }
@@ -226,17 +251,36 @@ export class DshSessionPollConnector {
     return { batch, next_cursor: nextCursor };
   }
 
-  private async attachTokenUsage(events: DshSurfaceEvent[]): Promise<void> {
+  private rememberBaseline(baseline: RunUsage | undefined): void {
+    if (baseline) this.usageBaseline = baseline;
+  }
+
+  /**
+   * Session projections are cumulative. The first successful read only stores
+   * that total. A later ended turn gets the increase, and only the newest one
+   * in this page. A failed read leaves that turn uncommitted when a baseline
+   * already exists, so the next poll can still attach the increase.
+   */
+  private async attachTokenUsage(
+    events: DshSurfaceEvent[],
+    baseline: RunUsage | undefined,
+  ): Promise<{ baseline?: RunUsage; holdFromSeq?: number }> {
     const ended = events.filter((event) => event.turn?.state === "ended" && !event.usage);
-    if (ended.length === 0 || !this.client.sessionTokenUsage) return;
-    let usage: RunUsage | undefined;
+    if (ended.length === 0 || !this.client.sessionTokenUsage) return { baseline };
+    let totals: RunUsage | undefined;
     try {
-      usage = await this.client.sessionTokenUsage(this.options.session_id);
+      totals = await this.client.sessionTokenUsage(this.options.session_id);
     } catch {
-      return;
+      if (!baseline) return { baseline };
+      return { baseline, holdFromSeq: ended[ended.length - 1].seq };
     }
-    if (!usage) return;
-    for (const event of ended) event.usage = usage;
+    if (!totals) return { baseline };
+    const absolute = absoluteUsage(totals);
+    if (baseline) {
+      const delta = usageSince(baseline, absolute);
+      if (delta) ended[ended.length - 1].usage = delta;
+    }
+    return { baseline: absolute };
   }
 
   private toRecord(event: DshSurfaceEvent): IngestRecord {
@@ -503,6 +547,47 @@ function usageFromTurnEnd(data: unknown): RunUsage | undefined {
   return runUsage(data.usage) ?? (isObject(data.turn) ? runUsage(data.turn.usage) : undefined);
 }
 
+const USAGE_KEYS = [
+  "uncached_input_tokens",
+  "cache_read_tokens",
+  "cache_write_tokens",
+  "output_tokens",
+] as const;
+const USAGE_TAIL = /\+(\d{1,10}),(\d{1,10}),(\d{1,10}),(\d{1,10})$/;
+
+function absoluteUsage(usage: RunUsage): RunUsage {
+  return {
+    uncached_input_tokens: usage.uncached_input_tokens ?? 0,
+    cache_read_tokens: usage.cache_read_tokens ?? 0,
+    cache_write_tokens: usage.cache_write_tokens ?? 0,
+    output_tokens: usage.output_tokens ?? 0,
+  };
+}
+
+/** Increase since the last session total. A reset reports the new total. */
+function usageSince(baseline: RunUsage, next: RunUsage): RunUsage | undefined {
+  const delta: RunUsage = {};
+  for (const key of USAGE_KEYS) {
+    const after = next[key] ?? 0;
+    const before = baseline[key] ?? 0;
+    const diff = after - before;
+    if (diff > 0) delta[key] = diff;
+    else if (diff < 0) delta[key] = after;
+  }
+  return runUsage(delta);
+}
+
+function encodeUsage(usage: RunUsage): string {
+  return USAGE_KEYS.map((key) => String(usage[key] ?? 0)).join(",");
+}
+
+function decorateCursor(cursor: string | undefined, baseline: RunUsage | undefined): string | undefined {
+  if (!cursor) return cursor;
+  const bare = cursor.replace(USAGE_TAIL, "");
+  if (!baseline) return bare;
+  return `${bare}+${encodeUsage(baseline)}`;
+}
+
 function turnEndReasonKind(data: unknown): string | undefined {
   if (!isObject(data)) {
     return undefined;
@@ -513,22 +598,40 @@ function turnEndReasonKind(data: unknown): string | undefined {
   return typeof data.kind === "string" ? data.kind : undefined;
 }
 
-function parseCursor(cursor: ConnectorCursor | null): {
+function readCursor(cursor: ConnectorCursor | null): {
   afterSeq: number;
   resumeBefore?: number;
+  baseline?: RunUsage;
+  bare?: string;
 } {
   if (!cursor?.value) {
     return { afterSeq: -1 };
   }
-  const exact = /^(-1|\d+)$/.exec(cursor.value);
+  const tail = USAGE_TAIL.exec(cursor.value);
+  const bare = tail ? cursor.value.slice(0, tail.index) : cursor.value;
+  const baseline = tail ? usageFromCursor(tail) : undefined;
+  const exact = /^(-1|\d+)$/.exec(bare);
   if (exact) {
-    return { afterSeq: Number(exact[1]) };
+    return { afterSeq: Number(exact[1]), baseline, bare };
   }
-  const resume = /^(-1|\d+):(\d+)$/.exec(cursor.value);
+  const resume = /^(-1|\d+):(\d+)$/.exec(bare);
   if (resume) {
-    return { afterSeq: Number(resume[1]), resumeBefore: Number(resume[2]) };
+    return { afterSeq: Number(resume[1]), resumeBefore: Number(resume[2]), baseline, bare };
   }
   throw new DshApiError(`DSH cursor is invalid: ${cursor.value}`);
+}
+
+function usageFromCursor(match: RegExpExecArray): RunUsage {
+  const numbers = [1, 2, 3, 4].map((index) => Number(match[index]));
+  if (numbers.some((value) => !Number.isInteger(value) || value < 0 || value > 1_000_000_000)) {
+    throw new DshApiError("DSH cursor usage is invalid", "internal");
+  }
+  return {
+    uncached_input_tokens: numbers[0],
+    cache_read_tokens: numbers[1],
+    cache_write_tokens: numbers[2],
+    output_tokens: numbers[3],
+  };
 }
 
 function formatResumeCursor(afterSeq: number, resumeBefore: number): string {
@@ -539,10 +642,11 @@ export function dshPollHint(
   nextCursor: string | undefined,
   hasMore: boolean,
 ): SyncPollHint {
-  if (!nextCursor) {
+  const bare = nextCursor?.replace(USAGE_TAIL, "");
+  if (!bare) {
     return { live_seeded: false, history_pending: false };
   }
-  if (/^(-1|\d+):(\d+)$/.test(nextCursor)) {
+  if (/^(-1|\d+):(\d+)$/.test(bare)) {
     return { live_seeded: false, history_pending: true };
   }
   return {

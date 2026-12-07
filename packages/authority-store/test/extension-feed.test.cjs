@@ -175,11 +175,12 @@ describe("extension change feed", () => {
             model: "hidden-model",
           },
         }),
-        "2026-12-01T00:00:00.000Z",
-        "2026-12-01T00:00:01.000Z",
+        "2020-01-01T00:00:00.000Z",
+        "2020-01-01T00:00:01.000Z",
       );
       const runs = feed.read(renamed.next, 10, ["work_run"]);
       const run = runs.changes.find((change) => change.record_id === "run-1");
+      assert.ok(Date.parse(run.at) > Date.now() - 60_000);
       assert.equal(run.record.result_summary, "已回复达人");
       assert.equal(run.record.uncached_input_tokens, 12);
       assert.equal(run.record.cache_read_tokens, 4);

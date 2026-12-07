@@ -30,11 +30,13 @@
 
 键的含义只有写它的连接器知道，所以名字也由它声明：`subjectCatalog()` 的 `conversation_fields` 是 `{ key, label }` 列表，`label` 是文案引用，走连接器自己的多语言表。最多 8 项；键不合规则或重复的项被忽略。
 
-扩展调用 `GET /v1/extension/sources?locale=`，拿到每个已加载渠道的 `label` 和解析好的 `conversation_fields`。只有订阅了 `conversation` 的扩展拿得到字段名。没声明的键显示键名。扩展不得按渠道 id 或键名写死显示名；连接器也不知道有哪些扩展。
+扩展调用 `GET /v1/extension/sources?locale=`，拿到每个已加载驱动的 `label` 和解析好的 `conversation_fields`。列表不是已安装渠道；驱动离开进程后才消失。只有订阅了 `conversation` 的扩展拿得到字段名。没声明的键显示键名。扩展不得按渠道 id 或键名写死显示名；连接器也不知道有哪些扩展。
 
 ## 3. 用量
 
-`RunUsage` 只有 `uncached_input_tokens`、`cache_read_tokens`、`cache_write_tokens`、`output_tokens`。每一项是 0 到 10 亿的整数。没上报的项不存在，不用 0 填充。结果里的金额、币种、模型或其他 token 字段被丢掉。
+`RunUsage` 只有 `uncached_input_tokens`、`cache_read_tokens`、`cache_write_tokens`、`output_tokens`。每一项是 0 到 10 亿的整数。没上报的项不存在，不用 0 填充。结果里的金额、币种、模型或其他 token 字段被丢掉。写在 `work_run` 上的数是这一次运行的增量，扩展可以把各次运行相加。
+
+DSH 的会话投影是累计值。连接器第一次成功读到它时只记住基线，不写进任何回合。之后每个新结束的回合只带上相对基线的增量，同一页里多个结束回合只记在最新的一个上。已经有基线时如果这次读取失败，该结束回合先不入库，下一轮再试。
 
 变更流的 `work_run` 只发布这四项和最多 200 字的 `result_summary`。没有就是 `null`。
 

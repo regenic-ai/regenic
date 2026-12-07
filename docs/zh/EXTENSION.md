@@ -178,7 +178,7 @@ interface SourceCatalog {
 }
 ```
 
-`source` 与变更流里的 `source` 相同。`label` 和字段名由连接器在 `subjectCatalog()` 里声明，内核按 `locale` 解析后原样转交，不解释含义。只有订阅了 `conversation` 的扩展拿得到 `conversation_fields`，否则是空数组。渠道卸载后就不在列表里；没声明的键，扩展直接显示键名。扩展不得按渠道 id 或键名写死显示名。
+`source` 与变更流里的 `source` 相同。`label` 和字段名由连接器在 `subjectCatalog()` 里声明，内核按 `locale` 解析后原样转交，不解释含义。只有订阅了 `conversation` 的扩展拿得到 `conversation_fields`，否则是空数组。列表是本进程已加载的驱动，不是已安装的渠道；卸掉一次安装不会把仍加载的驱动移出列表，驱动离开进程后才消失。没声明的键，扩展直接显示键名。扩展不得按渠道 id 或键名写死显示名。
 
 内核为此要做的事：
 
