@@ -19,6 +19,7 @@ import {
 import { dshLocaleTables } from "./locales";
 import { resolveOperatorDshBaseUrl } from "./dsh-url";
 import { ensureDshContextPatch } from "./dsh-context-patch";
+import { rememberDshUsageBaseline, takeDshRunUsage } from "./dsh-run-usage";
 
 export const DSH_PROMPT_FIELD = "prompt";
 export const DSH_SKILL_FIELD = "skill";
@@ -154,6 +155,9 @@ export const dshTaskExecutor: TaskExecutor = {
     if (!withTask) {
       await ctx.writeStdin(thread, stdin);
     }
+    if (input.run_id) {
+      await rememberDshUsageBaseline(thread.target, input.run_id, { refresh: true });
+    }
     return {
       external_run_id: sysoutId,
       agent_thread_id: sysoutId,
@@ -185,12 +189,34 @@ export const dshTaskExecutor: TaskExecutor = {
     }
     const prompts = await ctx.listPrompts(thread);
     const transcript = await ctx.readTranscript(sysoutId);
-    return handleFromWait(waitFromAbsentee({ prompts, transcript }), {
+    const handle = handleFromWait(waitFromAbsentee({ prompts, transcript }), {
       external_run_id: sysoutId,
       sysout_id: sysoutId,
     });
+    if (handle.status === "completed" || handle.status === "failed") {
+      return withRunUsage(handle, thread.target, run.id);
+    }
+    await rememberDshUsageBaseline(thread.target, run.id);
+    return handle;
   },
 };
+
+async function withRunUsage(
+  handle: ExecutorRunHandle,
+  sessionId: string,
+  runId: string,
+): Promise<ExecutorRunHandle> {
+  const usage = await takeDshRunUsage(sessionId, runId);
+  if (!usage) return handle;
+  return {
+    ...handle,
+    result: {
+      summary: handle.result?.summary ?? "",
+      ...handle.result,
+      usage,
+    },
+  };
+}
 
 export function dshCanReadLocalWorkspace(
   env: NodeJS.ProcessEnv = process.env,

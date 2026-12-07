@@ -97,23 +97,10 @@ export class DshSessionLiveHub {
     return true;
   }
 
-  peek(sessionId: string): DshHistoryEvent[] {
-    return [...(this.buffers.get(sessionId) ?? [])];
-  }
-
   drain(sessionId: string): DshHistoryEvent[] {
     const events = this.buffers.get(sessionId) ?? [];
     this.buffers.delete(sessionId);
     return events;
-  }
-
-  /** Drop events the poll has accepted. Anything offered since `peek` stays. */
-  consume(sessionId: string, seqs: ReadonlySet<number>): void {
-    const current = this.buffers.get(sessionId);
-    if (!current || seqs.size === 0) return;
-    const next = current.filter((event) => !seqs.has(event.seq));
-    if (next.length === 0) this.buffers.delete(sessionId);
-    else this.buffers.set(sessionId, next);
   }
 
   wait(sessionId: string, listener: () => void): () => void {

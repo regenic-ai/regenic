@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const { composeDshStdin, dshPromptOf, dshSkillOf, dshTaskExecutor } = require("../dist");
+const { bindDshSessionUsage } = require("../dist/dsh-run-usage");
 
 function ctx(overrides = {}) {
   return {
@@ -231,5 +232,89 @@ describe("dshTaskExecutor", () => {
       }),
     );
     assert.equal(onlyOurAsk.status, "running");
+  });
+
+  it("reports this run's token increase without blocking a failed projection read", async () => {
+    let reads = 0;
+    let fail = false;
+    const unbind = bindDshSessionUsage("sess-usage", async () => {
+      reads += 1;
+      if (fail) throw new Error("projections down");
+      return reads === 1
+        ? { uncached_input_tokens: 100, cache_read_tokens: 40, cache_write_tokens: 0, output_tokens: 10 }
+        : { uncached_input_tokens: 130, cache_read_tokens: 40, cache_write_tokens: 1, output_tokens: 16 };
+    });
+    const run = { id: "run-usage", agent_thread_id: "dsh:sess-usage", status: "running" };
+    try {
+      const open = await dshTaskExecutor.status(run, ctx({
+        readTranscript: async () => ({ kind: "assistant", text: "Looking.", turn: { state: "open" } }),
+      }));
+      assert.equal(open.status, "running");
+      assert.equal(open.result, undefined);
+      const ended = await dshTaskExecutor.status(run, ctx({
+        readTranscript: async () => ({
+          kind: "assistant",
+          text: "Done.",
+          turn: { state: "ended", ok: true },
+        }),
+      }));
+      assert.equal(ended.status, "completed");
+      assert.equal(ended.result.summary, "Done.");
+      assert.deepEqual(ended.result.usage, {
+        uncached_input_tokens: 30,
+        cache_write_tokens: 1,
+        output_tokens: 6,
+      });
+      fail = true;
+      const again = await dshTaskExecutor.status(run, ctx({
+        readTranscript: async () => ({
+          kind: "assistant",
+          text: "Done.",
+          turn: { state: "ended", ok: true },
+        }),
+      }));
+      assert.equal(again.status, "completed");
+      assert.deepEqual(again.result.usage, ended.result.usage);
+    } finally {
+      unbind();
+    }
+  });
+
+  it("finishes without usage when the projection is missing or the run is already over", async () => {
+    const unbindBlind = bindDshSessionUsage("sess-blind", async () => {
+      throw new Error("projections down");
+    });
+    const unbindLate = bindDshSessionUsage("sess-late", async () => ({
+      uncached_input_tokens: 900,
+      output_tokens: 40,
+    }));
+    const ended = {
+      kind: "assistant",
+      text: "Done.",
+      turn: { state: "ended", ok: true },
+    };
+    try {
+      const blind = await dshTaskExecutor.status(
+        { id: "run-blind", agent_thread_id: "dsh:sess-blind", status: "running" },
+        ctx({ readTranscript: async () => ended }),
+      );
+      assert.equal(blind.status, "completed");
+      assert.equal(blind.result?.summary, "Done.");
+      assert.equal(blind.result?.usage, undefined);
+
+      const late = await dshTaskExecutor.status(
+        { id: "run-late", agent_thread_id: "dsh:sess-late", status: "running" },
+        ctx({ readTranscript: async () => ended }),
+      );
+      assert.equal(late.result?.usage, undefined);
+      const lateAgain = await dshTaskExecutor.status(
+        { id: "run-late", agent_thread_id: "dsh:sess-late", status: "running" },
+        ctx({ readTranscript: async () => ended }),
+      );
+      assert.equal(lateAgain.result?.usage, undefined);
+    } finally {
+      unbindBlind();
+      unbindLate();
+    }
   });
 });

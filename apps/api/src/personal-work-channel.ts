@@ -740,7 +740,6 @@ function transcriptFromBodies(liveBody: InboxBody, visibleBody?: InboxBody): Tra
     visibleKind: body.surface?.kind,
     visibleText: body.body_text,
     visibleActivity: body.surface?.activity,
-    usage: liveBody.surface?.usage,
   });
 }
 
