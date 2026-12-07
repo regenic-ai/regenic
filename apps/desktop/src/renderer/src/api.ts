@@ -1418,6 +1418,26 @@ export async function fetchRecipes(): Promise<RecipeView[]> {
   return Array.isArray(items) ? items.map(recipeFromFlowRecord) : [];
 }
 
+export async function fetchRecipeActivity(id: string): Promise<{
+  recent_runs: NonNullable<RecipeView["recent_runs"]>;
+  stopped_thread_ids: string[];
+}> {
+  const response = await fetch(
+    `${origin()}/v1/me/flows/${encodeURIComponent(id)}/activity`,
+  );
+  if (!response.ok) {
+    throw new Error(`flow activity ${response.status}`);
+  }
+  const body = (await response.json()) as {
+    recent_runs?: RecipeView["recent_runs"];
+    stopped_thread_ids?: string[];
+  };
+  return {
+    recent_runs: Array.isArray(body.recent_runs) ? body.recent_runs : [],
+    stopped_thread_ids: Array.isArray(body.stopped_thread_ids) ? body.stopped_thread_ids : [],
+  };
+}
+
 export async function installExecutor(
   kind: ExecutorKind,
   config: Record<string, string>,

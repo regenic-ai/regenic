@@ -8,6 +8,7 @@ import {
 } from "@regenic/domain";
 import type {
   Recipe,
+  RecipeRunHead,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -771,6 +772,71 @@ export async function listWorkRuns(db: PgSql, orgId: string, workItemId?: string
         );
     return rows.map(toWorkRun);
   }
+
+function cappedRunLimit(limit: number): number {
+  if (!Number.isFinite(limit)) return 1;
+  return Math.max(1, Math.min(20, Math.floor(limit)));
+}
+
+function toRecipeRunHead(row: WorkRunRow & { head_thread_id?: string | null }): RecipeRunHead {
+  const thread = row.head_thread_id?.trim();
+  return {
+    run: toWorkRun(row),
+    ...(thread ? { thread_id: thread } : {}),
+  };
+}
+
+export async function listLatestRecipeRuns(db: PgSql, orgId: string): Promise<RecipeRunHead[]> {
+  const rows = await db.query<WorkRunRow & { head_thread_id?: string | null }>(
+    `SELECT * FROM (
+       SELECT r.*, i.thread_id AS head_thread_id,
+              ROW_NUMBER() OVER (
+                PARTITION BY r.recipe_id
+                ORDER BY r.updated_at DESC, r.id DESC
+              ) AS rn
+       FROM work_runs r
+       LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+       WHERE r.org_id = $1
+     ) ranked
+     WHERE ranked.rn = 1`,
+    [orgId],
+  );
+  return rows.map(toRecipeRunHead);
+}
+
+export async function listRecipeRuns(
+  db: PgSql,
+  orgId: string,
+  recipeId: string,
+  limit: number,
+): Promise<RecipeRunHead[]> {
+  const rows = await db.query<WorkRunRow & { head_thread_id?: string | null }>(
+    `SELECT r.*, i.thread_id AS head_thread_id
+     FROM work_runs r
+     LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+     WHERE r.org_id = $1 AND r.recipe_id = $2
+     ORDER BY r.updated_at DESC, r.id DESC
+     LIMIT $3`,
+    [orgId, recipeId, cappedRunLimit(limit)],
+  );
+  return rows.map(toRecipeRunHead);
+}
+
+export async function listWorkDeliveriesForRuns(
+  db: PgSql,
+  orgId: string,
+  runIds: readonly string[],
+): Promise<WorkDelivery[]> {
+  if (runIds.length === 0) return [];
+  const placeholders = runIds.map((_, index) => `$${index + 2}`).join(", ");
+  const rows = await db.query<WorkDeliveryRow>(
+    `SELECT * FROM work_deliveries
+     WHERE org_id = $1 AND run_id IN (${placeholders})
+     ORDER BY updated_at DESC, id`,
+    [orgId, ...runIds],
+  );
+  return rows.map(toWorkDelivery);
+}
 
 export async function getWorkRun(db: PgSql, orgId: string, id: string): Promise<WorkRun | null> {
     const row = await db.queryOne<WorkRunRow>(

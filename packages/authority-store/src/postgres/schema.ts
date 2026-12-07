@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 92;
+export const PG_SCHEMA_VERSION = 93;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1060,6 +1060,10 @@ ON CONFLICT DO NOTHING;
       )
     `,
   },
+  {
+    version: 93,
+    sql: `CREATE INDEX IF NOT EXISTS work_runs_recipe_idx ON work_runs (org_id, recipe_id, updated_at, id)`,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1362,6 +1366,7 @@ ALTER TABLE work_items ADD COLUMN visibility_intent_version INTEGER NOT NULL DEF
 ALTER TABLE work_runs ADD COLUMN version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0);
 
 CREATE INDEX work_runs_item_idx ON work_runs (org_id, work_item_id, updated_at);
+CREATE INDEX work_runs_recipe_idx ON work_runs (org_id, recipe_id, updated_at, id);
 CREATE UNIQUE INDEX work_runs_org_id_idx ON work_runs (org_id, id);
 
 CREATE TABLE search_answers (

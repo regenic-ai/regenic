@@ -8,6 +8,7 @@ import {
 } from "@regenic/domain";
 import type {
   Recipe,
+  RecipeRunHead,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -634,6 +635,73 @@ export async function listWorkRuns(db: Database.Database, orgId: string, workIte
           .all(orgId) as WorkRunRow[]);
     return rows.map(toWorkRun);
   }
+
+const LATEST_RECIPE_RUNS = `
+  SELECT * FROM (
+    SELECT r.*, i.thread_id AS head_thread_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY r.recipe_id
+             ORDER BY r.updated_at DESC, r.id DESC
+           ) AS rn
+    FROM work_runs r
+    LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+    WHERE r.org_id = ?
+  ) ranked
+  WHERE ranked.rn = 1
+`;
+
+const RECIPE_RUNS = `
+  SELECT r.*, i.thread_id AS head_thread_id
+  FROM work_runs r
+  LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+  WHERE r.org_id = ? AND r.recipe_id = ?
+  ORDER BY r.updated_at DESC, r.id DESC
+  LIMIT ?
+`;
+
+function cappedRunLimit(limit: number): number {
+  if (!Number.isFinite(limit)) return 1;
+  return Math.max(1, Math.min(20, Math.floor(limit)));
+}
+
+function toRecipeRunHead(row: WorkRunRow & { head_thread_id?: string | null }): RecipeRunHead {
+  const thread = row.head_thread_id?.trim();
+  return {
+    run: toWorkRun(row),
+    ...(thread ? { thread_id: thread } : {}),
+  };
+}
+
+export async function listLatestRecipeRuns(db: Database.Database, orgId: string): Promise<RecipeRunHead[]> {
+  const rows = db.prepare(LATEST_RECIPE_RUNS).all(orgId) as Array<WorkRunRow & { head_thread_id?: string | null }>;
+  return rows.map(toRecipeRunHead);
+}
+
+export async function listRecipeRuns(
+  db: Database.Database,
+  orgId: string,
+  recipeId: string,
+  limit: number,
+): Promise<RecipeRunHead[]> {
+  const rows = db.prepare(RECIPE_RUNS).all(orgId, recipeId, cappedRunLimit(limit)) as Array<
+    WorkRunRow & { head_thread_id?: string | null }
+  >;
+  return rows.map(toRecipeRunHead);
+}
+
+export async function listWorkDeliveriesForRuns(
+  db: Database.Database,
+  orgId: string,
+  runIds: readonly string[],
+): Promise<WorkDelivery[]> {
+  if (runIds.length === 0) return [];
+  const placeholders = runIds.map(() => "?").join(", ");
+  const rows = db.prepare(
+    `SELECT * FROM work_deliveries WHERE org_id = ? AND run_id IN (${placeholders})
+     ORDER BY updated_at DESC, id`,
+  ).all(orgId, ...runIds) as WorkDeliveryRow[];
+  return rows.map(toWorkDelivery);
+}
 
 export async function getWorkRun(db: Database.Database, orgId: string, id: string): Promise<WorkRun | null> {
     const row = db

@@ -427,6 +427,12 @@ export type CommitCancellationJobObservationResult =
   | { outcome: "already_terminal"; run: WorkRun }
   | { outcome: "conflict" };
 
+/** A run plus the conversation it belongs to. */
+export interface RecipeRunHead {
+  run: WorkRun;
+  thread_id?: string;
+}
+
 export interface WorkStore {
   listRecipes(orgId: string): Promise<Recipe[]>;
   getRecipe(orgId: string, id: string): Promise<Recipe | null>;
@@ -465,6 +471,10 @@ export interface WorkStore {
   /** Remove only a fresh, unreserved preparation and its optional answer metadata. */
   abortWorkItemCreation(input: WorkItemCreationAbort): Promise<WorkItemCreationAbortResult>;
   listWorkRuns(orgId: string, workItemId?: string): Promise<WorkRun[]>;
+  /** Newest run of each recipe, one row per recipe. */
+  listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]>;
+  /** Newest runs of one recipe. */
+  listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]>;
   getWorkRun(orgId: string, id: string): Promise<WorkRun | null>;
   /** Resolves only current_run_id; NULL historical identity is never guessed from timestamps. */
   getActiveWorkRun(
@@ -497,6 +507,11 @@ export interface WorkStore {
   /** Atomically apply an observed run, work status and compatible delivery change. */
   commitWorkObservation(input: CommitWorkObservation): Promise<CommitWorkObservationResult>;
   listWorkDeliveries(orgId: string): Promise<WorkDelivery[]>;
+  /** Deliveries for a known set of runs. */
+  listWorkDeliveriesForRuns(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<WorkDelivery[]>;
   /** Sendable deliveries and expired claims to recover; unknown acceptance without a receipt stays out. */
   listDueWorkDeliveries(orgId: string, now: string): Promise<WorkDelivery[]>;
   getWorkDelivery(orgId: string, id: string): Promise<WorkDelivery | null>;

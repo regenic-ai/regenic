@@ -95,6 +95,7 @@ import type {
   RenewCancellationJob,
   SettleCancellationJob,
   WorkItem,
+  RecipeRunHead,
   WorkRun,
   WorkRunStartClaim,
   WorkRunStartCommand,
@@ -417,7 +418,10 @@ import {
   listDueWorkDeliveries,
   listHiddenExecutorThreadIds,
   listWorkDeliveries,
+  listWorkDeliveriesForRuns,
   listWorkItems,
+  listLatestRecipeRuns,
+  listRecipeRuns,
   listWorkRuns,
   putExecutorInstallation,
   putRecipe,
@@ -1347,6 +1351,14 @@ export class PostgresAuthorityStore
     return listWorkRuns(this.sql, orgId, workItemId);
   }
 
+  async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
+    return listLatestRecipeRuns(this.sql, orgId);
+  }
+
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
+    return listRecipeRuns(this.sql, orgId, recipeId, limit);
+  }
+
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {
     return getWorkRun(this.sql, orgId, id);
   }
@@ -1470,6 +1482,13 @@ export class PostgresAuthorityStore
 
   async listWorkDeliveries(orgId: string): Promise<WorkDelivery[]> {
     return listWorkDeliveries(this.sql, orgId);
+  }
+
+  async listWorkDeliveriesForRuns(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<WorkDelivery[]> {
+    return listWorkDeliveriesForRuns(this.sql, orgId, runIds);
   }
 
   async listDueWorkDeliveries(orgId: string, now: string): Promise<WorkDelivery[]> {

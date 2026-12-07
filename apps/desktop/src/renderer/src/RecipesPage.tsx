@@ -2,6 +2,7 @@ import {
   deleteRecipe,
   fetchExecutors,
   fetchInbox,
+  fetchRecipeActivity,
   fetchRecipes,
   saveRecipe,
   setRecipeFollow,
@@ -122,6 +123,8 @@ export function RecipesPage({
   const { t, locale } = useLocale();
   const formRef = useRef<HTMLElement>(null);
   const reloadSeq = useRef(0);
+  const activitySeq = useRef(0);
+  const openRecipeId = useRef<string | undefined>(undefined);
   const executorEmptyConfirmed = useRef(false);
   const [recipes, setRecipes] = useState<RecipeView[]>(() => recipeListCache ?? []);
   const [composing, setComposing] = useState(false);
@@ -141,6 +144,43 @@ export function RecipesPage({
     seed ? applySeed(emptyDraft(), seed, "") : emptyDraft(),
   );
   const [listQueryDraft, setListQueryDraft] = useState(EMPTY_RECIPE_LIST_QUERY);
+  openRecipeId.current = draft.id || undefined;
+
+  const applyActivity = (
+    id: string,
+    activity: { recent_runs: NonNullable<RecipeView["recent_runs"]>; stopped_thread_ids: string[] },
+  ) => {
+    setRecipes((current) => {
+      if (!current.some((item) => item.id === id)) {
+        return current;
+      }
+      const list = current.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              recent_runs: activity.recent_runs,
+              ...(activity.stopped_thread_ids.length
+                ? { stopped_thread_ids: activity.stopped_thread_ids }
+                : { stopped_thread_ids: undefined }),
+            }
+          : item,
+      );
+      recipeListCache = list;
+      return list;
+    });
+  };
+
+  const loadActivity = (id: string) => {
+    const seq = ++activitySeq.current;
+    void fetchRecipeActivity(id)
+      .then((activity) => {
+        if (seq !== activitySeq.current) {
+          return;
+        }
+        applyActivity(id, activity);
+      })
+      .catch(() => undefined);
+  };
 
   const reload = async () => {
     const seq = ++reloadSeq.current;
@@ -158,9 +198,29 @@ export function RecipesPage({
           if (seq !== reloadSeq.current) {
             return;
           }
-          recipeListCache = nextRecipes;
-          setRecipes(nextRecipes);
+          setRecipes((current) => {
+            const previous = new Map(current.map((item) => [item.id, item]));
+            const next = nextRecipes.map((item) => {
+              const kept = previous.get(item.id);
+              if (!kept?.recent_runs?.length && !kept?.stopped_thread_ids?.length) {
+                return item;
+              }
+              return {
+                ...item,
+                ...(kept.recent_runs?.length ? { recent_runs: kept.recent_runs } : {}),
+                ...(kept.stopped_thread_ids?.length
+                  ? { stopped_thread_ids: kept.stopped_thread_ids }
+                  : {}),
+              };
+            });
+            recipeListCache = next;
+            return next;
+          });
           setRecipesReady(true);
+          const openId = openRecipeId.current;
+          if (openId) {
+            loadActivity(openId);
+          }
         })
         .catch((caught: unknown) => {
           recipesError = caught;
@@ -203,20 +263,32 @@ export function RecipesPage({
     }
   };
 
+  const rememberSaved = (saved: RecipeView) => {
+    setRecipes((current) => {
+      const previous = current.find((item) => item.id === saved.id);
+      const next: RecipeView = {
+        ...saved,
+        ...(previous?.last_run && !saved.last_run ? { last_run: previous.last_run } : {}),
+        ...(previous?.recent_runs && !saved.recent_runs
+          ? { recent_runs: previous.recent_runs }
+          : {}),
+        ...(previous?.stopped_thread_ids?.length && !saved.stopped_thread_ids?.length
+          ? { stopped_thread_ids: previous.stopped_thread_ids }
+          : {}),
+      };
+      const list = [next, ...current.filter((item) => item.id !== saved.id)];
+      recipeListCache = list;
+      return list;
+    });
+  };
+
   useEffect(() => {
     void reload().catch((caught: unknown) => {
       setError(caught instanceof Error ? caught.message : t("recipes.loadError"));
     });
   }, [locale, t]);
 
-  const hasRunningRun = recipes.some((recipe) =>
-    (recipe.recent_runs?.length
-      ? recipe.recent_runs
-      : recipe.last_run
-        ? [recipe.last_run]
-        : []
-    ).some((run) => run.status === "running"),
-  );
+  const hasRunningRun = recipes.some((recipe) => recipe.last_run?.status === "running");
 
   useEffect(() => {
     const refresh = () => {
@@ -499,13 +571,13 @@ export function RecipesPage({
     setNotice(null);
     try {
       if (dirty) {
-        await saveRecipe(payloadFor(draft), draft.id);
+        rememberSaved(await saveRecipe(payloadFor(draft), draft.id));
       }
       const result = await tryRecipe(draft.id, {
         thread_id: tryThreadId,
         write_back: writeBack,
       });
-      await reload();
+      void reload().catch(() => undefined);
       setNotice(
         t(writeBack ? "recipes.tryStartedSend" : "recipes.tryStartedKeep"),
       );
@@ -597,6 +669,7 @@ export function RecipesPage({
   };
 
   const resetDraft = () => {
+    openRecipeId.current = undefined;
     setReturnToWork(false);
     setComposing(false);
     setError(null);
@@ -617,6 +690,8 @@ export function RecipesPage({
         conversations,
       ),
     );
+    openRecipeId.current = recipe.id;
+    loadActivity(recipe.id);
     requestAnimationFrame(() => {
       formRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     });
@@ -724,15 +799,15 @@ export function RecipesPage({
     setError(null);
     setNotice(null);
     try {
-      await saveRecipe(payloadFor(draft), draft.id);
+      rememberSaved(await saveRecipe(payloadFor(draft), draft.id));
       const goBack = returnToWork && !draft.id;
       const wasEdit = Boolean(draft.id);
       resetDraft();
-      await reload();
       setNotice(t(wasEdit ? "recipes.saveUpdated" : "recipes.saveCreated"));
       if (goBack) {
         onBound?.();
       }
+      void reload().catch(() => undefined);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("recipes.saveError"));
     } finally {
@@ -1144,7 +1219,25 @@ export function RecipesPage({
                                 setBusy(true);
                                 setError(null);
                                 void setRecipeFollow(recipeId, threadId, false)
-                                  .then(() => reload())
+                                  .then(() => {
+                                    setRecipes((current) => {
+                                      const list = current.map((item) => {
+                                        if (item.id !== recipeId) {
+                                          return item;
+                                        }
+                                        const stopped = (item.stopped_thread_ids ?? [])
+                                          .filter((stoppedId) => stoppedId !== threadId);
+                                        return {
+                                          ...item,
+                                          ...(stopped.length
+                                            ? { stopped_thread_ids: stopped }
+                                            : { stopped_thread_ids: undefined }),
+                                        };
+                                      });
+                                      recipeListCache = list;
+                                      return list;
+                                    });
+                                  })
                                   .catch((caught: unknown) => {
                                     setError(caught instanceof Error
                                       ? caught.message

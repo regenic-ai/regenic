@@ -114,6 +114,7 @@ import type {
   SettleCancellationJob,
   WorkDelivery,
   WorkItem,
+  RecipeRunHead,
   WorkRun,
   WorkRunStartClaim,
   WorkRunStartCommand,
@@ -1039,6 +1040,14 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listWorkRuns", [orgId, workItemId]);
   }
 
+  async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
+    return this.reader.call("listLatestRecipeRuns", [orgId]);
+  }
+
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
+    return this.reader.call("listRecipeRuns", [orgId, recipeId, limit]);
+  }
+
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {
     return this.reader.call("getWorkRun", [orgId, id]);
   }
@@ -1163,6 +1172,13 @@ export class SqliteSplitAuthorityStore
 
   async listWorkDeliveries(orgId: string): Promise<WorkDelivery[]> {
     return this.reader.call("listWorkDeliveries", [orgId]);
+  }
+
+  async listWorkDeliveriesForRuns(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<WorkDelivery[]> {
+    return this.reader.call("listWorkDeliveriesForRuns", [orgId, runIds]);
   }
 
   async listDueWorkDeliveries(orgId: string, now: string): Promise<WorkDelivery[]> {

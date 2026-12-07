@@ -14,6 +14,7 @@ import type {
   RetryCancellationJobResult,
   RenewCancellationJob,
   SettleCancellationJob,
+  RecipeRunHead,
   WorkDelivery,
   WorkItem,
   WorkRun,
@@ -505,6 +506,25 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
           (workItemId === undefined || run.work_item_id === workItemId),
       )
       .map((run) => cloneRun(run));
+  }
+
+  async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
+    const byRecipe = new Map<string, WorkRun>();
+    for (const run of this.runs.values()) {
+      if (run.org_id !== orgId) continue;
+      const current = byRecipe.get(run.recipe_id);
+      byRecipe.set(run.recipe_id, current ? newerRun(current, run) : run);
+    }
+    return [...byRecipe.values()].map((run) => this.recipeRunHead(run));
+  }
+
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
+    const capped = Math.max(1, Math.min(20, Math.floor(limit) || 1));
+    return [...this.runs.values()]
+      .filter((run) => run.org_id === orgId && run.recipe_id === recipeId)
+      .sort(newestRunFirst)
+      .slice(0, capped)
+      .map((run) => this.recipeRunHead(run));
   }
 
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {
@@ -1024,6 +1044,17 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       .map((item) => cloneDelivery(item));
   }
 
+  async listWorkDeliveriesForRuns(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<WorkDelivery[]> {
+    const ids = new Set(runIds);
+    if (ids.size === 0) return [];
+    return [...this.deliveries.values()]
+      .filter((item) => item.org_id === orgId && item.run_id !== undefined && ids.has(item.run_id))
+      .map((item) => cloneDelivery(item));
+  }
+
   async listDueWorkDeliveries(
     orgId: string,
     now: string,
@@ -1265,6 +1296,14 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       (item) => item.org_id === orgId && isActiveWorkStatus(item.status),
     );
   }
+
+  private recipeRunHead(run: WorkRun): RecipeRunHead {
+    const thread = this.items.get(run.work_item_id)?.thread_id?.trim();
+    return {
+      run: cloneRun(run),
+      ...(thread ? { thread_id: thread } : {}),
+    };
+  }
 }
 
 function latestWorkItem(items: WorkItem[]): WorkItem | undefined {
@@ -1281,6 +1320,17 @@ function cloneRecipe(recipe: Recipe): Recipe {
     match: { ...recipe.match },
     executor_config: { ...recipe.executor_config },
   };
+}
+
+function newerRun(left: WorkRun, right: WorkRun): WorkRun {
+  return newestRunFirst(left, right) < 0 ? left : right;
+}
+
+function newestRunFirst(left: WorkRun, right: WorkRun): number {
+  if (left.updated_at !== right.updated_at) {
+    return left.updated_at < right.updated_at ? 1 : -1;
+  }
+  return left.id < right.id ? 1 : -1;
 }
 
 function cloneRun(run: WorkRun): WorkRun {

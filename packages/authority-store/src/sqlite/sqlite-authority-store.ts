@@ -83,6 +83,7 @@ import type {
   RenewCancellationJob,
   SettleCancellationJob,
   WorkItem,
+  RecipeRunHead,
   WorkRun,
   WorkRunStartClaim,
   WorkRunStartCommand,
@@ -366,7 +367,10 @@ import {
   listDueWorkDeliveries,
   listHiddenExecutorThreadIds,
   listWorkDeliveries,
+  listWorkDeliveriesForRuns,
   listWorkItems,
+  listLatestRecipeRuns,
+  listRecipeRuns,
   listWorkRuns,
   putExecutorInstallation,
   putRecipe,
@@ -1417,6 +1421,14 @@ export class SqliteAuthorityStore
     return listWorkRuns(this.database, orgId, workItemId);
   }
 
+  async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
+    return listLatestRecipeRuns(this.database, orgId);
+  }
+
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
+    return listRecipeRuns(this.database, orgId, recipeId, limit);
+  }
+
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {
     return getWorkRun(this.database, orgId, id);
   }
@@ -1557,6 +1569,13 @@ export class SqliteAuthorityStore
 
   async listWorkDeliveries(orgId: string): Promise<WorkDelivery[]> {
     return listWorkDeliveries(this.database, orgId);
+  }
+
+  async listWorkDeliveriesForRuns(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<WorkDelivery[]> {
+    return listWorkDeliveriesForRuns(this.database, orgId, runIds);
   }
 
   async listDueWorkDeliveries(orgId: string, now: string): Promise<WorkDelivery[]> {
