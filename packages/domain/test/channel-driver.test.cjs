@@ -1068,7 +1068,9 @@ describe("channel driver registry", () => {
             },
             { key: "due_on", label: { literal: "Due" }, type: "date", options: [{ value: "x", label: "ignored" }] },
             { key: "no_options", label: { literal: "Loose" }, type: "enum", options: [] },
-            { key: "later", label: { literal: "Later" }, type: "number" },
+            { key: "budget", label: { literal: "Budget" }, type: "number" },
+            { key: "posted_at", label: { literal: "Posted" }, type: "datetime" },
+            { key: "later", label: { literal: "Later" }, type: "money" },
           ],
         }),
       }),
@@ -1085,6 +1087,8 @@ describe("channel driver registry", () => {
       },
       { key: "due_on", label: "Due", type: "date" },
       { key: "no_options", label: "Loose" },
+      { key: "budget", label: "Budget", type: "number" },
+      { key: "posted_at", label: "Posted", type: "datetime" },
       { key: "later", label: "Later" },
     ]);
   });

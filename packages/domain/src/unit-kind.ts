@@ -81,8 +81,8 @@ function readConversationFields(value: unknown): ConversationFieldEntry[] {
     const label = readCopyRef(record.label);
     if (!label) continue;
     seen.add(record.key);
-    if (record.type === "date") {
-      fields.push({ key: record.key, label, type: "date" });
+    if (record.type === "number" || record.type === "date" || record.type === "datetime") {
+      fields.push({ key: record.key, label, type: record.type });
       continue;
     }
     const options = record.type === "enum" ? readFieldOptions(record.options) : [];

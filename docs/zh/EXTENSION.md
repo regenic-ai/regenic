@@ -176,14 +176,14 @@ interface SourceCatalog {
     conversation_fields: Array<{
       key: string;
       label: string;
-      type?: "date" | "enum";
+      type?: "number" | "date" | "datetime" | "enum";
       options?: Array<{ value: string; label: string }>;
     }>;
   }>;
 }
 ```
 
-`source` 与变更流里的 `source` 相同。`label` 和字段名由连接器在 `subjectCatalog()` 里声明，内核按 `locale` 解析后原样转交，不解释含义。`type` 说明值怎么比较：不写就是文字，`date` 是 `YYYY-MM-DD` 的业务日期，`enum` 的值是 `options` 里的编码，`options` 的 `label` 已按 `locale` 解析。值在变更流里仍是字符串，内核不校验；扩展遇到不符合格式的日期值照常显示，但不放进日期范围；遇到未声明的编码时显示编码本身。扩展不从值的样子猜类型。只有订阅了 `conversation` 的扩展拿得到 `conversation_fields`，否则是空数组。列表是本进程已加载的驱动，不是已安装的渠道；卸掉一次安装不会把仍加载的驱动移出列表，驱动离开进程后才消失。没声明的键，扩展直接显示键名，按文字比较。扩展不得按渠道 id 或键名写死显示名或类型。
+`source` 与变更流里的 `source` 相同。`label` 和字段名由连接器在 `subjectCatalog()` 里声明，内核按 `locale` 解析后原样转交，不解释含义。`type` 说明值怎么比较：不写就是文字，`number` 是不带单位和千分位的十进制数，`date` 是 `YYYY-MM-DD` 的业务日期，`datetime` 是以 `Z` 结尾的 UTC ISO 8601 时刻，`enum` 的值是 `options` 里的编码，`options` 的 `label` 已按 `locale` 解析。以后可能出现新的类型，扩展遇到不认识的类型按文字处理。值在变更流里仍是字符串，内核不校验；扩展遇到格式不对的数字、日期或时刻照常显示，但不放进范围；遇到未声明的编码时显示编码本身。扩展不从值的样子猜类型。只有订阅了 `conversation` 的扩展拿得到 `conversation_fields`，否则是空数组。列表是本进程已加载的驱动，不是已安装的渠道；卸掉一次安装不会把仍加载的驱动移出列表，驱动离开进程后才消失。没声明的键，扩展直接显示键名，按文字比较。扩展不得按渠道 id 或键名写死显示名或类型。
 
 内核为此要做的事：
 

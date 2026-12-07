@@ -38,7 +38,7 @@ export interface UnitKindEntry {
 }
 
 /** How an extension compares this key's values. Values are always strings. */
-export type ConversationFieldType = "text" | "date" | "enum";
+export type ConversationFieldType = "text" | "number" | "date" | "datetime" | "enum";
 
 /** One stable value of an `enum` field. The record carries `value`; people see `label`. */
 export interface ConversationFieldOption {
@@ -50,7 +50,11 @@ export interface ConversationFieldOption {
 export interface ConversationFieldEntry {
   key: string;
   label: CopyRef;
-  /** Omitted means `text`. `date` values are `YYYY-MM-DD`. `enum` needs `options`. */
+  /**
+   * Omitted means `text`. `number` values are plain decimals such as `-3` or `1234.5`, with no
+   * separators or unit. `date` values are `YYYY-MM-DD`. `datetime` values are UTC ISO 8601 ending
+   * in `Z`. `enum` needs `options`.
+   */
   type?: ConversationFieldType;
   options?: ConversationFieldOption[];
 }

@@ -315,7 +315,7 @@ export class ChannelDriverRegistry {
     conversation_fields: Array<{
       key: string;
       label: string;
-      type?: "date" | "enum";
+      type?: "number" | "date" | "datetime" | "enum";
       options?: Array<{ value: string; label: string }>;
     }>;
   }> {
@@ -335,7 +335,7 @@ export class ChannelDriverRegistry {
         conversation_fields: fields.map((field) => ({
           key: field.key,
           label: text(field.label, field.key),
-          ...(field.type === "date" ? { type: "date" as const } : {}),
+          ...(field.type === "number" || field.type === "date" || field.type === "datetime" ? { type: field.type } : {}),
           ...(field.type === "enum" && field.options?.length
             ? {
                 type: "enum" as const,
