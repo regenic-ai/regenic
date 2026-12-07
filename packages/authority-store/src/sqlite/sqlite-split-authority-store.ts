@@ -114,6 +114,7 @@ import type {
   SettleCancellationJob,
   WorkDelivery,
   WorkItem,
+  RecipeRunHead,
   WorkRun,
   WorkRunStartClaim,
   WorkRunStartCommand,
@@ -182,6 +183,9 @@ const BACKGROUND_READS = new Set<string>([
   "hasUnassignedSyncWork",
   "listAttempts",
   "listQuarantines",
+  "listHiddenExecutorThreadIds",
+  "listBoundPromptThreads",
+  "listInboxSweep",
   "summarizeStore",
   "listBlobInventoryPage",
   "inspectBlobInventory",
@@ -688,6 +692,10 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listInbox", [orgId, query]);
   }
 
+  async listInboxSweep(orgId: string, query?: InboxQuery): Promise<InboxItem[]> {
+    return this.reader.call("listInboxSweep", [orgId, query]);
+  }
+
   async searchConversationDirectory(
     orgId: string,
     query?: import("@regenic/domain").ConversationDirectoryQuery,
@@ -1016,6 +1024,10 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listWorkItems", [orgId, options]);
   }
 
+  async listWorkItemsByThreads(orgId: string, threadIds: readonly string[]): Promise<WorkItem[]> {
+    return this.reader.call("listWorkItemsByThreads", [orgId, threadIds]);
+  }
+
   async getWorkItem(orgId: string, id: string): Promise<WorkItem | null> {
     return this.reader.call("getWorkItem", [orgId, id]);
   }
@@ -1039,6 +1051,18 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listWorkRuns", [orgId, workItemId]);
   }
 
+  async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
+    return this.reader.call("listWorkRunsByIds", [orgId, runIds]);
+  }
+
+  async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
+    return this.reader.call("listLatestRecipeRuns", [orgId]);
+  }
+
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
+    return this.reader.call("listRecipeRuns", [orgId, recipeId, limit]);
+  }
+
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {
     return this.reader.call("getWorkRun", [orgId, id]);
   }
@@ -1052,6 +1076,12 @@ export class SqliteSplitAuthorityStore
 
   async listHiddenExecutorThreadIds(orgId: string): Promise<string[]> {
     return this.reader.call("listHiddenExecutorThreadIds", [orgId]);
+  }
+
+  async listBoundPromptThreads(
+    orgId: string,
+  ): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
+    return this.reader.call("listBoundPromptThreads", [orgId]);
   }
 
   async getWorkRunStartReplay(command: WorkRunStartCommand): Promise<WorkRunStartReplay> {
@@ -1163,6 +1193,20 @@ export class SqliteSplitAuthorityStore
 
   async listWorkDeliveries(orgId: string): Promise<WorkDelivery[]> {
     return this.reader.call("listWorkDeliveries", [orgId]);
+  }
+
+  async listWorkDeliveriesForRuns(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<WorkDelivery[]> {
+    return this.reader.call("listWorkDeliveriesForRuns", [orgId, runIds]);
+  }
+
+  async listWorkDeliveriesForItems(
+    orgId: string,
+    itemIds: readonly string[],
+  ): Promise<WorkDelivery[]> {
+    return this.reader.call("listWorkDeliveriesForItems", [orgId, itemIds]);
   }
 
   async listDueWorkDeliveries(orgId: string, now: string): Promise<WorkDelivery[]> {

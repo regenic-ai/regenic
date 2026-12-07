@@ -8,6 +8,7 @@ import {
 } from "@regenic/domain";
 import type {
   Recipe,
+  RecipeRunHead,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -128,7 +129,13 @@ export async function putRecipe(db: Database.Database, recipe: Recipe): Promise<
       const row = db.prepare(`SELECT * FROM recipes WHERE id = ?`).get(recipe.id) as RecipeRow | undefined;
       const previous = row ? toRecipe(row) : null;
       writeRecipe(db, recipe);
-      if (previous) rewriteRecipeHideOnSuccess(db, recipe);
+      if (previous) {
+        rewriteRecipeHideOnSuccess(
+          db,
+          recipe,
+          recipeHidesOnSuccess(previous) !== recipeHidesOnSuccess(recipe),
+        );
+      }
     }).immediate();
     return recipe;
   }
@@ -158,7 +165,13 @@ export async function putRecipeIfUnchanged(
     if (!writeRecipe(db, input.recipe, input.expected_recipe === null)) {
       return { outcome: "conflict" as const };
     }
-    if (current) rewriteRecipeHideOnSuccess(db, input.recipe);
+    if (current) {
+      rewriteRecipeHideOnSuccess(
+        db,
+        input.recipe,
+        recipeHidesOnSuccess(current) !== recipeHidesOnSuccess(input.recipe),
+      );
+    }
     return { outcome: "applied" as const, recipe: input.recipe };
   }).immediate();
 }
@@ -184,12 +197,17 @@ export async function advanceRecipePullSchedule(
   }).immediate();
 }
 
-function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe): void {
+function recipeHidesOnSuccess(recipe: Recipe): boolean {
+  return recipe.hide_on_success === true;
+}
+
+function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe, flagChanged: boolean): void {
   const hide = recipe.hide_on_success === true ? 1 : 0;
-  db.prepare(`UPDATE work_runs SET hide_on_success = ?
+  const updated = db.prepare(`UPDATE work_runs SET hide_on_success = ?
     WHERE org_id = ? AND recipe_id = ?
       AND (hide_on_success IS NULL OR hide_on_success <> ?)`)
     .run(hide, recipe.org_id, recipe.id, hide);
+  if (!flagChanged && updated.changes === 0) return;
   const threads = db.prepare(`SELECT DISTINCT thread_id AS thread_id FROM work_items
     WHERE org_id = ? AND recipe_id = ?`).all(recipe.org_id, recipe.id) as { thread_id: string }[];
   const hidingItem = db.prepare(`SELECT i.visibility_intent_version AS version
@@ -372,6 +390,55 @@ export async function listWorkItems(db: Database.Database, orgId: string, option
           .all(orgId) as WorkItemRow[]);
     return rows.map(toWorkItem);
   }
+
+const LOOKUP_CHUNK = 200;
+
+function lookupChunks(ids: readonly string[]): string[][] {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    unique.push(id);
+  }
+  const chunks: string[][] = [];
+  for (let index = 0; index < unique.length; index += LOOKUP_CHUNK) {
+    chunks.push(unique.slice(index, index + LOOKUP_CHUNK));
+  }
+  return chunks;
+}
+
+export async function listWorkItemsByThreads(
+  db: Database.Database,
+  orgId: string,
+  threadIds: readonly string[],
+): Promise<WorkItem[]> {
+  const items: WorkItem[] = [];
+  const statement = (placeholders: string) => db.prepare(
+    `SELECT * FROM work_items WHERE org_id = ? AND thread_id IN (${placeholders})
+     ORDER BY updated_at DESC, id`,
+  );
+  for (const chunk of lookupChunks(threadIds)) {
+    const rows = statement(chunk.map(() => "?").join(", ")).all(orgId, ...chunk) as WorkItemRow[];
+    items.push(...rows.map(toWorkItem));
+  }
+  return items;
+}
+
+export async function listWorkRunsByIds(
+  db: Database.Database,
+  orgId: string,
+  runIds: readonly string[],
+): Promise<WorkRun[]> {
+  const runs: WorkRun[] = [];
+  for (const chunk of lookupChunks(runIds)) {
+    const rows = db.prepare(
+      `SELECT * FROM work_runs WHERE org_id = ? AND id IN (${chunk.map(() => "?").join(", ")})`,
+    ).all(orgId, ...chunk) as WorkRunRow[];
+    runs.push(...rows.map(toWorkRun));
+  }
+  return runs;
+}
 
 export async function getWorkItem(db: Database.Database, orgId: string, id: string): Promise<WorkItem | null> {
     const row = db
@@ -635,6 +702,88 @@ export async function listWorkRuns(db: Database.Database, orgId: string, workIte
     return rows.map(toWorkRun);
   }
 
+const LATEST_RECIPE_RUNS = `
+  SELECT r.*, i.thread_id AS head_thread_id
+  FROM recipes p
+  JOIN work_runs r ON r.org_id = p.org_id AND r.id = (
+    SELECT id FROM work_runs
+    WHERE org_id = p.org_id AND recipe_id = p.id
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 1
+  )
+  LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+  WHERE p.org_id = ?
+`;
+
+const RECIPE_RUNS = `
+  SELECT r.*, i.thread_id AS head_thread_id
+  FROM work_runs r
+  LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+  WHERE r.org_id = ? AND r.recipe_id = ?
+  ORDER BY r.updated_at DESC, r.id DESC
+  LIMIT ?
+`;
+
+function cappedRunLimit(limit: number): number {
+  if (!Number.isFinite(limit)) return 1;
+  return Math.max(1, Math.min(20, Math.floor(limit)));
+}
+
+function toRecipeRunHead(row: WorkRunRow & { head_thread_id?: string | null }): RecipeRunHead {
+  const thread = row.head_thread_id?.trim();
+  return {
+    run: toWorkRun(row),
+    ...(thread ? { thread_id: thread } : {}),
+  };
+}
+
+export async function listLatestRecipeRuns(db: Database.Database, orgId: string): Promise<RecipeRunHead[]> {
+  const rows = db.prepare(LATEST_RECIPE_RUNS).all(orgId) as Array<WorkRunRow & { head_thread_id?: string | null }>;
+  return rows.map(toRecipeRunHead);
+}
+
+export async function listRecipeRuns(
+  db: Database.Database,
+  orgId: string,
+  recipeId: string,
+  limit: number,
+): Promise<RecipeRunHead[]> {
+  const rows = db.prepare(RECIPE_RUNS).all(orgId, recipeId, cappedRunLimit(limit)) as Array<
+    WorkRunRow & { head_thread_id?: string | null }
+  >;
+  return rows.map(toRecipeRunHead);
+}
+
+export async function listWorkDeliveriesForRuns(
+  db: Database.Database,
+  orgId: string,
+  runIds: readonly string[],
+): Promise<WorkDelivery[]> {
+  if (runIds.length === 0) return [];
+  const placeholders = runIds.map(() => "?").join(", ");
+  const rows = db.prepare(
+    `SELECT * FROM work_deliveries WHERE org_id = ? AND run_id IN (${placeholders})
+     ORDER BY updated_at DESC, id`,
+  ).all(orgId, ...runIds) as WorkDeliveryRow[];
+  return rows.map(toWorkDelivery);
+}
+
+export async function listWorkDeliveriesForItems(
+  db: Database.Database,
+  orgId: string,
+  itemIds: readonly string[],
+): Promise<WorkDelivery[]> {
+  const deliveries: WorkDelivery[] = [];
+  for (const chunk of lookupChunks(itemIds)) {
+    const rows = db.prepare(
+      `SELECT * FROM work_deliveries WHERE org_id = ? AND work_item_id IN (${chunk.map(() => "?").join(", ")})
+       ORDER BY updated_at DESC, id`,
+    ).all(orgId, ...chunk) as WorkDeliveryRow[];
+    deliveries.push(...rows.map(toWorkDelivery));
+  }
+  return deliveries;
+}
+
 export async function getWorkRun(db: Database.Database, orgId: string, id: string): Promise<WorkRun | null> {
     const row = db
       .prepare(`SELECT * FROM work_runs WHERE org_id = ? AND id = ?`)
@@ -674,6 +823,34 @@ export async function listHiddenExecutorThreadIds(db: Database.Database, orgId: 
       .all(orgId) as Array<{ thread_id: string }>;
     return rows.map((row) => row.thread_id);
   }
+
+export async function listBoundPromptThreads(
+  db: Database.Database,
+  orgId: string,
+): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
+  const rows = db.prepare(`
+    SELECT thread_id, agent_thread_id FROM (
+      SELECT i.thread_id AS thread_id,
+             r.agent_thread_id AS agent_thread_id,
+             ROW_NUMBER() OVER (
+               PARTITION BY i.thread_id
+               ORDER BY r.updated_at ASC, r.id DESC
+             ) AS n
+      FROM work_runs r
+      JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
+      WHERE r.org_id = ?
+        AND r.agent_thread_id IS NOT NULL
+        AND r.agent_thread_id <> ''
+        AND (i.recipe_id IS NULL OR i.recipe_id NOT LIKE 'system:%')
+        AND NOT EXISTS (
+          SELECT 1 FROM work_items w
+          WHERE w.org_id = r.org_id AND w.thread_id = r.agent_thread_id
+        )
+    )
+    WHERE n = 1
+  `).all(orgId) as Array<{ thread_id: string; agent_thread_id: string }>;
+  return rows;
+}
 
 async function putWorkRun(db: Database.Database, run: WorkRun): Promise<WorkRun> {
     return db.transaction(() => {

@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 94;
+export const LATEST_SCHEMA_VERSION = 96;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2068,6 +2068,18 @@ export const MIGRATIONS = [
         revision INTEGER NOT NULL,
         PRIMARY KEY (org_id, thread_id)
       );
+    `,
+  },
+  {
+    version: 95,
+    sql: `CREATE INDEX IF NOT EXISTS work_runs_recipe_idx ON work_runs (org_id, recipe_id, updated_at, id);`,
+  },
+  {
+    version: 96,
+    sql: `
+      CREATE INDEX IF NOT EXISTS work_items_recipe_idx ON work_items (org_id, recipe_id, thread_id);
+      CREATE INDEX IF NOT EXISTS work_runs_agent_thread_idx ON work_runs (org_id, agent_thread_id)
+        WHERE agent_thread_id IS NOT NULL AND agent_thread_id <> '';
     `,
   },
 ] as const;

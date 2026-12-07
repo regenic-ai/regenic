@@ -13,7 +13,6 @@ import {
   parseFlowConfig,
   recipeFieldsFromFlow,
   diagnoseWorkItemRunIdentity,
-  hiddenExecutorThreadIds,
   isActiveWorkStatus,
   ACTIVE_WORK_STATUSES,
   isDeadLetter,
@@ -377,7 +376,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const [runs, deliveries] = await Promise.all([
       authority.listWorkRuns(orgId, item.id),
-      authority.listWorkDeliveries(orgId),
+      authority.listWorkDeliveriesForItems(orgId, [item.id]),
     ]);
     const deliveryByRun = deliveriesByRun(
       deliveries.filter((delivery) => delivery.work_item_id === item.id),
@@ -400,8 +399,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     if (!run || !item) {
       throw new PersonalConnectorError("not_found", "Work run not found", 404);
     }
-    const deliveries = (await authority.listWorkDeliveries(orgId))
-      .filter((delivery) => delivery.run_id === run.id);
+    const deliveries = await authority.listWorkDeliveriesForRuns(orgId, [run.id]);
     const task = taskInstructionOf(run.executor_config);
     const triggerText = run.trigger_kind === "pull"
       ? undefined
@@ -873,11 +871,13 @@ export class PersonalWorkService implements OnModuleDestroy {
     } else {
       await authority.resumeRecipeThread(orgId, id, thread);
     }
-    const listed = (await this.listRecipes()).find((item) => item.id === id);
-    if (!listed) {
-      throw new PersonalConnectorError("not_found", "Flow not found", 404);
-    }
-    return flowViewFromRecipe(listed);
+    const stopped_thread_ids = (await authority.listRecipeStops(orgId))
+      .filter((stop) => stop.recipe_id === id)
+      .map((stop) => stop.thread_id);
+    return flowViewFromRecipe({
+      ...recipe,
+      ...(stopped_thread_ids.length ? { stopped_thread_ids } : {}),
+    });
   }
 
   async listFlows(): Promise<FlowView[]> {
@@ -888,38 +888,57 @@ export class PersonalWorkService implements OnModuleDestroy {
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const authority = host.get("authority");
-    const [recipes, runs, items, deliveries, stops] = await Promise.all([
+    const [recipes, heads] = await Promise.all([
       authority.listRecipes(orgId),
-      authority.listWorkRuns(orgId),
-      authority.listWorkItems(orgId),
-      authority.listWorkDeliveries(orgId),
-      authority.listRecipeStops(orgId),
+      authority.listLatestRecipeRuns(orgId),
     ]);
-    const stoppedByRecipe = new Map<string, string[]>();
-    for (const stop of stops) {
-      const list = stoppedByRecipe.get(stop.recipe_id) ?? [];
-      list.push(stop.thread_id);
-      stoppedByRecipe.set(stop.recipe_id, list);
-    }
-    const threadByWorkItem = new Map(
-      items.map((item) => [item.id, item.thread_id] as const),
-    );
-    const deliveryByRun = deliveriesByRun(deliveries);
+    const headByRecipe = new Map(heads.map((head) => [head.run.recipe_id, head]));
     return recipes.filter((recipe) => !isSystemRecipeId(recipe.id)).map((recipe) => {
-      const recent_runs = recentRunsForRecipe(
-        runs,
-        recipe.id,
-        threadByWorkItem,
-        deliveryByRun,
-      );
-      const stopped_thread_ids = stoppedByRecipe.get(recipe.id);
+      const head = headByRecipe.get(recipe.id);
+      const last_run = head
+        ? runObservation(head.run, head.thread_id, undefined)
+        : undefined;
       return {
         ...recipe,
-        ...(recent_runs[0] ? { last_run: recent_runs[0] } : {}),
-        ...(recent_runs.length ? { recent_runs } : {}),
-        ...(stopped_thread_ids?.length ? { stopped_thread_ids } : {}),
+        ...(last_run ? { last_run } : {}),
       };
     });
+  }
+
+  /** Recent runs and stopped conversations for the rule being edited. */
+  async recipeActivity(id: string): Promise<{
+    recent_runs: RecipeLastRun[];
+    stopped_thread_ids: string[];
+  }> {
+    if (isSystemRecipeId(id)) {
+      throw new PersonalConnectorError("not_found", "Flow not found", 404);
+    }
+    const host = this.runtime.requireHost();
+    const orgId = this.runtime.orgId();
+    const authority = host.get("authority");
+    const recipe = await authority.getRecipe(orgId, id);
+    if (!recipe || isSystemRecipeId(recipe.id)) {
+      throw new PersonalConnectorError("not_found", "Flow not found", 404);
+    }
+    const [heads, stops] = await Promise.all([
+      authority.listRecipeRuns(orgId, id, RECIPE_RECENT_RUN_LIMIT),
+      authority.listRecipeStops(orgId),
+    ]);
+    const deliveries = await authority.listWorkDeliveriesForRuns(
+      orgId,
+      heads.map((head) => head.run.id),
+    );
+    const deliveryByRun = deliveriesByRun(deliveries);
+    return {
+      recent_runs: heads.map((head) => runObservation(
+        head.run,
+        head.thread_id,
+        deliveryByRun.get(head.run.id),
+      )),
+      stopped_thread_ids: stops
+        .filter((stop) => stop.recipe_id === id)
+        .map((stop) => stop.thread_id),
+    };
   }
 
   async listExecutors(locale?: import("@regenic/domain").CopyLocale) {
@@ -1311,8 +1330,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         max_concurrent: fields.max_concurrent ?? null,
         enabled: fields.enabled,
       }, id);
-      const listed = (await this.listRecipes()).find((recipe) => recipe.id === saved.id);
-      return flowViewFromRecipe(listed ?? saved);
+      return flowViewFromRecipe(saved);
     } catch (error) {
       if (error instanceof FlowConfigError) {
         throw new PersonalConnectorError("invalid_config", error.message, 400);
@@ -1644,24 +1662,32 @@ export class PersonalWorkService implements OnModuleDestroy {
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const authority = host.get("authority");
-    const [items, runs, recipes, deliveries, stops] = await Promise.all([
-      authority.listWorkItems(orgId),
-      authority.listWorkRuns(orgId),
+    const threads = [...new Set(threadIds)];
+    if (threads.length === 0) return new Map();
+    const [items, recipes, stops] = await Promise.all([
+      authority.listWorkItemsByThreads(orgId, threads),
       authority.listRecipes(orgId),
-      authority.listWorkDeliveries(orgId),
       authority.listRecipeStops(orgId),
     ]);
     const visibleItems = items.filter((item) => !isSystemRecipeId(item.recipe_id));
-    const visibleItemIds = new Set(visibleItems.map((item) => item.id));
+    const runIds = visibleItems.flatMap((item) => item.current_run_id ? [item.current_run_id] : []);
+    const [runs, deliveries] = await Promise.all([
+      authority.listWorkRunsByIds(orgId, runIds),
+      authority.listWorkDeliveriesForItems(orgId, visibleItems.map((item) => item.id)),
+    ]);
+    const threadSet = new Set(threads);
     return workInboxFaces({
-      threadIds,
+      threadIds: threads,
       items: visibleItems,
-      runs: runs.filter((run) => visibleItemIds.has(run.work_item_id)),
+      runs,
       recipes: recipes.filter((recipe) => !isSystemRecipeId(recipe.id)),
-      deliveries: deliveries.filter((delivery) =>
-        visibleItemIds.has(delivery.work_item_id)),
+      deliveries,
       extraPrompts,
-      stops: new Set(stops.map((stop) => `${stop.recipe_id}\0${stop.thread_id}`)),
+      stops: new Set(
+        stops
+          .filter((stop) => threadSet.has(stop.thread_id))
+          .map((stop) => `${stop.recipe_id}\0${stop.thread_id}`),
+      ),
     });
   }
 
@@ -1672,11 +1698,10 @@ export class PersonalWorkService implements OnModuleDestroy {
     const items = await this.runtime
       .requireHost()
       .get("authority")
-      .listWorkItems(this.runtime.orgId());
+      .listWorkItems(this.runtime.orgId(), { statuses: [...ACTIVE_WORK_STATUSES] });
     return new Set(
       items
-        .filter((item) =>
-          isActiveWorkStatus(item.status) && !isSystemRecipeId(item.recipe_id))
+        .filter((item) => !isSystemRecipeId(item.recipe_id))
         .map((item) => item.thread_id),
     );
   }
@@ -1685,35 +1710,22 @@ export class PersonalWorkService implements OnModuleDestroy {
     if (!this.runtime.isReady()) {
       return new Set();
     }
-    const host = this.runtime.requireHost();
-    const orgId = this.runtime.orgId();
-    const [items, runs] = await Promise.all([
-      host.get("authority").listWorkItems(orgId),
-      host.get("authority").listWorkRuns(orgId),
-    ]);
-    return hiddenExecutorThreadIds(items, runs);
+    const ids = await this.runtime
+      .requireHost()
+      .get("authority")
+      .listHiddenExecutorThreadIds(this.runtime.orgId());
+    return new Set(ids);
   }
 
   async boundPromptThreads(): Promise<Map<string, string>> {
-    const hidden = await this.hiddenThreadIds();
-    if (hidden.size === 0) {
+    if (!this.runtime.isReady()) {
       return new Map();
     }
-    const host = this.runtime.requireHost();
-    const runs = await host.get("authority").listWorkRuns(this.runtime.orgId());
-    const items = await host.get("authority").listWorkItems(this.runtime.orgId());
-    const itemById = new Map(items.map((item) => [item.id, item]));
-    const bound = new Map<string, string>();
-    for (const run of runs) {
-      if (!run.agent_thread_id || !hidden.has(run.agent_thread_id)) {
-        continue;
-      }
-      const item = itemById.get(run.work_item_id);
-      if (item && !isSystemRecipeId(item.recipe_id)) {
-        bound.set(item.thread_id, run.agent_thread_id);
-      }
-    }
-    return bound;
+    const rows = await this.runtime
+      .requireHost()
+      .get("authority")
+      .listBoundPromptThreads(this.runtime.orgId());
+    return new Map(rows.map((row) => [row.thread_id, row.agent_thread_id]));
   }
 
   async promptTargetThread(
@@ -1909,8 +1921,8 @@ export class PersonalWorkService implements OnModuleDestroy {
         run: (await host.get("authority").getActiveWorkRun(orgId, item.id)) ?? active,
       };
     }
-    const unresolved = (await host.get("authority").listWorkDeliveries(orgId))
-      .find((row) => row.work_item_id === item.id && row.status !== "acked");
+    const unresolved = (await host.get("authority").listWorkDeliveriesForItems(orgId, [item.id]))
+      .find((row) => row.status !== "acked");
     if (unresolved) {
       const replay = await this.replayWorkRunStart(command);
       if (replay) return replay;
@@ -2399,24 +2411,6 @@ export function runObservation(
         }
       : {}),
   };
-}
-
-function recentRunsForRecipe(
-  runs: WorkRun[],
-  recipeId: string,
-  threadByWorkItem: Map<string, string>,
-  deliveries: Map<string, WorkDelivery>,
-  limit = RECIPE_RECENT_RUN_LIMIT,
-): RecipeLastRun[] {
-  return runs
-    .filter((run) => run.recipe_id === recipeId)
-    .sort(newestRunsFirst)
-    .slice(0, limit)
-    .map((run) => runObservation(
-      run,
-      threadByWorkItem.get(run.work_item_id),
-      deliveries.get(run.id),
-    ));
 }
 
 function missingCatalogFields(
