@@ -13,6 +13,7 @@ export type ConnectorAnomalyKind =
   | "needs_attention"
   | "attempt_failed"
   | "stream_failed"
+  | "pull_failed"
   | "resource_gone";
 
 export type ConnectorAnomaly = {
@@ -292,11 +293,11 @@ function pullAnomalies(
     }
     return anomalies;
   }
-  const named = anomalies.find((item) => item.installationId) ?? anomalies[0];
+  // One string for the whole tick, with no installation. Streams keep their own faults.
   anomalies.unshift({
-    kind: "stream_failed",
-    installationId: named?.installationId ?? null,
-    connectorName: named?.connectorName ?? "",
+    kind: "pull_failed",
+    installationId: null,
+    connectorName: "",
     code: "pull_failed",
     detail: top,
     streamKey: null,
