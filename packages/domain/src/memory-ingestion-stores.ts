@@ -1027,6 +1027,10 @@ export class MemoryAuthorityStore
     });
   }
 
+  async listInboxSweep(orgId: string, query?: InboxQuery): Promise<InboxItem[]> {
+    return this.listInbox(orgId, query);
+  }
+
   async searchConversationDirectory(
     orgId: string,
     query?: ConversationDirectoryQuery,

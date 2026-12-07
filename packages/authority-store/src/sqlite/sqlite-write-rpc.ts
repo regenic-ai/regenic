@@ -52,6 +52,7 @@ export const AUTHORITY_READ_METHODS = [
   "countStandardUsage",
   "getDisposition",
   "listInbox",
+  "listInboxSweep",
   "searchConversationDirectory",
   "summarizeInbox",
   "listConversationPrefs",

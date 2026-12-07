@@ -338,7 +338,7 @@ export class PersonalWorkDispatch {
     const authority = host.get("authority");
     const source = recipe.match.source?.trim();
     const [listed, prefs, hiddenExecutors] = await Promise.all([
-      authority.listInbox(orgId, {
+      authority.listInboxSweep(orgId, {
         heads: true,
         sweep: true,
         ...(source ? { source } : {}),
@@ -364,7 +364,7 @@ export class PersonalWorkDispatch {
         [...heads.values()].map((item) => item.event.content_hash),
         "meta",
       ),
-      authority.listWorkItems(orgId),
+      authority.listWorkItemsByThreads(orgId, [...heads.keys()]),
     ]);
     const wantsTitle = Boolean(
       recipe.match.title_contains || recipe.match.title_excludes,

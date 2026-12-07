@@ -376,7 +376,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const [runs, deliveries] = await Promise.all([
       authority.listWorkRuns(orgId, item.id),
-      authority.listWorkDeliveries(orgId),
+      authority.listWorkDeliveriesForItems(orgId, [item.id]),
     ]);
     const deliveryByRun = deliveriesByRun(
       deliveries.filter((delivery) => delivery.work_item_id === item.id),
@@ -399,8 +399,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     if (!run || !item) {
       throw new PersonalConnectorError("not_found", "Work run not found", 404);
     }
-    const deliveries = (await authority.listWorkDeliveries(orgId))
-      .filter((delivery) => delivery.run_id === run.id);
+    const deliveries = await authority.listWorkDeliveriesForRuns(orgId, [run.id]);
     const task = taskInstructionOf(run.executor_config);
     const triggerText = run.trigger_kind === "pull"
       ? undefined
@@ -1922,8 +1921,8 @@ export class PersonalWorkService implements OnModuleDestroy {
         run: (await host.get("authority").getActiveWorkRun(orgId, item.id)) ?? active,
       };
     }
-    const unresolved = (await host.get("authority").listWorkDeliveries(orgId))
-      .find((row) => row.work_item_id === item.id && row.status !== "acked");
+    const unresolved = (await host.get("authority").listWorkDeliveriesForItems(orgId, [item.id]))
+      .find((row) => row.status !== "acked");
     if (unresolved) {
       const replay = await this.replayWorkRunStart(command);
       if (replay) return replay;

@@ -827,6 +827,8 @@ export interface AuthorityStore {
   transitionDisposition(input: InboxDispositionTransition): Promise<InboxDispositionTransitionResult>;
   getDisposition(eventId: string): Promise<ArrangementDecision | null>;
   listInbox(orgId: string, query?: InboxQuery): Promise<InboxItem[]>;
+  /** Unbounded conversation heads for a scheduled rule. A scan, not a page. */
+  listInboxSweep(orgId: string, query?: InboxQuery): Promise<InboxItem[]>;
   searchConversationDirectory(
     orgId: string,
     query?: ConversationDirectoryQuery,

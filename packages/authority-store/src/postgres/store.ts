@@ -988,6 +988,10 @@ export class PostgresAuthorityStore
     return listInbox(this.sql, orgId, query);
   }
 
+  async listInboxSweep(orgId: string, query?: InboxQuery): Promise<InboxItem[]> {
+    return listInbox(this.sql, orgId, query);
+  }
+
   async searchConversationDirectory(
     orgId: string,
     query?: import("@regenic/domain").ConversationDirectoryQuery,
