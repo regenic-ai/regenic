@@ -132,8 +132,13 @@ export async function putRecipe(db: PgSql, recipe: Recipe): Promise<Recipe> {
       );
       const previous = row ? toRecipe(row) : null;
       await writeRecipe(db, recipe, client);
-      if (previous && recipeHidesOnSuccess(previous) !== recipeHidesOnSuccess(recipe)) {
-        await rewriteRecipeHideOnSuccess(db, client, recipe);
+      if (previous) {
+        await rewriteRecipeHideOnSuccess(
+          db,
+          client,
+          recipe,
+          recipeHidesOnSuccess(previous) !== recipeHidesOnSuccess(recipe),
+        );
       }
     });
     return recipe;
@@ -178,8 +183,13 @@ export async function putRecipeIfUnchanged(
     if (written === 0) {
       return { outcome: "conflict" };
     }
-    if (current && recipeHidesOnSuccess(current) !== recipeHidesOnSuccess(input.recipe)) {
-      await rewriteRecipeHideOnSuccess(db, client, input.recipe);
+    if (current) {
+      await rewriteRecipeHideOnSuccess(
+        db,
+        client,
+        input.recipe,
+        recipeHidesOnSuccess(current) !== recipeHidesOnSuccess(input.recipe),
+      );
     }
     return { outcome: "applied", recipe: input.recipe };
   });
@@ -216,15 +226,21 @@ function recipeHidesOnSuccess(recipe: Recipe): boolean {
   return recipe.hide_on_success === true;
 }
 
-async function rewriteRecipeHideOnSuccess(db: PgSql, client: PoolClient, recipe: Recipe): Promise<void> {
+async function rewriteRecipeHideOnSuccess(
+  db: PgSql,
+  client: PoolClient,
+  recipe: Recipe,
+  flagChanged: boolean,
+): Promise<void> {
   const hide = recipe.hide_on_success === true;
-  await db.execute(
+  const updated = await db.execute(
     `UPDATE work_runs SET hide_on_success = $1
      WHERE org_id = $2 AND recipe_id = $3
        AND hide_on_success IS DISTINCT FROM $1`,
     [hide, recipe.org_id, recipe.id],
     client,
   );
+  if (!flagChanged && updated === 0) return;
   const threads = await db.query<{ thread_id: string }>(
     `SELECT DISTINCT thread_id FROM work_items WHERE org_id = $1 AND recipe_id = $2`,
     [recipe.org_id, recipe.id],

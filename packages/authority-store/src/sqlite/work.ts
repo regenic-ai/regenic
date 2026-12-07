@@ -129,8 +129,12 @@ export async function putRecipe(db: Database.Database, recipe: Recipe): Promise<
       const row = db.prepare(`SELECT * FROM recipes WHERE id = ?`).get(recipe.id) as RecipeRow | undefined;
       const previous = row ? toRecipe(row) : null;
       writeRecipe(db, recipe);
-      if (previous && recipeHidesOnSuccess(previous) !== recipeHidesOnSuccess(recipe)) {
-        rewriteRecipeHideOnSuccess(db, recipe);
+      if (previous) {
+        rewriteRecipeHideOnSuccess(
+          db,
+          recipe,
+          recipeHidesOnSuccess(previous) !== recipeHidesOnSuccess(recipe),
+        );
       }
     }).immediate();
     return recipe;
@@ -161,8 +165,12 @@ export async function putRecipeIfUnchanged(
     if (!writeRecipe(db, input.recipe, input.expected_recipe === null)) {
       return { outcome: "conflict" as const };
     }
-    if (current && recipeHidesOnSuccess(current) !== recipeHidesOnSuccess(input.recipe)) {
-      rewriteRecipeHideOnSuccess(db, input.recipe);
+    if (current) {
+      rewriteRecipeHideOnSuccess(
+        db,
+        input.recipe,
+        recipeHidesOnSuccess(current) !== recipeHidesOnSuccess(input.recipe),
+      );
     }
     return { outcome: "applied" as const, recipe: input.recipe };
   }).immediate();
@@ -193,12 +201,13 @@ function recipeHidesOnSuccess(recipe: Recipe): boolean {
   return recipe.hide_on_success === true;
 }
 
-function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe): void {
+function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe, flagChanged: boolean): void {
   const hide = recipe.hide_on_success === true ? 1 : 0;
-  db.prepare(`UPDATE work_runs SET hide_on_success = ?
+  const updated = db.prepare(`UPDATE work_runs SET hide_on_success = ?
     WHERE org_id = ? AND recipe_id = ?
       AND (hide_on_success IS NULL OR hide_on_success <> ?)`)
     .run(hide, recipe.org_id, recipe.id, hide);
+  if (!flagChanged && updated.changes === 0) return;
   const threads = db.prepare(`SELECT DISTINCT thread_id AS thread_id FROM work_items
     WHERE org_id = ? AND recipe_id = ?`).all(recipe.org_id, recipe.id) as { thread_id: string }[];
   const hidingItem = db.prepare(`SELECT i.visibility_intent_version AS version
