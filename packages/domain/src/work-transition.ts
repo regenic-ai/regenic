@@ -238,8 +238,8 @@ export type WorkRunStartCheckpoint = {
   expected_run: WorkRun;
   now: string;
 } & (
-  | { kind: "bound"; external_run_id: string; agent_thread_id: string }
-  | { kind: "submitted"; external_run_id: string; agent_thread_id?: string; result?: WorkRun["result"] }
+  | { kind: "bound"; external_run_id: string; agent_thread_id: string; checkpoint?: WorkRun["checkpoint"] }
+  | { kind: "submitted"; external_run_id: string; agent_thread_id?: string; result?: WorkRun["result"]; checkpoint?: WorkRun["checkpoint"] }
   | { kind: "failed" | "uncertain"; error: string }
 );
 
@@ -934,6 +934,7 @@ export function prepareWorkRunStartCheckpoint(
       ...(input.kind === "submitted"
         ? { result: input.result ?? run.result }
         : {}),
+      ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
     };
     assertWorkRunWrite(nextRun, run);
     assertWorkRunExecutionIdentityWrite(nextRun, run);
@@ -971,6 +972,7 @@ export function prepareWorkRunStartCheckpoint(
       nextRun.start_state = "submitted";
       nextRun.result = input.result ?? run.result;
     }
+    if (input.checkpoint) nextRun.checkpoint = input.checkpoint;
   } else {
     if (typeof input.error !== "string" || !input.error.trim()) {
       throw new Error("Start checkpoint failure requires an error");
@@ -1313,6 +1315,7 @@ export function planWorkObservation(input: {
     status: handle.status,
     result: run.status === "completed" ? run.result : handle.result ?? run.result,
     updated_at: now,
+    ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
   };
   assertWorkRunWrite(nextRun, run);
   assertWorkRunExecutionIdentityWrite(nextRun, run);

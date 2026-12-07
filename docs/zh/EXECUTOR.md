@@ -81,6 +81,7 @@ start/resume/status/cancel 上一致填写该绑定；未固定安装及 HTTP �
 - 经 `ExecutorContext` 碰渠道。本机绑定不得自带私有 HTTP 客户端。
 - 完成协议是 `WaitStatus`（wait / notify）。气泡里的字不是退出。
 - 知道本次用量时，在交回的 `result.usage` 里上报四项非负整数：`uncached_input_tokens`、`cache_read_tokens`、`cache_write_tokens`、`output_tokens`。没上报的项就没有。对话脸不带用量。不要报金额、币种或模型，Regenic 不估价。
+- 运行中途要记住的起点放在 `checkpoint`。内核原样保存，下次 `status` 交回，不解释，也不放进变更流。
 - 从环境变量读凭证，或从一个指向环境变量的名字读。安装表单不收 token。
 - 故障彼此隔离。一个安装不得拖住另一个。
 

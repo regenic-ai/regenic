@@ -132,6 +132,9 @@ Each executor must:
   `cache_write_tokens`, `output_tokens`. An omitted count stays absent. The
   conversation face does not carry usage. Do not report an amount, a currency
   or a model. Regenic does not price a run.
+- Put notes that must survive until the next status call on `checkpoint`.
+  The kernel stores that object and returns it. It does not interpret the
+  keys or publish them.
 - Read credentials from environment variables, or from a name that points
   at one. The install form does not accept tokens.
 - Fail independently. One install must not stall another.

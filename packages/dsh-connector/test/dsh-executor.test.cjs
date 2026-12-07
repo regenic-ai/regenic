@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const { composeDshStdin, dshPromptOf, dshSkillOf, dshTaskExecutor } = require("../dist");
-const { bindDshSessionUsage } = require("../dist/dsh-run-usage");
+const { bindDshSessionUsage, dshUsageCheckpoint, rememberDshUsageBaseline } = require("../dist/dsh-run-usage");
 
 function ctx(overrides = {}) {
   return {
@@ -246,6 +246,7 @@ describe("dshTaskExecutor", () => {
     });
     const run = { id: "run-usage", agent_thread_id: "dsh:sess-usage", status: "running" };
     try {
+      await rememberDshUsageBaseline("sess-usage", "run-usage", { refresh: true });
       const open = await dshTaskExecutor.status(run, ctx({
         readTranscript: async () => ({ kind: "assistant", text: "Looking.", turn: { state: "open" } }),
       }));
@@ -330,6 +331,8 @@ describe("dshTaskExecutor", () => {
     const ended = { kind: "assistant", text: "Done.", turn: { state: "ended", ok: true } };
     const run = (id) => ({ id, agent_thread_id: "dsh:sess-share", status: "running" });
     try {
+      await rememberDshUsageBaseline("sess-share", "run-a", { refresh: true });
+      await rememberDshUsageBaseline("sess-share", "run-b", { refresh: true });
       await dshTaskExecutor.status(run("run-a"), ctx({ readTranscript: async () => open }));
       await dshTaskExecutor.status(run("run-b"), ctx({ readTranscript: async () => open }));
       totals.uncached_input_tokens = 130;
@@ -342,6 +345,48 @@ describe("dshTaskExecutor", () => {
       totals.output_tokens = 20;
       const second = await dshTaskExecutor.status(run("run-b"), ctx({ readTranscript: async () => ended }));
       assert.deepEqual(second.result.usage, { uncached_input_tokens: 20, output_tokens: 4 });
+    } finally {
+      unbind();
+    }
+  });
+
+  it("reports the original increase after the process baseline is gone", async () => {
+    const totals = { uncached_input_tokens: 100, output_tokens: 10 };
+    let unbind = bindDshSessionUsage("sess-restart", async () => ({ ...totals }));
+    try {
+      await rememberDshUsageBaseline("sess-restart", "run-restart", { refresh: true });
+      const checkpoint = dshUsageCheckpoint("sess-restart", "run-restart");
+      unbind();
+      totals.uncached_input_tokens = 140;
+      totals.output_tokens = 18;
+      unbind = bindDshSessionUsage("sess-restart", async () => ({ ...totals }));
+      const ended = await dshTaskExecutor.status(
+        {
+          id: "run-restart",
+          agent_thread_id: "dsh:sess-restart",
+          status: "running",
+          checkpoint,
+        },
+        ctx({
+          readTranscript: async () => ({
+            kind: "assistant",
+            text: "Done.",
+            turn: { state: "ended", ok: true },
+          }),
+        }),
+      );
+      assert.deepEqual(ended.result.usage, { uncached_input_tokens: 40, output_tokens: 8 });
+      const suffix = await dshTaskExecutor.status(
+        { id: "run-open", agent_thread_id: "dsh:sess-restart", status: "running" },
+        ctx({
+          readTranscript: async () => ({
+            kind: "assistant",
+            text: "Done.",
+            turn: { state: "ended", ok: true },
+          }),
+        }),
+      );
+      assert.equal(suffix.result?.usage, undefined);
     } finally {
       unbind();
     }

@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 97;
+export const LATEST_SCHEMA_VERSION = 98;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2216,5 +2216,9 @@ export const MIGRATIONS = [
         (SELECT epoch FROM extension_feed_epoch WHERE id = 1)
       FROM work_runs;
     `,
+  },
+  {
+    version: 98,
+    sql: `ALTER TABLE work_runs ADD COLUMN checkpoint_json TEXT CHECK (checkpoint_json IS NULL OR json_valid(checkpoint_json));`,
   },
 ] as const;

@@ -56,6 +56,12 @@ export interface ResultEnvelope {
   usage?: RunUsage;
 }
 
+/**
+ * Opaque notes for this run. The kernel stores them and returns them on the
+ * next status call. It does not interpret the keys or publish them.
+ */
+export type RunCheckpoint = Record<string, JsonValue>;
+
 export interface WorkRun {
   id: string;
   org_id: string;
@@ -73,6 +79,8 @@ export interface WorkRun {
   status: WorkRunStatus;
   start_state?: "pending" | "submitted" | "uncertain";
   result?: ResultEnvelope;
+  /** Executor notes for this attempt. Absent until the executor writes them. */
+  checkpoint?: RunCheckpoint;
   /** Frozen before external start; absent only for historical runs. */
   write_back_required?: boolean;
   write_back_target?: WorkWriteBackTarget;
@@ -281,6 +289,7 @@ export interface ExecutorRunHandle {
   agent_thread_id?: string;
   status: WorkRunStatus;
   result?: ResultEnvelope;
+  checkpoint?: RunCheckpoint;
   prompts?: ThreadPrompt[];
   transcript?: Transcript;
 }

@@ -1,4 +1,4 @@
-import { runUsage, type RunUsage } from "@regenic/connector-contract";
+import { runUsage, type RunCheckpoint, type RunUsage } from "@regenic/connector-contract";
 
 /**
  * Session projections are cumulative and belong to a run, not to history sync.
@@ -98,11 +98,42 @@ export async function takeDshRunUsage(
   const totals = await readTotals(sessionId);
   if (!totals) return undefined;
   const delta = usageSince(previous, totals);
-  baselines.set(slot, totals);
   settled.add(slot);
   if (delta) reported.set(slot, delta);
   releaseIfOwner(sessionId, runId, totals);
   return delta;
+}
+
+/** Start line for this run. The kernel stores it and does not interpret it. */
+export function dshUsageCheckpoint(sessionId: string, runId: string): RunCheckpoint | undefined {
+  const baseline = baselines.get(runSlot(sessionId, runId));
+  if (!baseline) return undefined;
+  return {
+    usage_baseline: {
+      uncached_input_tokens: baseline.uncached_input_tokens ?? 0,
+      cache_read_tokens: baseline.cache_read_tokens ?? 0,
+      cache_write_tokens: baseline.cache_write_tokens ?? 0,
+      output_tokens: baseline.output_tokens ?? 0,
+    },
+  };
+}
+
+/**
+ * Install a baseline the kernel saved for this run. A missing checkpoint does
+ * not read the live total, so a restarted process cannot report a suffix.
+ */
+export function restoreDshUsageBaseline(
+  sessionId: string,
+  runId: string,
+  checkpoint: RunCheckpoint | undefined,
+): void {
+  const slot = runSlot(sessionId, runId);
+  if (baselines.has(slot) || unmeasured.has(slot) || settled.has(slot)) return;
+  const baseline = runUsage(checkpoint?.usage_baseline);
+  if (!baseline) return;
+  baselines.set(slot, absoluteUsage(baseline));
+  const ledger = ledgerFor(sessionId);
+  if (!ledger.owner) ledger.owner = runId;
 }
 
 function ledgerFor(sessionId: string): { owner?: string; waiting: string[] } {
