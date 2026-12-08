@@ -20,6 +20,9 @@ import {
   authorizedHeadFilterKey,
   authorizedHeadScopeKey,
   authorizedHeadWhere,
+  hasRankedHeadQueryFilters,
+  rankedHeadCorpusFilters,
+  rankedHeadQueryWhere,
   authorityEventsAfterSql,
   authorityHeadPageSql,
   authorityHeadQualifyFrom,
@@ -268,6 +271,11 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
       return { available: status.available, matched: [], authorized_count: 0, covered_count: 0 };
     }
     await this.prepareRanked(input);
+    const expression = matchExpression(input.query ?? "");
+    const limit = Number.isSafeInteger(input.limit) && input.limit > 0 ? input.limit : 0;
+    if (hasRankedHeadQueryFilters(input.filters)) {
+      return this.matchRankedScoped(input, status.generation, expression, limit);
+    }
     const counts = this.database.prepare(`
       SELECT
         (SELECT COUNT(*) FROM context_lexical_ranked_authorized) AS authorized_count,
@@ -277,8 +285,6 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
             ON d.event_id = a.event_id AND d.content_hash = a.content_hash
           WHERE d.org_id = ? AND d.generation = ?) AS covered_count
     `).get(input.org_id, status.generation) as { authorized_count: number; covered_count: number };
-    const expression = matchExpression(input.query ?? "");
-    const limit = Number.isSafeInteger(input.limit) && input.limit > 0 ? input.limit : 0;
     const matched = expression && limit > 0
       ? this.database.prepare(`
           SELECT d.event_id, d.content_hash
@@ -299,6 +305,54 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
       authorized_count: counts.authorized_count,
       covered_count: counts.covered_count,
     };
+  }
+
+  private matchRankedScoped(
+    input: RankedHeadQuery,
+    generation: string,
+    expression: string | null,
+    limit: number,
+  ): RankedLexicalMatchResult {
+    const where = rankedHeadQueryWhere(input.org_id, input.filters);
+    return withAttachedAuthority(this.database, input.authority_path, () => {
+      const counts = this.database.prepare(`
+        SELECT COUNT(*) AS authorized_count,
+          COUNT(d.event_id) AS covered_count
+        FROM regenic_auth.events e
+        CROSS JOIN context_lexical_ranked_authorized a
+          ON a.event_id = e.id AND a.content_hash = e.content_hash
+        LEFT JOIN context_lexical_documents d
+          ON d.org_id = ? AND d.generation = ?
+          AND d.event_id = a.event_id AND d.content_hash = a.content_hash
+        WHERE ${where.sql}
+      `).get(input.org_id, generation, ...where.params) as {
+        authorized_count: number;
+        covered_count: number;
+      };
+      const matched = expression && limit > 0
+        ? this.database.prepare(`
+            SELECT d.event_id, d.content_hash
+            FROM regenic_auth.events e
+            CROSS JOIN context_lexical_ranked_authorized a
+              ON a.event_id = e.id AND a.content_hash = e.content_hash
+            JOIN context_lexical_documents d
+              ON d.org_id = ? AND d.generation = ?
+              AND d.event_id = a.event_id AND d.content_hash = a.content_hash
+            JOIN context_lexical_documents_fts f ON f.rowid = d.rowid
+            WHERE ${where.sql}
+              AND context_lexical_documents_fts MATCH ?
+            ORDER BY bm25(context_lexical_documents_fts), d.event_id
+            LIMIT ?
+          `).all(input.org_id, generation, ...where.params, expression, limit) as LexicalKeyRow[]
+        : [];
+      return {
+        available: true,
+        generation,
+        matched,
+        authorized_count: counts.authorized_count,
+        covered_count: counts.covered_count,
+      };
+    });
   }
 
   async ensureGeneration(input: {
@@ -634,9 +688,10 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
   private async maintainRanked(input: RankedHeadQuery): Promise<void> {
     const status = await this.getStatus(input.org_id);
     if (!status.available || !status.generation) return;
-    const filterKey = authorizedHeadFilterKey(input.org_id, input.filters, status.generation);
-    const scopeKey = authorizedHeadScopeKey(input.stamp, input.org_id, input.filters, status.generation);
-    const where = authorizedHeadWhere(input.org_id, input.filters);
+    const corpusFilters = rankedHeadCorpusFilters(input.filters);
+    const filterKey = authorizedHeadFilterKey(input.org_id, corpusFilters, status.generation);
+    const scopeKey = authorizedHeadScopeKey(input.stamp, input.org_id, corpusFilters, status.generation);
+    const where = authorizedHeadWhere(input.org_id, corpusFilters);
     const persisted = this.rankedScope();
     const reusable = Boolean(
       persisted

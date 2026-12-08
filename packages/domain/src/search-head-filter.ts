@@ -10,6 +10,71 @@ export interface RankedHeadQuery {
 }
 
 /**
+ * Filters that define a reusable search corpus. Request-selective predicates
+ * are deliberately excluded: changing a thread or time range must not rebuild
+ * the persistent ranked set.
+ */
+export function rankedHeadCorpusFilters(
+  filters: ContextRequestFilters | undefined,
+): ContextRequestFilters | undefined {
+  return filters?.app_scope ? { app_scope: filters.app_scope } : undefined;
+}
+
+/** True when a request needs a predicate in addition to its reusable corpus. */
+export function hasRankedHeadQueryFilters(filters: ContextRequestFilters | undefined): boolean {
+  return filters?.sources !== undefined
+    || filters?.thread_ids !== undefined
+    || filters?.actor_ids !== undefined
+    || filters?.occurred_after !== undefined
+    || filters?.occurred_before !== undefined;
+}
+
+/**
+ * Request-selective predicate over immutable Event metadata. The ranked table
+ * supplies the current/visible corpus membership; this predicate only narrows
+ * it and therefore preserves the caller's ranked stamp.
+ */
+export function rankedHeadQueryWhere(
+  orgId: string,
+  filters: ContextRequestFilters | undefined,
+): { sql: string; params: unknown[] } {
+  const params: unknown[] = [orgId];
+  const bind = (value: unknown): string => {
+    params.push(value);
+    return "?";
+  };
+  const clauses = ["e.org_id = ?", ...rankedHeadRequestClauses(filters, bind)];
+  return { sql: clauses.join(" AND "), params };
+}
+
+function rankedHeadRequestClauses(
+  filters: ContextRequestFilters | undefined,
+  bind: (value: unknown) => string,
+): string[] {
+  const clauses: string[] = [];
+  for (const [column, values] of [
+    ["source", filters?.sources],
+    ["thread_id", filters?.thread_ids],
+    ["actor_id", filters?.actor_ids],
+  ] as const) {
+    if (values !== undefined) {
+      clauses.push(`e.${column} IN (SELECT value FROM json_each(${bind(JSON.stringify(values))}))`);
+    }
+  }
+  for (const [value, comparison] of [
+    [filters?.occurred_after, ">="],
+    [filters?.occurred_before, "<="],
+  ] as const) {
+    if (value !== undefined && Number.isFinite(Date.parse(value))) {
+      const second = new Date(Math.floor(Date.parse(value) / 1000) * 1000).toISOString();
+      const modifier = comparison === "<=" ? ", '+1 second'" : "";
+      clauses.push(`julianday(e.occurred_at) ${comparison} julianday(${bind(second)}${modifier})`);
+    }
+  }
+  return clauses;
+}
+
+/**
  * Predicate for a current, visible, searchable head.
  * Aliases: source_heads `h`, events `e`, blobs `b`.
  * Time bounds follow the authority read: whole seconds here, exact milliseconds after the shortlist is loaded.
@@ -36,25 +101,7 @@ export function authorizedHeadWhere(
       WHERE typeof(scope.value) != 'text' OR length(trim(scope.value)) = 0
     )`,
   ];
-  for (const [column, values] of [
-    ["source", filters?.sources],
-    ["thread_id", filters?.thread_ids],
-    ["actor_id", filters?.actor_ids],
-  ] as const) {
-    if (values !== undefined) {
-      clauses.push(`e.${column} IN (SELECT value FROM json_each(${bind(JSON.stringify(values))}))`);
-    }
-  }
-  for (const [value, comparison] of [
-    [filters?.occurred_after, ">="],
-    [filters?.occurred_before, "<="],
-  ] as const) {
-    if (value !== undefined && Number.isFinite(Date.parse(value))) {
-      const second = new Date(Math.floor(Date.parse(value) / 1000) * 1000).toISOString();
-      const modifier = comparison === "<=" ? ", '+1 second'" : "";
-      clauses.push(`julianday(e.occurred_at) ${comparison} julianday(${bind(second)}${modifier})`);
-    }
-  }
+  clauses.push(...rankedHeadRequestClauses(filters, bind));
   const appScope = filters?.app_scope;
   if (appScope) {
     const sourceClause = appScope.agent_sources.length
@@ -77,13 +124,13 @@ export function authorizedHeadWhere(
   return { sql: clauses.join(" AND "), params };
 }
 
-/** Org, generation, and filters. A sync commit does not change this key. */
+/** Org, generation, and stable corpus scope. A request predicate never changes this key. */
 export function authorizedHeadFilterKey(
   orgId: string,
   filters: ContextRequestFilters | undefined,
   generation: string,
 ): string {
-  return `${orgId}\0${generation}\0${canonicalContextJson(filters ?? {})}`;
+  return `${orgId}\0${generation}\0${canonicalContextJson(rankedHeadCorpusFilters(filters) ?? {})}`;
 }
 
 export function authorizedHeadScopeKey(
