@@ -606,6 +606,17 @@ for (const driver of drivers.filter((entry) => entry.name.startsWith("sqlite")))
       assert.equal(await f.store.getWorkDeliveryByItem(ORG, f.item.id), null);
     });
 
+    it("does not hide or acknowledge an empty reply merely because it reports usage", async (t) => {
+      const f = await fixture(t, driver, { ...policy, write_back_required: true, write_back_target: TARGET });
+      assert.equal((await f.store.commitWorkObservation({
+        ...f.input,
+        handle: { ...f.input.handle, result: { summary: "", usage: { output_tokens: 3 } } },
+      })).outcome, "applied");
+      assert.equal((await f.store.getWorkItem(ORG, f.item.id)).acknowledged_run_id, undefined);
+      assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden ?? false, false);
+      assert.ok(await f.store.getWorkDeliveryByItem(ORG, f.item.id));
+    });
+
     it("closes a quiet scheduled run without a triggering message and keeps a choice open", async (t) => {
       const f = await fixture(t, driver, { ...policy, write_back_required: true, write_back_target: TARGET });
       const current = await f.store.getDisposition("work-trigger-event");
@@ -2919,7 +2930,7 @@ for (const driver of drivers) {
       await f.store.putRecipe({ ...f.recipe, can_write_back: false, write_back_thread_id: "other:room" });
       await f.reopen();
       const savedRun = await f.store.getWorkRun(ORG, f.run.id);
-      assert.equal(savedRun.hide_on_success, false);
+      assert.equal(savedRun.hide_on_success, undefined);
       assert.deepEqual(savedRun.write_back_target, TARGET);
       assert.deepEqual(savedRun.executor_config, { prompt: "Frozen instruction", options: { mode: "safe" } });
       assert.equal(savedRun.include_context, true);

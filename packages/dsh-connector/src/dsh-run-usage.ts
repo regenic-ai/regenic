@@ -88,8 +88,13 @@ export async function takeDshRunUsage(
   if (already) return already;
   if (settled.has(slot)) return undefined;
   const ledger = ledgers.get(sessionId);
-  // One session has one open measurement. A waiting run does not settle yet.
+  // A run that finishes while another run owns the counter cannot be measured
+  // later: its interval would overlap the owner's. Drop its waiting slot so it
+  // cannot become a stale owner after the current run releases the counter.
   if (ledger?.owner && ledger.owner !== runId) {
+    unmeasured.add(slot);
+    baselines.delete(slot);
+    ledger.waiting = ledger.waiting.filter((id) => id !== runId);
     return undefined;
   }
   const previous = baselines.get(slot);

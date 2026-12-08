@@ -350,6 +350,32 @@ describe("dshTaskExecutor", () => {
     }
   });
 
+  it("drops a waiting run that ends early without blocking later measurements", async () => {
+    const totals = { uncached_input_tokens: 100, output_tokens: 10 };
+    const unbind = bindDshSessionUsage("sess-early", async () => ({ ...totals }));
+    const ended = { kind: "assistant", text: "Done.", turn: { state: "ended", ok: true } };
+    const run = (id) => ({ id, agent_thread_id: "dsh:sess-early", status: "running" });
+    try {
+      await rememberDshUsageBaseline("sess-early", "run-a", { refresh: true });
+      await rememberDshUsageBaseline("sess-early", "run-b", { refresh: true });
+      const early = await dshTaskExecutor.status(run("run-b"), ctx({ readTranscript: async () => ended }));
+      assert.equal(early.result?.usage, undefined);
+
+      totals.uncached_input_tokens = 130;
+      totals.output_tokens = 16;
+      const first = await dshTaskExecutor.status(run("run-a"), ctx({ readTranscript: async () => ended }));
+      assert.deepEqual(first.result.usage, { uncached_input_tokens: 30, output_tokens: 6 });
+
+      await rememberDshUsageBaseline("sess-early", "run-c", { refresh: true });
+      totals.uncached_input_tokens = 150;
+      totals.output_tokens = 20;
+      const later = await dshTaskExecutor.status(run("run-c"), ctx({ readTranscript: async () => ended }));
+      assert.deepEqual(later.result.usage, { uncached_input_tokens: 20, output_tokens: 4 });
+    } finally {
+      unbind();
+    }
+  });
+
   it("reports the original increase after the process baseline is gone", async () => {
     const totals = { uncached_input_tokens: 100, output_tokens: 10 };
     let unbind = bindDshSessionUsage("sess-restart", async () => ({ ...totals }));

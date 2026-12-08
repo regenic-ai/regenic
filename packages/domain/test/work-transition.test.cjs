@@ -1129,17 +1129,19 @@ describe("work observation transitions", () => {
     });
   });
 
-  it("records usage without enqueueing an empty reply", () => {
+  it("records usage without treating an empty reply as silent completion", () => {
     const input = fixture();
     input.handle.result = { summary: "", usage: { output_tokens: 3 } };
-    assert.equal(planWorkObservation(input).delivery.kind, "keep");
     const observed = planWorkObservation(input);
+    assert.deepEqual(observed.delivery, {
+      kind: "enqueue", payload: { summary: "", content: undefined },
+    });
     observed.run.status = "completed";
     observed.run.completion_policy_version = 1;
     observed.run.write_back_required = true;
     observed.item.status = "done";
     observed.item.current_run_id = observed.run.id;
-    assert.equal(automaticWorkCompletionReady(observed.item, observed.run, null), true);
+    assert.equal(automaticWorkCompletionReady(observed.item, observed.run, null), false);
   });
 
   it("does not recreate or abandon delivery on repeated completion after recipe edits", () => {
