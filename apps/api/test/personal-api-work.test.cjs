@@ -1175,7 +1175,8 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       assert.equal(afterCommit.run.status, "completed");
       assert.equal(afterCommit.runs.length, 1);
       assert.deepEqual(afterCommit.deliveries, []);
-      assert.notEqual(afterCommit.pref?.hidden, true);
+      assert.equal(afterCommit.pref.hidden, true);
+      assert.equal(afterCommit.pref.hidden_reason, "policy");
       assert.equal(afterCommit.disposition.disposition, "outside_current_work");
       assert.deepEqual(afterCommit.jobs, []);
       await first.kill();
@@ -1197,7 +1198,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       assert.equal(inboxResponse.status, 200);
       const inbox = await inboxResponse.json();
       assert.equal(inbox.work.acknowledged_run_id, runId);
-      assert.equal(inbox.hidden, false);
+      assert.equal(inbox.hidden, true);
       await restarted.kill();
     });
   }
@@ -1389,7 +1390,8 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     assert.equal(afterRetry.run.status, "completed");
     assert.equal(afterRetry.runs.length, 1);
     assert.deepEqual(afterRetry.deliveries, []);
-    assert.notEqual(afterRetry.pref?.hidden, true);
+    assert.equal(afterRetry.pref.hidden, true);
+    assert.equal(afterRetry.pref.hidden_reason, "policy");
     assert.equal(afterRetry.disposition.disposition, "outside_current_work");
     assert.deepEqual(afterRetry.jobs, []);
     await restarted.kill();
@@ -1481,7 +1483,8 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     assert.equal(afterRetry.run.status, "completed");
     assert.equal(afterRetry.runs.length, 1);
     assert.deepEqual(afterRetry.deliveries, []);
-    assert.notEqual(afterRetry.pref?.hidden, true);
+    assert.equal(afterRetry.pref.hidden, true);
+    assert.equal(afterRetry.pref.hidden_reason, "policy");
     assert.equal(afterRetry.disposition.disposition, "outside_current_work");
     assert.deepEqual(afterRetry.jobs, []);
     const finalAuditReader = new SqliteDatabase(database, { readonly: true, fileMustExist: true });
@@ -1560,7 +1563,8 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
         "outside_current_work",
       );
       const pref = await verification.getConversationPref("local-owner", "feishu:oc_ack");
-      assert.notEqual(pref?.hidden, true);
+      assert.equal(pref.hidden, true);
+      assert.equal(pref.hidden_reason, "policy");
     } finally {
       verification.close();
     }
@@ -1898,10 +1902,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
         assert.equal(current.version, failedItem.version + 1);
         assert.equal(current.status, first === "acknowledgment" ? "failed" : "running");
         assert.equal(current.acknowledged_run_id, first === "acknowledgment" ? failedRun.id : undefined);
-        assert.deepEqual(await authority.getWorkRun(orgId, failedRun.id), {
-          ...failedRun,
-          hide_on_success: false,
-        });
+        assert.deepEqual(await authority.getWorkRun(orgId, failedRun.id), failedRun);
         const replay = await acknowledge();
         assert.equal(replay.status, response.status);
         await work.dispatch.fillOpenSlots();
