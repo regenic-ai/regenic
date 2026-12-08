@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { BrowserWindow } from "electron";
+import { extensionPageNav, type ExtensionPageNav } from "../shared/extension-nav.ts";
 import { ExtensionPage, type ExtensionPageTheme } from "./extension-page";
 import { extensionLoopbackUrl, extensionProtocolSupported } from "./extension-protocol";
 
@@ -18,7 +19,7 @@ export interface ExtensionStatus {
   name: string;
   status: "starting" | "ready" | "unavailable";
   reason?: string;
-  pages: Array<{ id: string; label: string; labels?: Record<string, string> }>;
+  pages: ExtensionPageNav[];
 }
 
 interface Manifest {
@@ -27,7 +28,7 @@ interface Manifest {
   protocol: string;
   start: { command: string; args?: string[] };
   subscribe?: string[];
-  pages?: Array<{ id: string; nav_label: string; nav_labels?: Record<string, unknown>; path: string }>;
+  pages?: Array<{ id: string; nav_label: string; nav_labels?: unknown; path: string }>;
   summaries?: Array<{ slot: string; path: string }>;
 }
 
@@ -369,20 +370,16 @@ function statusOf(extension: RunningExtension): ExtensionStatus {
     name: extension.manifest.name,
     status: extension.status,
     reason: extension.reason,
-    pages: (extension.manifest.pages ?? []).map((page) => {
-      const labels = localizedLabels(page.nav_labels);
-      return { id: page.id, label: page.nav_label, ...(labels ? { labels } : {}) };
-    }),
+    pages: navigationPages(extension.manifest.pages),
   };
 }
 
-function localizedLabels(raw: unknown): Record<string, string> | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const labels = Object.fromEntries(
-    Object.entries(raw).flatMap(([locale, label]) =>
-      typeof label === "string" && label.trim() ? [[locale, label.trim()]] : []),
-  );
-  return Object.keys(labels).length > 0 ? labels : undefined;
+function navigationPages(pages: Manifest["pages"]): ExtensionPageNav[] {
+  if (!Array.isArray(pages)) return [];
+  return pages.flatMap((page) => {
+    const nav = extensionPageNav(page);
+    return nav ? [nav] : [];
+  });
 }
 
 function failed(manifest: Manifest, directory: string, reason: string): RunningExtension {

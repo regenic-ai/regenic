@@ -66,6 +66,7 @@ import {
   mergeDraftThreads,
 } from "./inbox-drafts";
 import type { ComposerDraft } from "./Composer";
+import { extensionNavLabel, type ExtensionPageNav } from "../../shared/extension-nav.ts";
 import { t as translate } from "../../shared/i18n.ts";
 import { isMessageKey } from "../../shared/messages.ts";
 import { workStartErrorCopy } from "./recipe-draft";
@@ -162,7 +163,7 @@ export function ConsoleApp() {
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
-    pages: Array<{ id: string; label: string; labels?: Record<string, string> }>;
+    pages: ExtensionPageNav[];
   }>>([]);
   const [extensionPage, setExtensionPage] = useState<{
     extensionId: string;
@@ -1974,15 +1975,19 @@ export function ConsoleApp() {
           setNav(next);
         }}
         extensions={extensions.flatMap((extension) =>
-          extension.status === "ready" ? extension.pages.map((page) => ({
-            key: `${extension.id}:${page.id}`,
-            label: page.labels?.[locale] ?? page.label,
-            active: extensionPage?.extensionId === extension.id && extensionPage.pageId === page.id,
-            onClick: () => {
-              setExtensionNotice(null);
-              setExtensionPage({ extensionId: extension.id, pageId: page.id });
-            },
-          })) : [],
+          extension.status === "ready" ? extension.pages.flatMap((page) => {
+            const label = extensionNavLabel(page.label, page.labels, locale);
+            if (!label) return [];
+            return [{
+              key: `${extension.id}:${page.id}`,
+              label,
+              active: extensionPage?.extensionId === extension.id && extensionPage.pageId === page.id,
+              onClick: () => {
+                setExtensionNotice(null);
+                setExtensionPage({ extensionId: extension.id, pageId: page.id });
+              },
+            }];
+          }) : [],
         )}
         onSearch={openSearch}
         onToggle={toggleSidebar}

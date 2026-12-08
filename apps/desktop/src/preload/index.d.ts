@@ -1,3 +1,4 @@
+import type { ExtensionPageNav } from "../shared/extension-nav";
 import type { SemanticAction, SemanticLaunchSettings, SemanticRuntimeView } from "../shared/semantic-runtime";
 import type { DatabaseSettingsInput, DatabaseSettingsView } from "../shared/database-settings";
 
@@ -125,14 +126,14 @@ export interface RegenicDesktop {
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
-    pages: Array<{ id: string; label: string; labels?: Record<string, string> }>;
+    pages: ExtensionPageNav[];
   }>>;
   onExtensionsChanged: (listener: (items: Array<{
     id: string;
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
-    pages: Array<{ id: string; label: string; labels?: Record<string, string> }>;
+    pages: ExtensionPageNav[];
   }>) => void) => () => void;
   showExtension: (extensionId: string, pageId: string, query?: string) => Promise<void>;
   hideExtension: () => void;
