@@ -29,6 +29,9 @@ import {
   authorizedHeadFilterKey,
   authorizedHeadScopeKey,
   authorizedHeadWhere,
+  hasRankedHeadQueryFilters,
+  rankedHeadCorpusFilters,
+  rankedHeadQueryWhere,
   authorityEventsAfterSql,
   authorityHeadPageSql,
   authorityHeadQualifyFrom,
@@ -87,6 +90,9 @@ interface VectorAuthorizationStateRow {
   native_chunk_count: number;
   projection_revision: number;
 }
+
+/** sqlite-vec rejects `k` above this. Tied neighbors beyond it stay unresolved. */
+const NATIVE_KNN_MAX_K = 4096;
 
 const NATIVE_KNN_PARTITIONS = [
   "vector_authorized_knn_messages",
@@ -1880,6 +1886,9 @@ export class SqliteContextVectorEngine implements ContextVectorIndex, ContextVec
       throw new ContextVectorUnavailableError("unavailable");
     }
     await this.prepareRanked(input);
+    if (hasRankedHeadQueryFilters(input.filters)) {
+      return this.matchRankedScoped(input);
+    }
     const counts = this.db.prepare(`
       SELECT
         (SELECT COUNT(*) FROM vector_authorized) AS authorized_count,
@@ -1905,7 +1914,7 @@ export class SqliteContextVectorEngine implements ContextVectorIndex, ContextVec
       WHERE v.embedding MATCH ? AND k = ?
       ORDER BY v.distance, ch.event_id
     `));
-    let candidateLimit = Math.min(authorizedChunks, Math.max(input.limit * 4, 100));
+    let candidateLimit = Math.min(authorizedChunks, NATIVE_KNN_MAX_K, Math.max(input.limit * 4, 100));
     let rows: RankedVectorRow[] = [];
     let selected: string[] = [];
     while (candidateLimit > 0) {
@@ -1936,9 +1945,10 @@ export class SqliteContextVectorEngine implements ContextVectorIndex, ContextVec
       const tail = rows.at(-1)?.distance;
       if (
         candidateLimit >= authorizedChunks
+        || candidateLimit >= NATIVE_KNN_MAX_K
         || (selected.length === input.limit && boundary !== undefined && tail !== undefined && boundary < tail)
       ) break;
-      candidateLimit = Math.min(authorizedChunks, candidateLimit * 2);
+      candidateLimit = Math.min(authorizedChunks, NATIVE_KNN_MAX_K, candidateLimit * 2);
     }
     const wanted = new Set(selected);
     const queryNorm = input.query_vector.reduce((sum, value) => sum + value * value, 0);
@@ -1962,6 +1972,100 @@ export class SqliteContextVectorEngine implements ContextVectorIndex, ContextVec
         end: row.end,
       }));
     return { matched, ...counts };
+  }
+
+  private matchRankedScoped(
+    input: RankedHeadQuery & { generation: string; query_vector: number[]; limit: number },
+  ): {
+    matched: Array<{
+      event_id: string;
+      content_hash: string;
+      score: number;
+      chunk_ordinal: number;
+      start: number;
+      end: number;
+    }>;
+    authorized_count: number;
+    covered_count: number;
+  } {
+    if (!this.nativeVectors) throw new ContextVectorUnavailableError("unavailable");
+    const where = rankedHeadQueryWhere(input.org_id, input.filters);
+    const query = vectorBuffer(input.query_vector);
+    return withAttachedAuthority(this.db, input.authority_path, () => {
+      const counts = this.db.prepare(`
+        SELECT COUNT(*) AS authorized_count,
+          COUNT(c.event_id) AS covered_count
+        FROM regenic_auth.events e
+        CROSS JOIN vector_authorized a
+          ON a.event_id = e.id AND a.content_hash = e.content_hash
+        LEFT JOIN coverage c
+          ON c.org_id = ? AND c.generation = ?
+          AND c.event_id = a.event_id AND c.content_hash = a.content_hash
+        WHERE ${where.sql}
+      `).get(input.org_id, input.generation, ...where.params) as {
+        authorized_count: number;
+        covered_count: number;
+      };
+      if (counts.covered_count < 1 || !Number.isSafeInteger(input.limit) || input.limit < 1) {
+        return { matched: [], ...counts };
+      }
+      const rows = this.db.prepare(`
+        WITH distances AS (
+          SELECT ch.event_id, c.content_hash, ch.ordinal, ch.start, ch.end,
+            vec_distance_cosine(ch.vector, ?) AS distance
+          FROM regenic_auth.events e
+          CROSS JOIN vector_authorized a
+            ON a.event_id = e.id AND a.content_hash = e.content_hash
+          JOIN coverage c
+            ON c.org_id = ? AND c.generation = ?
+            AND c.event_id = a.event_id AND c.content_hash = a.content_hash
+          JOIN chunks ch
+            ON ch.org_id = c.org_id AND ch.generation = c.generation
+            AND ch.event_id = c.event_id
+          WHERE ${where.sql}
+        ),
+        best AS (
+          SELECT event_id, content_hash, ordinal, start, end, distance,
+            row_number() OVER (
+              PARTITION BY event_id
+              ORDER BY distance, ordinal
+            ) AS chunk_rank
+          FROM distances
+        )
+        SELECT event_id, content_hash, ordinal, start, end, distance
+        FROM best
+        WHERE chunk_rank = 1
+        ORDER BY distance, event_id
+        LIMIT ?
+      `).all(
+        query,
+        input.org_id,
+        input.generation,
+        ...where.params,
+        input.limit,
+      ) as Array<{
+        event_id: string;
+        content_hash: string;
+        ordinal: number;
+        start: number;
+        end: number;
+        distance: number;
+      }>;
+      const matched = rows.map((row) => {
+        if (!Number.isFinite(row.distance) || row.distance < 0 || row.distance > 2) {
+          throw new ContextVectorUnavailableError("corrupt");
+        }
+        return {
+          event_id: row.event_id,
+          content_hash: row.content_hash,
+          score: 1 - row.distance,
+          chunk_ordinal: row.ordinal,
+          start: row.start,
+          end: row.end,
+        };
+      });
+      return { matched, ...counts };
+    });
   }
 
   /**
@@ -1994,9 +2098,10 @@ export class SqliteContextVectorEngine implements ContextVectorIndex, ContextVec
 
   private async maintainRanked(input: RankedHeadQuery & { generation: string }): Promise<void> {
     const generation = this.manifest(input.org_id, input.generation);
-    const filterKey = authorizedHeadFilterKey(input.org_id, input.filters, input.generation);
-    const scopeKey = authorizedHeadScopeKey(input.stamp, input.org_id, input.filters, input.generation);
-    const where = authorizedHeadWhere(input.org_id, input.filters);
+    const corpusFilters = rankedHeadCorpusFilters(input.filters);
+    const filterKey = authorizedHeadFilterKey(input.org_id, corpusFilters, input.generation);
+    const scopeKey = authorizedHeadScopeKey(input.stamp, input.org_id, corpusFilters, input.generation);
+    const where = authorizedHeadWhere(input.org_id, corpusFilters);
     const persisted = this.rankedScope();
     const reusable = Boolean(
       persisted

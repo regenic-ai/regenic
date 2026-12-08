@@ -766,13 +766,15 @@ describe("SQLite vector projection and independent durable jobs", () => {
         current_event_id TEXT NOT NULL, PRIMARY KEY (org_id, source, external_id)
       );
       CREATE TABLE blobs (content_hash TEXT PRIMARY KEY, media_type TEXT NOT NULL);
+      CREATE INDEX events_org_thread_occurred_idx
+        ON events (org_id, thread_id, occurred_at, id);
     `);
     authority.prepare("INSERT INTO blobs (content_hash, media_type) VALUES (?, 'text/plain')").run(contentHash);
     const insertEvent = authority.prepare(`
       INSERT INTO events (
         id, org_id, source, external_id, operation, content_hash, thread_id, actor_id,
         required_scope_ids_json, occurred_at, ingested_at
-      ) VALUES (?, 'org', 'synthetic', ?, 'create', ?, 'thread-1', 'actor-1', '["scope"]', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')
+      ) VALUES (?, 'org', 'synthetic', ?, 'create', ?, ?, 'actor-1', '["scope"]', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')
     `);
     const insertAuthorityHead = authority.prepare(`
       INSERT INTO source_heads (org_id, source, external_id, current_event_id)
@@ -781,7 +783,7 @@ describe("SQLite vector projection and independent durable jobs", () => {
     authority.transaction(() => {
       for (let value = 0; value < 4000; value += 1) {
         const eventId = `event-${String(value).padStart(5, "0")}`;
-        insertEvent.run(eventId, eventId, contentHash);
+        insertEvent.run(eventId, eventId, contentHash, `thread-${(value % 2) + 1}`);
         insertAuthorityHead.run(eventId, eventId);
       }
     })();
@@ -806,6 +808,28 @@ describe("SQLite vector projection and independent durable jobs", () => {
       ["event-00000", "event-00001", "event-00002"],
     );
     assert.ok(elapsed < 300, `ranked vector search took ${elapsed.toFixed(1)}ms`);
+    const rankedDb = new Database(path);
+    const rankedScope = rankedDb.prepare(
+      "SELECT filter_key, native_chunk_count FROM vector_ranked_scope WHERE singleton = 1",
+    ).get();
+    rankedDb.close();
+    const scoped = await index.matchRanked({
+      ...rankedQuery,
+      filters: { thread_ids: ["thread-2"] },
+    });
+    const rankedDbAfter = new Database(path);
+    const rankedScopeAfter = rankedDbAfter.prepare(
+      "SELECT filter_key, native_chunk_count FROM vector_ranked_scope WHERE singleton = 1",
+    ).get();
+    rankedDbAfter.close();
+    assert.equal(scoped.authorized_count, 2000);
+    assert.equal(scoped.covered_count, 2000);
+    assert.equal(scoped.matched.length, 100);
+    assert.deepEqual(
+      scoped.matched.slice(0, 3).map((value) => value.event_id),
+      ["event-00001", "event-00003", "event-00005"],
+    );
+    assert.deepEqual(rankedScopeAfter, rankedScope);
     index.close();
     const corrupt = new Database(path);
     corrupt.prepare(

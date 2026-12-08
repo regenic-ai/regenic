@@ -390,30 +390,35 @@ describe("SQLite Context lexical index", () => {
         current_event_id TEXT NOT NULL, PRIMARY KEY (org_id, source, external_id)
       );
       CREATE TABLE blobs (content_hash TEXT PRIMARY KEY, media_type TEXT NOT NULL);
+      CREATE INDEX events_org_thread_occurred_idx
+        ON events (org_id, thread_id, occurred_at, id);
     `);
     const insertEvent = authority.prepare(`
       INSERT INTO events (
         id, org_id, source, external_id, operation, content_hash, thread_id, actor_id,
         required_scope_ids_json, occurred_at, ingested_at
-      ) VALUES (?, 'example-org', 'synthetic', ?, 'create', ?, 'thread-1', 'actor-1', ?, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')
+      ) VALUES (?, 'example-org', 'synthetic', ?, 'create', ?, ?, 'actor-1', ?, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')
     `);
     const insertHead = authority.prepare(`
       INSERT INTO source_heads (org_id, source, external_id, current_event_id)
       VALUES ('example-org', 'synthetic', ?, ?)
     `);
     const insertBlob = authority.prepare("INSERT INTO blobs (content_hash, media_type) VALUES (?, 'text/plain')");
-    insertEvent.run("event-a", "message-a", HASH_A, JSON.stringify(["scope"]));
-    insertEvent.run("event-hidden", "message-hidden", HASH_B, "[]");
-    insertEvent.run("event-old", "message-old", HASH_C, JSON.stringify(["scope"]));
-    insertEvent.run("event-gap", "message-gap", "d".repeat(64), JSON.stringify(["scope"]));
+    insertEvent.run("event-a", "message-a", HASH_A, "thread-1", JSON.stringify(["scope"]));
+    insertEvent.run("event-b", "message-b", "f".repeat(64), "thread-2", JSON.stringify(["scope"]));
+    insertEvent.run("event-hidden", "message-hidden", HASH_B, "thread-1", "[]");
+    insertEvent.run("event-old", "message-old", HASH_C, "thread-1", JSON.stringify(["scope"]));
+    insertEvent.run("event-gap", "message-gap", "d".repeat(64), "thread-1", JSON.stringify(["scope"]));
     insertHead.run("message-a", "event-a");
     insertHead.run("message-a-alias", "event-a");
+    insertHead.run("message-b", "event-b");
     insertHead.run("message-hidden", "event-hidden");
     insertHead.run("message-gap", "event-gap");
-    for (const hash of [HASH_A, HASH_B, HASH_C, "d".repeat(64)]) insertBlob.run(hash);
+    for (const hash of [HASH_A, HASH_B, HASH_C, "d".repeat(64), "f".repeat(64)]) insertBlob.run(hash);
     const index = new SqliteContextLexicalIndex(join(dir, "lexical.db"));
     await index.replaceOrganization(replacement([
       { event_id: "event-a", content_hash: HASH_A, text: "alpha report" },
+      { event_id: "event-b", content_hash: "f".repeat(64), text: "alpha report" },
       { event_id: "event-hidden", content_hash: HASH_B, text: "alpha secret" },
       { event_id: "event-old", content_hash: HASH_C, text: "alpha history" },
       { event_id: "event-rich", content_hash: "e".repeat(64), text: "alpha alpha alpha" },
@@ -422,35 +427,80 @@ describe("SQLite Context lexical index", () => {
       org_id: "example-org", query: "alpha", limit: 10,
       authority_path: authorityPath, stamp: "1:0",
     });
-    assert.deepEqual(first.matched.map((key) => key.event_id), ["event-a"]);
-    assert.equal(first.authorized_count, 2);
-    assert.equal(first.covered_count, 1);
+    assert.deepEqual(first.matched.map((key) => key.event_id), ["event-a", "event-b"]);
+    assert.equal(first.authorized_count, 3);
+    assert.equal(first.covered_count, 2);
+    const scopedA = await index.matchRanked({
+      org_id: "example-org", query: "alpha", limit: 10,
+      authority_path: authorityPath, stamp: "1:0", filters: { thread_ids: ["thread-1"] },
+    });
+    const scopeDb = new Database(join(dir, "lexical.db"));
+    const filterKey = scopeDb.prepare(
+      "SELECT filter_key FROM context_lexical_ranked_scope WHERE singleton = 1",
+    ).pluck().get();
+    scopeDb.close();
+    const scopedB = await index.matchRanked({
+      org_id: "example-org", query: "alpha", limit: 10,
+      authority_path: authorityPath, stamp: "1:0", filters: { thread_ids: ["thread-2"] },
+    });
+    const scopeDbAfter = new Database(join(dir, "lexical.db"));
+    const filterKeyAfter = scopeDbAfter.prepare(
+      "SELECT filter_key FROM context_lexical_ranked_scope WHERE singleton = 1",
+    ).pluck().get();
+    scopeDbAfter.prepare("ATTACH DATABASE ? AS regenic_auth").run(authorityPath);
+    const scopedPlan = scopeDbAfter.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT d.event_id
+      FROM regenic_auth.events e
+      CROSS JOIN context_lexical_ranked_authorized a
+        ON a.event_id = e.id AND a.content_hash = e.content_hash
+      JOIN context_lexical_documents d
+        ON d.org_id = ? AND d.generation = ?
+        AND d.event_id = a.event_id AND d.content_hash = a.content_hash
+      JOIN context_lexical_documents_fts f ON f.rowid = d.rowid
+      WHERE e.org_id = ?
+        AND e.thread_id IN (SELECT value FROM json_each(?))
+        AND context_lexical_documents_fts MATCH ?
+      ORDER BY bm25(context_lexical_documents_fts), d.event_id
+      LIMIT ?
+    `).all(
+      "example-org", first.generation, "example-org",
+      JSON.stringify(["thread-2"]), "\"alpha\"", 10,
+    ).map((row) => row.detail).join("\n");
+    scopeDbAfter.close();
+    assert.deepEqual(scopedA.matched.map((key) => key.event_id), ["event-a"]);
+    assert.deepEqual(scopedB.matched.map((key) => key.event_id), ["event-b"]);
+    assert.equal(scopedA.authorized_count, 2);
+    assert.equal(scopedB.authorized_count, 1);
+    assert.equal(filterKeyAfter, filterKey);
+    assert.match(scopedPlan, /events_org_thread_occurred_idx/);
+    assert.doesNotMatch(scopedPlan, /SCAN e\b/);
     authority.prepare("DELETE FROM source_heads WHERE current_event_id = 'event-a'").run();
     const cached = await index.matchRanked({
       org_id: "example-org", query: "alpha", limit: 10,
       authority_path: authorityPath, stamp: "1:0",
     });
-    assert.deepEqual(cached.matched.map((key) => key.event_id), ["event-a"]);
+    assert.deepEqual(cached.matched.map((key) => key.event_id), ["event-a", "event-b"]);
     const refreshed = await index.matchRanked({
       org_id: "example-org", query: "alpha", limit: 10,
       authority_path: authorityPath, stamp: "1:1",
     });
-    assert.deepEqual(refreshed.matched, []);
-    assert.equal(refreshed.authorized_count, 1);
+    assert.deepEqual(refreshed.matched.map((key) => key.event_id), ["event-b"]);
+    assert.equal(refreshed.authorized_count, 2);
     const unchanged = await index.matchRanked({
       org_id: "example-org", query: "alpha", limit: 10,
       authority_path: authorityPath, stamp: "1:2",
     });
-    assert.deepEqual(unchanged.matched, []);
-    assert.equal(unchanged.authorized_count, 1);
+    assert.deepEqual(unchanged.matched.map((key) => key.event_id), ["event-b"]);
+    assert.equal(unchanged.authorized_count, 2);
     index.close();
     const reopened = new SqliteContextLexicalIndex(join(dir, "lexical.db"));
     const persisted = await reopened.matchRanked({
       org_id: "example-org", query: "alpha", limit: 10,
       authority_path: authorityPath, stamp: "1:2",
     });
-    assert.deepEqual(persisted.matched, []);
-    assert.equal(persisted.authorized_count, 1);
+    assert.deepEqual(persisted.matched.map((key) => key.event_id), ["event-b"]);
+    assert.equal(persisted.authorized_count, 2);
     reopened.close();
     authority.close();
   });

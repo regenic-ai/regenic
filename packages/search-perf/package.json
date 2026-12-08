@@ -1,0 +1,31 @@
+{
+  "name": "@regenic/search-perf",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated performance measurements for ranked search. Not used by production code.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm --filter @regenic/search-perf... build && node --test test/*.test.cjs",
+    "bench:ranked-scope": "pnpm --filter @regenic/search-perf... build && node bench/ranked-scope.bench.cjs"
+  },
+  "dependencies": {
+    "@regenic/domain": "workspace:*",
+    "@regenic/lexical-index": "workspace:*",
+    "@regenic/vector-index": "workspace:*",
+    "better-sqlite3": "13.1.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}
