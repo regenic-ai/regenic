@@ -205,13 +205,17 @@ export function buildShellStatus(
     if (host.disk.hint) hints.push(host.disk.hint);
     if (host.memory.hint) hints.push(host.memory.hint);
   }
+  if (engine?.workspace?.automations === "paused") {
+    hints.push(translate("engine.workspacePaused"));
+  }
   const tone: StatusTone =
     chip === "error" || chip === "stopped"
       ? "risk"
       : chip === "degraded" ||
           hostTone(host?.memory.kind) ||
           hostTone(host?.disk.kind) ||
-          networkTone(engine?.pull?.network?.kind)
+          networkTone(engine?.pull?.network?.kind) ||
+          engine?.workspace?.automations === "paused"
         ? "warn"
         : "ok";
   const syncing =

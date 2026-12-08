@@ -703,6 +703,7 @@ export function workStartErrorCopy(
     if (caught.code === "work_in_progress") return t("recipes.workInProgress");
     if (caught.code === "work_running_elsewhere") return t("recipes.workRunningElsewhere");
     if (caught.code === "work_bound") return t("recipes.workBound");
+    if (caught.code === "disk_full") return t("engine.workspacePaused");
     return caught.message.trim() ? caught.message : fallback;
   }
   return caught instanceof Error && caught.message.trim() ? caught.message : fallback;

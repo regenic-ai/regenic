@@ -112,6 +112,8 @@ async function fixture(t, maxConcurrent, { initialStatus = "open", withTrigger =
     list: () => [executor],
   };
   const runtime = { isReady: () => true, orgId: () => ORG, getOptions: () => null,
+    diskFullNotes: 0,
+    noteWorkspaceDiskFull() { this.diskFullNotes += 1; },
     requireHost: () => ({ get: (name) => ports[name] }) };
   const ctx = {
     org_id: ORG, env: {},
@@ -2228,6 +2230,98 @@ describe("durable executor start", () => {
     assert.equal(run.start_state, undefined);
     assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "failed");
     assert.equal(f.calls.stdin, 0);
+  });
+
+  it("fails a start that cannot create its work folder and releases the slot", async (t) => {
+    const f = await fixture(t);
+    f.hooks.spawn = async () => {
+      const error = new Error(
+        "ENOSPC: no space left on device, mkdir '/data/blobs/work-context/org/work'",
+      );
+      error.code = "ENOSPC";
+      throw error;
+    };
+    await assert.rejects(
+      f.dispatch().startItem(f.item, f.recipe, "evidence", "manual"),
+      (error) => {
+        assert.equal(error.code, "workspace_unavailable");
+        assert.match(error.message, /did not start/);
+        assert.match(error.message, /disk is full/);
+        assert.doesNotMatch(error.message, /could not be confirmed/);
+        return true;
+      },
+    );
+    const run = (await f.ports.authority.listWorkRuns(ORG, f.item.id))[0];
+    assert.equal(run.status, "failed");
+    assert.equal(run.start_state, undefined);
+    assert.match(run.result.summary, /disk is full/);
+    assert.equal(await f.ports.authority.getActiveWorkRun(ORG, f.item.id), null);
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "failed");
+    assert.equal(f.calls.stdin, 0);
+    assert.equal(f.runtime.diskFullNotes, 1);
+    f.hooks.spawn = undefined;
+    const again = await f.dispatch().startItem(
+      await f.ports.authority.getWorkItem(ORG, f.item.id),
+      f.recipe,
+      "evidence",
+      "manual",
+    );
+    assert.match(again.external_run_id, /^dsh:session-/);
+    assert.equal((await f.ports.authority.getActiveWorkRun(ORG, f.item.id)).id, again.id);
+  });
+
+  it("refuses a manual start and skips an automatic one while disk space is held", async (t) => {
+    const f = await fixture(t);
+    f.runtime.workspaceAutomationsPaused = async () => true;
+    await assert.rejects(
+      f.dispatch().startItem(f.item, f.recipe, "evidence", "manual"),
+      (error) => {
+        assert.equal(error.code, "disk_full");
+        assert.equal(error.httpStatus, 507);
+        assert.match(error.message, /paused until this computer has disk space/);
+        return true;
+      },
+    );
+    assert.equal(await f.dispatch().startItem(f.item, f.recipe, "evidence", "auto"), undefined);
+    assert.equal(f.calls.spawn, 0);
+    assert.equal((await f.ports.authority.listWorkRuns(ORG, f.item.id)).length, 0);
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "open");
+  });
+
+  it("does not resume open work or advance a due pull while disk space is held", async (t) => {
+    const f = await fixture(t);
+    const due = new Date(Date.now() - 60_000).toISOString();
+    await f.ports.authority.putRecipe({
+      ...f.recipe,
+      trigger: { kind: "pull", interval_ms: 60_000 },
+      next_run_at: due,
+    });
+    f.runtime.workspaceAutomationsPaused = async () => true;
+    await f.dispatch().fillOpenSlots();
+    await f.dispatch().dispatchPullRecipes();
+    const recipe = await f.ports.authority.getRecipe(ORG, f.recipe.id);
+    assert.equal(recipe.next_run_at, due);
+    assert.equal(recipe.enabled, true);
+    assert.equal(f.calls.spawn, 0);
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "open");
+  });
+
+  it("does not hold the computer when the work folder cannot be written", async (t) => {
+    const f = await fixture(t);
+    f.hooks.spawn = async () => {
+      const error = new Error("EACCES: permission denied, mkdir '/data/work-context'");
+      error.code = "EACCES";
+      throw error;
+    };
+    await assert.rejects(
+      f.dispatch().startItem(f.item, f.recipe, "evidence", "manual"),
+      (error) => {
+        assert.equal(error.code, "workspace_unavailable");
+        assert.match(error.message, /could not be written/);
+        return true;
+      },
+    );
+    assert.equal(f.runtime.diskFullNotes, 0);
   });
 
   for (const kind of ["failed", "uncertain"]) {

@@ -36,7 +36,11 @@ import {
   type WorkWriteBackTarget,
 } from "@regenic/domain";
 import { resolveInboxBodies, type InboxBody } from "./inbox-body";
-import { PersonalConnectorError, WorkDeliveryNotSentError } from "./personal-errors";
+import {
+  localWorkspaceStartError,
+  PersonalConnectorError,
+  WorkDeliveryNotSentError,
+} from "./personal-errors";
 import { stampFromThreadSurfaces } from "./personal-reply-stamp";
 import { writeWorkContextFiles } from "./personal-work-context";
 import { PersonalRuntimeService } from "./personal-runtime.service";
@@ -160,12 +164,20 @@ export class PersonalWorkChannel {
         503,
       );
     }
-    return writeWorkContextFiles({
-      blobRoot,
-      orgId: this.runtime.orgId(),
-      files,
-      workItemId,
-    });
+    try {
+      return await writeWorkContextFiles({
+        blobRoot,
+        orgId: this.runtime.orgId(),
+        files,
+        workItemId,
+      });
+    } catch (error) {
+      const local = localWorkspaceStartError(error);
+      if (local) {
+        throw local;
+      }
+      throw error;
+    }
   }
 
   async sendText(

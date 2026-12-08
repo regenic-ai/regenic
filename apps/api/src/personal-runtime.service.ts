@@ -23,6 +23,7 @@ import {
 } from "./personal-human-pace";
 import { createKernelHost } from "./kernel-host";
 import { semanticIssue } from "./semantic-diagnostics";
+import { readStoreVolumes, WorkspaceDiskHold } from "./workspace-disk";
 
 export interface KernelRuntimeOptions {
   blobRoot: string;
@@ -44,6 +45,9 @@ export class PersonalRuntimeService implements OnModuleInit, OnModuleDestroy {
   private embeddingStopped = false;
   private embeddingEnabled = false;
   private readonly disposeHooks: Array<() => Promise<void>> = [];
+  private readonly workspaceDisk = new WorkspaceDiskHold(() =>
+    readStoreVolumes(this.options),
+  );
 
   beforeDispose(hook: () => Promise<void>): void {
     this.disposeHooks.push(hook);
@@ -342,6 +346,14 @@ export class PersonalRuntimeService implements OnModuleInit, OnModuleDestroy {
     if (shouldFinishContentCompact(outcome)) {
       this.compactFinished = true;
     }
+  }
+
+  noteWorkspaceDiskFull(): void {
+    this.workspaceDisk.noteFull();
+  }
+
+  workspaceAutomationsPaused(): Promise<boolean> {
+    return this.workspaceDisk.paused();
   }
 }
 
