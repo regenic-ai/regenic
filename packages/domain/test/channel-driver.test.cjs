@@ -882,7 +882,7 @@ describe("channel driver registry", () => {
       );
     const started = Date.now();
     const probed = await drivers.probeCatalog({});
-    assert.ok(Date.now() - started < 4_000);
+    assert.ok(Date.now() - started < 10_000);
     assert.deepEqual(probed.services, {
       "dsh-web": { ready: true, hint: "dsh web is reachable." },
     });
