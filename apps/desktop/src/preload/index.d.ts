@@ -125,14 +125,14 @@ export interface RegenicDesktop {
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
-    pages: Array<{ id: string; label: string }>;
+    pages: Array<{ id: string; label: string; labels?: Record<string, string> }>;
   }>>;
   onExtensionsChanged: (listener: (items: Array<{
     id: string;
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
-    pages: Array<{ id: string; label: string }>;
+    pages: Array<{ id: string; label: string; labels?: Record<string, string> }>;
   }>) => void) => () => void;
   showExtension: (extensionId: string, pageId: string, query?: string) => Promise<void>;
   hideExtension: () => void;

@@ -38,7 +38,7 @@ Regenic 提供：
   "protocol": "1",
   "start": { "command": "node", "args": ["dist/main.js"] },
   "subscribe": ["message", "conversation", "work_run"],
-  "pages": [{ "id": "main", "nav_label": "报表", "path": "/" }],
+  "pages": [{ "id": "main", "nav_label": "报表", "nav_labels": { "en": "Reports", "zh": "报表" }, "path": "/" }],
   "summaries": [{ "slot": "recipe", "path": "/summary/recipe" }]
 }
 ```
@@ -50,7 +50,7 @@ Regenic 提供：
 | `protocol` | 依赖的协议主版本。与 Regenic 的主版本不一致时不启动 |
 | `start` | 启动命令。工作目录是扩展目录 |
 | `subscribe` | 要读的记录种类。变更流只给这些种类 |
-| `pages` | 导航里的页面。`path` 是扩展自己服务上的路径 |
+| `pages` | 导航里的页面。`path` 是扩展自己服务上的路径。`nav_label` 必填；`nav_labels` 选填，按桌面端的界面语言（`en`、`zh`）给出导航名 |
 | `summaries` | 摘要位置。首版只有 `recipe`（链路页） |
 
 扩展放在 `REGENIC_EXTENSION_DIR` 指向的目录下，一个子目录一个扩展。没有 `regenic-extension.json` 的子目录直接跳过。桌面端启动时读取这些声明。声明不完整、`id` 重复或协议版本不符的扩展不启动，原因显示在设置页的扩展列表里。
@@ -198,7 +198,7 @@ interface SourceCatalog {
 
 ### 5.1 扩展页面
 
-桌面端为每个就绪扩展的每个 `pages` 项在导航里加一项，名称取 `nav_label`。
+桌面端为每个就绪扩展的每个 `pages` 项在导航里加一项。名称按当前界面语言取 `nav_labels` 里的那一项，切换语言时随之改变；没有这一项时取 `nav_label`。
 
 1. 打开该项时，桌面主进程在内容区放一个内嵌视图，加载 `http://127.0.0.1:<PORT><path>`。扩展页面不进入工作台的渲染进程。
 2. 内嵌视图使用单独的会话分区。主进程只在发往 `127.0.0.1:<PORT>` 的请求上带 `X-Regenic-Page-Secret`，不带到其他地址。扩展校验它，不符则拒绝。这样本机其他程序打不开扩展页面。
