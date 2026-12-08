@@ -18,7 +18,7 @@ export interface ExtensionStatus {
   name: string;
   status: "starting" | "ready" | "unavailable";
   reason?: string;
-  pages: Array<{ id: string; label: string }>;
+  pages: Array<{ id: string; label: string; labels?: Record<string, string> }>;
 }
 
 interface Manifest {
@@ -27,7 +27,7 @@ interface Manifest {
   protocol: string;
   start: { command: string; args?: string[] };
   subscribe?: string[];
-  pages?: Array<{ id: string; nav_label: string; path: string }>;
+  pages?: Array<{ id: string; nav_label: string; nav_labels?: Record<string, unknown>; path: string }>;
   summaries?: Array<{ slot: string; path: string }>;
 }
 
@@ -369,8 +369,20 @@ function statusOf(extension: RunningExtension): ExtensionStatus {
     name: extension.manifest.name,
     status: extension.status,
     reason: extension.reason,
-    pages: (extension.manifest.pages ?? []).map((page) => ({ id: page.id, label: page.nav_label })),
+    pages: (extension.manifest.pages ?? []).map((page) => {
+      const labels = localizedLabels(page.nav_labels);
+      return { id: page.id, label: page.nav_label, ...(labels ? { labels } : {}) };
+    }),
   };
+}
+
+function localizedLabels(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const labels = Object.fromEntries(
+    Object.entries(raw).flatMap(([locale, label]) =>
+      typeof label === "string" && label.trim() ? [[locale, label.trim()]] : []),
+  );
+  return Object.keys(labels).length > 0 ? labels : undefined;
 }
 
 function failed(manifest: Manifest, directory: string, reason: string): RunningExtension {

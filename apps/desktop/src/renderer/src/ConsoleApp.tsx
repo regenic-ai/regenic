@@ -162,7 +162,7 @@ export function ConsoleApp() {
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
-    pages: Array<{ id: string; label: string }>;
+    pages: Array<{ id: string; label: string; labels?: Record<string, string> }>;
   }>>([]);
   const [extensionPage, setExtensionPage] = useState<{
     extensionId: string;
@@ -1976,7 +1976,7 @@ export function ConsoleApp() {
         extensions={extensions.flatMap((extension) =>
           extension.status === "ready" ? extension.pages.map((page) => ({
             key: `${extension.id}:${page.id}`,
-            label: page.label,
+            label: page.labels?.[locale] ?? page.label,
             active: extensionPage?.extensionId === extension.id && extensionPage.pageId === page.id,
             onClick: () => {
               setExtensionNotice(null);
