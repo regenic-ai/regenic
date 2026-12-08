@@ -44,7 +44,8 @@ import {
 } from "@regenic/domain";
 import { resolveInboxBodies, resolveInboxBody } from "./inbox-body";
 import { loadRememberedTaskStamps } from "./personal-task-stamp";
-import { PersonalConnectorError } from "./personal-errors";
+import { isDiskFullError, localWorkspaceStartError, PersonalConnectorError } from "./personal-errors";
+import { WORKSPACE_PAUSED_MESSAGE } from "./workspace-disk";
 import { PersonalWorkChannel } from "./personal-work-channel";
 import { PersonalWorkWait } from "./personal-work-wait";
 import { PersonalWorkSupervise } from "./personal-work-supervise";
@@ -76,6 +77,9 @@ export class PersonalWorkDispatch {
 
   /** Start atomically observed open work up to each recipe's concurrency cap. */
   async fillOpenSlots(): Promise<void> {
+    if (await this.workspacePaused()) {
+      return;
+    }
     try {
       const host = this.runtime.requireHost();
       const orgId = this.runtime.orgId();
@@ -163,6 +167,9 @@ export class PersonalWorkDispatch {
   }
 
   private async dispatchDuePulls(): Promise<void> {
+    if (await this.workspacePaused()) {
+      return;
+    }
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const authority = host.get("authority");
@@ -649,6 +656,12 @@ export class PersonalWorkDispatch {
       executor?: TaskExecutor;
     },
   ): Promise<WorkRun | undefined> {
+    if (await this.workspacePaused()) {
+      if (mode === "auto") {
+        return undefined;
+      }
+      throw new PersonalConnectorError("disk_full", WORKSPACE_PAUSED_MESSAGE, 507);
+    }
     const host = this.runtime.requireHost();
     if (
       mode === "auto" &&
@@ -1002,6 +1015,9 @@ export class PersonalWorkDispatch {
         latestItem &&
         latestItem.status !== "skipped"
       ) {
+        if (isDiskFullError(error) || isDiskFullError(definite)) {
+          this.noteWorkspaceDiskFull();
+        }
         const failedAt = new Date().toISOString();
         await this.checkpointStart({
           expected_item: latestItem, expected_run: saved,
@@ -1133,6 +1149,22 @@ export class PersonalWorkDispatch {
       "execution_start_conflict", `Work start checkpoint rejected: ${result.reason}. Refresh the work item.`, 409,
     );
     return result;
+  }
+
+  private async workspacePaused(): Promise<boolean> {
+    const ask = (this.runtime as { workspaceAutomationsPaused?: () => Promise<boolean> })
+      .workspaceAutomationsPaused;
+    if (typeof ask !== "function") {
+      return false;
+    }
+    return ask.call(this.runtime);
+  }
+
+  private noteWorkspaceDiskFull(): void {
+    const note = (this.runtime as { noteWorkspaceDiskFull?: () => void }).noteWorkspaceDiskFull;
+    if (typeof note === "function") {
+      note.call(this.runtime);
+    }
   }
 
   private async canAutoStartMessage(item: WorkItem): Promise<boolean> {
@@ -1317,11 +1349,15 @@ function definiteLocalStartFailure(
 ): PersonalConnectorError | undefined {
   if (
     error instanceof PersonalConnectorError &&
-    (error.code === "unsupported_channel" || error.code === "no_sender")
+    (error.code === "unsupported_channel" ||
+      error.code === "no_sender" ||
+      error.code === "workspace_unavailable")
   ) {
     return error;
   }
-  return undefined;
+  // The work folder is created before any executor identity is saved.
+  // A filesystem refusal there means the run never started.
+  return localWorkspaceStartError(error);
 }
 
 function failedRunCount(runs: WorkRun[]): number {

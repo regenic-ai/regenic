@@ -74,4 +74,17 @@ describe("shell status", () => {
       "background · openContextRead · 7 ms",
     );
   });
+
+  it("warns when the kernel has paused automations for disk space", () => {
+    const view = engine(12);
+    view.workspace = { automations: "paused" };
+    const status = buildShellStatus(view, null, "running", []);
+    assert.equal(status.tone, "warn");
+    assert.equal(
+      status.hints.includes(
+        "Automations are paused until this computer has disk space again.",
+      ),
+      true,
+    );
+  });
 });

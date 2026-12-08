@@ -7,6 +7,7 @@ const {
   WORK_CONTEXT_TTL_MS,
   writeWorkContextFiles,
 } = require("../dist/personal-work-context");
+const { localWorkspaceStartError } = require("../dist/personal-errors");
 
 describe("writeWorkContextFiles", () => {
   it("isolates concurrent starts and does not clobber an in-flight folder", async () => {
@@ -71,5 +72,25 @@ describe("writeWorkContextFiles", () => {
     assert.equal(names.includes("work-2-new"), true);
     assert.equal(await readFile(join(recent, "AGENTS.md"), "utf8"), "live");
     assert.equal(await readFile(join(cwd, "AGENTS.md"), "utf8"), "next");
+  });
+});
+
+describe("local workspace start failures", () => {
+  it("says the run did not start when the disk is full", () => {
+    const error = new Error("ENOSPC: no space left on device, mkdir '/data/work-context'");
+    error.code = "ENOSPC";
+    const mapped = localWorkspaceStartError(error);
+    assert.equal(mapped.code, "workspace_unavailable");
+    assert.match(mapped.message, /did not start/);
+    assert.match(mapped.message, /disk is full/);
+    assert.equal(localWorkspaceStartError(new Error("executor response was lost")), undefined);
+  });
+
+  it("reads a filesystem code wrapped as a cause", () => {
+    const cause = new Error("EACCES");
+    cause.code = "EACCES";
+    const mapped = localWorkspaceStartError(new Error("mkdir failed", { cause }));
+    assert.equal(mapped.code, "workspace_unavailable");
+    assert.match(mapped.message, /could not be written/);
   });
 });

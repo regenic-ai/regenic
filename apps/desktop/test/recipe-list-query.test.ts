@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   EMPTY_RECIPE_LIST_QUERY,
+  RECIPE_LIST_PAGE_SIZE,
   filterRecipes,
+  mergeRecipeOrder,
+  paginateRecipes,
+  sortRecipesByRecency,
   pruneRecipeListQuery,
   recipeListFacets,
   recipeListQueryActive,
@@ -150,5 +154,67 @@ describe("recipe list query", () => {
       executor: "",
     });
     assert.equal(pruneRecipeListQuery(EMPTY_RECIPE_LIST_QUERY, facets), EMPTY_RECIPE_LIST_QUERY);
+  });
+});
+
+describe("recipe list page", () => {
+  it("slices a window and clamps the page", () => {
+    const items = ["a", "b", "c", "d", "e"];
+    assert.equal(RECIPE_LIST_PAGE_SIZE, 20);
+    assert.deepEqual(paginateRecipes(items, 1, 2), {
+      page: 1,
+      pages: 3,
+      start: 1,
+      end: 2,
+      items: ["a", "b"],
+    });
+    assert.deepEqual(paginateRecipes(items, 3, 2), {
+      page: 3,
+      pages: 3,
+      start: 5,
+      end: 5,
+      items: ["e"],
+    });
+    assert.equal(paginateRecipes(items, 9, 2).page, 3);
+    assert.equal(paginateRecipes(items, 0, 2).page, 1);
+    assert.deepEqual(paginateRecipes([], 4, 2), {
+      page: 1,
+      pages: 1,
+      start: 0,
+      end: 0,
+      items: [],
+    });
+  });
+
+  it("sorts a cached list the way the server lists recipes", () => {
+    assert.deepEqual(
+      sortRecipesByRecency([
+        { id: "b", updated_at: "2026-12-01T00:00:00.000Z" },
+        { id: "c", updated_at: "2026-12-08T00:00:00.000Z" },
+        { id: "a", updated_at: "2026-12-08T00:00:00.000Z" },
+        { id: "d" },
+      ]).map((item) => item.id),
+      ["a", "c", "b", "d"],
+    );
+  });
+
+  it("keeps the visit order, refreshes rows, and puts new rows first", () => {
+    const merged = mergeRecipeOrder(
+      [
+        { id: "a", name: "A" },
+        { id: "b", name: "B" },
+        { id: "c", name: "C" },
+      ],
+      [
+        { id: "d", name: "D" },
+        { id: "b", name: "B2" },
+        { id: "a", name: "A2" },
+      ],
+    );
+    assert.deepEqual(merged, [
+      { id: "d", name: "D" },
+      { id: "a", name: "A2" },
+      { id: "b", name: "B2" },
+    ]);
   });
 });

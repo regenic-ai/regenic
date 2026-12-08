@@ -258,6 +258,32 @@
   font-size: 13px;
 }
 
+.recipe-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 8px 4px 4px;
+}
+
+.recipe-pager-count {
+  color: var(--subtle);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.recipe-pager .ghost {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.recipe-pager .ghost:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
 .recipe-transfer-row {
   display: flex;
   align-items: center;
