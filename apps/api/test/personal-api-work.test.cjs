@@ -999,15 +999,17 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       const checkInbox = async (origin) => {
         const visibleResponse = await fetch(`${origin}/v1/me/inbox?heads=1`);
         assert.equal(visibleResponse.status, 200);
-        const visible = await visibleResponse.json();
-        assert.equal(visible.some((row) => row.thread_id === event.thread_id), false);
+        const visible = (await visibleResponse.json()).filter((row) => row.thread_id === event.thread_id);
+        assert.equal(visible.length, 1);
+        assert.notEqual(visible[0].hidden, true);
+        assert.equal(visible[0].work.status, "skipped");
+        assert.equal(visible[0].work.run_id, run.id);
         const hiddenResponse = await fetch(`${origin}/v1/me/inbox?heads=1&list=hidden`);
         assert.equal(hiddenResponse.status, 200);
-        const hidden = (await hiddenResponse.json()).filter((row) => row.thread_id === event.thread_id);
-        assert.equal(hidden.length, 1);
-        assert.equal(hidden[0].hidden, true);
-        assert.equal(hidden[0].work.status, "skipped");
-        assert.equal(hidden[0].work.run_id, run.id);
+        assert.equal(
+          (await hiddenResponse.json()).some((row) => row.thread_id === event.thread_id),
+          false,
+        );
       };
       const second = await startApi();
       await checkInbox(second.origin);
@@ -1172,8 +1174,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       assert.equal(afterCommit.run.status, "completed");
       assert.equal(afterCommit.runs.length, 1);
       assert.deepEqual(afterCommit.deliveries, []);
-      assert.equal(afterCommit.pref.hidden, true);
-      assert.equal(afterCommit.pref.hidden_reason, "policy");
+      assert.notEqual(afterCommit.pref?.hidden, true);
       assert.equal(afterCommit.disposition.disposition, "outside_current_work");
       assert.deepEqual(afterCommit.jobs, []);
       await first.kill();
@@ -1195,7 +1196,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       assert.equal(inboxResponse.status, 200);
       const inbox = await inboxResponse.json();
       assert.equal(inbox.work.acknowledged_run_id, runId);
-      assert.equal(inbox.hidden, true);
+      assert.equal(inbox.hidden, false);
       await restarted.kill();
     });
   }
@@ -1386,8 +1387,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     assert.equal(afterRetry.run.status, "completed");
     assert.equal(afterRetry.runs.length, 1);
     assert.deepEqual(afterRetry.deliveries, []);
-    assert.equal(afterRetry.pref.hidden, true);
-    assert.equal(afterRetry.pref.hidden_reason, "policy");
+    assert.notEqual(afterRetry.pref?.hidden, true);
     assert.equal(afterRetry.disposition.disposition, "outside_current_work");
     assert.deepEqual(afterRetry.jobs, []);
     await restarted.kill();
@@ -1478,8 +1478,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     assert.equal(afterRetry.run.status, "completed");
     assert.equal(afterRetry.runs.length, 1);
     assert.deepEqual(afterRetry.deliveries, []);
-    assert.equal(afterRetry.pref.hidden, true);
-    assert.equal(afterRetry.pref.hidden_reason, "policy");
+    assert.notEqual(afterRetry.pref?.hidden, true);
     assert.equal(afterRetry.disposition.disposition, "outside_current_work");
     assert.deepEqual(afterRetry.jobs, []);
     const finalAuditReader = new SqliteDatabase(database, { readonly: true, fileMustExist: true });
@@ -1557,8 +1556,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
         "outside_current_work",
       );
       const pref = await verification.getConversationPref("local-owner", "feishu:oc_ack");
-      assert.equal(pref.hidden, true);
-      assert.equal(pref.hidden_reason, "policy");
+      assert.notEqual(pref?.hidden, true);
     } finally {
       verification.close();
     }
@@ -1896,7 +1894,10 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
         assert.equal(current.version, failedItem.version + 1);
         assert.equal(current.status, first === "acknowledgment" ? "failed" : "running");
         assert.equal(current.acknowledged_run_id, first === "acknowledgment" ? failedRun.id : undefined);
-        assert.deepEqual(await authority.getWorkRun(orgId, failedRun.id), failedRun);
+        assert.deepEqual(await authority.getWorkRun(orgId, failedRun.id), {
+          ...failedRun,
+          hide_on_success: false,
+        });
         const replay = await acknowledge();
         assert.equal(replay.status, response.status);
         await work.dispatch.fillOpenSlots();
