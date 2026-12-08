@@ -1,4 +1,4 @@
-import { scheduledPullNextRun } from "../../../../../packages/domain/src/recipe-trigger.ts";
+import { scheduledPullNextRun } from "../../../../../packages/domain/src/pull-schedule.ts";
 import { visibleScopeMatch } from "../../../../../packages/domain/src/recipe-match.ts";
 import { formatChatTime, formatNextRunWhen, formatTime } from "./format.ts";
 import { KernelRequestError } from "./kernel-request.ts";

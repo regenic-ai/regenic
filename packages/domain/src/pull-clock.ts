@@ -2,7 +2,7 @@ import {
   PULL_INTERVAL_MAX_MS,
   PULL_INTERVAL_MIN_MS,
   type RecipeTrigger,
-} from "./work";
+} from "./work.ts";
 
 export function isPullIntervalMs(value: unknown): value is number {
   return (
