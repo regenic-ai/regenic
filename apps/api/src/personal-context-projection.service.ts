@@ -124,7 +124,11 @@ export class PersonalContextProjectionService implements OnModuleDestroy {
         string,
         Awaited<ReturnType<typeof loadOrgSyncPhaseIndex>>
       >();
-      while (!this.stopping && Date.now() < deadline) {
+      // The opening rebuild can use the whole slice. Still look at the queue
+      // once, or a message ingested during that rebuild waits for the next tick.
+      let lookedAtQueue = false;
+      while (!this.stopping && (!lookedAtQueue || Date.now() < deadline)) {
+        lookedAtQueue = true;
         if (this.shouldYield()) {
           yielded = true;
           break;

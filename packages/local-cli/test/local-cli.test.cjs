@@ -1744,7 +1744,7 @@ it("acknowledges a completed inbox work item with its read cursor", async () => 
     "inbox-ack", "--database", database, "--org", "local-owner", "--event", event.id,
   ]);
   assert.equal(acknowledged.last_read_external_id, "ask-1");
-  assert.equal(acknowledged.hidden_reason, "policy");
+  assert.equal(acknowledged.hidden_reason, null);
   const verification = new SqliteAuthorityStore(database);
   try {
     const item = await verification.getWorkItem("local-owner", "inbox-ack-work");

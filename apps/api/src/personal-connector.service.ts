@@ -1126,7 +1126,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   }
 
   private async ensureReleasedLoaded(): Promise<void> {
-    if (this.releasedLoaded || !this.runtime.isReady()) {
+    if (this.releasedLoaded || !this.runtime.isReady?.()) {
       return;
     }
     this.releasedLoaded = true;

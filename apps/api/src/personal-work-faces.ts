@@ -100,12 +100,12 @@ function pullFollowsOf(
   for (const job of jobs) {
     const recipeId = job.recipe_id?.trim();
     const bound = recipeId ? recipesById.get(recipeId) : undefined;
-    if (recipeId && bound?.trigger.kind === "pull") {
+    if (recipeId && bound?.trigger?.kind === "pull") {
       ids.add(recipeId);
     }
   }
   for (const recipe of recipesById.values()) {
-    if (recipe.trigger.kind === "pull" && stops?.has(`${recipe.id}\0${threadId}`)) {
+    if (recipe.trigger?.kind === "pull" && stops?.has(`${recipe.id}\0${threadId}`)) {
       ids.add(recipe.id);
     }
   }

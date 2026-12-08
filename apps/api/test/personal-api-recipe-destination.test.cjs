@@ -1,8 +1,9 @@
 const assert = require("node:assert/strict");
+const { createRequire } = require("node:module");
 const { join } = require("node:path");
 const { it } = require("node:test");
-const { DatabaseSync } = require("node:sqlite");
 const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+const Database = createRequire(require.resolve("@regenic/authority-store/sqlite"))("better-sqlite3");
 const { PersonalWorkChannel } = require("../dist/personal-work-channel");
 const {
   createRoot,
@@ -79,8 +80,12 @@ it("persists HTTP recipe destinations through list, unrelated edits and API rest
     assert.ok(listed);
     assert.equal(replyThread(listed), expected);
 
-    const sql = new DatabaseSync(database, { readOnly: true });
+    // node:sqlite read-only opens this live WAL with SQLITE_OPEN_READONLY and
+    // raises SIGBUS on Node 22. The store's own driver can update the WAL
+    // index and still refuse writes.
+    const sql = new Database(database, { fileMustExist: true });
     try {
+      sql.pragma("query_only = ON");
       assert.equal(sql.prepare("SELECT write_back_thread_id FROM recipes WHERE id = ?")
         .get(id).write_back_thread_id, expected ?? null);
     } finally {
