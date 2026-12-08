@@ -417,7 +417,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
         continue;
       }
       const released = items.some((item) =>
-        item.recipe_id === recipe.id && this.completedRun(item));
+        item.recipe_id === recipe.id && this.completedRunShows(item));
       const newest = latestWorkItem(items);
       if (!released || newest?.status === "skipped") continue;
       this.applyRewrittenHide(recipe, threadId, { hidden: false });
@@ -435,6 +435,11 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
   private completedRunHides(item: WorkItem): boolean {
     if (!this.completedRun(item) || !item.current_run_id) return false;
     return this.runs.get(item.current_run_id)?.hide_on_success === true;
+  }
+
+  private completedRunShows(item: WorkItem): boolean {
+    if (!this.completedRun(item) || !item.current_run_id) return false;
+    return this.runs.get(item.current_run_id)?.hide_on_success === false;
   }
 
   protected prepareAcknowledgmentEffects(input: WorkAcknowledgment, _item: WorkItem): () => void {

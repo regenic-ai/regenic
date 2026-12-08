@@ -391,4 +391,33 @@ describe("dshTaskExecutor", () => {
       unbind();
     }
   });
+
+  it("drops a run when the session total goes backwards", async () => {
+    const totals = {
+      uncached_input_tokens: 100,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      output_tokens: 10,
+    };
+    const unbind = bindDshSessionUsage("sess-reset", async () => ({ ...totals }));
+    try {
+      await rememberDshUsageBaseline("sess-reset", "run-reset", { refresh: true });
+      totals.uncached_input_tokens = 20;
+      totals.output_tokens = 2;
+      const ended = await dshTaskExecutor.status(
+        { id: "run-reset", agent_thread_id: "dsh:sess-reset", status: "running" },
+        ctx({
+          readTranscript: async () => ({
+            kind: "assistant",
+            text: "Done.",
+            turn: { state: "ended", ok: true },
+          }),
+        }),
+      );
+      assert.equal(ended.status, "completed");
+      assert.equal(ended.result?.usage, undefined);
+    } finally {
+      unbind();
+    }
+  });
 });

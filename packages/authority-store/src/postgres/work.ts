@@ -303,7 +303,7 @@ async function rewriteRecipeHideOnSuccess(
       `SELECT 1 FROM work_items i
        JOIN work_runs r ON r.org_id = i.org_id AND r.id = i.current_run_id AND r.work_item_id = i.id
        WHERE i.org_id = $1 AND i.thread_id = $2 AND i.recipe_id = $3
-         AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success IS NOT TRUE
+         AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success IS FALSE
        LIMIT 1`,
       [recipe.org_id, thread.thread_id, recipe.id],
       client,

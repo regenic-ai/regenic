@@ -206,8 +206,8 @@ function usageSince(baseline: RunUsage, next: RunUsage): RunUsage | undefined {
     const after = next[key] ?? 0;
     const before = baseline[key] ?? 0;
     const diff = after - before;
+    // A smaller total is a reset, not this run's share of the session.
     if (diff > 0) delta[key] = diff;
-    else if (diff < 0) delta[key] = after;
   }
   return runUsage(delta);
 }
