@@ -14,7 +14,11 @@ import { MenuSelect } from "./MenuSelect";
 import { RecipeListFind } from "./RecipeListFind";
 import {
   EMPTY_RECIPE_LIST_QUERY,
+  RECIPE_LIST_PAGE_SIZE,
   filterRecipes,
+  mergeRecipeOrder,
+  paginateRecipes,
+  sortRecipesByRecency,
   pruneRecipeListQuery,
   recipeListFacets,
   recipeSourceKey,
@@ -122,11 +126,25 @@ export function RecipesPage({
 }) {
   const { t, locale } = useLocale();
   const formRef = useRef<HTMLElement>(null);
+  const savedListRef = useRef<HTMLElement>(null);
+  const scrollListPage = useRef<number | null>(null);
   const reloadSeq = useRef(0);
   const activitySeq = useRef(0);
+  // Entry may still adopt server order once. Paging or editing locks the rows in place.
+  const orderPinned = useRef(false);
+  const pinVisitOrder = () => {
+    orderPinned.current = true;
+  };
+  const showListPage = (page: number) => {
+    pinVisitOrder();
+    scrollListPage.current = page;
+    setListPage(page);
+  };
   const openRecipeId = useRef<string | undefined>(undefined);
   const executorEmptyConfirmed = useRef(false);
-  const [recipes, setRecipes] = useState<RecipeView[]>(() => recipeListCache ?? []);
+  const [recipes, setRecipes] = useState<RecipeView[]>(() =>
+    sortRecipesByRecency(recipeListCache ?? []),
+  );
   const [composing, setComposing] = useState(false);
   const [executors, setExecutors] = useState<ExecutorCatalogEntry[]>(
     () => executorListCache ?? [],
@@ -144,6 +162,8 @@ export function RecipesPage({
     seed ? applySeed(emptyDraft(), seed, "") : emptyDraft(),
   );
   const [listQueryDraft, setListQueryDraft] = useState(EMPTY_RECIPE_LIST_QUERY);
+  const [listPage, setListPage] = useState(1);
+  const [listPageQuery, setListPageQuery] = useState<string | null>(null);
   openRecipeId.current = draft.id || undefined;
 
   const applyActivity = (
@@ -198,9 +218,11 @@ export function RecipesPage({
           if (seq !== reloadSeq.current) {
             return;
           }
+          const adoptServerOrder = !orderPinned.current;
+          orderPinned.current = true;
           setRecipes((current) => {
             const previous = new Map(current.map((item) => [item.id, item]));
-            const next = nextRecipes.map((item) => {
+            const incoming = nextRecipes.map((item) => {
               const kept = previous.get(item.id);
               if (!kept?.recent_runs?.length && !kept?.stopped_thread_ids?.length) {
                 return item;
@@ -213,6 +235,7 @@ export function RecipesPage({
                   : {}),
               };
             });
+            const next = adoptServerOrder ? incoming : mergeRecipeOrder(current, incoming);
             recipeListCache = next;
             return next;
           });
@@ -264,6 +287,7 @@ export function RecipesPage({
   };
 
   const rememberSaved = (saved: RecipeView) => {
+    pinVisitOrder();
     setRecipes((current) => {
       const previous = current.find((item) => item.id === saved.id);
       const next: RecipeView = {
@@ -276,7 +300,9 @@ export function RecipesPage({
           ? { stopped_thread_ids: previous.stopped_thread_ids }
           : {}),
       };
-      const list = [next, ...current.filter((item) => item.id !== saved.id)];
+      const list = previous
+        ? current.map((item) => (item.id === saved.id ? next : item))
+        : [next, ...current];
       recipeListCache = list;
       return list;
     });
@@ -287,6 +313,17 @@ export function RecipesPage({
       setError(caught instanceof Error ? caught.message : t("recipes.loadError"));
     });
   }, [locale, t]);
+
+  useEffect(() => {
+    if (scrollListPage.current !== listPage) return;
+    scrollListPage.current = null;
+    const list = savedListRef.current;
+    const page = list?.closest(".page-recipes");
+    if (!list || !(page instanceof HTMLElement)) return;
+    const top =
+      list.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop;
+    page.scrollTo({ top: Math.max(0, top - 12) });
+  }, [listPage]);
 
   const hasRunningRun = recipes.some((recipe) => recipe.last_run?.status === "running");
 
@@ -441,6 +478,25 @@ export function RecipesPage({
       }),
     [recipes, listQuery, recipeSearchText, conversations],
   );
+  const listQueryKey = [
+    listQuery.text,
+    listQuery.enabled,
+    listQuery.trigger,
+    listQuery.source,
+    listQuery.executor,
+  ].join("\0");
+  if (listPageQuery !== listQueryKey) {
+    if (listPageQuery !== null) {
+      pinVisitOrder();
+      setListPage(1);
+    }
+    setListPageQuery(listQueryKey);
+  }
+  const requestedPage = listPageQuery === listQueryKey ? listPage : 1;
+  const recipePage = paginateRecipes(visibleRecipes, requestedPage);
+  if (listPageQuery === listQueryKey && recipePage.page !== listPage) {
+    setListPage(recipePage.page);
+  }
   const sourceLabels = useMemo(
     () => new Map(sources.map((item) => [item.id, item.label])),
     [sources],
@@ -599,6 +655,7 @@ export function RecipesPage({
   };
 
   const importRules = async (file: File) => {
+    pinVisitOrder();
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -679,6 +736,7 @@ export function RecipesPage({
   };
 
   const editRecipe = (recipe: RecipeView) => {
+    pinVisitOrder();
     setFilterEditorVersion((current) => current + 1);
     setReturnToWork(false);
     setError(null);
@@ -698,6 +756,7 @@ export function RecipesPage({
   };
 
   const toggleRecipe = async (recipe: RecipeView) => {
+    pinVisitOrder();
     setBusy(true);
     setError(null);
     try {
@@ -716,11 +775,13 @@ export function RecipesPage({
   };
 
   const openBlank = () => {
+    pinVisitOrder();
     resetDraft();
     setComposing(true);
   };
 
   const applyStarter = (kind: StarterKind) => {
+    pinVisitOrder();
     setComposing(true);
     setReturnToWork(false);
     setError(null);
@@ -817,7 +878,7 @@ export function RecipesPage({
 
   const listCard =
     recipes.length === 0 ? null : (
-      <section className="card recipe-saved">
+      <section className="card recipe-saved" ref={savedListRef}>
         <div className="card-head">
           <h2>{t("recipes.yours")}</h2>
           <div className="recipe-head-actions">
@@ -870,7 +931,7 @@ export function RecipesPage({
           </p>
         ) : (
         <ul className="recipe-list">
-          {visibleRecipes.map((recipe) => {
+          {recipePage.items.map((recipe) => {
             const next = nextRunCopy(recipe, t);
             const last = lastRunCopy(recipe, t);
             const conflict = conflictCopy(recipe, recipes, t);
@@ -955,6 +1016,7 @@ export function RecipesPage({
                     className="ghost"
                     disabled={busy}
                     onClick={() => {
+                      pinVisitOrder();
                       if (!window.confirm(t("recipes.deleteConfirm", { name: recipe.name }))) {
                         return;
                       }
@@ -984,6 +1046,33 @@ export function RecipesPage({
           })}
         </ul>
         )}
+        {visibleRecipes.length > RECIPE_LIST_PAGE_SIZE ? (
+          <nav className="recipe-pager" aria-label={t("recipes.pageNav")}>
+            <button
+              type="button"
+              className="ghost"
+              disabled={recipePage.page <= 1}
+              onClick={() => showListPage(recipePage.page - 1)}
+            >
+              {t("recipes.pagePrev")}
+            </button>
+            <span className="recipe-pager-count">
+              {t("recipes.pageRange", {
+                start: recipePage.start,
+                end: recipePage.end,
+                total: visibleRecipes.length,
+              })}
+            </span>
+            <button
+              type="button"
+              className="ghost"
+              disabled={recipePage.page >= recipePage.pages}
+              onClick={() => showListPage(recipePage.page + 1)}
+            >
+              {t("recipes.pageNext")}
+            </button>
+          </nav>
+        ) : null}
       </section>
     );
 
