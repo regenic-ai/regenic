@@ -122,6 +122,62 @@ export function pruneRecipeListQuery(
   return { ...query, trigger, source, executor, enabled };
 }
 
+export const RECIPE_LIST_PAGE_SIZE = 20;
+
+export interface RecipeListPage<T> {
+  page: number;
+  pages: number;
+  start: number;
+  end: number;
+  items: T[];
+}
+
+/** Slice a filtered automation list. `start` and `end` are 1-based; both are 0 when empty. */
+export function paginateRecipes<T>(
+  items: readonly T[],
+  page: number,
+  pageSize = RECIPE_LIST_PAGE_SIZE,
+): RecipeListPage<T> {
+  const size = Math.max(1, Math.trunc(pageSize) || RECIPE_LIST_PAGE_SIZE);
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const current = Math.min(pages, Math.max(1, Math.trunc(page) || 1));
+  const startIndex = (current - 1) * size;
+  const slice = items.slice(startIndex, startIndex + size);
+  return {
+    page: current,
+    pages,
+    start: slice.length === 0 ? 0 : startIndex + 1,
+    end: startIndex + slice.length,
+    items: slice,
+  };
+}
+
+/**
+ * Keep `current` order for rows that still exist, refresh them from `incoming`,
+ * drop rows that disappeared, and put brand-new rows at the front in incoming order.
+ */
+export function mergeRecipeOrder<T extends { id: string }>(
+  current: readonly T[],
+  incoming: readonly T[],
+): T[] {
+  const incomingById = new Map(incoming.map((item) => [item.id, item]));
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  for (const item of current) {
+    const next = incomingById.get(item.id);
+    if (!next || seen.has(item.id)) continue;
+    seen.add(item.id);
+    kept.push(next);
+  }
+  const added: T[] = [];
+  for (const item of incoming) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    added.push(item);
+  }
+  return [...added, ...kept];
+}
+
 export function filterRecipes(
   recipes: readonly RecipeView[],
   query: RecipeListQuery,
