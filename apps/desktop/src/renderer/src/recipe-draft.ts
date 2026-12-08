@@ -1,5 +1,6 @@
+import { scheduledPullNextRun } from "../../../../../packages/domain/src/recipe-trigger.ts";
 import { visibleScopeMatch } from "../../../../../packages/domain/src/recipe-match.ts";
-import { formatNextRunWhen, formatTime } from "./format.ts";
+import { formatChatTime, formatNextRunWhen, formatTime } from "./format.ts";
 import { KernelRequestError } from "./kernel-request.ts";
 import { configForRecipeEdit, configFromCatalog } from "./recipe-params.ts";
 import {
@@ -731,11 +732,63 @@ export function conflictCopy(
   return t("recipes.losesTo", { name: other.name });
 }
 
-export function nextRunCopy(recipe: RecipeView, t: Translate): string | null {
-  if ((recipe.trigger?.kind ?? "push") !== "pull") {
+/** What this save will store as the next pull, in the same words the form shows. */
+export function pullSaveNextCopy(
+  draft: RecipeDraft,
+  saved: RecipeView | undefined,
+  t: Translate,
+  now = new Date(),
+): { hint: string; confirm: string } | null {
+  if (draft.trigger_kind !== "pull") {
     return null;
   }
-  const next = formatNextRunWhen(recipe.next_run_at);
+  const trigger = draftTrigger(draft);
+  if (!trigger || trigger.kind !== "pull") {
+    return null;
+  }
+  const existing = saved?.trigger?.kind === "pull"
+    ? {
+        match: saved.match,
+        trigger: saved.trigger,
+        enabled: saved.enabled,
+        next_run_at: saved.next_run_at,
+      }
+    : undefined;
+  const iso = scheduledPullNextRun(
+    existing,
+    { match: draftMatch(draft), trigger, enabled: draft.enabled },
+    now.toISOString(),
+  );
+  if (draft.enabled && Date.parse(iso) <= now.getTime()) {
+    return {
+      hint: t("recipes.nextRunDue"),
+      confirm: t("recipes.scheduleNextDue"),
+    };
+  }
+  const when = formatChatTime(iso, now);
+  const hint = t(draft.enabled ? "recipes.scheduleNext" : "recipes.scheduleNextOff", { when });
+  return { hint, confirm: hint };
+}
+
+export function nextRunCopy(recipe: RecipeView, t: Translate, now = new Date()): string | null {
+  const trigger = recipe.trigger;
+  if (!trigger || trigger.kind !== "pull") {
+    return null;
+  }
+  if (!recipe.enabled) {
+    const iso = scheduledPullNextRun(
+      {
+        match: recipe.match,
+        trigger,
+        enabled: false,
+        next_run_at: recipe.next_run_at,
+      },
+      { match: recipe.match, trigger, enabled: true },
+      now.toISOString(),
+    );
+    return t("recipes.scheduleNextOff", { when: formatChatTime(iso, now) });
+  }
+  const next = formatNextRunWhen(recipe.next_run_at, now);
   if (next === "due") {
     return t("recipes.nextRunDue");
   }

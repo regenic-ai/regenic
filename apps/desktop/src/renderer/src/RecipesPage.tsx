@@ -52,6 +52,7 @@ import {
   importErrorKey,
   lastRunCopy,
   nextRunCopy,
+  pullSaveNextCopy,
   workStartErrorCopy,
   parseMaxConcurrent,
   recipeChain,
@@ -823,6 +824,7 @@ export function RecipesPage({
       return false;
     }
     const writeBack = draft.can_write_back;
+    const nextPull = pullSaveNextCopy(draft, savedRecipe, t);
     if (
       shouldConfirmRecipeSave({
         isNew: !draft.id,
@@ -843,6 +845,7 @@ export function RecipesPage({
               draft.trigger_kind === "pull" && draft.scope !== "thread"
                 ? t(writeBack ? "recipes.saveConfirmRhythmReply" : "recipes.saveConfirmRhythm")
                 : "",
+            next: nextPull ? `\n\n${nextPull.confirm}` : "",
           }),
         )
       ) {
@@ -1161,6 +1164,7 @@ export function RecipesPage({
                     <ScheduleField
                       draft={draft}
                       t={t}
+                      nextRun={pullSaveNextCopy(draft, savedRecipe, t)?.hint}
                       onChange={(patch) =>
                         setDraft((current) => ({ ...current, ...patch }))
                       }

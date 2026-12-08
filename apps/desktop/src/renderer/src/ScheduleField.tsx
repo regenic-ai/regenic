@@ -31,10 +31,12 @@ const WEEKDAY_KEYS = [
 export function ScheduleField({
   draft,
   t,
+  nextRun,
   onChange,
 }: {
   draft: RecipeDraft;
   t: Translate;
+  nextRun?: string;
   onChange: (
     patch: Partial<
       Pick<
@@ -271,6 +273,7 @@ export function ScheduleField({
       )}
 
       <p className="recipe-hint">{summary}</p>
+      {nextRun ? <p className="recipe-hint">{nextRun}</p> : null}
       {draft.schedule_mode === "interval" && draft.interval_ms < FAST_INTERVAL_MS ? (
         <p className="recipe-hint">{t("recipes.intervalFastHint")}</p>
       ) : null}
