@@ -203,11 +203,19 @@ function recipeHidesOnSuccess(recipe: Recipe): boolean {
 
 function rewriteRecipeHideOnSuccess(db: Database.Database, recipe: Recipe, flagChanged: boolean): void {
   const hide = recipe.hide_on_success === true ? 1 : 0;
+  // An unset snapshot still follows the recipe. Only an explicit value can disagree
+  // with a save that left the switch unchanged.
   const updated = db.prepare(`UPDATE work_runs SET hide_on_success = ?
     WHERE org_id = ? AND recipe_id = ?
-      AND (hide_on_success IS NULL OR hide_on_success <> ?)`)
+      AND hide_on_success IS NOT NULL
+      AND hide_on_success <> ?`)
     .run(hide, recipe.org_id, recipe.id, hide);
-  if (!flagChanged && updated.changes === 0) return;
+  const filled = flagChanged
+    ? db.prepare(`UPDATE work_runs SET hide_on_success = ?
+        WHERE org_id = ? AND recipe_id = ? AND hide_on_success IS NULL`)
+      .run(hide, recipe.org_id, recipe.id)
+    : { changes: 0 };
+  if (!flagChanged && updated.changes === 0 && filled.changes === 0) return;
   const threads = db.prepare(`SELECT DISTINCT thread_id AS thread_id FROM work_items
     WHERE org_id = ? AND recipe_id = ?`).all(recipe.org_id, recipe.id) as { thread_id: string }[];
   const hidingItem = db.prepare(`SELECT i.visibility_intent_version AS version
@@ -973,10 +981,10 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         `
           INSERT INTO work_runs (
             id, org_id, work_item_id, recipe_id, executor_type, external_run_id,
-            agent_thread_id, status, start_state, result_json, created_at, updated_at, version,
+            agent_thread_id, status, start_state, result_json, checkpoint_json, created_at, updated_at, version,
             write_back_required, write_back_target_json, trigger_kind, executor_config_json,
             include_context, completion_policy_version, hide_on_success
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             recipe_id = excluded.recipe_id,
             executor_type = excluded.executor_type,
@@ -985,6 +993,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             status = excluded.status,
             start_state = excluded.start_state,
             result_json = excluded.result_json,
+            checkpoint_json = excluded.checkpoint_json,
             updated_at = excluded.updated_at,
             version = ${advanceVersion ? "work_runs.version + 1" : "excluded.version"}
           WHERE work_runs.org_id = excluded.org_id
@@ -1012,6 +1021,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         run.status,
         run.start_state ?? null,
         run.result ? JSON.stringify(run.result) : null,
+        run.checkpoint ? JSON.stringify(run.checkpoint) : null,
         run.created_at,
         run.updated_at,
         run.version ?? 0,
@@ -2210,6 +2220,7 @@ interface WorkRunRow {
   status: WorkRun["status"];
   start_state: WorkRun["start_state"] | null;
   result_json: string | null;
+  checkpoint_json: string | null;
   version: number;
   write_back_required: number | null;
   write_back_target_json: string | null;
@@ -2344,6 +2355,9 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     result: row.result_json
       ? (JSON.parse(row.result_json) as WorkRun["result"])
       : undefined,
+    ...(row.checkpoint_json
+      ? { checkpoint: JSON.parse(row.checkpoint_json) as WorkRun["checkpoint"] }
+      : {}),
     version: row.version,
     ...(row.write_back_required !== null ? { write_back_required: row.write_back_required === 1 } : {}),
     ...(row.write_back_target_json ? { write_back_target: JSON.parse(row.write_back_target_json) } : {}),

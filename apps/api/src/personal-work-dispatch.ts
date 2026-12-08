@@ -1082,6 +1082,7 @@ export class PersonalWorkDispatch {
       expected_item: latestStartItem, expected_run: saved, kind: "submitted",
       external_run_id: handle.external_run_id,
       agent_thread_id: handle.agent_thread_id, result: handle.result,
+      ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
       now: new Date().toISOString(),
     });
     await this.supervise.applyHandle(acknowledged.item, recipe, acknowledged.run, handle);

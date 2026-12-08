@@ -14,6 +14,24 @@ afterEach(async () => {
 });
 
 describe("extension change feed", () => {
+  it("indexes change time so retention deletes do not scan the log", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const authorityStore = new SqliteAuthorityStore(path);
+    const Database = require("better-sqlite3");
+    const raw = new Database(path);
+    try {
+      const index = raw.prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'extension_changes_at_idx'`).get();
+      assert.match(index.sql, /ON extension_changes \(at\)/);
+      const plan = raw.prepare(`EXPLAIN QUERY PLAN DELETE FROM extension_changes WHERE at < ?`).all("2026-01-01T00:00:00.000Z");
+      assert.match(plan.map((row) => row.detail).join(" "), /extension_changes_at_idx/);
+    } finally {
+      raw.close();
+      authorityStore.close?.();
+    }
+  });
+
   it("publishes an utterance once and deletes it on tombstone", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
     roots.push(root);
@@ -126,7 +144,130 @@ describe("extension change feed", () => {
       authorityStore.close?.();
     }
   });
+
+  it("publishes conversation attributes and reported run usage, not message text", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-feed-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const authorityStore = new SqliteAuthorityStore(path);
+    const service = new IngestionService(new FsBlobStore(join(root, "blobs")), authorityStore);
+    await service.ingest(attributed("订单 A", { delivery_status: "待发布", creator_name: "Ada" }, "om:1"));
+    const feed = new ExtensionFeedConnection(path);
+    try {
+      const snapshot = feed.snapshot(undefined, 10, ["conversation"]);
+      const conversation = snapshot.changes.find((change) => change.kind === "conversation");
+      assert.equal(conversation.record.display_name, "订单 A");
+      assert.deepEqual(conversation.record.attributes, { delivery_status: "待发布", creator_name: "Ada" });
+      assert.equal(JSON.stringify(conversation.record).includes("达人正文"), false);
+
+      await service.ingest(attributed("订单 B", undefined, "om:2"));
+      const renamed = feed.read(snapshot.next, 10, ["conversation"]);
+      const next = renamed.changes.filter((change) => change.op === "upsert").at(-1);
+      assert.equal(next.record.display_name, "订单 B");
+      assert.deepEqual(next.record.attributes, { delivery_status: "待发布", creator_name: "Ada" });
+
+      const db = authorityStore.database;
+      db.prepare(`
+        INSERT INTO work_items (
+          id, org_id, thread_id, unit_key, record_class, thread_facet, status, recipe_id, created_at, updated_at
+        ) VALUES ('item-1', 'local-owner', 'feishu:om', 'unit', 'task', 'agent', 'done', 'recipe-1', ?, ?)
+      `).run("2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
+      db.prepare(`
+        INSERT INTO work_runs (
+          id, org_id, work_item_id, recipe_id, executor_type, status, result_json, created_at, updated_at
+        ) VALUES (
+          'run-1', 'local-owner', 'item-1', 'recipe-1', 'agent', 'completed', ?, ?, ?
+        )
+      `).run(
+        JSON.stringify({
+          summary: "已回复达人",
+          content: [{ role: "body", text: "不要出现的正文" }],
+          usage: {
+            input_tokens: 99,
+            uncached_input_tokens: 12,
+            cache_read_tokens: 4,
+            cache_write_tokens: 0,
+            output_tokens: 3,
+            cost_amount: "1.25",
+            cost_currency: "USD",
+            model: "hidden-model",
+          },
+        }),
+        "2020-01-01T00:00:00.000Z",
+        "2020-01-01T00:00:01.000Z",
+      );
+      const runs = feed.read(renamed.next, 10, ["work_run"]);
+      const run = runs.changes.find((change) => change.record_id === "run-1");
+      assert.ok(Date.parse(run.at) > Date.now() - 60_000);
+      assert.equal(run.record.result_summary, "已回复达人");
+      assert.equal(run.record.uncached_input_tokens, 12);
+      assert.equal(run.record.cache_read_tokens, 4);
+      assert.equal(run.record.cache_write_tokens, 0);
+      assert.equal(run.record.output_tokens, 3);
+      assert.equal(run.record.input_tokens, undefined);
+      assert.equal(JSON.stringify(run.record).includes("cost"), false);
+      assert.equal(JSON.stringify(run.record).includes("hidden-model"), false);
+      assert.equal(JSON.stringify(run.record).includes("不要出现"), false);
+      const fields = feed.info(["work_run"]).kinds[0].fields.map((field) => field.name);
+      assert.equal(fields.includes("uncached_input_tokens"), true);
+      assert.equal(fields.includes("cost_amount"), false);
+
+      const revised = attributed("订单 A", {}, "om:1");
+      revised.delivery_id = "delivery-om:1:revise";
+      revised.records[0].operation = "revise";
+      revised.records[0].revision_id = "face-cleared";
+      revised.records[0].occurred_at = "2026-12-01T00:02:00.000Z";
+      await service.ingest(revised);
+      const clearedPage = feed.read(runs.next, 10, ["conversation"]);
+      const cleared = clearedPage.changes.filter((change) => change.op === "upsert");
+      assert.equal(cleared.at(-1).record.attributes, null);
+
+      db.prepare(`DELETE FROM thread_heads WHERE org_id = ? AND thread_id = ?`).run("local-owner", cleared.at(-1).record_id);
+      const removed = feed.read(clearedPage.next, 10, ["conversation"]);
+      const deletion = removed.changes.find((change) => change.op === "delete");
+      assert.equal(deletion.record_id, cleared.at(-1).record_id);
+      assert.equal("record" in deletion, false);
+    } finally {
+      feed.close?.();
+      authorityStore.close?.();
+    }
+  });
 });
+
+function attributed(label, attributes, externalId) {
+  return {
+    schema_version: INGEST_SCHEMA_VERSION,
+    connector_id: "native-local",
+    org_id: "local-owner",
+    delivery_id: `delivery-${externalId}`,
+    received_at: "2026-12-01T00:00:00.000Z",
+    records: [
+      {
+        operation: "create",
+        source: "feishu",
+        external_id: externalId,
+        occurred_at: externalId === "om:2" ? "2026-12-01T00:01:00.000Z" : "2026-12-01T00:00:00.000Z",
+        actor: { id: "local-owner" },
+        scope: { id: "om" },
+        type: "message",
+        content: [
+          { role: "body", media_type: "text/plain", text: "达人正文不应进变更流" },
+          {
+            role: "metadata",
+            media_type: "application/vnd.regenic.surface+json",
+            text: JSON.stringify({
+              channel: "feishu",
+              kind: "user",
+              direction: "inbound",
+              conversation_label: label,
+              ...(attributes ? { conversation_attributes: attributes } : {}),
+            }),
+          },
+        ],
+      },
+    ],
+  };
+}
 
 function batch(operation) {
   return {

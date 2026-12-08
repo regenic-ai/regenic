@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
-const { applyAttachmentFetch, decodeBodyText, decodeInboxBody } = require("../dist/inbox-body");
+const { applyAttachmentFetch, decodeBodyText, decodeInboxBody, publishedInboxBody } = require("../dist/inbox-body");
 
 describe("inbox body decode", () => {
   it("reads a single-part text blob and a content-parts envelope", () => {
@@ -181,5 +181,31 @@ describe("inbox body decode", () => {
     const dropped = applyAttachmentFetch(body, new Set());
     assert.equal(dropped.attachments[0].fetch, "failed");
     assert.equal(dropped.attachments[1].fetch, "failed");
+  });
+
+  it("drops the conversation bag and run usage from an inbox response", () => {
+    const body = decodeInboxBody(
+      Buffer.from(JSON.stringify([
+        { role: "body", media_type: "text/plain", text: "达人：Ada" },
+        {
+          role: "metadata",
+          media_type: "application/vnd.regenic.surface+json",
+          text: JSON.stringify({
+            channel: "crm-delivery",
+            kind: "assistant",
+            direction: "outbound",
+            conversation_attributes: { creator_name: "Ada" },
+            usage: { output_tokens: 3 },
+          }),
+        },
+      ]), "utf8"),
+      "application/vnd.regenic.content-parts+json",
+    );
+    assert.equal(body.surface.conversation_attributes.creator_name, "Ada");
+    const published = publishedInboxBody(body);
+    assert.equal("conversation_attributes" in published.surface, false);
+    assert.equal("usage" in published.surface, false);
+    assert.equal(published.surface.channel, "crm-delivery");
+    assert.equal(published.body_text, "达人：Ada");
   });
 });

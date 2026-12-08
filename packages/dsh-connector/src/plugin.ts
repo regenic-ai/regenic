@@ -3,6 +3,7 @@ import { DshCliClient, type DshSpawn } from "./dsh-cli-client";
 import { DshCliSessionClient } from "./dsh-cli-session-client";
 import { FileDshRunLog, MemoryDshRunLog, type DshRunLog } from "./dsh-run-log";
 import { DshWebRpcClient, type DshFetch } from "./dsh-rpc-client";
+import { bindDshSessionUsage } from "./dsh-run-usage";
 import { DshMuxSubscriber, type DshMuxOpen } from "./dsh-mux-client";
 import { dropDshPromptStore, dshPromptStoreFor } from "./dsh-prompt-store";
 import { dropDshLiveHub, dshLiveHubFor } from "./dsh-session-live";
@@ -142,6 +143,12 @@ export const dshSessionPlugin = definePlugin<DshSessionPluginConfig>({
         transport === "web" && client instanceof DshWebRpcClient
           ? retainDshMux(config.installation_id, client, config.mux_open, live)
           : undefined;
+      const unbindUsage = client instanceof DshWebRpcClient
+        ? sessionIds.map((sessionId) => bindDshSessionUsage(
+            sessionId,
+            () => client.sessionTokenUsage(sessionId),
+          ))
+        : [];
       const disposers = sessionIds.flatMap((sessionId) => {
         const connector = new DshSessionPollConnector(client, {
           connector_id: config.installation_id,
@@ -168,6 +175,7 @@ export const dshSessionPlugin = definePlugin<DshSessionPluginConfig>({
         ];
       });
       return () => {
+        for (const unbind of unbindUsage.reverse()) unbind();
         for (const dispose of disposers.reverse()) {
           dispose();
         }

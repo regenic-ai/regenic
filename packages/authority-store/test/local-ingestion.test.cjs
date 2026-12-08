@@ -434,6 +434,7 @@ describe("local ingestion persistence", () => {
       ]) {
         legacy.exec(`DROP TRIGGER IF EXISTS ${trigger};`);
       }
+      legacy.exec("ALTER TABLE thread_heads DROP COLUMN attributes_json;");
       legacy.exec("DROP TABLE IF EXISTS extension_snapshot_rows;");
       legacy.exec("DROP TABLE IF EXISTS extension_snapshots;");
       legacy.exec("DROP TABLE IF EXISTS extension_changes;");

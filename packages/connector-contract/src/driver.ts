@@ -37,8 +37,31 @@ export interface UnitKindEntry {
   label: CopyRef;
 }
 
+/** How an extension compares this key's values. Values are always strings. */
+export type ConversationFieldType = "text" | "number" | "date" | "datetime" | "enum";
+
+/** One stable value of an `enum` field. The record carries `value`; people see `label`. */
+export interface ConversationFieldOption {
+  value: string;
+  label: CopyRef;
+}
+
+/** Display name for one key this source puts in `conversation_attributes`. */
+export interface ConversationFieldEntry {
+  key: string;
+  label: CopyRef;
+  /**
+   * Omitted means `text`. `number` values are plain decimals such as `-3` or `1234.5`, with no
+   * separators or unit. `date` values are `YYYY-MM-DD`. `datetime` values are UTC ISO 8601 ending
+   * in `Z`. `enum` needs `options`.
+   */
+  type?: ConversationFieldType;
+  options?: ConversationFieldOption[];
+}
+
 export interface SubjectCatalog {
   kinds: UnitKindEntry[];
+  conversation_fields?: ConversationFieldEntry[];
 }
 
 export interface ConnectorSecrets {

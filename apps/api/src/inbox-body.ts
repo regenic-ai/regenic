@@ -139,6 +139,16 @@ function presentInboxBodies(
   return next;
 }
 
+/** Inbox responses keep the visible surface and drop the conversation bag. A legacy usage field on an old message is dropped too. */
+export function publishedInboxBody(body: InboxBody): InboxBody {
+  const surface = body.surface as (InboxBody["surface"] & { usage?: unknown }) | undefined;
+  if (!surface || (!("conversation_attributes" in surface) && surface.usage === undefined)) {
+    return body;
+  }
+  const { conversation_attributes: _attributes, usage: _usage, ...rest } = surface;
+  return { ...body, surface: rest };
+}
+
 function stripAttachmentLocators(body: InboxBody): InboxBody {
   if (!body.attachments?.some((file) => file.locator)) return body;
   return {

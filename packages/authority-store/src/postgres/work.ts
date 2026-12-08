@@ -236,11 +236,21 @@ async function rewriteRecipeHideOnSuccess(
   const updated = await db.execute(
     `UPDATE work_runs SET hide_on_success = $1
      WHERE org_id = $2 AND recipe_id = $3
+       AND hide_on_success IS NOT NULL
        AND hide_on_success IS DISTINCT FROM $1`,
     [hide, recipe.org_id, recipe.id],
     client,
   );
-  if (!flagChanged && updated === 0) return;
+  const filled = flagChanged
+    ? await db.execute(
+      `UPDATE work_runs SET hide_on_success = $1
+       WHERE org_id = $2 AND recipe_id = $3
+         AND hide_on_success IS NULL`,
+      [hide, recipe.org_id, recipe.id],
+      client,
+    )
+    : 0;
+  if (!flagChanged && updated === 0 && filled === 0) return;
   const threads = await db.query<{ thread_id: string }>(
     `SELECT DISTINCT thread_id FROM work_items WHERE org_id = $1 AND recipe_id = $2`,
     [recipe.org_id, recipe.id],
@@ -293,7 +303,7 @@ async function rewriteRecipeHideOnSuccess(
       `SELECT 1 FROM work_items i
        JOIN work_runs r ON r.org_id = i.org_id AND r.id = i.current_run_id AND r.work_item_id = i.id
        WHERE i.org_id = $1 AND i.thread_id = $2 AND i.recipe_id = $3
-         AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success IS NOT TRUE
+         AND i.status = 'done' AND r.status = 'completed' AND r.hide_on_success IS FALSE
        LIMIT 1`,
       [recipe.org_id, thread.thread_id, recipe.id],
       client,
@@ -1038,10 +1048,10 @@ async function putWorkRun(
       `
         INSERT INTO work_runs (
           id, org_id, work_item_id, recipe_id, executor_type, external_run_id,
-          agent_thread_id, status, start_state, result_json, created_at, updated_at, version,
+          agent_thread_id, status, start_state, result_json, checkpoint_json, created_at, updated_at, version,
           write_back_required, write_back_target_json, trigger_kind, executor_config_json,
           include_context, completion_policy_version, hide_on_success
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
         ON CONFLICT (id) DO UPDATE SET
           recipe_id = EXCLUDED.recipe_id,
           executor_type = EXCLUDED.executor_type,
@@ -1050,6 +1060,7 @@ async function putWorkRun(
           status = EXCLUDED.status,
           start_state = EXCLUDED.start_state,
           result_json = EXCLUDED.result_json,
+          checkpoint_json = EXCLUDED.checkpoint_json,
           updated_at = EXCLUDED.updated_at,
           version = ${advanceVersion ? "work_runs.version + 1" : "EXCLUDED.version"}
         WHERE work_runs.org_id = EXCLUDED.org_id
@@ -1080,6 +1091,7 @@ async function putWorkRun(
         run.status,
         run.start_state ?? null,
         jsonb(run.result),
+        jsonb(run.checkpoint),
         run.created_at,
         run.updated_at,
         run.version ?? 0,
@@ -2675,6 +2687,7 @@ interface WorkRunRow {
   status: WorkRun["status"];
   start_state: WorkRun["start_state"] | null;
   result_json: unknown;
+  checkpoint_json: unknown;
   version: number | string;
   write_back_required: boolean | null;
   write_back_target_json: unknown;
@@ -2811,6 +2824,9 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     result: row.result_json
       ? asJson<WorkRun["result"]>(row.result_json)
       : undefined,
+    ...(row.checkpoint_json
+      ? { checkpoint: asJson<NonNullable<WorkRun["checkpoint"]>>(row.checkpoint_json) }
+      : {}),
     version: asNumber(row.version),
     ...(row.write_back_required !== null ? { write_back_required: row.write_back_required } : {}),
     ...(row.write_back_target_json ? { write_back_target: asJson<NonNullable<WorkRun["write_back_target"]>>(row.write_back_target_json) } : {}),

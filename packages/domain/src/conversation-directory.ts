@@ -37,6 +37,20 @@ export interface ConversationNameUpdate {
   thread_id: string;
   display_name: string;
   kind: ConversationNameKind;
+  /**
+   * Replaces the stored string bag. `{}` clears it.
+   * Omitted when this update does not know the bag.
+   */
+  attributes?: Record<string, string>;
+}
+
+export function conversationAttributesJson(
+  attributes: Record<string, string> | undefined,
+): string | null {
+  if (!attributes || Object.keys(attributes).length === 0) {
+    return null;
+  }
+  return JSON.stringify(attributes);
 }
 
 export function collapsedConversationName(value: string | null | undefined): string {
@@ -112,25 +126,36 @@ export function conversationNamesFromRecords(
     content?: ReadonlyArray<{ role?: string; media_type?: string; text?: string }>;
   }[],
 ): ConversationNameUpdate[] {
-  const byThread = new Map<string, ConversationNameUpdate & { at: string }>();
+  const byThread = new Map<string, ConversationNameUpdate & { at: string; attributes_at?: string }>();
   for (const record of records) {
     const threadId = conversationId(record.source, record.external_id);
     const surface = surfaceFromParts([...(record.content ?? [])]);
     const conversation = usableConversationName(surface?.conversation_label, threadId);
-    if (!conversation) {
+    const hasAttributes = surface?.conversation_attributes !== undefined;
+    if (!conversation && !hasAttributes) {
       continue;
     }
-    const current = byThread.get(threadId);
-    if (!current || record.occurred_at >= current.at) {
-      byThread.set(threadId, {
-        thread_id: threadId,
-        display_name: conversation,
-        kind: "conversation",
-        at: record.occurred_at,
-      });
+    const current = byThread.get(threadId) ?? {
+      thread_id: threadId,
+      display_name: "",
+      kind: "conversation" as const,
+      at: "",
+    };
+    if (conversation && record.occurred_at >= current.at) {
+      current.display_name = conversation;
+      current.kind = "conversation";
+      current.at = record.occurred_at;
     }
+    if (hasAttributes && (current.attributes_at === undefined || record.occurred_at >= current.attributes_at)) {
+      current.attributes = surface?.conversation_attributes ?? {};
+      current.attributes_at = record.occurred_at;
+    }
+    byThread.set(threadId, current);
   }
-  return [...byThread.values()].map(({ at: _at, ...name }) => name);
+  return [...byThread.values()].flatMap(({ at: _at, attributes_at: _attributesAt, ...name }) => {
+    if (!name.display_name && name.attributes === undefined) return [];
+    return [name];
+  });
 }
 
 export const CONVERSATION_DIRECTORY_DEFAULT_LIMIT = 40;

@@ -19,6 +19,12 @@ import {
 import { dshLocaleTables } from "./locales";
 import { resolveOperatorDshBaseUrl } from "./dsh-url";
 import { ensureDshContextPatch } from "./dsh-context-patch";
+import {
+  dshUsageCheckpoint,
+  rememberDshUsageBaseline,
+  restoreDshUsageBaseline,
+  takeDshRunUsage,
+} from "./dsh-run-usage";
 
 export const DSH_PROMPT_FIELD = "prompt";
 export const DSH_SKILL_FIELD = "skill";
@@ -154,10 +160,17 @@ export const dshTaskExecutor: TaskExecutor = {
     if (!withTask) {
       await ctx.writeStdin(thread, stdin);
     }
+    if (input.run_id) {
+      await rememberDshUsageBaseline(thread.target, input.run_id, { refresh: true });
+    }
+    const checkpoint = input.run_id
+      ? dshUsageCheckpoint(thread.target, input.run_id)
+      : undefined;
     return {
       external_run_id: sysoutId,
       agent_thread_id: sysoutId,
       status: "running" as const,
+      ...(checkpoint ? { checkpoint } : {}),
     };
   },
 
@@ -185,12 +198,45 @@ export const dshTaskExecutor: TaskExecutor = {
     }
     const prompts = await ctx.listPrompts(thread);
     const transcript = await ctx.readTranscript(sysoutId);
-    return handleFromWait(waitFromAbsentee({ prompts, transcript }), {
+    const handle = handleFromWait(waitFromAbsentee({ prompts, transcript }), {
       external_run_id: sysoutId,
       sysout_id: sysoutId,
     });
+    restoreDshUsageBaseline(thread.target, run.id, run.checkpoint);
+    if (handle.status === "completed" || handle.status === "failed") {
+      return attachUsageCheckpoint(await withRunUsage(handle, thread.target, run.id), thread.target, run);
+    }
+    return attachUsageCheckpoint(handle, thread.target, run);
   },
 };
+
+function attachUsageCheckpoint(
+  handle: ExecutorRunHandle,
+  sessionId: string,
+  run: WorkRun,
+): ExecutorRunHandle {
+  if (run.checkpoint) return handle;
+  const checkpoint = dshUsageCheckpoint(sessionId, run.id);
+  if (!checkpoint) return handle;
+  return { ...handle, checkpoint };
+}
+
+async function withRunUsage(
+  handle: ExecutorRunHandle,
+  sessionId: string,
+  runId: string,
+): Promise<ExecutorRunHandle> {
+  const usage = await takeDshRunUsage(sessionId, runId);
+  if (!usage) return handle;
+  return {
+    ...handle,
+    result: {
+      summary: handle.result?.summary ?? "",
+      ...handle.result,
+      usage,
+    },
+  };
+}
 
 export function dshCanReadLocalWorkspace(
   env: NodeJS.ProcessEnv = process.env,

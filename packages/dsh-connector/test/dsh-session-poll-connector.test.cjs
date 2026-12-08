@@ -571,6 +571,34 @@ describe("DshSessionPollConnector", () => {
     );
   });
 
+  it("does not ask session projections while translating history", async () => {
+    let projections = 0;
+    const connector = new DshSessionPollConnector(
+      {
+        async sessionHistory() {
+          return {
+            hasMore: false,
+            events: [turnEnd(6)],
+          };
+        },
+        async sessionTokenUsage() {
+          projections += 1;
+          return { output_tokens: 10 };
+        },
+      },
+      {
+        connector_id: "dsh-session",
+        org_id: "local-owner",
+        session_id: "sess-usage",
+        now: () => "2026-08-21T00:00:00.000Z",
+      },
+    );
+    const result = await connector.poll(null);
+    assert.equal(projections, 0);
+    assert.equal(result.next_cursor, "6");
+    assert.equal(surfaceOf(result.batch.records[0]).usage, undefined);
+  });
+
   it("keeps working after an assistant face while the DSH turn is still open", async () => {
     const connector = new DshSessionPollConnector(
       {
@@ -736,6 +764,15 @@ function surfaceKind(record) {
 
 function surfaceActivity(record) {
   return surfaceOf(record).activity;
+}
+
+function turnEnd(seq) {
+  return {
+    type: "turn/end",
+    seq,
+    time: 1_724_208_004_500,
+    data: { turn: 1, reason: { kind: "completed" } },
+  };
 }
 
 function surfaceOf(record) {

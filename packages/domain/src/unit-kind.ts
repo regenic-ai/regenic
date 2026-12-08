@@ -2,13 +2,20 @@
 
 import type { CopyRef } from "./copy";
 import {
+  CONVERSATION_ATTRIBUTE_LIMIT,
+  CONVERSATION_ATTRIBUTE_VALUE_LIMIT,
+  CONVERSATION_FIELD_OPTION_LIMIT,
+  isConversationAttributeKey,
   normalizeUnitKind,
+  type ConversationFieldEntry,
+  type ConversationFieldOption,
+  type ConversationFieldType,
   type SubjectCatalog,
   type UnitKindEntry,
 } from "@regenic/connector-contract";
 
 export { normalizeUnitKind };
-export type { SubjectCatalog, UnitKindEntry };
+export type { ConversationFieldEntry, ConversationFieldOption, ConversationFieldType, SubjectCatalog, UnitKindEntry };
 
 export function labelForUnitKind(
   catalogs: ReadonlyArray<{
@@ -37,7 +44,9 @@ export function labelForUnitKind(
   return id;
 }
 
-export function readSubjectCatalog(input?: { kinds?: unknown } | null): SubjectCatalog {
+export function readSubjectCatalog(
+  input?: { kinds?: unknown; conversation_fields?: unknown } | null,
+): SubjectCatalog {
   const raw = Array.isArray(input?.kinds) ? input.kinds : [];
   const seen = new Set<string>();
   const kinds: UnitKindEntry[] = [];
@@ -54,7 +63,51 @@ export function readSubjectCatalog(input?: { kinds?: unknown } | null): SubjectC
     seen.add(id);
     kinds.push({ id, label });
   }
-  return { kinds };
+  const fields = readConversationFields(input?.conversation_fields);
+  return fields.length > 0 ? { kinds, conversation_fields: fields } : { kinds };
+}
+
+function readConversationFields(value: unknown): ConversationFieldEntry[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const fields: ConversationFieldEntry[] = [];
+  for (const entry of value) {
+    if (fields.length >= CONVERSATION_ATTRIBUTE_LIMIT) break;
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as { key?: unknown; label?: unknown; type?: unknown; options?: unknown };
+    if (!isConversationAttributeKey(record.key) || seen.has(record.key)) continue;
+    const label = readCopyRef(record.label);
+    if (!label) continue;
+    seen.add(record.key);
+    if (record.type === "number" || record.type === "date" || record.type === "datetime") {
+      fields.push({ key: record.key, label, type: record.type });
+      continue;
+    }
+    const options = record.type === "enum" ? readFieldOptions(record.options) : [];
+    // An enum without one usable option is compared as text.
+    fields.push(options.length > 0 ? { key: record.key, label, type: "enum", options } : { key: record.key, label });
+  }
+  return fields;
+}
+
+function readFieldOptions(value: unknown): ConversationFieldOption[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const options: ConversationFieldOption[] = [];
+  for (const entry of value) {
+    if (options.length >= CONVERSATION_FIELD_OPTION_LIMIT) break;
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as { value?: unknown; label?: unknown };
+    const code = typeof record.value === "string" ? record.value.trim() : "";
+    if (!code || code.length > CONVERSATION_ATTRIBUTE_VALUE_LIMIT || seen.has(code)) continue;
+    const label = readCopyRef(record.label);
+    if (!label) continue;
+    seen.add(code);
+    options.push({ value: code, label });
+  }
+  return options;
 }
 
 function readCopyRef(value: unknown): CopyRef | undefined {

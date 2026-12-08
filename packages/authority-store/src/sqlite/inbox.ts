@@ -23,6 +23,7 @@ import {
   headsScanQuery,
   threadExternalIdLike,
   normalizeInboxLimit,
+  conversationAttributesJson,
   conversationDirectoryStatement,
   shouldRememberConversationName,
   usableConversationName,
@@ -406,21 +407,29 @@ export function rememberConversationNames(
   const read = db.prepare(
     `SELECT display_name FROM thread_heads WHERE org_id = ? AND thread_id = ?`,
   );
-  const write = db.prepare(
+  const writeName = db.prepare(
     `UPDATE thread_heads SET display_name = ? WHERE org_id = ? AND thread_id = ?`,
+  );
+  const writeAttributes = db.prepare(
+    `UPDATE thread_heads SET attributes_json = ? WHERE org_id = ? AND thread_id = ?`,
+  );
+  const writeBoth = db.prepare(
+    `UPDATE thread_heads SET display_name = ?, attributes_json = ? WHERE org_id = ? AND thread_id = ?`,
   );
   const apply = db.transaction(() => {
     for (const name of names) {
       const threadId = name.thread_id.trim();
-      const next = usableConversationName(name.display_name, threadId);
-      if (!threadId || !next) {
-        continue;
-      }
+      if (!threadId) continue;
       const current = read.get(orgId, threadId) as { display_name: string | null } | undefined;
-      if (!current || !shouldRememberConversationName(current.display_name, name, threadId)) {
-        continue;
-      }
-      write.run(next, orgId, threadId);
+      if (!current) continue;
+      const next = usableConversationName(name.display_name, threadId);
+      const rename = Boolean(next && shouldRememberConversationName(current.display_name, name, threadId));
+      const replaceAttributes = name.attributes !== undefined;
+      if (!rename && !replaceAttributes) continue;
+      const attributes = conversationAttributesJson(name.attributes);
+      if (rename && replaceAttributes) writeBoth.run(next, attributes, orgId, threadId);
+      else if (rename) writeName.run(next, orgId, threadId);
+      else writeAttributes.run(attributes, orgId, threadId);
     }
   });
   apply.immediate();

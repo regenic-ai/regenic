@@ -479,6 +479,82 @@ for (const driver of drivers.filter((entry) => entry.name.startsWith("sqlite")))
       assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden_reason, "policy");
     });
 
+    it("leaves a policy-hidden conversation alone when an unset hide still follows the rule", async (t) => {
+      const f = await fixture(t, driver, {
+        completion_policy_version: 1, write_back_required: false, trigger_kind: "push",
+      }, true, { startRun: false });
+      let recipe = await f.store.getRecipe(ORG, f.recipe.id);
+      await f.store.putRecipe({ ...recipe, hide_on_success: true });
+      recipe = await f.store.getRecipe(ORG, f.recipe.id);
+      assert.equal(await f.store.claimWorkRunStart({
+        expected_item: f.item, run: f.run,
+      }), true);
+      const pending = await f.store.getWorkRun(ORG, f.run.id);
+      assert.equal(pending.hide_on_success, undefined);
+      const item = await f.store.getWorkItem(ORG, f.item.id);
+      const submitted = await f.store.checkpointWorkRunStart({
+        expected_item: item, expected_run: pending, kind: "submitted",
+        external_run_id: "external-1", now: NOW,
+      });
+      assert.equal(submitted.outcome, "applied");
+      assert.equal((await f.store.commitWorkObservation({
+        expected_item: submitted.item,
+        expected_run: submitted.run,
+        handle: {
+          status: "completed", external_run_id: "external-1",
+          result: { summary: "Handled" },
+        },
+        can_write_back: false, trigger_kind: "push", now: LATER,
+      })).outcome, "applied");
+      assert.equal((await f.store.getWorkRun(ORG, f.run.id)).hide_on_success, undefined);
+      assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden, true);
+
+      if (driver.name !== "memory") {
+        await f.store.append({
+          id: "other-trigger", org_id: ORG, source: "source",
+          external_id: "other-trigger", thread_id: "source:other",
+          content_hash: "b".repeat(64), content_media_type: "text/plain",
+          content_byte_size: 1, occurred_at: NOW, expected_head_id: null,
+        });
+        await f.store.putDispositionIfAbsent({
+          event_id: "other-trigger", org_id: ORG, disposition: "current_work",
+          layer: "L1_event", reason_codes: ["task"], score: 1, decided_at: NOW,
+        });
+      } else {
+        f.store.recordCurrentWorkEvidence("other-trigger");
+      }
+      const otherCreated = await f.store.createWorkItem({
+        item: {
+          id: "work-other", org_id: ORG, thread_id: "source:other",
+          unit_key: "unit-other", head_event_id: "other-trigger",
+          record_class: "task", thread_facet: "ticket", status: "open",
+          recipe_id: recipe.id, created_at: NOW, updated_at: NOW,
+        },
+        recipe, expected_recipe: recipe,
+      });
+      assert.equal(otherCreated.outcome, "applied");
+      assert.equal(await f.store.claimWorkRunStart({
+        expected_item: otherCreated.item,
+        run: {
+          id: "run-other", org_id: ORG, work_item_id: "work-other", recipe_id: recipe.id,
+          executor_type: "test", status: "running", start_state: "pending",
+          completion_policy_version: 1, write_back_required: false, trigger_kind: "push",
+          hide_on_success: false, created_at: NOW, updated_at: NOW,
+        },
+      }), true);
+      assert.equal((await f.store.getWorkRun(ORG, "run-other")).hide_on_success, false);
+
+      recipe = await f.store.getRecipe(ORG, f.recipe.id);
+      await f.store.putRecipe({
+        ...recipe, name: "Still hide on success", hide_on_success: true, updated_at: LATER,
+      });
+      assert.equal((await f.store.getWorkRun(ORG, f.run.id)).hide_on_success, undefined);
+      assert.equal((await f.store.getWorkRun(ORG, "run-other")).hide_on_success, true);
+      const pref = await f.store.getConversationPref(ORG, f.item.thread_id);
+      assert.equal(pref?.hidden, true);
+      assert.equal(pref?.hidden_reason, "policy");
+    });
+
     it("rewrites a frozen run when the saved switch is already off", async (t) => {
       const f = await fixture(t, driver, policy);
       const recipe = await f.store.getRecipe(ORG, f.recipe.id);
@@ -528,6 +604,17 @@ for (const driver of drivers.filter((entry) => entry.name.startsWith("sqlite")))
       assert.equal((await f.store.getWorkItem(ORG, f.item.id)).acknowledged_run_id, f.run.id);
       assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id)).hidden, true);
       assert.equal(await f.store.getWorkDeliveryByItem(ORG, f.item.id), null);
+    });
+
+    it("does not hide or acknowledge an empty reply merely because it reports usage", async (t) => {
+      const f = await fixture(t, driver, { ...policy, write_back_required: true, write_back_target: TARGET });
+      assert.equal((await f.store.commitWorkObservation({
+        ...f.input,
+        handle: { ...f.input.handle, result: { summary: "", usage: { output_tokens: 3 } } },
+      })).outcome, "applied");
+      assert.equal((await f.store.getWorkItem(ORG, f.item.id)).acknowledged_run_id, undefined);
+      assert.equal((await f.store.getConversationPref(ORG, f.item.thread_id))?.hidden ?? false, false);
+      assert.ok(await f.store.getWorkDeliveryByItem(ORG, f.item.id));
     });
 
     it("closes a quiet scheduled run without a triggering message and keeps a choice open", async (t) => {
@@ -2843,7 +2930,7 @@ for (const driver of drivers) {
       await f.store.putRecipe({ ...f.recipe, can_write_back: false, write_back_thread_id: "other:room" });
       await f.reopen();
       const savedRun = await f.store.getWorkRun(ORG, f.run.id);
-      assert.equal(savedRun.hide_on_success, false);
+      assert.equal(savedRun.hide_on_success, undefined);
       assert.deepEqual(savedRun.write_back_target, TARGET);
       assert.deepEqual(savedRun.executor_config, { prompt: "Frozen instruction", options: { mode: "safe" } });
       assert.equal(savedRun.include_context, true);

@@ -2,11 +2,12 @@ import type { PluginLocaleTable, CopyRef } from "./copy";
 import type { PromptAnswer, ThreadPrompt } from "./attention";
 import type { ConversationThread } from "./driver";
 import type { ContentPart, JsonValue } from "./ingest";
-import type { MessageKind, MessageTurn } from "./message";
+import type { MessageKind, MessageTurn, RunUsage } from "./message";
 
 /** Plan 9 con vs rx; CTSS foreground vs absentee. */
 export type AttachMode = "interactive" | "absentee";
 
+/** Conversation face for absentee wait. Usage belongs on the run result. */
 export interface Transcript {
   kind: MessageKind;
   text?: string;
@@ -51,7 +52,15 @@ export interface ResultEnvelope {
   summary: string;
   content?: ContentPart[];
   evidence_event_ids?: string[];
+  /** Reported by the executor. Regenic does not price a run that omits this. */
+  usage?: RunUsage;
 }
+
+/**
+ * Opaque notes for this run. The kernel stores them and returns them on the
+ * next status call. It does not interpret the keys or publish them.
+ */
+export type RunCheckpoint = Record<string, JsonValue>;
 
 export interface WorkRun {
   id: string;
@@ -70,6 +79,8 @@ export interface WorkRun {
   status: WorkRunStatus;
   start_state?: "pending" | "submitted" | "uncertain";
   result?: ResultEnvelope;
+  /** Executor notes for this attempt. Absent until the executor writes them. */
+  checkpoint?: RunCheckpoint;
   /** Frozen before external start; absent only for historical runs. */
   write_back_required?: boolean;
   write_back_target?: WorkWriteBackTarget;
@@ -278,6 +289,7 @@ export interface ExecutorRunHandle {
   agent_thread_id?: string;
   status: WorkRunStatus;
   result?: ResultEnvelope;
+  checkpoint?: RunCheckpoint;
   prompts?: ThreadPrompt[];
   transcript?: Transcript;
 }
@@ -379,7 +391,7 @@ function exitedFromTranscript(
   return {
     state: "exited",
     ok,
-    result: summary ? { summary } : undefined,
+    ...(summary ? { result: { summary } } : {}),
     transcript,
   };
 }

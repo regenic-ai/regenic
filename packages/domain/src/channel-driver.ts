@@ -305,6 +305,48 @@ export class ChannelDriverRegistry {
     );
   }
 
+  /** What each loaded source calls itself and its conversation fields. */
+  sourceCatalogs(
+    env: NodeJS.ProcessEnv = process.env,
+    locale: CopyLocale = DEFAULT_COPY_LOCALE,
+  ): Array<{
+    source: string;
+    label: string;
+    conversation_fields: Array<{
+      key: string;
+      label: string;
+      type?: "number" | "date" | "datetime" | "enum";
+      options?: Array<{ value: string; label: string }>;
+    }>;
+  }> {
+    const seen = new Set<string>();
+    return this.list().flatMap((driver) => {
+      if (!driver.source || seen.has(driver.source)) {
+        return [];
+      }
+      seen.add(driver.source);
+      const tables = driver.locales?.() ?? [];
+      const text = (ref: CopyRef, fallback: string) =>
+        resolveCopyText(tables, locale, ref).replace(/\s+/g, " ").trim() || fallback;
+      const fields = readSubjectCatalog(driver.subjectCatalog?.()).conversation_fields ?? [];
+      return [{
+        source: driver.source,
+        label: sourceLabelFromCatalog(driver.source, driver.installCatalog?.({ env }), tables, locale),
+        conversation_fields: fields.map((field) => ({
+          key: field.key,
+          label: text(field.label, field.key),
+          ...(field.type === "number" || field.type === "date" || field.type === "datetime" ? { type: field.type } : {}),
+          ...(field.type === "enum" && field.options?.length
+            ? {
+                type: "enum" as const,
+                options: field.options.map((option) => ({ value: option.value, label: text(option.label, option.value) })),
+              }
+            : {}),
+        })),
+      }];
+    });
+  }
+
   unitKindLabel(
     source: string | undefined,
     unitKind: string | undefined,

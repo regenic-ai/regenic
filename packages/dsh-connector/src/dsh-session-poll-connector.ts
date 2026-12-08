@@ -99,7 +99,7 @@ export class DshSessionPollConnector {
   }
 
   async poll(cursor: ConnectorCursor | null): Promise<PollResult> {
-    const live = this.pollLive(cursor);
+    const live = await this.pollLive(cursor);
     if (live) {
       return live;
     }
@@ -182,7 +182,7 @@ export class DshSessionPollConnector {
     return { reached: false, resumeBefore: beforeSeq };
   }
 
-  private pollLive(cursor: ConnectorCursor | null): PollResult | undefined {
+  private async pollLive(cursor: ConnectorCursor | null): Promise<PollResult | undefined> {
     const events = this.options.live?.drain(this.options.session_id) ?? [];
     if (events.length === 0) {
       return undefined;

@@ -304,7 +304,29 @@ A connector stops at L0: it translates one channel's wire. What it hands over is
 
 `channelRecord()` attaches surface metadata (`channel`, `kind`, `direction`,
 and optional `conversation_label` / `conversation_kind` / `unit_kind` /
-`actor_label` / `activity`) to the record. `conversation_kind` is topology
+`actor_label` / `activity` / `conversation_attributes`) to the record.
+`conversation_attributes` is a conversation-level string bag, not a field of
+this message. Omitting it leaves the stored bag unchanged. Present, including
+`{}`, replaces the whole bag, and `{}` clears it. Inside one batch the latest
+`occurred_at` wins. A later batch that carries the field replaces the bag
+without comparing times. At most 8 keys. A key starts with a lowercase letter
+and contains only lowercase letters, digits and underscores, up to 32
+characters. A value is trimmed to 200 characters; an empty value is dropped.
+Regenic does not interpret the keys and does not extract them from message
+text. The personal inbox, conversation directory and context search do not
+return the bag. An extension reads it only as `conversation.attributes` on
+the change feed. The connector names its keys in `subjectCatalog()` under
+`conversation_fields` (`{ key, label, type?, options? }`, where `label` is a
+copy reference). `type` is optional: omitted or `text` means plain text,
+`number` means a plain decimal with no unit or separators, `date` means the
+value is written as `YYYY-MM-DD`, `datetime` means a UTC ISO 8601 time ending
+in `Z`, and `enum` means the value is the `value` of one of `options`. Use `enum` for fields people filter on,
+such as a status: write the stable code on the record and put the display
+text in the option `label`. Values stay strings and Regenic does not
+validate them. Extensions read those names from
+`/v1/extension/sources`. See
+[RFC 0012](../zh/rfcs/0012-conversation-attributes.md).
+ `conversation_kind` is topology
 (`group` / `direct`) for display. `unit_kind` is the work-unit type for
 Recipe equality match. It is not a conversation title and not a
 `record_class`. `activity` is channel-agnostic thread state:
@@ -437,7 +459,15 @@ interface ChannelDriver extends ChannelDriverCore, ChannelSourcePort, Partial<Ch
   installCatalog?(input?): DriverInstallCatalog;
   presentInstall?(installation, input?): { label: CopyRef; detail: CopyRef | null };
   writeBackLabels?(label): string[];
-  subjectCatalog?(): { kinds: Array<{ id: string; label: CopyRef }> };
+  subjectCatalog?(): {
+    kinds: Array<{ id: string; label: CopyRef }>;
+    conversation_fields?: Array<{
+      key: string;
+      label: CopyRef;
+      type?: "text" | "number" | "date" | "datetime" | "enum";
+      options?: Array<{ value: string; label: CopyRef }>;
+    }>;
+  };
   probeCatalog?(input): Promise<ConnectorCatalogProbe>;
   listCatalogFieldOptions?(input): Promise<ConnectorCatalogProbe["field_options"]>;
 }
@@ -464,7 +494,7 @@ interface ChannelDriver extends ChannelDriverCore, ChannelSourcePort, Partial<Ch
 | `installCatalog` | Optional. Engine card. Absent means this driver does not appear. DSH, Feishu, Cursor, and extra plugins use this same method. Copy fields are `CopyRef`s, not translated sentences. `setup_steps` are the numbered steps in the dialog; the desktop renders already-resolved strings. |
 | `presentInstall` | Optional. Label and detail for an installed row (`CopyRef`). |
 | `writeBackLabels` | Optional. Exact aliases for a prompt option. The kernel matches the first result line. |
-| `subjectCatalog` | Optional. Work-unit type vocabulary. The Recipes page renders `id` / `label`. The kernel only equality-matches. Omit it when the source has no type dimension. |
+| `subjectCatalog` | Optional. Work-unit type vocabulary. The Recipes page renders `id` / `label`. The kernel only equality-matches. Omit it when the source has no type dimension. Optional `conversation_fields` names the keys this source puts in `conversation_attributes` and may declare a `type` (`text`, `number`, `date`, `datetime` or `enum`, where `enum` carries up to 50 `options`): at most 8, with the same key rule as the attributes. |
 | `probeCatalog` | Optional. Local service / env readiness. Must not enumerate source resources (chat lists, agents). |
 | `listCatalogFieldOptions` | Optional. Dropdown options for the install/edit dialog. The kernel calls this when the user opens the form, never on `GET /v1/me/engine`. |
 

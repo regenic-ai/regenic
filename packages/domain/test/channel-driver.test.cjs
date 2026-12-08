@@ -1003,6 +1003,96 @@ describe("channel driver registry", () => {
     assert.equal(drivers.unitKindLabel("extra", undefined), undefined);
   });
 
+  it("lists source names and declared conversation fields in the caller's locale", () => {
+    const drivers = new ChannelDriverRegistry().register(
+      stubDriver({
+        connector_type: "extra-review",
+        source: "extra",
+        matchesThread: () => false,
+        ownsThread: () => false,
+        locales: () => [
+          { locale: "en", messages: { "field.status": "Status" } },
+          { locale: "zh", messages: { "field.status": "状态" } },
+        ],
+        installCatalog: () => ({
+          title: "Extra review",
+          description: "Loaded plugin.",
+          credential_hint: "none",
+        }),
+        subjectCatalog: () => ({
+          kinds: [],
+          conversation_fields: [
+            { key: "status", label: "field.status" },
+            { key: "owner", label: { literal: "Owner" } },
+            { key: "Bad-Key", label: "Ignored" },
+            { key: "status", label: "Duplicate" },
+          ],
+        }),
+      }),
+    );
+    assert.deepEqual(drivers.sourceCatalogs(process.env, "zh"), [{
+      source: "extra",
+      label: "Extra review",
+      conversation_fields: [
+        { key: "status", label: "状态" },
+        { key: "owner", label: "Owner" },
+      ],
+    }]);
+  });
+
+  it("passes declared field types and enum options to extensions", () => {
+    const drivers = new ChannelDriverRegistry().register(
+      stubDriver({
+        connector_type: "extra-review",
+        source: "extra",
+        matchesThread: () => false,
+        ownsThread: () => false,
+        locales: () => [
+          { locale: "en", messages: { "state.open": "Open" } },
+          { locale: "zh", messages: { "state.open": "进行中" } },
+        ],
+        installCatalog: () => ({ title: "Extra review", description: "Loaded plugin.", credential_hint: "none" }),
+        subjectCatalog: () => ({
+          kinds: [],
+          conversation_fields: [
+            {
+              key: "state",
+              label: { literal: "State" },
+              type: "enum",
+              options: [
+                { value: " OPEN ", label: "state.open" },
+                { value: "OPEN", label: "Duplicate" },
+                { value: "", label: "Empty" },
+                { value: "CLOSED", label: { literal: "Closed" } },
+              ],
+            },
+            { key: "due_on", label: { literal: "Due" }, type: "date", options: [{ value: "x", label: "ignored" }] },
+            { key: "no_options", label: { literal: "Loose" }, type: "enum", options: [] },
+            { key: "budget", label: { literal: "Budget" }, type: "number" },
+            { key: "posted_at", label: { literal: "Posted" }, type: "datetime" },
+            { key: "later", label: { literal: "Later" }, type: "money" },
+          ],
+        }),
+      }),
+    );
+    assert.deepEqual(drivers.sourceCatalogs(process.env, "zh")[0].conversation_fields, [
+      {
+        key: "state",
+        label: "State",
+        type: "enum",
+        options: [
+          { value: "OPEN", label: "进行中" },
+          { value: "CLOSED", label: "Closed" },
+        ],
+      },
+      { key: "due_on", label: "Due", type: "date" },
+      { key: "no_options", label: "Loose" },
+      { key: "budget", label: "Budget", type: "number" },
+      { key: "posted_at", label: "Posted", type: "datetime" },
+      { key: "later", label: "Later" },
+    ]);
+  });
+
   it("lists install cards only from drivers that declare them", () => {
     const drivers = new ChannelDriverRegistry()
       .register(

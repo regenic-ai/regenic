@@ -127,6 +127,14 @@ Each executor must:
   ship a private HTTP client.
 - Use `WaitStatus` (wait / notify) as the completion contract. Words in a
   bubble are not exit.
+- When the run reports usage, put four non-negative integers on the returned
+  `result.usage`: `uncached_input_tokens`, `cache_read_tokens`,
+  `cache_write_tokens`, `output_tokens`. An omitted count stays absent. The
+  conversation face does not carry usage. Do not report an amount, a currency
+  or a model. Regenic does not price a run.
+- Put notes that must survive until the next status call on `checkpoint`.
+  The kernel stores that object and returns it. It does not interpret the
+  keys or publish them.
 - Read credentials from environment variables, or from a name that points
   at one. The install form does not accept tokens.
 - Fail independently. One install must not stall another.
