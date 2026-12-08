@@ -87,6 +87,11 @@ export async function takeDshRunUsage(
   const already = reported.get(slot);
   if (already) return already;
   if (settled.has(slot)) return undefined;
+  const ledger = ledgers.get(sessionId);
+  // One session has one open measurement. A waiting run does not settle yet.
+  if (ledger?.owner && ledger.owner !== runId) {
+    return undefined;
+  }
   const previous = baselines.get(slot);
   if (!previous) {
     const totals = await readTotals(sessionId);
@@ -131,9 +136,15 @@ export function restoreDshUsageBaseline(
   if (baselines.has(slot) || unmeasured.has(slot) || settled.has(slot)) return;
   const baseline = runUsage(checkpoint?.usage_baseline);
   if (!baseline) return;
-  baselines.set(slot, absoluteUsage(baseline));
   const ledger = ledgerFor(sessionId);
-  if (!ledger.owner) ledger.owner = runId;
+  // Another run already holds the counter. Wait for it. Installing this
+  // checkpoint now would count that run's tokens again when we finish.
+  if (ledger.owner && ledger.owner !== runId) {
+    if (!ledger.waiting.includes(runId)) ledger.waiting.push(runId);
+    return;
+  }
+  baselines.set(slot, absoluteUsage(baseline));
+  ledger.owner = runId;
 }
 
 function ledgerFor(sessionId: string): { owner?: string; waiting: string[] } {

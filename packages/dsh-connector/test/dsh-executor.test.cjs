@@ -392,6 +392,59 @@ describe("dshTaskExecutor", () => {
     }
   });
 
+  it("does not count a restored run over a later owner after the plugin rebinds", async () => {
+    const totals = {
+      uncached_input_tokens: 100,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      output_tokens: 10,
+    };
+    let unbind = bindDshSessionUsage("sess-rebind", async () => ({ ...totals }));
+    const ended = {
+      kind: "assistant",
+      text: "Done.",
+      turn: { state: "ended", ok: true },
+    };
+    try {
+      await rememberDshUsageBaseline("sess-rebind", "run-a", { refresh: true });
+      const checkpoint = dshUsageCheckpoint("sess-rebind", "run-a");
+      unbind();
+      totals.uncached_input_tokens = 100;
+      totals.output_tokens = 10;
+      unbind = bindDshSessionUsage("sess-rebind", async () => ({ ...totals }));
+      await rememberDshUsageBaseline("sess-rebind", "run-b", { refresh: true });
+      totals.uncached_input_tokens = 160;
+      totals.output_tokens = 22;
+      const earlier = await dshTaskExecutor.status(
+        {
+          id: "run-a",
+          agent_thread_id: "dsh:sess-rebind",
+          status: "running",
+          checkpoint,
+        },
+        ctx({ readTranscript: async () => ended }),
+      );
+      assert.equal(earlier.result?.usage, undefined);
+      const later = await dshTaskExecutor.status(
+        { id: "run-b", agent_thread_id: "dsh:sess-rebind", status: "running" },
+        ctx({ readTranscript: async () => ended }),
+      );
+      assert.deepEqual(later.result.usage, { uncached_input_tokens: 60, output_tokens: 12 });
+      const after = await dshTaskExecutor.status(
+        {
+          id: "run-a",
+          agent_thread_id: "dsh:sess-rebind",
+          status: "running",
+          checkpoint,
+        },
+        ctx({ readTranscript: async () => ended }),
+      );
+      assert.equal(after.result?.usage, undefined);
+    } finally {
+      unbind();
+    }
+  });
+
   it("drops a run when the session total goes backwards", async () => {
     const totals = {
       uncached_input_tokens: 100,
