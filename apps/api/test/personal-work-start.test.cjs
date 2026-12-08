@@ -2144,18 +2144,25 @@ describe("durable executor start", () => {
       { get() {}, findCreatable() {} },
       { default() {}, forSource() {} },
     );
-    let release;
     let started;
+    const waiting = [];
     const preparing = new Promise((resolve) => { started = resolve; });
     t.mock.method(service, "createRuntime", async () => {
       started();
-      await new Promise((resolve) => { release = resolve; });
+      await new Promise((resolve) => { waiting.push(resolve); });
       return replacement;
     });
     const mounting = service.ensureMounted();
     await preparing;
     assert.equal(f.ports.executors.get("session"), original);
-    release();
+    for (let turn = 0; turn < 6; turn += 1) {
+      while (waiting.length > 0) waiting.shift()();
+      const finished = await Promise.race([
+        mounting.then(() => true, () => true),
+        new Promise((resolve) => setImmediate(() => resolve(false))),
+      ]);
+      if (finished) break;
+    }
     await mounting;
     assert.equal(f.ports.executors.get("session"), undefined);
     assert.equal(f.ports.executors.get("replacement"), replacement);

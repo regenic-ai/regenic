@@ -93,14 +93,17 @@ describe("personal context host", () => {
     const indexed = await host.get("context").assemble(request);
     assert.deepEqual(indexed.bundle.sections, unbuilt.bundle.sections);
     assert.ok(!indexed.bundle.degradation_flags.some((flag) => flag.startsWith("lexical_index_")));
+    const indexedStatus = await host.get("context-lexical-index").getStatus("local-owner");
+    assert.equal(indexedStatus.available, true);
+    assert.equal(indexedStatus.algorithm_version, "segment-bm25-v1");
+    assert.equal(indexedStatus.generation, "continuous-v1");
+    assert.match(indexedStatus.watermark, /^stamp:/);
     await host.dispose();
     host = await createKernelHost(options);
-    assert.deepEqual(await host.get("context-lexical-index").getStatus("local-owner"), {
-      available: true,
-      algorithm_version: "segment-bm25-v1",
-      generation: "continuous-v1",
-      watermark: (await host.get("context-authority").openContextRead("local-owner")).read_epoch,
-    });
+    assert.deepEqual(
+      await host.get("context-lexical-index").getStatus("local-owner"),
+      indexedStatus,
+    );
     const restarted = await host.get("context").assemble(request);
     assert.deepEqual(restarted.bundle.sections, indexed.bundle.sections);
     await host.get("context-lexical-index").clearOrganization("local-owner");

@@ -134,7 +134,7 @@ function eventRecord(orgId, eventId, threadId) {
   };
 }
 
-describe("PersonalContextProjectionService", () => {
+describe("PersonalContextProjectionService", { concurrency: 1 }, () => {
   it("indexes an ingested Event for search and completes its outbox job", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "regenic-context-projection-"));
     const host = await createPersonalHost({
