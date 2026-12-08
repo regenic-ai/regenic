@@ -126,12 +126,19 @@ export function RecipesPage({
 }) {
   const { t, locale } = useLocale();
   const formRef = useRef<HTMLElement>(null);
+  const savedListRef = useRef<HTMLElement>(null);
+  const scrollListPage = useRef<number | null>(null);
   const reloadSeq = useRef(0);
   const activitySeq = useRef(0);
   // Entry may still adopt server order once. Paging or editing locks the rows in place.
   const orderPinned = useRef(false);
   const pinVisitOrder = () => {
     orderPinned.current = true;
+  };
+  const showListPage = (page: number) => {
+    pinVisitOrder();
+    scrollListPage.current = page;
+    setListPage(page);
   };
   const openRecipeId = useRef<string | undefined>(undefined);
   const executorEmptyConfirmed = useRef(false);
@@ -306,6 +313,17 @@ export function RecipesPage({
       setError(caught instanceof Error ? caught.message : t("recipes.loadError"));
     });
   }, [locale, t]);
+
+  useEffect(() => {
+    if (scrollListPage.current !== listPage) return;
+    scrollListPage.current = null;
+    const list = savedListRef.current;
+    const page = list?.closest(".page-recipes");
+    if (!list || !(page instanceof HTMLElement)) return;
+    const top =
+      list.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop;
+    page.scrollTo({ top: Math.max(0, top - 12) });
+  }, [listPage]);
 
   const hasRunningRun = recipes.some((recipe) => recipe.last_run?.status === "running");
 
@@ -860,7 +878,7 @@ export function RecipesPage({
 
   const listCard =
     recipes.length === 0 ? null : (
-      <section className="card recipe-saved">
+      <section className="card recipe-saved" ref={savedListRef}>
         <div className="card-head">
           <h2>{t("recipes.yours")}</h2>
           <div className="recipe-head-actions">
@@ -1034,10 +1052,7 @@ export function RecipesPage({
               type="button"
               className="ghost"
               disabled={recipePage.page <= 1}
-              onClick={() => {
-                pinVisitOrder();
-                setListPage(recipePage.page - 1);
-              }}
+              onClick={() => showListPage(recipePage.page - 1)}
             >
               {t("recipes.pagePrev")}
             </button>
@@ -1052,10 +1067,7 @@ export function RecipesPage({
               type="button"
               className="ghost"
               disabled={recipePage.page >= recipePage.pages}
-              onClick={() => {
-                pinVisitOrder();
-                setListPage(recipePage.page + 1);
-              }}
+              onClick={() => showListPage(recipePage.page + 1)}
             >
               {t("recipes.pageNext")}
             </button>
