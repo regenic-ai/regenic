@@ -1147,6 +1147,7 @@ export interface PersonalEngineView {
   plugins?: PluginInventoryItem[];
   plugin_dir?: string | null;
   observation?: EngineObservation;
+  workspace?: { automations: "running" | "paused" };
 }
 
 export interface StoreView {

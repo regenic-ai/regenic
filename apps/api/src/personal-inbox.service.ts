@@ -308,6 +308,7 @@ export interface PersonalEngineView {
   executor_catalog: ExecutorKindCatalogItem[];
   plugins: PluginInventoryItem[];
   plugin_dir: string | null;
+  workspace?: { automations: "running" | "paused" };
 }
 
 export interface PersonalHeartbeatInstallationPulse {
@@ -1288,6 +1289,11 @@ export class PersonalInboxService {
       plugins: listPluginInventory(),
       plugin_dir: resolvePluginDirectory(),
       observation: engineObservation(),
+      workspace: {
+        automations: (await this.runtime.workspaceAutomationsPaused())
+          ? "paused"
+          : "running",
+      },
     };
     } finally {
       this.kernelRuntime.noteInteractiveWaiter(-1);
