@@ -89,8 +89,13 @@ export function looksLikeSyncSoftMissMessage(message: string): boolean {
 
 export const DEFAULT_POLL_TIMEOUT_MS = 20_000;
 export const DEFAULT_SYNC_TIMEOUT_MS = 30_000;
-/** Ceiling for `probeCatalog` (local CLI / HTTP readiness). */
-export const DEFAULT_CATALOG_PROBE_TIMEOUT_MS = 2_500;
+/**
+ * Ceiling for `probeCatalog` (local CLI / HTTP readiness).
+ * Local CLIs such as `dws auth status` often take longer than a couple of
+ * seconds to start. A short ceiling leaves the last failure cached, so a
+ * connector stays "not installed" after the CLI is present and signed in.
+ */
+export const DEFAULT_CATALOG_PROBE_TIMEOUT_MS = 8_000;
 /** Ceiling for install-form field options (chat lists, etc.). */
 export { DEFAULT_CATALOG_OPTIONS_TIMEOUT_MS } from "@regenic/connector-contract";
 
