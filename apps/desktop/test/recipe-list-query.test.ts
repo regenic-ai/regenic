@@ -6,6 +6,7 @@ import {
   filterRecipes,
   mergeRecipeOrder,
   paginateRecipes,
+  sortRecipesByRecency,
   pruneRecipeListQuery,
   recipeListFacets,
   recipeListQueryActive,
@@ -183,6 +184,18 @@ describe("recipe list page", () => {
       end: 0,
       items: [],
     });
+  });
+
+  it("sorts a cached list the way the server lists recipes", () => {
+    assert.deepEqual(
+      sortRecipesByRecency([
+        { id: "b", updated_at: "2026-12-01T00:00:00.000Z" },
+        { id: "c", updated_at: "2026-12-08T00:00:00.000Z" },
+        { id: "a", updated_at: "2026-12-08T00:00:00.000Z" },
+        { id: "d" },
+      ]).map((item) => item.id),
+      ["a", "c", "b", "d"],
+    );
   });
 
   it("keeps the visit order, refreshes rows, and puts new rows first", () => {

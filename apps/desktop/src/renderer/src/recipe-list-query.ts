@@ -124,6 +124,22 @@ export function pruneRecipeListQuery(
 
 export const RECIPE_LIST_PAGE_SIZE = 20;
 
+/** Same order as the recipe list query: newest `updated_at`, then `id`. */
+export function compareRecipeRecency(
+  a: { id: string; updated_at?: string },
+  b: { id: string; updated_at?: string },
+): number {
+  const byTime = (b.updated_at ?? "").localeCompare(a.updated_at ?? "");
+  if (byTime !== 0) return byTime;
+  return a.id.localeCompare(b.id);
+}
+
+export function sortRecipesByRecency<T extends { id: string; updated_at?: string }>(
+  recipes: readonly T[],
+): T[] {
+  return [...recipes].sort(compareRecipeRecency);
+}
+
 export interface RecipeListPage<T> {
   page: number;
   pages: number;

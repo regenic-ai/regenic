@@ -18,6 +18,7 @@ import {
   filterRecipes,
   mergeRecipeOrder,
   paginateRecipes,
+  sortRecipesByRecency,
   pruneRecipeListQuery,
   recipeListFacets,
   recipeSourceKey,
@@ -127,11 +128,16 @@ export function RecipesPage({
   const formRef = useRef<HTMLElement>(null);
   const reloadSeq = useRef(0);
   const activitySeq = useRef(0);
-  // First load of this visit takes server order. Later refreshes keep that order.
+  // Entry may still adopt server order once. Paging or editing locks the rows in place.
   const orderPinned = useRef(false);
+  const pinVisitOrder = () => {
+    orderPinned.current = true;
+  };
   const openRecipeId = useRef<string | undefined>(undefined);
   const executorEmptyConfirmed = useRef(false);
-  const [recipes, setRecipes] = useState<RecipeView[]>(() => recipeListCache ?? []);
+  const [recipes, setRecipes] = useState<RecipeView[]>(() =>
+    sortRecipesByRecency(recipeListCache ?? []),
+  );
   const [composing, setComposing] = useState(false);
   const [executors, setExecutors] = useState<ExecutorCatalogEntry[]>(
     () => executorListCache ?? [],
@@ -274,6 +280,7 @@ export function RecipesPage({
   };
 
   const rememberSaved = (saved: RecipeView) => {
+    pinVisitOrder();
     setRecipes((current) => {
       const previous = current.find((item) => item.id === saved.id);
       const next: RecipeView = {
@@ -461,8 +468,11 @@ export function RecipesPage({
     listQuery.executor,
   ].join("\0");
   if (listPageQuery !== listQueryKey) {
+    if (listPageQuery !== null) {
+      pinVisitOrder();
+      setListPage(1);
+    }
     setListPageQuery(listQueryKey);
-    if (listPageQuery !== null) setListPage(1);
   }
   const requestedPage = listPageQuery === listQueryKey ? listPage : 1;
   const recipePage = paginateRecipes(visibleRecipes, requestedPage);
@@ -627,6 +637,7 @@ export function RecipesPage({
   };
 
   const importRules = async (file: File) => {
+    pinVisitOrder();
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -707,6 +718,7 @@ export function RecipesPage({
   };
 
   const editRecipe = (recipe: RecipeView) => {
+    pinVisitOrder();
     setFilterEditorVersion((current) => current + 1);
     setReturnToWork(false);
     setError(null);
@@ -726,6 +738,7 @@ export function RecipesPage({
   };
 
   const toggleRecipe = async (recipe: RecipeView) => {
+    pinVisitOrder();
     setBusy(true);
     setError(null);
     try {
@@ -744,11 +757,13 @@ export function RecipesPage({
   };
 
   const openBlank = () => {
+    pinVisitOrder();
     resetDraft();
     setComposing(true);
   };
 
   const applyStarter = (kind: StarterKind) => {
+    pinVisitOrder();
     setComposing(true);
     setReturnToWork(false);
     setError(null);
@@ -983,6 +998,7 @@ export function RecipesPage({
                     className="ghost"
                     disabled={busy}
                     onClick={() => {
+                      pinVisitOrder();
                       if (!window.confirm(t("recipes.deleteConfirm", { name: recipe.name }))) {
                         return;
                       }
@@ -1018,7 +1034,10 @@ export function RecipesPage({
               type="button"
               className="ghost"
               disabled={recipePage.page <= 1}
-              onClick={() => setListPage(recipePage.page - 1)}
+              onClick={() => {
+                pinVisitOrder();
+                setListPage(recipePage.page - 1);
+              }}
             >
               {t("recipes.pagePrev")}
             </button>
@@ -1033,7 +1052,10 @@ export function RecipesPage({
               type="button"
               className="ghost"
               disabled={recipePage.page >= recipePage.pages}
-              onClick={() => setListPage(recipePage.page + 1)}
+              onClick={() => {
+                pinVisitOrder();
+                setListPage(recipePage.page + 1);
+              }}
             >
               {t("recipes.pageNext")}
             </button>
