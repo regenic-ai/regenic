@@ -31,6 +31,11 @@ async function fixture(t, options = {}) {
     executor_type: "test", include_context: false, can_write_back: false,
     ...recipeOptions,
   }, ORG, now);
+  if (recipe.trigger.kind === "pull") {
+    // Saving a pull schedules the next occurrence after now. These tests
+    // observe a pull that is already due, so the fixture arms that cursor.
+    recipe.next_run_at = now;
+  }
   await authority.putRecipe(recipe);
   let starts = 0;
   let lastTaskInstruction;
@@ -118,6 +123,39 @@ describe("recipe text filters", () => {
       match: { thread_id: "test-chat:room" },
       hide_on_success: "yes",
     }, ORG, "now"), (error) => error.code === "invalid_config");
+  });
+
+  it("schedules a pull after now, and keeps an owed run only while the rule stays on", () => {
+    const now = "2026-08-27T10:00:00.000Z";
+    const later = "2026-08-27T10:05:00.000Z";
+    const created = normalizeRecipe({
+      name: "Digest",
+      executor_type: "test",
+      match: { thread_id: "test-chat:room" },
+      trigger: { kind: "pull", interval_ms: 60 * 60 * 1000 },
+      enabled: false,
+    }, ORG, now);
+    assert.equal(created.next_run_at, "2026-08-27T11:00:00.000Z");
+    assert.equal(
+      normalizeRecipe({ enabled: true }, ORG, later, created).next_run_at,
+      "2026-08-27T11:00:00.000Z",
+    );
+
+    const stale = { ...created, next_run_at: "2026-08-27T09:00:00.000Z" };
+    const resumed = normalizeRecipe({ enabled: true }, ORG, later, stale);
+    assert.equal(resumed.next_run_at, "2026-08-27T11:05:00.000Z");
+
+    const owed = { ...resumed, next_run_at: "2026-08-27T10:00:00.000Z" };
+    assert.equal(
+      normalizeRecipe({ name: "Renamed" }, ORG, later, owed).next_run_at,
+      "2026-08-27T10:00:00.000Z",
+    );
+    assert.equal(
+      normalizeRecipe({
+        trigger: { kind: "pull", interval_ms: 15 * 60 * 1000 },
+      }, ORG, later, owed).next_run_at,
+      "2026-08-27T10:20:00.000Z",
+    );
   });
 
   it("validates filters, preserves exact strings and allows clearing them", () => {

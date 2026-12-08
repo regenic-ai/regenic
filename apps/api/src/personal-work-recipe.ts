@@ -5,10 +5,9 @@ import {
   normalizeRecipeMaxConcurrent,
   normalizeRecipeTrigger,
   normalizeUnitKind,
-  initialPullNextRun,
   recipeMatchIsSpecific,
   recipeSpecificity,
-  shouldKeepPullSchedule,
+  scheduledPullNextRun,
   visibleScopeMatch,
   type JsonValue,
   type Recipe,
@@ -60,6 +59,7 @@ export function normalizeRecipe(
     );
   }
   const pull = trigger.kind === "pull";
+  const enabled = input.enabled ?? existing?.enabled ?? true;
   const max_concurrent = normalizeRecipeMaxConcurrent(
     input.max_concurrent === undefined ? existing?.max_concurrent : input.max_concurrent,
   );
@@ -103,13 +103,15 @@ export function normalizeRecipe(
       existing?.hide_on_success ??
       false,
     include_context: input.include_context ?? existing?.include_context ?? pull,
-    enabled: input.enabled ?? existing?.enabled ?? true,
+    enabled,
     ...(max_concurrent ? { max_concurrent } : {}),
     ...(pull
       ? {
-          next_run_at: shouldKeepPullSchedule(existing, { match, trigger })
-            ? existing?.next_run_at ?? now
-            : initialPullNextRun(trigger, now),
+          next_run_at: scheduledPullNextRun(
+            existing,
+            { match, trigger, enabled },
+            now,
+          ),
         }
       : {}),
     created_at: existing?.created_at ?? now,

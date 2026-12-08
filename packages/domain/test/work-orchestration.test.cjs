@@ -44,6 +44,7 @@ const {
   advancePullNextRun,
   advanceRecipePull,
   initialPullNextRun,
+  scheduledPullNextRun,
   isPullIntervalMs,
   normalizeRecipeTrigger,
   pullScheduleColumns,
@@ -637,7 +638,7 @@ describe("recipe auto-start specification", () => {
     );
     assert.equal(
       initialPullNextRun(daily, "2026-08-27T01:00:00.000Z"),
-      "2026-08-27T01:00:00.000Z",
+      "2026-08-28T01:00:00.000Z",
     );
     assert.equal(
       advanceRecipePull(daily, "2026-08-27T01:00:00.000Z", "2026-08-27T01:00:05.000Z"),
@@ -764,6 +765,66 @@ describe("recipe auto-start specification", () => {
         trigger: { ...monthly, monthdays: [1] },
       }),
       false,
+    );
+  });
+
+  it("waits a full period on save and skips missed pulls while a rule is off", () => {
+    const hour = 60 * 60 * 1000;
+    const now = "2026-08-27T10:20:00.000Z";
+    const interval = normalizeRecipeTrigger(
+      { kind: "pull", interval_ms: hour },
+      { thread_id: "chat" },
+    );
+    assert.equal(initialPullNextRun(interval, now), "2026-08-27T11:20:00.000Z");
+
+    const paused = makeRecipe("paused", { thread_id: "chat" }, interval);
+    paused.enabled = false;
+    paused.next_run_at = "2026-08-27T09:00:00.000Z";
+    assert.equal(
+      scheduledPullNextRun(
+        paused,
+        { match: paused.match, trigger: interval, enabled: true },
+        now,
+      ),
+      "2026-08-27T11:20:00.000Z",
+    );
+
+    const waiting = makeRecipe("waiting", { thread_id: "chat" }, interval);
+    waiting.enabled = false;
+    waiting.next_run_at = "2026-08-27T12:00:00.000Z";
+    assert.equal(
+      scheduledPullNextRun(
+        waiting,
+        { match: waiting.match, trigger: interval, enabled: true },
+        now,
+      ),
+      "2026-08-27T12:00:00.000Z",
+    );
+
+    const owed = makeRecipe("owed", { thread_id: "chat" }, interval);
+    owed.next_run_at = "2026-08-27T10:00:00.000Z";
+    assert.equal(
+      scheduledPullNextRun(
+        owed,
+        { match: owed.match, trigger: interval, enabled: true },
+        now,
+      ),
+      "2026-08-27T10:00:00.000Z",
+    );
+    assert.equal(
+      scheduledPullNextRun(
+        owed,
+        {
+          match: owed.match,
+          trigger: normalizeRecipeTrigger(
+            { kind: "pull", interval_ms: 15 * 60 * 1000 },
+            { thread_id: "chat" },
+          ),
+          enabled: true,
+        },
+        now,
+      ),
+      "2026-08-27T10:35:00.000Z",
     );
   });
 });

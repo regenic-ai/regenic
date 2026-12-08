@@ -804,11 +804,14 @@ export const en = {
   "recipes.runHistoryLess": "Show less",
   "recipes.runHistoryNoSummary": "No summary",
   "recipes.saveConfirm":
-    "Save this automation?\n\nCoverage: {coverage}\nAfter: {after}{rhythm}",
+    "Save this automation?\n\nCoverage: {coverage}\nAfter: {after}{rhythm}{next}",
   "recipes.saveConfirmRhythm":
     "\n\nOpen tasks are reviewed again on every occurrence.",
   "recipes.saveConfirmRhythmReply":
     "\n\nOpen tasks are reviewed again on every occurrence, and each review can send another reply to that conversation.",
+  "recipes.scheduleNext": "Next run: {when}.",
+  "recipes.scheduleNextOff": "Starts {when} once turned on.",
+  "recipes.scheduleNextDue": "This occurrence is already due, so saving starts it.",
   "recipes.priorityTitle": "Priority when automations overlap",
   "recipes.priorityLead": "More specific automations run first; rank 1 wins. Scheduled automations run on their own time and are not ranked.",
   "recipes.priorityRank": "#{rank} of {total}",
@@ -2548,11 +2551,14 @@ export const zh: Record<MessageKey, string> = {
   "recipes.runHistoryLess": "收起",
   "recipes.runHistoryNoSummary": "无摘要",
   "recipes.saveConfirm":
-    "保存这个自动化？\n\n覆盖范围：{coverage}\n完成后：{after}{rhythm}",
+    "保存这个自动化？\n\n覆盖范围：{coverage}\n完成后：{after}{rhythm}{next}",
   "recipes.saveConfirmRhythm":
     "\n\n还开着的任务，每个周期都会再看一次。",
   "recipes.saveConfirmRhythmReply":
     "\n\n还开着的任务，每个周期都会再看一次，每次都可能再往会话里发一条结果。",
+  "recipes.scheduleNext": "下次运行：{when}。",
+  "recipes.scheduleNextOff": "打开后从 {when} 开始。",
+  "recipes.scheduleNextDue": "这一次已经到点，保存后就会开始。",
   "recipes.priorityTitle": "重叠时的优先级",
   "recipes.priorityLead": "条件越具体越优先，第 1 名先处理。定时自动化按自己的时间运行，不参与排序。",
   "recipes.priorityRank": "第 {rank}/{total}",
