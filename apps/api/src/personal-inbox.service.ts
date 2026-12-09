@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Inject, Injectable, forwardRef } from "@nestjs/common";
+import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import { connectorOptionsPage, loadConnectorOptions } from "./personal-connector-options";
 import {
   ChannelDriverError,
@@ -346,6 +346,11 @@ export interface PersonalHeartbeatView {
 /** Coalesce ingest-driven digest COUNT scans while sync pages land. */
 export const INBOX_DIGEST_DEBOUNCE_MS = 250;
 
+function isInboxDigestShutdown(error: unknown): boolean {
+  return error instanceof Error
+    && (error.name === "PersonalKernelStoppedError"
+      || error.message.startsWith("Service is not available:"));
+}
 
 export function shouldSkipLiveChannelOverlays(query: InboxListQuery): boolean {
   return !shouldQueryInboxChannelOverlays(query);
@@ -403,9 +408,10 @@ export interface ConversationDirectoryView {
 }
 
 @Injectable()
-export class PersonalInboxService {
+export class PersonalInboxService implements OnModuleDestroy {
   private readonly catalogProbes = new CatalogProbeCache();
   private digestPublishTimer: ReturnType<typeof setTimeout> | undefined;
+  private digestClosed = false;
   /** One inbox count at a time. Overlapping heartbeats share it. */
   private summaryFlight: Promise<InboxSummary> | undefined;
   /** Channel overlays filled off the inbox read. Keyed by thread id / outbound id. */
@@ -656,33 +662,33 @@ export class PersonalInboxService {
     return this.summaryFlight;
   }
 
+  onModuleDestroy(): void {
+    this.digestClosed = true;
+    this.clearDigestTimer();
+  }
+
   /** Coalesce digest refreshes; keep serving the last snapshot until republish. */
   touchInboxDigest(options?: { immediate?: boolean }): void {
+    if (this.digestClosed) return;
     if (options?.immediate) {
-      if (this.digestPublishTimer) {
-        clearTimeout(this.digestPublishTimer);
-        this.digestPublishTimer = undefined;
-      }
+      this.clearDigestTimer();
       this.kernelRuntime.inboxSummary.clear(this.runtime.orgId());
-      void this.publishInboxDigest();
+      this.enqueueDigestPublish();
       return;
     }
-    if (this.digestPublishTimer) {
-      clearTimeout(this.digestPublishTimer);
-    }
+    this.clearDigestTimer();
     this.digestPublishTimer = setTimeout(() => {
       this.digestPublishTimer = undefined;
+      if (this.digestClosed) return;
       this.kernelRuntime.inboxSummary.clear(this.runtime.orgId());
-      void this.publishInboxDigest();
+      this.enqueueDigestPublish();
     }, INBOX_DIGEST_DEBOUNCE_MS);
+    this.digestPublishTimer.unref();
   }
 
   async publishInboxDigest(): Promise<void> {
-    if (this.digestPublishTimer) {
-      clearTimeout(this.digestPublishTimer);
-      this.digestPublishTimer = undefined;
-    }
-    if (!this.runtime.isReady()) {
+    this.clearDigestTimer();
+    if (this.digestClosed || !this.runtime.isReady()) {
       return;
     }
     const host = this.runtime.requireHost();
@@ -692,12 +698,29 @@ export class PersonalInboxService {
       this.loadInboxSummary(orgId, authority, true),
       authority.listInstallations(orgId),
     ]);
+    if (this.digestClosed || !this.runtime.isReady()) {
+      return;
+    }
     this.events.inboxDigest(
       withSurfaceGeneration(
         inbox.digest,
         this.drivers.surfaceGeneration(installations, host),
       ),
     );
+  }
+
+  private clearDigestTimer(): void {
+    if (!this.digestPublishTimer) return;
+    clearTimeout(this.digestPublishTimer);
+    this.digestPublishTimer = undefined;
+  }
+
+  /** Debounced refresh must not reject after the host has gone away. */
+  private enqueueDigestPublish(): void {
+    void this.publishInboxDigest().catch((error: unknown) => {
+      if (this.digestClosed || isInboxDigestShutdown(error)) return;
+      console.error("inbox digest publish failed", error);
+    });
   }
 
   publishThreadUpdated(threadId: string): void {
