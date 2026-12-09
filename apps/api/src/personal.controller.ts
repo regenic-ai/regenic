@@ -598,9 +598,8 @@ export class PersonalController {
   @Post("flows/preview")
   previewFlow(
     @Body() body: {
-      source?: unknown;
-      thread_id?: unknown;
-      attribute_filter?: unknown;
+      match?: unknown;
+      trigger_kind?: unknown;
     } | undefined,
   ) {
     return this.guard(() => this.work.previewConversationAttributeMatch(body ?? {}));

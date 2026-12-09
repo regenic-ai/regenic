@@ -559,9 +559,8 @@ export function RecipesPage({
     let active = true;
     const timer = window.setTimeout(() => {
       void previewConversationAttributeMatch({
-        source: match.source,
-        thread_id: match.thread_id,
-        attribute_filter: match.attribute_filter!,
+        match,
+        trigger_kind: draft.trigger_kind,
       }).then((result) => {
         if (active) {
           setAttributePreview({ key: attributePreviewKey, ...result });

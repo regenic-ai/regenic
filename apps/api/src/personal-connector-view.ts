@@ -104,6 +104,7 @@ export interface ConnectorCatalogItem {
     label: string;
     type?: "number" | "date" | "datetime" | "enum";
     options?: Array<{ value: string; label: string }>;
+    catalog_version?: string;
   }>;
   docs: CatalogDocRef[];
 }

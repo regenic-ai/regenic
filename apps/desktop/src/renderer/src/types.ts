@@ -396,6 +396,7 @@ export interface ConversationFieldOptionDefinition {
   label: string;
   type?: Exclude<ConversationFieldType, "text">;
   options?: ConversationFieldOption[];
+  catalog_version?: string;
 }
 
 export type RecipeTriggerKind = "push" | "pull" | "manual" | "attribute_change";

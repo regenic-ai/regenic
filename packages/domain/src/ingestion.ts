@@ -867,6 +867,7 @@ export interface AuthorityStore {
   listInbox(orgId: string, query?: InboxQuery): Promise<InboxItem[]>;
   /** Unbounded conversation heads for a scheduled rule. A scan, not a page. */
   listInboxSweep(orgId: string, query?: InboxQuery): Promise<InboxItem[]>;
+  countInboxSweep(orgId: string, query?: InboxQuery): Promise<number>;
   searchConversationDirectory(
     orgId: string,
     query?: ConversationDirectoryQuery,

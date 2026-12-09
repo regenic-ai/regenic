@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 97;
+export const PG_SCHEMA_VERSION = 98;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1165,6 +1165,28 @@ ON CONFLICT DO NOTHING;
       ON CONFLICT (org_id, thread_id, field_key) DO NOTHING
     `,
   },
+  {
+    version: 98,
+    sql: `
+      CREATE TABLE IF NOT EXISTS recipe_attribute_trigger_events (
+        org_id TEXT NOT NULL,
+        recipe_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL CHECK (ordinal > 0),
+        claimed_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, recipe_id, thread_id, event_id),
+        UNIQUE (org_id, recipe_id, thread_id, ordinal)
+      );
+      INSERT INTO recipe_attribute_trigger_events (
+        org_id, recipe_id, thread_id, event_id, ordinal, claimed_at
+      )
+      SELECT org_id, recipe_id, thread_id, last_event_id, ordinal, updated_at
+      FROM recipe_attribute_trigger_state
+      WHERE ordinal > 0
+      ON CONFLICT DO NOTHING
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1967,6 +1989,17 @@ CREATE TABLE recipe_attribute_trigger_state (
   updated_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (org_id, recipe_id, thread_id),
   UNIQUE (org_id, recipe_id, last_event_id)
+);
+
+CREATE TABLE recipe_attribute_trigger_events (
+  org_id TEXT NOT NULL,
+  recipe_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  ordinal INTEGER NOT NULL CHECK (ordinal > 0),
+  claimed_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, recipe_id, thread_id, event_id),
+  UNIQUE (org_id, recipe_id, thread_id, ordinal)
 );
 
 CREATE TABLE thread_revisions (

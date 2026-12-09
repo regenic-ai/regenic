@@ -1419,9 +1419,8 @@ export async function fetchRecipes(): Promise<RecipeView[]> {
 }
 
 export async function previewConversationAttributeMatch(input: {
-  source?: string;
-  thread_id?: string;
-  attribute_filter: NonNullable<RecipeView["match"]["attribute_filter"]>;
+  match: RecipeView["match"];
+  trigger_kind: RecipeView["trigger"]["kind"];
 }): Promise<{ count: number; sample_ids: string[] }> {
   const response = await fetch(`${origin()}/v1/me/flows/preview`, {
     method: "POST",

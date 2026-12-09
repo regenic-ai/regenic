@@ -1183,6 +1183,10 @@ export class PersonalInboxService implements OnModuleDestroy {
           const schemaVersion = createHash("sha256")
             .update(JSON.stringify(schema))
             .digest("hex");
+          source.conversation_fields = (source.conversation_fields ?? []).map((field) => ({
+            ...field,
+            catalog_version: schemaVersion,
+          }));
           void authority.replaceConversationFieldCatalog(orgId, {
             source: source.source,
             schema_version: schemaVersion,

@@ -128,13 +128,23 @@ export class PersonalWorkDispatch {
   }
 
   private async dispatchAttributeChanges(): Promise<void> {
-    if (process.env.REGENIC_ATTRIBUTE_AUTOMATION === "0") return;
     const startedAt = Date.now();
     const host = this.runtime.requireHost();
     const authority = host.get("authority");
     const orgId = this.runtime.orgId();
-    const changes = await authority.listPendingConversationAttributeChanges(orgId, 100);
+    const disabled = process.env.REGENIC_ATTRIBUTE_AUTOMATION === "0";
+    const changes = await authority.listPendingConversationAttributeChanges(
+      orgId,
+      disabled ? 500 : 100,
+    );
     if (changes.length === 0) return;
+    if (disabled) {
+      const skippedAt = new Date().toISOString();
+      await Promise.all(changes.map((change) =>
+        authority.markConversationAttributeChangeConsumed(orgId, change.id, skippedAt)
+      ));
+      return;
+    }
     processSyncMetrics.record({
       name: "attribute_automation_candidates",
       value: changes.length,
@@ -172,7 +182,11 @@ export class PersonalWorkDispatch {
         ) {
           continue;
         }
-        const [target] = await this.pullThreadTarget(recipe, change.thread_id);
+        const [target] = await this.pullThreadTarget(
+          recipe,
+          change.thread_id,
+          change.after ?? {},
+        );
         if (target) {
           selected = { recipe, target };
           break;
@@ -630,6 +644,7 @@ export class PersonalWorkDispatch {
   private async pullThreadTarget(
     recipe: Recipe,
     threadId: string,
+    attributeSnapshot?: Readonly<Record<string, string>>,
   ): Promise<Array<{
     threadId: string;
     subject: NonNullable<ReturnType<typeof workSubjectFromEvent>>;
@@ -641,7 +656,9 @@ export class PersonalWorkDispatch {
       authority.listInbox(orgId, { heads: true, list: "shown", thread_ids: [threadId] }),
       authority.listInbox(orgId, { heads: true, list: "hidden", thread_ids: [threadId] }),
       authority.getConversationPref(orgId, threadId),
-      authority.getConversationAttributes(orgId, [threadId]),
+      attributeSnapshot === undefined
+        ? authority.getConversationAttributes(orgId, [threadId])
+        : Promise.resolve(new Map([[threadId, { ...attributeSnapshot }]])),
     ]);
     const item = [...shown, ...hidden].find((row) => row.event.thread_id?.trim() === threadId);
     const bodies = item?.event.content_hash

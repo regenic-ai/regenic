@@ -1046,6 +1046,10 @@ export class MemoryAuthorityStore
     return this.listInbox(orgId, query);
   }
 
+  async countInboxSweep(orgId: string, query?: InboxQuery): Promise<number> {
+    return (await this.listInboxSweep(orgId, { ...query, limit: undefined })).length;
+  }
+
   async searchConversationDirectory(
     orgId: string,
     query?: ConversationDirectoryQuery,

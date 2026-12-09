@@ -138,7 +138,7 @@ export function normalizeRecipe(
   };
 }
 
-function normalizeMatch(match: RecipeMatch): RecipeMatch {
+export function normalizeMatch(match: RecipeMatch): RecipeMatch {
   let attribute_filter: RecipeMatch["attribute_filter"];
   try {
     attribute_filter = normalizeConversationAttributeFilter(match.attribute_filter);

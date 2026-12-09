@@ -254,6 +254,7 @@ function newAttributePredicate(field: ConversationFieldOptionDefinition): Conver
     field_type: attributeFieldType(field),
     operator: "eq",
     value: field.type === "enum" ? field.options?.[0]?.value ?? "" : "",
+    ...(field.catalog_version ? { catalog_version: field.catalog_version } : {}),
   };
 }
 
@@ -419,8 +420,16 @@ function AttributeNodeEditor({
   };
   const operators = ATTRIBUTE_OPERATORS[node.field_type] ?? ATTRIBUTE_OPERATORS.text;
   const noValue = node.operator === "empty" || node.operator === "not_empty";
+  const catalogChanged = Boolean(
+    node.catalog_version &&
+    field.catalog_version &&
+    node.catalog_version !== field.catalog_version
+  );
   return (
     <div className="recipe-condition">
+      {catalogChanged ? (
+        <p className="recipe-field-hint">{t("recipes.attributeCatalogChanged")}</p>
+      ) : null}
       <select
         aria-label={t("recipes.attributeField")}
         value={node.key}

@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 100;
+export const LATEST_SCHEMA_VERSION = 101;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2319,6 +2319,27 @@ export const MIGRATIONS = [
       JOIN events e ON e.id = th.face_event_id
       JOIN json_each(th.attributes_json) j
       WHERE th.attributes_json IS NOT NULL AND json_valid(th.attributes_json);
+    `,
+  },
+  {
+    version: 101,
+    sql: `
+      CREATE TABLE IF NOT EXISTS recipe_attribute_trigger_events (
+        org_id TEXT NOT NULL,
+        recipe_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL CHECK (ordinal > 0),
+        claimed_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, recipe_id, thread_id, event_id),
+        UNIQUE (org_id, recipe_id, thread_id, ordinal)
+      );
+      INSERT OR IGNORE INTO recipe_attribute_trigger_events (
+        org_id, recipe_id, thread_id, event_id, ordinal, claimed_at
+      )
+      SELECT org_id, recipe_id, thread_id, last_event_id, ordinal, updated_at
+      FROM recipe_attribute_trigger_state
+      WHERE ordinal > 0;
     `,
   },
 ] as const;

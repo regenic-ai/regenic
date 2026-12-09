@@ -311,6 +311,7 @@ import {
   getConversationPref,
   getDisposition,
   listConversationPrefs,
+  countInboxSweep,
   listInbox,
   searchConversationDirectory,
   rememberConversationNames,
@@ -1064,6 +1065,10 @@ export class SqliteAuthorityStore
     return listInbox(this.database, orgId, query);
   }
 
+  async countInboxSweep(orgId: string, query?: InboxQuery): Promise<number> {
+    return countInboxSweep(this.database, orgId, query);
+  }
+
   async searchConversationDirectory(
     orgId: string,
     query?: import("@regenic/domain").ConversationDirectoryQuery,
@@ -1146,36 +1151,54 @@ export class SqliteAuthorityStore
       `UPDATE conversation_attribute_changes SET consumed_at = COALESCE(consumed_at, ?)
        WHERE org_id = ? AND id = ?`,
     ).run(consumedAt, orgId, eventId);
+    this.database.prepare(
+      `DELETE FROM conversation_attribute_changes
+       WHERE org_id = ? AND consumed_at IS NOT NULL
+         AND consumed_at < strftime('%Y-%m-%dT%H:%M:%fZ', ?, '-7 days')`,
+    ).run(orgId, consumedAt);
   }
 
   async claimAttributeTrigger(
     input: import("@regenic/domain").AttributeTriggerClaim,
   ): Promise<number | null> {
     this.assertWritable();
-    const row = this.database.prepare(
-      `INSERT INTO recipe_attribute_trigger_state (
-         org_id, recipe_id, thread_id, ordinal, last_event_id, updated_at
-       ) VALUES (?, ?, ?, 1, ?, ?)
-       ON CONFLICT(org_id, recipe_id, thread_id) DO UPDATE SET
-         ordinal = recipe_attribute_trigger_state.ordinal + 1,
-         last_event_id = excluded.last_event_id,
-         updated_at = excluded.updated_at
-       WHERE recipe_attribute_trigger_state.last_event_id <> excluded.last_event_id
-       RETURNING ordinal`,
-    ).get(
-      input.org_id,
-      input.recipe_id,
-      input.thread_id,
-      input.event_id,
-      input.now,
-    ) as { ordinal: number } | undefined;
-    if (row) return row.ordinal;
-    const replay = this.database.prepare(
-      `SELECT ordinal FROM recipe_attribute_trigger_state
-       WHERE org_id = ? AND recipe_id = ? AND thread_id = ? AND last_event_id = ?`,
-    ).get(input.org_id, input.recipe_id, input.thread_id, input.event_id) as
-      { ordinal: number } | undefined;
-    return replay?.ordinal ?? null;
+    return this.database.transaction(() => {
+      const replay = this.database.prepare(
+        `SELECT ordinal FROM recipe_attribute_trigger_events
+         WHERE org_id = ? AND recipe_id = ? AND thread_id = ? AND event_id = ?`,
+      ).get(input.org_id, input.recipe_id, input.thread_id, input.event_id) as
+        { ordinal: number } | undefined;
+      if (replay) return replay.ordinal;
+      const row = this.database.prepare(
+        `INSERT INTO recipe_attribute_trigger_state (
+           org_id, recipe_id, thread_id, ordinal, last_event_id, updated_at
+         ) VALUES (?, ?, ?, 1, ?, ?)
+         ON CONFLICT(org_id, recipe_id, thread_id) DO UPDATE SET
+           ordinal = recipe_attribute_trigger_state.ordinal + 1,
+           last_event_id = excluded.last_event_id,
+           updated_at = excluded.updated_at
+         RETURNING ordinal`,
+      ).get(
+        input.org_id,
+        input.recipe_id,
+        input.thread_id,
+        input.event_id,
+        input.now,
+      ) as { ordinal: number };
+      this.database.prepare(
+        `INSERT INTO recipe_attribute_trigger_events (
+           org_id, recipe_id, thread_id, event_id, ordinal, claimed_at
+         ) VALUES (?, ?, ?, ?, ?, ?)`,
+      ).run(
+        input.org_id,
+        input.recipe_id,
+        input.thread_id,
+        input.event_id,
+        row.ordinal,
+        input.now,
+      );
+      return row.ordinal;
+    }).immediate();
   }
 
   async replaceConversationFieldCatalog(

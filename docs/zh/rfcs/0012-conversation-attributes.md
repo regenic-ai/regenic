@@ -58,7 +58,7 @@ Recipe 可以在已经具体到来源、任务类型或会话的范围上增加�
 
 `thread_heads.attributes_json` 仍是属性包的真源。内核在同一事务内维护可重建的逐格索引和变化 outbox；消息、属性、工单决定和变化事件不能出现部分提交。迁移回填索引不生成变化事件。自动化预览和定时扫描在服务端按索引分页筛选，不把属性值加入个人收件箱或会话目录响应。
 
-上线分成 schema 双写和功能启用两步。`REGENIC_ATTRIBUTE_AUTOMATION=0` 可停止新建变化触发 Recipe 和 outbox 消费，同时保留 JSON、索引与旧 Recipe 路径，作为无损回滚开关。
+上线分成 schema 双写和功能启用两步。`REGENIC_ATTRIBUTE_AUTOMATION=0` 会停止新建变化触发 Recipe，并把停用期间产生的 outbox 事件标记为跳过，避免重新启用后补跑历史变化；JSON、索引与旧 Recipe 路径仍然保留，作为无损回滚开关。
 
 ## 3. 用量
 

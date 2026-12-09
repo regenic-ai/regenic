@@ -344,6 +344,19 @@ export async function listInbox(db: Database.Database, orgId: string, query?: In
     return items;
   }
 
+export async function countInboxSweep(
+  db: Database.Database,
+  orgId: string,
+  query?: InboxQuery,
+): Promise<number> {
+  if (query?.thread_ids && query.thread_ids.length === 0) return 0;
+  const { sql, params } = inboxSql(db, orgId, { ...query, limit: undefined });
+  const countSql = sql.replace(/\s+ORDER BY e\.occurred_at ASC, e\.id ASC\s*$/, "");
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM (${countSql})`).get(...params) as
+    { count: number };
+  return row.count;
+}
+
 export function searchConversationDirectory(
   db: Database.Database,
   orgId: string,

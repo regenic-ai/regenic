@@ -360,6 +360,7 @@ import {
   getConversationPref,
   getDisposition,
   listConversationPrefs,
+  countInboxSweep,
   listInbox,
   searchConversationDirectory,
   rememberConversationNames,
@@ -992,6 +993,10 @@ export class PostgresAuthorityStore
     return listInbox(this.sql, orgId, query);
   }
 
+  async countInboxSweep(orgId: string, query?: InboxQuery): Promise<number> {
+    return countInboxSweep(this.sql, orgId, query);
+  }
+
   async searchConversationDirectory(
     orgId: string,
     query?: import("@regenic/domain").ConversationDirectoryQuery,
@@ -1003,7 +1008,9 @@ export class PostgresAuthorityStore
     orgId: string,
     names: readonly import("@regenic/domain").ConversationNameUpdate[],
   ): Promise<void> {
-    return rememberConversationNames(this.sql, orgId, names);
+    return this.withTx((client) =>
+      rememberConversationNames(this.sql, orgId, names, client)
+    );
   }
 
   async getConversationAttributes(
@@ -1078,30 +1085,66 @@ export class PostgresAuthorityStore
        WHERE org_id = $2 AND id = $3`,
       [consumedAt, orgId, eventId],
     );
+    await this.sql.execute(
+      `DELETE FROM conversation_attribute_changes
+       WHERE org_id = $1 AND consumed_at IS NOT NULL
+         AND consumed_at < $2::timestamptz - INTERVAL '7 days'`,
+      [orgId, consumedAt],
+    );
   }
 
   async claimAttributeTrigger(
     input: import("@regenic/domain").AttributeTriggerClaim,
   ): Promise<number | null> {
-    const row = await this.sql.queryOne<{ ordinal: number | string }>(
-      `INSERT INTO recipe_attribute_trigger_state (
-         org_id, recipe_id, thread_id, ordinal, last_event_id, updated_at
-       ) VALUES ($1, $2, $3, 1, $4, $5)
-       ON CONFLICT (org_id, recipe_id, thread_id) DO UPDATE SET
-         ordinal = recipe_attribute_trigger_state.ordinal + 1,
-         last_event_id = EXCLUDED.last_event_id,
-         updated_at = EXCLUDED.updated_at
-       WHERE recipe_attribute_trigger_state.last_event_id <> EXCLUDED.last_event_id
-       RETURNING ordinal`,
-      [input.org_id, input.recipe_id, input.thread_id, input.event_id, input.now],
-    );
-    if (row) return Number(row.ordinal);
-    const replay = await this.sql.queryOne<{ ordinal: number | string }>(
-      `SELECT ordinal FROM recipe_attribute_trigger_state
-       WHERE org_id = $1 AND recipe_id = $2 AND thread_id = $3 AND last_event_id = $4`,
-      [input.org_id, input.recipe_id, input.thread_id, input.event_id],
-    );
-    return replay ? Number(replay.ordinal) : null;
+    return this.withTx(async (client) => {
+      await this.sql.execute(
+        `INSERT INTO recipe_attribute_trigger_state (
+           org_id, recipe_id, thread_id, ordinal, last_event_id, updated_at
+         ) VALUES ($1, $2, $3, 0, $4, $5)
+         ON CONFLICT (org_id, recipe_id, thread_id) DO NOTHING`,
+        [input.org_id, input.recipe_id, input.thread_id, input.event_id, input.now],
+        client,
+      );
+      await this.sql.queryOne(
+        `SELECT ordinal FROM recipe_attribute_trigger_state
+         WHERE org_id = $1 AND recipe_id = $2 AND thread_id = $3
+         FOR UPDATE`,
+        [input.org_id, input.recipe_id, input.thread_id],
+        client,
+      );
+      const replay = await this.sql.queryOne<{ ordinal: number | string }>(
+        `SELECT ordinal FROM recipe_attribute_trigger_events
+         WHERE org_id = $1 AND recipe_id = $2 AND thread_id = $3 AND event_id = $4`,
+        [input.org_id, input.recipe_id, input.thread_id, input.event_id],
+        client,
+      );
+      if (replay) return Number(replay.ordinal);
+      const row = await this.sql.queryOne<{ ordinal: number | string }>(
+        `UPDATE recipe_attribute_trigger_state
+         SET ordinal = ordinal + 1, last_event_id = $4, updated_at = $5
+         WHERE org_id = $1 AND recipe_id = $2 AND thread_id = $3
+         RETURNING ordinal`,
+        [input.org_id, input.recipe_id, input.thread_id, input.event_id, input.now],
+        client,
+      );
+      if (!row) return null;
+      const ordinal = Number(row.ordinal);
+      await this.sql.execute(
+        `INSERT INTO recipe_attribute_trigger_events (
+           org_id, recipe_id, thread_id, event_id, ordinal, claimed_at
+         ) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          input.org_id,
+          input.recipe_id,
+          input.thread_id,
+          input.event_id,
+          ordinal,
+          input.now,
+        ],
+        client,
+      );
+      return ordinal;
+    });
   }
 
   async replaceConversationFieldCatalog(

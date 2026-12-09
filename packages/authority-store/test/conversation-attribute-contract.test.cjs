@@ -103,6 +103,20 @@ for (const driver of drivers) {
           },
         });
         assert.deepEqual(matches.map((item) => item.event.thread_id), [head.event.thread_id]);
+        assert.equal(await fixture.store.countInboxSweep("local-owner", {
+          heads: true,
+          sweep: true,
+          attribute_filter: {
+            version: 1,
+            root: {
+              kind: "predicate",
+              key: "status",
+              field_type: "enum",
+              operator: "eq",
+              value: "open",
+            },
+          },
+        }), 1);
         const [change] = await fixture.store.listPendingConversationAttributeChanges("local-owner");
         assert.deepEqual(change.changed_keys, ["due", "score", "status"]);
         const claim = {
@@ -113,6 +127,11 @@ for (const driver of drivers) {
           now: at,
         };
         assert.equal(await fixture.store.claimAttributeTrigger(claim), 1);
+        assert.equal(await fixture.store.claimAttributeTrigger(claim), 1);
+        assert.equal(await fixture.store.claimAttributeTrigger({
+          ...claim,
+          event_id: "later-attribute-event",
+        }), 2);
         assert.equal(await fixture.store.claimAttributeTrigger(claim), 1);
         await fixture.store.markConversationAttributeChangeConsumed("local-owner", change.id, at);
         assert.deepEqual(
