@@ -755,7 +755,9 @@ async function main() {
     await waitFor(() => evaluate('Array.from(document.querySelectorAll(".semantic-consent")).find(label => label.textContent.includes("Visual analysis"))?.querySelector("input")?.checked'), "applied checkbox");
     await toggleVisual();
     await waitFor(() => evaluate('Array.from(document.querySelectorAll(".semantic-settings button")).some(button => button.textContent === "Save content permissions")'), "staged visual opt-out");
-    const reader = new Database(`${database}.vector.db`, { readonly: true });
+    // A read-write transaction is registered in the WAL index, so deleting
+    // visual vectors cannot checkpoint. readonly: true is not.
+    const reader = new Database(`${database}.vector.db`);
     try {
       reader.exec("BEGIN");
       reader.prepare("SELECT * FROM chunks").all();

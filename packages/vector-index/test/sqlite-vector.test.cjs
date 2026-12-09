@@ -234,6 +234,22 @@ describe("SQLite vector projection and independent durable jobs", () => {
     assert.equal((await query(f.index, [{ event_id: "mixed", content_hash: hash }], { query: "first" })).matched.length, 1);
   });
 
+  it("keeps a visual deletion checkpoint busy while another connection is reading", async t => {
+    const f = await fixture(t);
+    const holder = new Database(f.path);
+    try {
+      holder.exec("BEGIN");
+      holder.prepare("SELECT * FROM chunks").all();
+      await assert.rejects(
+        f.index.setVisualEnabled("org", false),
+        /Visual index deletion checkpoint is busy/,
+      );
+    } finally {
+      holder.close();
+    }
+    await f.index.setVisualEnabled("org", false);
+  });
+
   it("denied visual permission fences stale work and rejects visual staging and publication", async t => {
     const f = await fixture(t);
     await reconcile(f.index, [head("image")]);
