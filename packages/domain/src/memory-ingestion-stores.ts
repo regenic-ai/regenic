@@ -1123,12 +1123,14 @@ export class MemoryAuthorityStore
         this.conversationNames.set(key, next);
       }
       if (name.attributes !== undefined) {
+        const seen = this.conversationAttributes.has(key);
         const before = this.conversationAttributes.get(key) ?? {};
         const after = { ...name.attributes };
         const changedKeys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
           .filter((attribute) => before[attribute] !== after[attribute])
           .sort();
-        if (changedKeys.length > 0) {
+        // The first bag fills the index. Only a later difference is a change.
+        if (seen && changedKeys.length > 0) {
           this.conversationAttributeChanges.push({
             seq: this.conversationAttributeChanges.length + 1,
             id: `attr-${randomUUID()}`,

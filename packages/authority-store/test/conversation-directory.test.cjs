@@ -262,6 +262,7 @@ describe("conversation attribute automation storage", () => {
       attributes: { status: "closed" },
       attributes_observed_at: "2026-12-09T06:00:00.000Z",
     }]);
+    assert.deepEqual(await store.listPendingConversationAttributeChanges("local-owner"), []);
     assert.deepEqual(
       (await store.getConversationAttributes("local-owner", [head.event.thread_id]))
         .get(head.event.thread_id),
@@ -286,6 +287,13 @@ describe("conversation attribute automation storage", () => {
     });
     assert.deepEqual(matches.map((item) => item.event.thread_id), [head.event.thread_id]);
 
+    await store.rememberConversationNames("local-owner", [{
+      thread_id: head.event.thread_id,
+      display_name: "",
+      kind: "conversation",
+      attributes: { status: "closed" },
+      attributes_observed_at: "2026-12-11T06:00:00.000Z",
+    }]);
     const [change] = await store.listPendingConversationAttributeChanges("local-owner");
     assert.deepEqual(change.changed_keys, ["due", "score", "status"]);
     const claim = {

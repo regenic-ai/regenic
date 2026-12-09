@@ -46,6 +46,18 @@ export interface IngestBatchProcessor {
     page?: SyncPageCommit,
     pageRuntimeStore?: ConnectorRuntimeStore,
   ): Promise<IngestSubmissionResult>;
+  /**
+   * Stores column bags from a page that has no records.
+   * Message pages carry the bag on the record instead.
+   */
+  applyConversationAttributes?(
+    orgId: string,
+    updates: ReadonlyArray<{
+      thread_id: string;
+      attributes: Record<string, string>;
+      observed_at: string;
+    }>,
+  ): Promise<void>;
 }
 
 export interface RunConnectorPollInput {
@@ -333,6 +345,7 @@ export class ConnectorRunner {
       }
       const settleStartedAt = Date.now();
       try {
+        await this.applyConversationUpdates(pollResult);
         await this.commitPage({
           attempt,
           settle: {
@@ -546,6 +559,21 @@ export class ConnectorRunner {
       result,
       wake_thread_ids: wakeThreadIds.length > 0 ? wakeThreadIds : undefined,
     };
+  }
+
+  private async applyConversationUpdates(pollResult: {
+    batch: { org_id: string };
+    conversation_updates?: ReadonlyArray<{
+      thread_id: string;
+      attributes: Record<string, string>;
+      observed_at: string;
+    }>;
+  }): Promise<void> {
+    const updates = pollResult.conversation_updates;
+    if (!updates?.length || !this.processor.applyConversationAttributes) {
+      return;
+    }
+    await this.processor.applyConversationAttributes(pollResult.batch.org_id, updates);
   }
 
   private async commitPage(

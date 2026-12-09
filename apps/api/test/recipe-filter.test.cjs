@@ -1168,6 +1168,7 @@ describe("conversation attribute change recipes", () => {
       },
       trigger: { kind: "attribute_change" },
     });
+    await f.ingest("baseline", { conversationAttributes: { status: "pending" } });
     const previous = process.env.REGENIC_ATTRIBUTE_AUTOMATION;
     process.env.REGENIC_ATTRIBUTE_AUTOMATION = "0";
     t.after(() => {
@@ -1210,6 +1211,7 @@ describe("conversation attribute change recipes", () => {
       trigger: { kind: "attribute_change" },
       executor_type: "test",
     }, ORG, f.now));
+    await f.ingest("baseline", { conversationAttributes: { status: "pending" } });
     await f.ingest("opened", { conversationAttributes: { status: "open" } });
     await f.dispatch.fillOpenSlots();
     assert.equal(f.starts(), 2);

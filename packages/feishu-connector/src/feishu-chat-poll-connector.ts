@@ -91,6 +91,10 @@ export interface FeishuCursorState {
   history_token?: string;
   /** Oldest create_time ms already consumed. Set when a page token stops moving. */
   history_before?: string;
+  /** Last column bag published for this chat, as stable JSON. */
+  columns?: string;
+  /** Observed time of that bag. Reused when a later poll has no new message. */
+  column_at?: string;
   /** @deprecated Migrated into durable store; never re-encoded into cursors. */
   media_jobs?: FeishuMediaJob[];
 }
@@ -170,35 +174,62 @@ export class FeishuChatPollConnector {
     }
   }
 
-  /** One chat read per minute. Only the newest record in this batch carries the bag. */
-  private async attachConversationAttributes(
+  /**
+   * One chat read per minute.
+   * A page with a new enough message stamps that message.
+   * A page with no such message publishes the bag only when it differs from the cursor.
+   */
+  private async refreshConversationColumns(
+    state: FeishuCursorState,
     records: IngestBatch["records"],
-  ): Promise<void> {
-    if (records.length === 0 || typeof this.client.getChat !== "function") {
-      return;
+  ): Promise<PollResult["conversation_updates"]> {
+    if (typeof this.client.getChat !== "function") {
+      return undefined;
     }
     let chat;
     try {
       chat = await this.client.getChat(this.options.chat_id, { maxAgeMs: 60_000 });
     } catch {
-      return;
+      return undefined;
     }
     const attributes = feishuConversationAttributes(chat);
     if (!attributes) {
-      return;
+      return undefined;
     }
-    let index = 0;
-    for (let cursor = 1; cursor < records.length; cursor += 1) {
-      const candidate = records[cursor];
-      const current = records[index];
-      if (candidate && current && candidate.occurred_at >= current.occurred_at) {
-        index = cursor;
+    const bag = stableAttributeBag(attributes);
+    if (records.length > 0) {
+      let index = 0;
+      for (let cursor = 1; cursor < records.length; cursor += 1) {
+        const candidate = records[cursor];
+        const current = records[index];
+        if (candidate && current && candidate.occurred_at >= current.occurred_at) {
+          index = cursor;
+        }
       }
-    }
-    const newest = records[index];
-    if (newest) {
+      const newest = records[index];
+      if (!newest) {
+        return undefined;
+      }
       records[index] = stampConversationAttributes(newest, attributes);
+      const landed = !state.column_at || newest.occurred_at >= state.column_at;
+      if (!landed) {
+        return undefined;
+      }
+      state.column_at = newest.occurred_at;
+      state.columns = bag;
+      return undefined;
     }
+    if (bag === state.columns) {
+      return undefined;
+    }
+    const observed_at = state.column_at ?? this.now();
+    state.columns = bag;
+    state.column_at = observed_at;
+    return [{
+      thread_id: `${FEISHU_SOURCE}:${this.options.chat_id}`,
+      attributes,
+      observed_at,
+    }];
   }
 
   private async selfUserId(): Promise<string | undefined> {
@@ -274,6 +305,7 @@ export class FeishuChatPollConnector {
           );
     if (!request && !(wantMedia && hasDueMediaJobs(mediaJobs, nowMs))) {
       this.persistMediaJobs(mediaJobs);
+      const conversationUpdates = await this.refreshConversationColumns(state, []);
       const nextCursor = encodeFeishuCursor(state);
       return {
         batch: {
@@ -289,6 +321,7 @@ export class FeishuChatPollConnector {
         has_more: false,
         media_pending: mediaJobs.length > 0,
         poll_hint: feishuPollHint(state),
+        ...(conversationUpdates ? { conversation_updates: conversationUpdates } : {}),
       };
     }
     const page = anchor
@@ -320,7 +353,7 @@ export class FeishuChatPollConnector {
       ? await this.drainMediaJobs(jobs, nowMs, mediaFloorMs(options?.before))
       : { records: [], jobs };
     records.push(...drained.records);
-    await this.attachConversationAttributes(records);
+    const conversationUpdates = await this.refreshConversationColumns(state, records);
     this.persistMediaJobs(drained.jobs, wantMedia);
     const sort = request?.sort_type ?? "ByCreateTimeAsc";
     // History moves only when this call continued a desc page token.
@@ -331,11 +364,14 @@ export class FeishuChatPollConnector {
       !historyBound &&
       sort === "ByCreateTimeDesc" &&
       Boolean(request?.page_token);
-    const nextState = anchor
-      ? feishuCursorAfterAnchor(state, page.has_more)
-      : historyBound
-        ? nextHistoryBoundState(state, page)
-        : retainHistoryBefore(state, nextFeishuCursor(state, page, sort, { continuation }));
+    const nextState = carryColumnCursor(
+      anchor
+        ? feishuCursorAfterAnchor(state, page.has_more)
+        : historyBound
+          ? nextHistoryBoundState(state, page)
+          : retainHistoryBefore(state, nextFeishuCursor(state, page, sort, { continuation })),
+      state,
+    );
     const nextCursor = encodeFeishuCursor(nextState);
     const batch: IngestBatch = {
       schema_version: INGEST_SCHEMA_VERSION,
@@ -354,6 +390,7 @@ export class FeishuChatPollConnector {
         : Boolean(request) &&
           feishuHistoryHasMore(state, page, sort, nextState, { continuation }),
       media_pending: drained.jobs.length > 0,
+      ...(conversationUpdates ? { conversation_updates: conversationUpdates } : {}),
       poll_hint: anchor || historyBound
         ? {
             live_seeded: state.recent_seeded === true,
@@ -828,6 +865,8 @@ export function decodeFeishuCursor(cursor: ConnectorCursor | null): FeishuCursor
         recent_seeded: parsed.recent_seeded === true,
         history_token: historyToken,
         history_before: stringValue(parsed.history_before),
+        columns: stringValue(parsed.columns),
+        column_at: stringValue(parsed.column_at),
         media_jobs: decodeMediaJobs(parsed.media_jobs),
       };
     }
@@ -845,7 +884,9 @@ export function encodeFeishuCursor(state: FeishuCursorState): string | undefined
     !state.recent_seeded &&
     !state.head_time &&
     !state.history_token &&
-    !state.history_before
+    !state.history_before &&
+    !state.columns &&
+    !state.column_at
   ) {
     return undefined;
   }
@@ -860,7 +901,31 @@ export function encodeFeishuCursor(state: FeishuCursorState): string | undefined
     ...(state.recent_seeded ? { recent_seeded: true } : {}),
     ...(state.history_token ? { history_token: state.history_token } : {}),
     ...(state.history_before ? { history_before: state.history_before } : {}),
+    ...(state.columns ? { columns: state.columns } : {}),
+    ...(state.column_at ? { column_at: state.column_at } : {}),
   });
+}
+
+function carryColumnCursor(
+  next: FeishuCursorState,
+  source: FeishuCursorState,
+): FeishuCursorState {
+  if (!source.columns && !source.column_at) {
+    return next;
+  }
+  return {
+    ...next,
+    ...(source.columns ? { columns: source.columns } : {}),
+    ...(source.column_at ? { column_at: source.column_at } : {}),
+  };
+}
+
+function stableAttributeBag(attributes: Record<string, string>): string {
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.keys(attributes).sort().map((key) => [key, attributes[key]]),
+    ),
+  );
 }
 
 export function needsRecentSeed(state: FeishuCursorState): boolean {

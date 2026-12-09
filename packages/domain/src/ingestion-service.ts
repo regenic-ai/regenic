@@ -229,6 +229,26 @@ export class IngestionService {
     this.arrangement = new ArrangementService(authorityStore);
   }
 
+  async applyConversationAttributes(
+    orgId: string,
+    updates: ReadonlyArray<{
+      thread_id: string;
+      attributes: Record<string, string>;
+      observed_at: string;
+    }>,
+  ): Promise<void> {
+    await this.authorityStore.rememberConversationNames(
+      orgId,
+      updates.map((update) => ({
+        thread_id: update.thread_id,
+        display_name: "",
+        kind: "conversation" as const,
+        attributes: update.attributes,
+        attributes_observed_at: update.observed_at,
+      })),
+    );
+  }
+
   async ingest(
     input: unknown,
     page?: SyncPageCommit,

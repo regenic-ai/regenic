@@ -252,6 +252,46 @@ describe("FeishuChatPollConnector", () => {
     });
   });
 
+  it("publishes a column change when the chat has no new message", async () => {
+    let members = "18";
+    const connector = createConnector({
+      async listMessages() {
+        return { items: [], has_more: false };
+      },
+      async getChat() {
+        return {
+          chat_id: "oc_1",
+          name: "客户群",
+          chat_mode: "group",
+          external: true,
+          description: "华东客户",
+          chat_tag: "customer_service",
+          user_count: members,
+        };
+      },
+    });
+    const seeded = {
+      value: JSON.stringify({ recent_seeded: true, start_time: "1723420900" }),
+    };
+    const first = await connector.poll(seeded);
+    assert.equal(first.batch.records.length, 0);
+    assert.equal(first.conversation_updates?.length, 1);
+    assert.equal(first.conversation_updates[0].thread_id, "feishu:oc_1");
+    assert.equal(first.conversation_updates[0].attributes.user_count, "18");
+    assert.equal(first.conversation_updates[0].observed_at, "2026-08-12T00:00:00.000Z");
+    const again = await connector.poll({ value: first.next_cursor });
+    assert.equal(again.conversation_updates, undefined);
+    members = "19";
+    const changed = await connector.poll({ value: again.next_cursor });
+    assert.equal(changed.batch.records.length, 0);
+    assert.equal(changed.conversation_updates?.length, 1);
+    assert.equal(changed.conversation_updates[0].attributes.user_count, "19");
+    assert.equal(
+      changed.conversation_updates[0].observed_at,
+      first.conversation_updates[0].observed_at,
+    );
+  });
+
   it("keeps the messages when the chat read fails", async () => {
     const connector = createConnector({
       async listMessages() {

@@ -510,7 +510,11 @@ export function rememberConversationNames(
         const changedKeys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
           .filter((key) => before[key] !== after[key])
           .sort();
-        if (changedKeys.length > 0) {
+        // The first bag fills the index. Only a later difference is a change.
+        const previouslyObserved = Boolean(
+          current.attributes_observed_at || current.attributes_json,
+        );
+        if (changedKeys.length > 0 && previouslyObserved) {
           insertChange.run(
             `attr-${randomUUID()}`,
             orgId,

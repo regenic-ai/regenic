@@ -602,7 +602,15 @@ export async function rememberConversationNames(
         const changedKeys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
           .filter((key) => before[key] !== after[key])
           .sort();
-        if (changedKeys.length > 0) {
+        // The first bag fills the index. Only a later difference is a change.
+        const storedBag = current.attributes_json;
+        const hasBag = Boolean(
+          storedBag &&
+          typeof storedBag === "object" &&
+          !Array.isArray(storedBag) &&
+          Object.keys(storedBag).length > 0,
+        );
+        if (changedKeys.length > 0 && (currentObservedAt || hasBag)) {
           await db.query(
             `INSERT INTO conversation_attribute_changes (
                id, org_id, source, thread_id, before_json, after_json,
