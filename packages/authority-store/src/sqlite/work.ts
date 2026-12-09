@@ -315,7 +315,7 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
         recipe.can_write_back ? 1 : 0,
         recipe.include_context ? 1 : 0,
         recipe.enabled ? 1 : 0,
-        trigger.kind,
+        trigger.kind === "attribute_change" ? "manual" : trigger.kind,
         pull.interval_ms,
         pull.at_minute,
         pull.weekdays,
@@ -650,8 +650,8 @@ function writeWorkItem(db: Database.Database, item: WorkItem, advanceVersion = f
           INSERT INTO work_items (
             id, org_id, thread_id, unit_key, head_event_id, record_class, thread_facet,
             status, recipe_id, created_at, updated_at, current_run_id, version,
-            visibility_intent_version
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            visibility_intent_version, trigger_context_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             thread_id = excluded.thread_id,
             unit_key = excluded.unit_key,
@@ -660,6 +660,7 @@ function writeWorkItem(db: Database.Database, item: WorkItem, advanceVersion = f
             thread_facet = excluded.thread_facet,
             status = excluded.status,
             recipe_id = excluded.recipe_id,
+            trigger_context_json = excluded.trigger_context_json,
             updated_at = excluded.updated_at,
             current_run_id = work_items.current_run_id,
             version = ${advanceVersion ? "work_items.version + 1" : "excluded.version"}
@@ -683,6 +684,7 @@ function writeWorkItem(db: Database.Database, item: WorkItem, advanceVersion = f
         null,
         item.version ?? 0,
         item.visibility_intent_version ?? 0,
+        item.trigger_context ? JSON.stringify(item.trigger_context) : null,
       );
     if (result.changes === 0) {
       throw new Error("Work item ID, organization, thread, and unit are immutable");
@@ -2178,6 +2180,7 @@ interface WorkItemRow {
   acknowledged_run_id: string | null;
   version: number;
   visibility_intent_version: number;
+  trigger_context_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -2336,6 +2339,9 @@ function toWorkItem(row: WorkItemRow): WorkItem {
     acknowledged_run_id: row.acknowledged_run_id ?? undefined,
     version: row.version,
     visibility_intent_version: row.visibility_intent_version,
+    ...(row.trigger_context_json
+      ? { trigger_context: JSON.parse(row.trigger_context_json) as NonNullable<WorkItem["trigger_context"]> }
+      : {}),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

@@ -97,6 +97,7 @@ describe("conversation directory names", () => {
     const order = attributed.find((item) => item.thread_id === "crm-delivery:order-1");
     assert.equal(order?.display_name, "订单 A");
     assert.deepEqual(order?.attributes, { delivery_status: "待发布", creator_name: "Ada" });
+    assert.equal(order?.attributes_observed_at, "2026-08-21T00:00:00.000Z");
     const cleared = conversationNamesFromRecords([
       channelRecord({
         channel: "crm-delivery",
@@ -112,6 +113,7 @@ describe("conversation directory names", () => {
       }),
     ]);
     assert.deepEqual(cleared[0]?.attributes, {});
+    assert.equal(cleared[0]?.attributes_observed_at, "2026-08-21T00:02:00.000Z");
     assert.equal(shouldRememberConversationName("项目群", {
       display_name: "你好",
       kind: "prompt",

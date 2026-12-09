@@ -73,7 +73,10 @@ import {
   recipeAllowsPushDispatch,
   shouldAcceptPushRecord,
 } from "./recipe-trigger";
-import { conversationNamesFromRecords } from "./conversation-directory";
+import {
+  conversationNamesFromRecords,
+  type ConversationNameUpdate,
+} from "./conversation-directory";
 import { recipeConversationTitle, recipeTextMatches, recipeTitleMatches } from "./recipe-match";
 import { recordClassFromType } from "./record-class";
 import { isPushInboxDecision } from "./inbox-query";
@@ -226,6 +229,26 @@ export class IngestionService {
     this.arrangement = new ArrangementService(authorityStore);
   }
 
+  async applyConversationAttributes(
+    orgId: string,
+    updates: ReadonlyArray<{
+      thread_id: string;
+      attributes: Record<string, string>;
+      observed_at: string;
+    }>,
+  ): Promise<void> {
+    await this.authorityStore.rememberConversationNames(
+      orgId,
+      updates.map((update) => ({
+        thread_id: update.thread_id,
+        display_name: "",
+        kind: "conversation" as const,
+        attributes: update.attributes,
+        attributes_observed_at: update.observed_at,
+      })),
+    );
+  }
+
   async ingest(
     input: unknown,
     page?: SyncPageCommit,
@@ -352,12 +375,17 @@ export class IngestionService {
         ),
       };
       try {
+        const conversation_updates = conversationNamesFromRecords(
+          planned.map((item) => item.record),
+        );
         const effects = await this.prepareConversationEffects(
           planned,
           request.dispositions,
+          conversation_updates,
         );
         const events = await this.authorityStore.commitConversationIntake({
           ingest: request,
+          conversation_updates,
           ...effects,
         });
         if (events.length !== request.appends.length) {
@@ -368,10 +396,6 @@ export class IngestionService {
       } catch (error) {
         await this.authorityStore.releaseBlobReservations(request.blob_reservations ?? []);
         throw error;
-      }
-      const orgId = planned[0]?.identity.org_id;
-      if (orgId) {
-        await this.rememberConversationNames(orgId, planned.map((item) => item.record));
       }
       overlay.clear();
     };
@@ -524,15 +548,20 @@ export class IngestionService {
       let pageCommitAttempted = false;
       if (atomicPageStore && page && !mixedWrites) {
         pageCommitAttempted = true;
+        const pageEffectItems = [
+          ...bufferedEvents,
+          ...dispositionRepairs.flatMap((repair) => {
+            const item = repairEffectItems.get(repair);
+            return item ? [item] : [];
+          }),
+        ];
+        const conversationUpdates = conversationNamesFromRecords(
+          bufferedEvents.map((item) => item.record),
+        );
         const effects = await this.prepareConversationEffects(
-          [
-            ...bufferedEvents,
-            ...dispositionRepairs.flatMap((repair) => {
-              const item = repairEffectItems.get(repair);
-              return item ? [item] : [];
-            }),
-          ],
+          pageEffectItems,
           [...pendingIngest.dispositions, ...dispositionRepairs.map((repair) => repair.decision)],
+          conversationUpdates,
         );
         try {
           pageCommitted = await this.commitPreparedPage(
@@ -541,6 +570,7 @@ export class IngestionService {
             records,
             bufferedEvents,
             effects,
+            conversationUpdates,
             atomicPageStore,
             dispositionRepairs,
           );
@@ -892,9 +922,17 @@ export class IngestionService {
         dispositions,
         blob_reservations: blobReservations,
       };
-      const effects = await this.prepareConversationEffects(creates, dispositions);
+      const conversation_updates = conversationNamesFromRecords(
+        creates.map((item) => item.record),
+      );
+      const effects = await this.prepareConversationEffects(
+        creates,
+        dispositions,
+        conversation_updates,
+      );
       const events = await this.authorityStore.commitConversationIntake({
         ingest: request,
+        conversation_updates,
         ...effects,
       });
       for (const [index, item] of creates.entries()) {
@@ -913,10 +951,6 @@ export class IngestionService {
         throw error;
       }
       throw error;
-    }
-    const orgId = creates[0]?.identity.org_id;
-    if (orgId) {
-      await this.rememberConversationNames(orgId, creates.map((item) => item.record));
     }
     reconcilePendingDuplicates(records, creates);
     markResolvedDuplicates(creates);
@@ -941,6 +975,7 @@ export class IngestionService {
   private async prepareConversationEffects(
     items: readonly PlannedConversationEffect[],
     dispositions: readonly import("./arrangement").ArrangementDecision[],
+    conversationUpdates: readonly ConversationNameUpdate[] = [],
   ): Promise<{
     work_observations: WorkItemObservation[];
     visibility: ConversationPolicyVisibility[];
@@ -957,10 +992,19 @@ export class IngestionService {
     const work_observations: WorkItemObservation[] = [];
     if (candidates.length > 0) {
       const orgId = candidates[0].identity.org_id;
-      const [recipes, hiddenIds] = await Promise.all([
+      const threadIds = candidates.map((planned) => {
+        const event = planned.kind === "replay" ? planned.event : previewPlannedEvent(planned);
+        return event.thread_id ?? conversationId(event.source, event.external_id, event.id);
+      });
+      const [recipes, hiddenIds, storedAttributes] = await Promise.all([
         this.authorityStore.listRecipes(orgId),
         this.authorityStore.listHiddenExecutorThreadIds(orgId),
+        this.authorityStore.getConversationAttributes(orgId, threadIds),
       ]);
+      const batchAttributes = new Map(
+        conversationUpdates.flatMap((update) =>
+          update.attributes === undefined ? [] : [[update.thread_id, update.attributes] as const]),
+      );
       const hidden = new Set(hiddenIds);
       const foreground = new Map<string, WorkItem | null>();
       for (const planned of candidates) {
@@ -991,6 +1035,7 @@ export class IngestionService {
           thread_id: threadId,
           unit_kind: surface?.unit_kind,
           body_text: bodyText,
+          attributes: batchAttributes.get(threadId) ?? storedAttributes.get(threadId),
           title: recipeConversationTitle({
             customTitle: pref?.title,
             conversationLabel: surface?.conversation_label,
@@ -1203,6 +1248,7 @@ export class IngestionService {
       work_observations: WorkItemObservation[];
       visibility: ConversationPolicyVisibility[];
     },
+    conversationUpdates: readonly ConversationNameUpdate[],
     store: ConnectorRuntimeStore,
     dispositionRepairs: NonNullable<CommitSyncPage["disposition_repairs"]>,
   ): Promise<boolean> {
@@ -1215,6 +1261,9 @@ export class IngestionService {
       await store.commitSyncPage({
         attempt: page.attempt,
         ingest,
+        ...(conversationUpdates.length > 0
+          ? { conversation_updates: [...conversationUpdates] }
+          : {}),
         ...(dispositionRepairs.length > 0
           ? { disposition_repairs: dispositionRepairs }
           : {}),
@@ -1288,6 +1337,7 @@ export class IngestionService {
           dispositions: [disposition],
           blob_reservations: blobReservations,
         };
+        const conversation_updates = conversationNamesFromRecords([inspected.record]);
         const effects = await this.prepareConversationEffects([{
           kind: "create",
           index: 0,
@@ -1295,9 +1345,10 @@ export class IngestionService {
           identity: inspected.identity,
           record: inspected.record,
           canonical: inspected.canonical,
-        }], [disposition]);
+        }], [disposition], conversation_updates);
         const [event] = await this.authorityStore.commitConversationIntake({
           ingest: request,
+          conversation_updates,
           ...effects,
         });
         if (!event) {
@@ -1352,6 +1403,7 @@ export class IngestionService {
           dispositions: [disposition],
           blob_reservations: blobReservations,
         };
+        const conversation_updates = conversationNamesFromRecords([inspected.record]);
         const effects = await this.prepareConversationEffects([{
           kind: "tombstone",
           index: 0,
@@ -1359,9 +1411,10 @@ export class IngestionService {
           identity: inspected.identity,
           record: inspected.record,
           current: inspected.current,
-        }], [disposition]);
+        }], [disposition], conversation_updates);
         const events = await this.authorityStore.commitConversationIntake({
           ingest: request,
+          conversation_updates,
           ...effects,
         });
         const tombstone = events[1];
@@ -1407,7 +1460,7 @@ export class IngestionService {
           dispositions: [disposition],
           blob_reservations: blobReservations,
         };
-        const effects = await this.prepareConversationEffects([{
+        const plannedRevision = {
           kind: "revise",
           index: 0,
           eventId,
@@ -1416,13 +1469,19 @@ export class IngestionService {
           canonical: inspected.canonical,
           current: inspected.current,
           originalRecord: inspected.record,
-        }], [disposition]);
+        } as const;
+        const conversation_updates = conversationNamesFromRecords([inspected.record]);
+        const effects = await this.prepareConversationEffects(
+          [plannedRevision],
+          [disposition],
+          conversation_updates,
+        );
         const [event] = await this.authorityStore.commitConversationIntake({
           ingest: request,
+          conversation_updates,
           ...effects,
         });
         if (!event) throw new Error("Atomic ingestion did not return its revised event");
-        await this.rememberConversationNames(inspected.identity.org_id, [inspected.record]);
         return this.accepted(inspected.record, event);
       }
 
@@ -1455,6 +1514,7 @@ export class IngestionService {
         undefined,
         dispatchPolicy,
       );
+      const conversation_updates = conversationNamesFromRecords([record]);
       const effects = await this.prepareConversationEffects([{
         kind: "tombstone",
         index: 0,
@@ -1462,7 +1522,7 @@ export class IngestionService {
         identity,
         record,
         current,
-      }], [disposition]);
+      }], [disposition], conversation_updates);
       const [event] = await this.authorityStore.commitConversationIntake({
         ingest: {
           appends: [{
@@ -1475,6 +1535,7 @@ export class IngestionService {
           }],
           dispositions: [disposition],
         },
+        conversation_updates,
         ...effects,
       });
       if (!event) throw new Error("Atomic ingestion did not return its tombstone");

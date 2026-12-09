@@ -124,6 +124,7 @@ export * from "./local-network";
 export * from "./record-class";
 export * from "./thread-facet";
 export * from "./unit-kind";
+export * from "./conversation-attribute-filter";
 export * from "./work";
 export * from "./flow";
 export * from "./recipe-match";

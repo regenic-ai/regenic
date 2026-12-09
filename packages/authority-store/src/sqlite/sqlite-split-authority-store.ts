@@ -186,6 +186,7 @@ const BACKGROUND_READS = new Set<string>([
   "listHiddenExecutorThreadIds",
   "listBoundPromptThreads",
   "listInboxSweep",
+  "countInboxSweep",
   "summarizeStore",
   "listBlobInventoryPage",
   "inspectBlobInventory",
@@ -696,6 +697,10 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listInboxSweep", [orgId, query]);
   }
 
+  async countInboxSweep(orgId: string, query?: InboxQuery): Promise<number> {
+    return this.reader.call("countInboxSweep", [orgId, query]);
+  }
+
   async searchConversationDirectory(
     orgId: string,
     query?: import("@regenic/domain").ConversationDirectoryQuery,
@@ -708,6 +713,41 @@ export class SqliteSplitAuthorityStore
     names: readonly import("@regenic/domain").ConversationNameUpdate[],
   ): Promise<void> {
     return this.writer.call("rememberConversationNames", [orgId, names]);
+  }
+
+  async getConversationAttributes(
+    orgId: string,
+    threadIds: readonly string[],
+  ): Promise<Map<string, Record<string, string>>> {
+    return this.reader.call("getConversationAttributes", [orgId, threadIds]);
+  }
+
+  async listPendingConversationAttributeChanges(
+    orgId: string,
+    limit?: number,
+  ): Promise<import("@regenic/domain").ConversationAttributeChange[]> {
+    return this.reader.call("listPendingConversationAttributeChanges", [orgId, limit]);
+  }
+
+  async markConversationAttributeChangeConsumed(
+    orgId: string,
+    eventId: string,
+    consumedAt: string,
+  ): Promise<void> {
+    return this.writer.call("markConversationAttributeChangeConsumed", [orgId, eventId, consumedAt]);
+  }
+
+  async claimAttributeTrigger(
+    input: import("@regenic/domain").AttributeTriggerClaim,
+  ): Promise<number | null> {
+    return this.writer.call("claimAttributeTrigger", [input]);
+  }
+
+  async replaceConversationFieldCatalog(
+    orgId: string,
+    catalog: import("@regenic/domain").ConversationFieldCatalogWrite,
+  ): Promise<void> {
+    return this.writer.call("replaceConversationFieldCatalog", [orgId, catalog]);
   }
 
   async summarizeInbox(orgId: string): Promise<InboxSummary> {

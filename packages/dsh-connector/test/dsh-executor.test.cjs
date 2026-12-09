@@ -63,6 +63,13 @@ describe("dshTaskExecutor", () => {
         },
         recipe: { id: "r1", executor_type: "dsh", executor_config: {} },
         evidence_text: "inline history should not be sent",
+        attribute_change: {
+          event_id: "evt-1",
+          ordinal: 3,
+          changed_keys: ["status"],
+          before: null,
+          after: { status: "open" },
+        },
         conversation: {
           current_line: "user: 帮我回一下",
           background: "熊峰: 上周那单怎么了",
@@ -88,6 +95,8 @@ describe("dshTaskExecutor", () => {
     assert.match(written[0]["AGENTS.md"], /上周那单怎么了/);
     assert.deepEqual(spawned[0], { cwd: "/tmp/work-context/w1" });
     assert.match(sent[0], /<current>\nuser: 帮我回一下\n<\/current>/);
+    assert.match(sent[0], /Column change 3/);
+    assert.match(sent[0], /status: open/);
     assert.equal(sent[0].includes("inline history should not be sent"), false);
     assert.equal(sent[0].includes("上周那单怎么了"), false);
     assert.equal(sent[0].includes("conversation.md"), false);

@@ -57,6 +57,8 @@ export {
   composeWorkspacePointerEvidence,
   composeWorkspaceTaskEvidence,
   formatWorkEvidence,
+  formatAttributeChangeEvidence,
+  appendAttributeChangeEvidence,
   handleFromWait,
   stageConversationWorkspace,
   taskInstructionOf,

@@ -365,7 +365,7 @@ async function writeRecipe(db: PgSql, recipe: Recipe, client?: PoolClient, inser
         recipe.can_write_back,
         recipe.include_context,
         recipe.enabled,
-        trigger.kind,
+        trigger.kind === "attribute_change" ? "manual" : trigger.kind,
         pull.interval_ms,
         pull.at_minute,
         pull.weekdays,
@@ -573,8 +573,8 @@ async function putWorkItem(
         INSERT INTO work_items (
           id, org_id, thread_id, unit_key, head_event_id, record_class, thread_facet,
           status, recipe_id, created_at, updated_at, current_run_id, version,
-          visibility_intent_version
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+          visibility_intent_version, trigger_context_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)
         ON CONFLICT (id) DO UPDATE SET
           thread_id = EXCLUDED.thread_id,
           unit_key = EXCLUDED.unit_key,
@@ -583,6 +583,7 @@ async function putWorkItem(
           thread_facet = EXCLUDED.thread_facet,
           status = EXCLUDED.status,
           recipe_id = EXCLUDED.recipe_id,
+          trigger_context_json = EXCLUDED.trigger_context_json,
           updated_at = EXCLUDED.updated_at,
           current_run_id = work_items.current_run_id,
           version = ${advanceVersion ? "work_items.version + 1" : "EXCLUDED.version"}
@@ -606,6 +607,7 @@ async function putWorkItem(
         null,
         item.version ?? 0,
         item.visibility_intent_version ?? 0,
+        item.trigger_context ? JSON.stringify(item.trigger_context) : null,
       ], client,
     );
     if (!saved) {
@@ -776,12 +778,13 @@ export async function createWorkItem(db: PgSql, input: WorkItemCreation): Promis
       const savedItem = await db.queryOne<WorkItemRow>(`INSERT INTO work_items (
         id, org_id, thread_id, unit_key, head_event_id, record_class, thread_facet,
         status, recipe_id, created_at, updated_at, current_run_id, version,
-        visibility_intent_version
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, 0, $12)
+        visibility_intent_version, trigger_context_json
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, 0, $12, $13::jsonb)
       ON CONFLICT (id) DO NOTHING RETURNING *`, [
         item.id, item.org_id, item.thread_id, item.unit_key, item.head_event_id ?? null,
         item.record_class, item.thread_facet, item.status, item.recipe_id, item.created_at, item.updated_at,
         item.visibility_intent_version ?? 0,
+        item.trigger_context ? JSON.stringify(item.trigger_context) : null,
       ], client);
       if (!savedItem) throw new WorkItemCreationConflict("work_exists");
       await writeRecipe(db, result.recipe, client);
@@ -2645,6 +2648,7 @@ interface WorkItemRow {
   acknowledged_run_id: string | null;
   version: number | string;
   visibility_intent_version: number | string;
+  trigger_context_json: unknown | null;
   created_at: unknown;
   updated_at: unknown;
 }
@@ -2805,6 +2809,9 @@ function toWorkItem(row: WorkItemRow): WorkItem {
     acknowledged_run_id: row.acknowledged_run_id ?? undefined,
     version: asNumber(row.version),
     visibility_intent_version: asNumber(row.visibility_intent_version),
+    ...(row.trigger_context_json
+      ? { trigger_context: asJson<NonNullable<WorkItem["trigger_context"]>>(row.trigger_context_json) }
+      : {}),
     created_at: toIso(row.created_at),
     updated_at: toIso(row.updated_at),
   };

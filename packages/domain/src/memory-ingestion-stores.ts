@@ -11,6 +11,7 @@ import {
   type InboxItem,
 } from "./arrangement";
 import { rankConversationDirectory, shouldRememberConversationName, usableConversationName } from "./conversation-directory";
+import { conversationAttributeFilterMatches } from "./conversation-attribute-filter";
 import type {
   ConversationDirectoryEntry,
   ConversationDirectoryQuery,
@@ -42,6 +43,9 @@ import type {
   CommitSyncPage,
   CommitSyncPageResult,
   ConversationIntakeCommit,
+  ConversationAttributeChange,
+  AttributeTriggerClaim,
+  ConversationFieldCatalogWrite,
   IngestAppend,
   IngestCommitRequest,
   NewEvent,
@@ -332,6 +336,11 @@ export class MemoryAuthorityStore
   }>();
   private readonly prefs = new Map<string, ConversationPref>();
   private readonly conversationNames = new Map<string, string>();
+  private readonly conversationAttributes = new Map<string, Record<string, string>>();
+  private readonly conversationAttributeChanges: ConversationAttributeChange[] = [];
+  private readonly consumedConversationAttributeChanges = new Set<string>();
+  private readonly attributeTriggerState = new Map<string, { ordinal: number; event_id: string }>();
+  private readonly conversationFieldCatalogs = new Map<string, ConversationFieldCatalogWrite>();
   private readonly visibilityCommands = new Map<
     string,
     { command: string; pref: ConversationPref }
@@ -1018,7 +1027,13 @@ export class MemoryAuthorityStore
           query?.disposition ?? "current_work",
           query?.push_candidates,
         );
-    return selectInboxItems(items, query).sort((left, right) => {
+    const selected = selectInboxItems(items, query).filter((item) =>
+      !query?.attribute_filter ||
+      conversationAttributeFilterMatches(
+        query.attribute_filter,
+        this.conversationAttributes.get(prefKey(orgId, item.event.thread_id ?? "")),
+      ));
+    return selected.sort((left, right) => {
       const byTime = left.event.occurred_at.localeCompare(right.event.occurred_at);
       if (byTime !== 0) {
         return byTime;
@@ -1029,6 +1044,10 @@ export class MemoryAuthorityStore
 
   async listInboxSweep(orgId: string, query?: InboxQuery): Promise<InboxItem[]> {
     return this.listInbox(orgId, query);
+  }
+
+  async countInboxSweep(orgId: string, query?: InboxQuery): Promise<number> {
+    return (await this.listInboxSweep(orgId, { ...query, limit: undefined })).length;
   }
 
   async searchConversationDirectory(
@@ -1093,15 +1112,93 @@ export class MemoryAuthorityStore
     for (const name of names) {
       const threadId = name.thread_id.trim();
       const next = usableConversationName(name.display_name, threadId);
-      if (!threadId || !next) {
+      if (!threadId) {
         continue;
       }
       const key = prefKey(orgId, threadId);
-      if (!shouldRememberConversationName(this.conversationNames.get(key), name, threadId)) {
-        continue;
+      if (
+        next &&
+        shouldRememberConversationName(this.conversationNames.get(key), name, threadId)
+      ) {
+        this.conversationNames.set(key, next);
       }
-      this.conversationNames.set(key, next);
+      if (name.attributes !== undefined) {
+        const seen = this.conversationAttributes.has(key);
+        const before = this.conversationAttributes.get(key) ?? {};
+        const after = { ...name.attributes };
+        const changedKeys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+          .filter((attribute) => before[attribute] !== after[attribute])
+          .sort();
+        // The first bag fills the index. Only a later difference is a change.
+        if (seen && changedKeys.length > 0) {
+          this.conversationAttributeChanges.push({
+            seq: this.conversationAttributeChanges.length + 1,
+            id: `attr-${randomUUID()}`,
+            org_id: orgId,
+            source: threadId.split(":")[0] ?? "",
+            thread_id: threadId,
+            before: Object.keys(before).length ? { ...before } : null,
+            after: Object.keys(after).length ? { ...after } : null,
+            changed_keys: changedKeys,
+            occurred_at: new Date().toISOString(),
+          });
+        }
+        this.conversationAttributes.set(key, after);
+      }
     }
+  }
+
+  async getConversationAttributes(
+    orgId: string,
+    threadIds: readonly string[],
+  ): Promise<Map<string, Record<string, string>>> {
+    const result = new Map<string, Record<string, string>>();
+    for (const threadId of threadIds) {
+      const attributes = this.conversationAttributes.get(prefKey(orgId, threadId.trim()));
+      if (attributes) result.set(threadId.trim(), { ...attributes });
+    }
+    return result;
+  }
+
+  async listPendingConversationAttributeChanges(
+    orgId: string,
+    limit = 100,
+  ): Promise<ConversationAttributeChange[]> {
+    return this.conversationAttributeChanges
+      .filter((change) =>
+        change.org_id === orgId && !this.consumedConversationAttributeChanges.has(change.id))
+      .slice(0, Math.max(1, Math.min(500, Math.floor(limit))))
+      .map((change) => structuredClone(change));
+  }
+
+  async markConversationAttributeChangeConsumed(
+    orgId: string,
+    eventId: string,
+    _consumedAt: string,
+  ): Promise<void> {
+    if (this.conversationAttributeChanges.some((change) =>
+      change.org_id === orgId && change.id === eventId)) {
+      this.consumedConversationAttributeChanges.add(eventId);
+    }
+  }
+
+  async claimAttributeTrigger(input: AttributeTriggerClaim): Promise<number | null> {
+    const key = `${input.org_id}\u0000${input.recipe_id}\u0000${input.thread_id}`;
+    const current = this.attributeTriggerState.get(key);
+    if (current?.event_id === input.event_id) return current.ordinal;
+    const ordinal = (current?.ordinal ?? 0) + 1;
+    this.attributeTriggerState.set(key, { ordinal, event_id: input.event_id });
+    return ordinal;
+  }
+
+  async replaceConversationFieldCatalog(
+    orgId: string,
+    catalog: ConversationFieldCatalogWrite,
+  ): Promise<void> {
+    this.conversationFieldCatalogs.set(
+      `${orgId}\u0000${catalog.source}`,
+      structuredClone(catalog),
+    );
   }
 
   async summarizeInbox(orgId: string): Promise<InboxSummary> {
@@ -1676,6 +1773,13 @@ export class MemoryAuthorityStore
     return this.withIngestRollback(prepared.ingest, prepared.visibility, () => {
       this.applyDispositionRepairsWithinTurn(repairs);
       const events = this.commitIngestWithinTurn(prepared.ingest);
+      const orgId = prepared.ingest.appends[0]?.org_id
+        ?? prepared.work_observations[0]?.item.org_id
+        ?? prepared.visibility[0]?.org_id
+        ?? repairs[0]?.decision.org_id;
+      if (orgId && prepared.conversation_updates?.length) {
+        void this.rememberConversationNames(orgId, prepared.conversation_updates);
+      }
       for (const observation of prepared.work_observations) {
         const result = this.observeWorkItemWithinTurn(observation);
         if (result.outcome === "conflict") throw new AuthorityConflictError();
@@ -1904,6 +2008,9 @@ export class MemoryAuthorityStore
     return this.withIngestRollback(page.ingest, page.prefs ?? [], () => {
       this.applyDispositionRepairsWithinTurn(page.disposition_repairs ?? []);
       const events = page.ingest ? this.commitIngestWithinTurn(page.ingest) : [];
+      if (page.conversation_updates?.length) {
+        void this.rememberConversationNames(page.attempt.org_id, page.conversation_updates);
+      }
       for (const observation of page.work_observations ?? []) {
         const result = this.observeWorkItemWithinTurn(observation);
         if (result.outcome === "conflict") throw new AuthorityConflictError();

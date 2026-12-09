@@ -1,5 +1,4 @@
 import { recipeCoversConversation } from "../../../../../packages/domain/src/recipe-audience.ts";
-import { visibleScopeMatch } from "../../../../../packages/domain/src/recipe-match.ts";
 import type {
   RecipeConversationOption,
   RecipeMatch,
@@ -16,7 +15,31 @@ const WEIGHTS = {
   record_class: 2,
   thread_facet: 1,
   conversation_name: 1,
+  conversation_attributes: 1,
 } as const;
+
+export function visibleScopeMatch(match: RecipeMatch): RecipeMatch {
+  const filters = {
+    ...(match.text_contains ? { text_contains: match.text_contains } : {}),
+    ...(match.text_excludes ? { text_excludes: match.text_excludes } : {}),
+    ...(match.attribute_filter ? { attribute_filter: match.attribute_filter } : {}),
+  };
+  if (match.thread_id?.trim()) return { thread_id: match.thread_id.trim(), ...filters };
+  if (match.source?.trim()) {
+    return {
+      source: match.source.trim(),
+      ...(match.unit_kind?.trim() ? { unit_kind: match.unit_kind.trim() } : {}),
+      ...filters,
+      ...(match.title_contains ? { title_contains: match.title_contains } : {}),
+      ...(match.title_excludes ? { title_excludes: match.title_excludes } : {}),
+    };
+  }
+  return {
+    ...(match.record_class === "task" ? { record_class: "task" as const } : {}),
+    ...(match.unit_kind?.trim() ? { unit_kind: match.unit_kind.trim() } : {}),
+    ...filters,
+  };
+}
 
 export interface RecipePreviewSubject {
   record_class: RecordClass;
@@ -49,6 +72,7 @@ export function recipeSpecificity(match: RecipeMatch): number {
   if (visible.record_class) score += WEIGHTS.record_class;
   if (visible.thread_facet) score += WEIGHTS.thread_facet;
   if (visible.title_contains || visible.title_excludes) score += WEIGHTS.conversation_name;
+  if (visible.attribute_filter) score += WEIGHTS.conversation_attributes;
   return score;
 }
 
@@ -153,7 +177,7 @@ export function subjectFromConversation(
   };
 }
 
-type TriggerKind = "push" | "pull" | "manual";
+type TriggerKind = "push" | "pull" | "manual" | "attribute_change";
 
 function triggerKindOf(recipe: { trigger?: { kind?: TriggerKind } | null }): TriggerKind {
   return recipe.trigger?.kind ?? "push";
@@ -161,7 +185,8 @@ function triggerKindOf(recipe: { trigger?: { kind?: TriggerKind } | null }): Tri
 
 /**
  * Mirrors @regenic/domain recipeAllowsBind: only push/manual rules compete for a
- * chat. Scheduled (pull) rules run on their own clock and never preempt.
+ * chat. Scheduled rules run on their own clock. Column-change rules each run
+ * once for the same change and never preempt one another.
  */
 export function competesForChat(kind: TriggerKind): boolean {
   return kind === "push" || kind === "manual";
@@ -248,6 +273,11 @@ export function previewRecipeMatch(input: {
   recipes: RecipeView[];
   sampleLimit?: number;
 }): RecipeMatchPreview {
+  // Attribute values remain server-side; the API preview replaces this local
+  // fallback once a typed column condition is present.
+  if (input.match.attribute_filter) {
+    return { ready: false, count: 0, samples: [], sample_ids: [] };
+  }
   const sampleLimit = input.sampleLimit ?? 3;
   const triggerKind = input.triggerKind ?? "push";
   const hits = matchingConversations(
@@ -345,7 +375,7 @@ export function matchingConversations(
 /** Broad or high-blast saves should confirm with the match preview first. */
 export function shouldConfirmRecipeSave(input: {
   isNew: boolean;
-  triggerKind: "push" | "pull" | "manual";
+  triggerKind: TriggerKind;
   scope: "tasks" | "source" | "thread";
   canWriteBack: boolean;
   preview: RecipeMatchPreview;

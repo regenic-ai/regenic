@@ -42,6 +42,8 @@ export interface ConversationNameUpdate {
    * Omitted when this update does not know the bag.
    */
   attributes?: Record<string, string>;
+  /** Source record time used to prevent late history from reverting the bag. */
+  attributes_observed_at?: string;
 }
 
 export function conversationAttributesJson(
@@ -152,9 +154,12 @@ export function conversationNamesFromRecords(
     }
     byThread.set(threadId, current);
   }
-  return [...byThread.values()].flatMap(({ at: _at, attributes_at: _attributesAt, ...name }) => {
+  return [...byThread.values()].flatMap(({ at: _at, attributes_at, ...name }) => {
     if (!name.display_name && name.attributes === undefined) return [];
-    return [name];
+    return [{
+      ...name,
+      ...(attributes_at ? { attributes_observed_at: attributes_at } : {}),
+    }];
   });
 }
 

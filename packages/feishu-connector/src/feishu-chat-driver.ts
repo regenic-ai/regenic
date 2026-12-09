@@ -118,6 +118,48 @@ export const feishuChatDriver: ChannelDriver = {
     return feishuLocaleTables;
   },
 
+  subjectCatalog() {
+    return {
+      kinds: [],
+      conversation_fields: [
+        {
+          key: "chat_mode",
+          label: "field.chatMode",
+          type: "enum" as const,
+          options: [
+            { value: "group", label: "option.chatMode.group" },
+            { value: "p2p", label: "option.chatMode.p2p" },
+            { value: "topic", label: "option.chatMode.topic" },
+          ],
+        },
+        {
+          key: "external",
+          label: "field.external",
+          type: "enum" as const,
+          options: [
+            { value: "external", label: "option.external.external" },
+            { value: "internal", label: "option.external.internal" },
+          ],
+        },
+        { key: "description", label: "field.description" },
+        {
+          key: "chat_tag",
+          label: "field.chatTag",
+          type: "enum" as const,
+          options: [
+            { value: "inner", label: "option.chatTag.inner" },
+            { value: "tenant", label: "option.chatTag.tenant" },
+            { value: "department", label: "option.chatTag.department" },
+            { value: "edu", label: "option.chatTag.edu" },
+            { value: "meeting", label: "option.chatTag.meeting" },
+            { value: "customer_service", label: "option.chatTag.customer_service" },
+          ],
+        },
+        { key: "user_count", label: "field.userCount", type: "number" as const },
+      ],
+    };
+  },
+
   installCatalog() {
     return {
       form_version: 2 as const,

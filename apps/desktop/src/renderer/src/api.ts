@@ -1418,6 +1418,22 @@ export async function fetchRecipes(): Promise<RecipeView[]> {
   return Array.isArray(items) ? items.map(recipeFromFlowRecord) : [];
 }
 
+export async function previewConversationAttributeMatch(input: {
+  match: RecipeView["match"];
+  trigger_kind: RecipeView["trigger"]["kind"];
+}): Promise<{ count: number; sample_ids: string[] }> {
+  const response = await fetch(`${origin()}/v1/me/flows/preview`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(body.error?.message ?? `flow preview ${response.status}`);
+  }
+  return response.json() as Promise<{ count: number; sample_ids: string[] }>;
+}
+
 export async function fetchRecipeActivity(id: string): Promise<{
   recent_runs: NonNullable<RecipeView["recent_runs"]>;
   stopped_thread_ids: string[];

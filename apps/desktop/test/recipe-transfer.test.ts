@@ -125,7 +125,7 @@ describe("recipe transfer", () => {
 
   it("round-trips a recipe bundle without ids", () => {
     const bundle = buildRecipeBundle([sample], "2026-09-05T12:00:00.000Z");
-    assert.equal(bundle.version, 2);
+    assert.equal(bundle.version, 3);
     assert.equal(bundle.flows.length, 1);
     assert.equal("id" in recipeToTransferItem(sample), false);
     const raw = stringifyRecipeBundle(bundle);

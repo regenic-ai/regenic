@@ -182,6 +182,24 @@ describe("prepareLocalAgentStart", () => {
     assert.match(prepared.evidence_text, /<current>\nB: refund order 42\n<\/current>/);
   });
 
+  it("keeps the column change after the workspace replaces the original evidence", async () => {
+    const c = ctx({ sysoutSupportsMcp: async () => true });
+    const prepared = await prepareLocalAgentStart({
+      ...startInput(conversation),
+      attribute_change: {
+        event_id: "evt-1",
+        ordinal: 2,
+        changed_keys: ["status"],
+        before: null,
+        after: { status: "open" },
+      },
+    }, c.value);
+    assert.equal(prepared.evidence_text.includes("INLINE"), false);
+    assert.match(prepared.evidence_text, /Column change 2/);
+    assert.match(prepared.evidence_text, /before:\n\(empty\)/);
+    assert.match(prepared.evidence_text, /status: open/);
+  });
+
   it("falls back to pushing the chat without MCP support", async () => {
     const c = ctx();
     const prepared = await prepareLocalAgentStart(startInput(conversation), c.value);

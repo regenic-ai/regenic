@@ -311,6 +311,7 @@ import {
   getConversationPref,
   getDisposition,
   listConversationPrefs,
+  countInboxSweep,
   listInbox,
   searchConversationDirectory,
   rememberConversationNames,
@@ -1064,6 +1065,10 @@ export class SqliteAuthorityStore
     return listInbox(this.database, orgId, query);
   }
 
+  async countInboxSweep(orgId: string, query?: InboxQuery): Promise<number> {
+    return countInboxSweep(this.database, orgId, query);
+  }
+
   async searchConversationDirectory(
     orgId: string,
     query?: import("@regenic/domain").ConversationDirectoryQuery,
@@ -1077,6 +1082,153 @@ export class SqliteAuthorityStore
   ): Promise<void> {
     this.assertWritable();
     rememberConversationNames(this.database, orgId, names);
+  }
+
+  async getConversationAttributes(
+    orgId: string,
+    threadIds: readonly string[],
+  ): Promise<Map<string, Record<string, string>>> {
+    const ids = [...new Set(threadIds.map((id) => id.trim()).filter(Boolean))];
+    if (ids.length === 0) return new Map();
+    const rows = this.database.prepare(
+      `SELECT thread_id, attributes_json FROM thread_heads
+       WHERE org_id = ? AND thread_id IN (${ids.map(() => "?").join(", ")})`,
+    ).all(orgId, ...ids) as Array<{ thread_id: string; attributes_json: string | null }>;
+    const result = new Map<string, Record<string, string>>();
+    for (const row of rows) {
+      if (!row.attributes_json) continue;
+      try {
+        const value = JSON.parse(row.attributes_json) as Record<string, unknown>;
+        result.set(row.thread_id, Object.fromEntries(
+          Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+        ));
+      } catch {
+        // Invalid legacy JSON behaves like a missing attribute bag.
+      }
+    }
+    return result;
+  }
+
+  async listPendingConversationAttributeChanges(
+    orgId: string,
+    limit = 100,
+  ): Promise<import("@regenic/domain").ConversationAttributeChange[]> {
+    const rows = this.database.prepare(
+      `SELECT * FROM conversation_attribute_changes
+       WHERE org_id = ? AND consumed_at IS NULL
+       ORDER BY seq ASC LIMIT ?`,
+    ).all(orgId, Math.max(1, Math.min(500, Math.floor(limit)))) as Array<{
+      seq: number;
+      id: string;
+      org_id: string;
+      source: string;
+      thread_id: string;
+      before_json: string | null;
+      after_json: string | null;
+      changed_keys_json: string;
+      occurred_at: string;
+    }>;
+    return rows.map((row) => ({
+      seq: row.seq,
+      id: row.id,
+      org_id: row.org_id,
+      source: row.source,
+      thread_id: row.thread_id,
+      before: row.before_json ? JSON.parse(row.before_json) : null,
+      after: row.after_json ? JSON.parse(row.after_json) : null,
+      changed_keys: JSON.parse(row.changed_keys_json),
+      occurred_at: row.occurred_at,
+    }));
+  }
+
+  async markConversationAttributeChangeConsumed(
+    orgId: string,
+    eventId: string,
+    consumedAt: string,
+  ): Promise<void> {
+    this.assertWritable();
+    this.database.prepare(
+      `UPDATE conversation_attribute_changes SET consumed_at = COALESCE(consumed_at, ?)
+       WHERE org_id = ? AND id = ?`,
+    ).run(consumedAt, orgId, eventId);
+    this.database.prepare(
+      `DELETE FROM conversation_attribute_changes
+       WHERE org_id = ? AND consumed_at IS NOT NULL
+         AND consumed_at < strftime('%Y-%m-%dT%H:%M:%fZ', ?, '-7 days')`,
+    ).run(orgId, consumedAt);
+  }
+
+  async claimAttributeTrigger(
+    input: import("@regenic/domain").AttributeTriggerClaim,
+  ): Promise<number | null> {
+    this.assertWritable();
+    return this.database.transaction(() => {
+      const replay = this.database.prepare(
+        `SELECT ordinal FROM recipe_attribute_trigger_events
+         WHERE org_id = ? AND recipe_id = ? AND thread_id = ? AND event_id = ?`,
+      ).get(input.org_id, input.recipe_id, input.thread_id, input.event_id) as
+        { ordinal: number } | undefined;
+      if (replay) return replay.ordinal;
+      const row = this.database.prepare(
+        `INSERT INTO recipe_attribute_trigger_state (
+           org_id, recipe_id, thread_id, ordinal, last_event_id, updated_at
+         ) VALUES (?, ?, ?, 1, ?, ?)
+         ON CONFLICT(org_id, recipe_id, thread_id) DO UPDATE SET
+           ordinal = recipe_attribute_trigger_state.ordinal + 1,
+           last_event_id = excluded.last_event_id,
+           updated_at = excluded.updated_at
+         RETURNING ordinal`,
+      ).get(
+        input.org_id,
+        input.recipe_id,
+        input.thread_id,
+        input.event_id,
+        input.now,
+      ) as { ordinal: number };
+      this.database.prepare(
+        `INSERT INTO recipe_attribute_trigger_events (
+           org_id, recipe_id, thread_id, event_id, ordinal, claimed_at
+         ) VALUES (?, ?, ?, ?, ?, ?)`,
+      ).run(
+        input.org_id,
+        input.recipe_id,
+        input.thread_id,
+        input.event_id,
+        row.ordinal,
+        input.now,
+      );
+      return row.ordinal;
+    }).immediate();
+  }
+
+  async replaceConversationFieldCatalog(
+    orgId: string,
+    catalog: import("@regenic/domain").ConversationFieldCatalogWrite,
+  ): Promise<void> {
+    this.assertWritable();
+    this.database.transaction(() => {
+      this.database.prepare(
+        `DELETE FROM conversation_field_catalogs WHERE org_id = ? AND source = ?`,
+      ).run(orgId, catalog.source);
+      const insert = this.database.prepare(
+        `INSERT INTO conversation_field_catalogs (
+           org_id, source, field_key, field_type, label_json, options_json,
+           schema_version, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const field of catalog.fields) {
+        insert.run(
+          orgId,
+          catalog.source,
+          field.key,
+          field.type,
+          field.label ? JSON.stringify(field.label) : null,
+          field.options ? JSON.stringify(field.options) : null,
+          catalog.schema_version,
+          catalog.updated_at,
+        );
+      }
+    }).immediate();
   }
 
   async summarizeInbox(orgId: string): Promise<InboxSummary> {
@@ -1146,6 +1298,12 @@ export class SqliteAuthorityStore
       this.database.prepare(`DELETE FROM search_answers WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM aggregate_fact_cache WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM work_items WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM recipe_attribute_trigger_events WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM recipe_attribute_trigger_state WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM conversation_attribute_changes WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM conversation_field_catalogs WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM thread_revisions WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM recipe_thread_stops WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM context_snapshot_index WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM context_bundles WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM context_snapshots WHERE org_id = ?`).run(orgId);
@@ -1737,6 +1895,13 @@ export class SqliteAuthorityStore
         repairDispositionUnlocked(this.database, repair);
       }
       const events = commitIngestUnlocked(this.database, request.ingest);
+      const orgId = request.ingest.appends[0]?.org_id
+        ?? request.work_observations[0]?.item.org_id
+        ?? request.visibility[0]?.org_id
+        ?? request.disposition_repairs?.[0]?.decision.org_id;
+      if (orgId && request.conversation_updates?.length) {
+        rememberConversationNames(this.database, orgId, request.conversation_updates);
+      }
       for (const observation of request.work_observations) {
         const result = observeWorkItemUnlocked(this.database, observation);
         if (result.outcome === "conflict") throw new AuthorityConflictError();
@@ -2177,6 +2342,23 @@ export class SqliteAuthorityStore
           }
         } else if (migration.version === 98) {
           if (!this.columnExists("work_runs", "checkpoint_json")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 100) {
+          // Upgrade fixtures can rewind user_version while retaining the
+          // current schema. Keep this additive migration safe to replay.
+          if (!this.columnExists("work_items", "trigger_context_json")) {
+            this.database.exec(`
+              ALTER TABLE work_items ADD COLUMN trigger_context_json TEXT
+                CHECK (trigger_context_json IS NULL OR json_valid(trigger_context_json))
+            `);
+          }
+          if (!this.tableExists("conversation_field_catalogs")) {
+            const tableStart = migration.sql.indexOf("CREATE TABLE conversation_field_catalogs");
+            this.database.exec(migration.sql.slice(tableStart));
+          }
+        } else if (migration.version === 102) {
+          if (!this.columnExists("thread_heads", "attributes_observed_at")) {
             this.database.exec(migration.sql);
           }
         } else if (migration.version === 97) {

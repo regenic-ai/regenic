@@ -4,6 +4,7 @@ import {
   fetchInbox,
   fetchRecipeActivity,
   fetchRecipes,
+  previewConversationAttributeMatch,
   saveRecipe,
   setRecipeFollow,
   tryRecipe,
@@ -29,8 +30,10 @@ import {
   PriorityPanel,
   SwitchRow,
   TextFilterConditions,
+  AttributeFilterConditions,
   unitKindField,
 } from "./RecipeEditor";
+import { attributeFilterIncompleteCount } from "./attribute-filter-ui";
 import { RecipeParams } from "./RecipeParams";
 import { RecipeRow } from "./RecipeRow";
 import { RecipeRunHistory } from "./RecipeRunHistory";
@@ -531,7 +534,7 @@ export function RecipesPage({
     ? conversations.find((item) => item.id === draft.write_back_thread_id)?.label ??
       draft.write_back_thread_id
     : t("recipes.writeBackOriginal");
-  const matchPreview = useMemo(
+  const localMatchPreview = useMemo(
     () =>
       previewRecipeMatch({
         match: draftMatch(draft),
@@ -542,6 +545,49 @@ export function RecipesPage({
       }),
     [previewConversations, draft, recipes],
   );
+  const attributePreviewKey = JSON.stringify(draftMatch(draft));
+  const [attributePreview, setAttributePreview] = useState<{
+    key: string;
+    count: number;
+    sample_ids: string[];
+  } | null>(null);
+  useEffect(() => {
+    const match = draftMatch(draft);
+    if (!match.attribute_filter || attributeFilterIncompleteCount(match.attribute_filter.root) > 0) {
+      setAttributePreview(null);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void previewConversationAttributeMatch({
+        match,
+        trigger_kind: draft.trigger_kind,
+      }).then((result) => {
+        if (active) {
+          setAttributePreview({ key: attributePreviewKey, ...result });
+        }
+      }).catch(() => {
+        if (active) {
+          setAttributePreview(null);
+        }
+      });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [attributePreviewKey]);
+  const matchPreview = draftMatch(draft).attribute_filter &&
+    attributePreview?.key === attributePreviewKey
+    ? {
+        ready: true,
+        count: attributePreview.count,
+        sample_ids: attributePreview.sample_ids,
+        samples: attributePreview.sample_ids.map((id) =>
+          previewConversations.find((item) => item.id === id)?.label ?? id
+        ),
+      }
+    : localMatchPreview;
   const priorityGroup = useMemo(() => {
     const match = draftMatch(draft);
     if (!match || Object.keys(match).length === 0) {
@@ -816,6 +862,10 @@ export function RecipesPage({
     const match = draftMatch(draft);
     if (!canAutoStart(match, draft)) {
       setError(scopeError(draft, t));
+      return false;
+    }
+    if (attributeFilterIncompleteCount(match.attribute_filter?.root) > 0) {
+      setError(t("recipes.attributeSaveBlocked"));
       return false;
     }
     const required = missingRequiredField(catalog, draft.config);
@@ -1281,6 +1331,12 @@ export function RecipesPage({
                   </RecipeRow>
                 ) : null}
                 <TextFilterConditions key={`${draft.id ?? "new"}:${filterEditorVersion}`} draft={draft} setDraft={setDraft} t={t} />
+                <AttributeFilterConditions
+                  draft={draft}
+                  setDraft={setDraft}
+                  sources={sources}
+                  t={t}
+                />
                 <RecipeRow label={t(draft.trigger_kind === "pull" && draft.scope !== "thread" ? "recipes.previewPullTitle" : "recipes.previewTitle")}>
                   <MatchPreview
                     preview={matchPreview}

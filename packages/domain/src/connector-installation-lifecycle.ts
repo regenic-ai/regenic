@@ -217,7 +217,8 @@ export class ConnectorInstallationLifecycle {
         await withDeadline(activation.pendingStop, remaining() / 2, "previous connector stop");
       }
       // On drain timeout still attempt teardown, so an owned child can be killed.
-      // Delete does not wait out work that ignored the abort.
+      // Delete does not wait out work that ignored the abort: the row is removed
+      // inside this budget either way.
       let drainError: unknown;
       try {
         await withDeadline(Promise.allSettled([...activation.active]), remaining() / 2, "connector drain");

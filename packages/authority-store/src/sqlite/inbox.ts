@@ -33,6 +33,10 @@ import {
   TASK_INBOX_REASON,
   WORK_OBSERVE_AGAIN_STATUSES,
   assertConversationPolicyVisibility,
+  indexConversationAttributes,
+  typedAttributeValue,
+  type ConversationAttributeFilterNode,
+  type ConversationFieldType,
   assertInboxDispositionTransition,
   conversationId,
   conversationVisibilityCommand,
@@ -340,6 +344,19 @@ export async function listInbox(db: Database.Database, orgId: string, query?: In
     return items;
   }
 
+export async function countInboxSweep(
+  db: Database.Database,
+  orgId: string,
+  query?: InboxQuery,
+): Promise<number> {
+  if (query?.thread_ids && query.thread_ids.length === 0) return 0;
+  const { sql, params } = inboxSql(db, orgId, { ...query, limit: undefined });
+  const countSql = sql.replace(/\s+ORDER BY e\.occurred_at ASC, e\.id ASC\s*$/, "");
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM (${countSql})`).get(...params) as
+    { count: number };
+  return row.count;
+}
+
 export function searchConversationDirectory(
   db: Database.Database,
   orgId: string,
@@ -405,34 +422,127 @@ export function rememberConversationNames(
   names: readonly ConversationNameUpdate[],
 ): void {
   const read = db.prepare(
-    `SELECT display_name FROM thread_heads WHERE org_id = ? AND thread_id = ?`,
+    `SELECT th.display_name, th.attributes_json, th.attributes_observed_at, e.source
+     FROM thread_heads th
+     JOIN events e ON e.id = th.face_event_id
+     WHERE th.org_id = ? AND th.thread_id = ?`,
   );
   const writeName = db.prepare(
     `UPDATE thread_heads SET display_name = ? WHERE org_id = ? AND thread_id = ?`,
   );
   const writeAttributes = db.prepare(
-    `UPDATE thread_heads SET attributes_json = ? WHERE org_id = ? AND thread_id = ?`,
+    `UPDATE thread_heads SET attributes_json = ?, attributes_observed_at = ?
+     WHERE org_id = ? AND thread_id = ?`,
   );
   const writeBoth = db.prepare(
-    `UPDATE thread_heads SET display_name = ?, attributes_json = ? WHERE org_id = ? AND thread_id = ?`,
+    `UPDATE thread_heads SET display_name = ?, attributes_json = ?, attributes_observed_at = ?
+     WHERE org_id = ? AND thread_id = ?`,
+  );
+  const deleteIndex = db.prepare(
+    `DELETE FROM conversation_attribute_index WHERE org_id = ? AND thread_id = ?`,
+  );
+  const insertIndex = db.prepare(
+    `INSERT INTO conversation_attribute_index (
+       org_id, source, thread_id, field_key, raw_value,
+       text_value, enum_value, number_value, date_value, datetime_value
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const readCatalog = db.prepare(
+    `SELECT field_key, field_type FROM conversation_field_catalogs WHERE org_id = ? AND source = ?`,
+  );
+  const insertChange = db.prepare(
+    `INSERT INTO conversation_attribute_changes (
+       id, org_id, source, thread_id, before_json, after_json,
+       changed_keys_json, occurred_at, consumed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
   );
   const apply = db.transaction(() => {
     for (const name of names) {
       const threadId = name.thread_id.trim();
       if (!threadId) continue;
-      const current = read.get(orgId, threadId) as { display_name: string | null } | undefined;
+      const current = read.get(orgId, threadId) as {
+        display_name: string | null;
+        attributes_json: string | null;
+        attributes_observed_at: string | null;
+        source: string;
+      } | undefined;
       if (!current) continue;
       const next = usableConversationName(name.display_name, threadId);
       const rename = Boolean(next && shouldRememberConversationName(current.display_name, name, threadId));
-      const replaceAttributes = name.attributes !== undefined;
+      const observedAt = name.attributes_observed_at?.trim() || null;
+      const storedObservedAt = observedAt ?? current.attributes_observed_at;
+      const replaceAttributes = name.attributes !== undefined && (
+        !observedAt ||
+        !current.attributes_observed_at ||
+        observedAt >= current.attributes_observed_at
+      );
       if (!rename && !replaceAttributes) continue;
       const attributes = conversationAttributesJson(name.attributes);
-      if (rename && replaceAttributes) writeBoth.run(next, attributes, orgId, threadId);
+      if (rename && replaceAttributes) {
+        writeBoth.run(next, attributes, storedObservedAt, orgId, threadId);
+      }
       else if (rename) writeName.run(next, orgId, threadId);
-      else writeAttributes.run(attributes, orgId, threadId);
+      else writeAttributes.run(attributes, storedObservedAt, orgId, threadId);
+      if (replaceAttributes && current.attributes_json !== attributes) {
+        const before = parseConversationAttributeJson(current.attributes_json);
+        const after = name.attributes ?? {};
+        const types = Object.fromEntries(
+          (readCatalog.all(orgId, current.source) as Array<{
+            field_key: string;
+            field_type: ConversationFieldType;
+          }>).map((field) => [field.field_key, field.field_type]),
+        );
+        deleteIndex.run(orgId, threadId);
+        for (const cell of indexConversationAttributes(after, types)) {
+          insertIndex.run(
+            orgId,
+            current.source,
+            threadId,
+            cell.key,
+            cell.raw_value,
+            cell.text_value,
+            cell.enum_value,
+            cell.number_value,
+            cell.date_value,
+            cell.datetime_value,
+          );
+        }
+        const changedKeys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+          .filter((key) => before[key] !== after[key])
+          .sort();
+        // The first bag fills the index. Only a later difference is a change.
+        const previouslyObserved = Boolean(
+          current.attributes_observed_at || current.attributes_json,
+        );
+        if (changedKeys.length > 0 && previouslyObserved) {
+          insertChange.run(
+            `attr-${randomUUID()}`,
+            orgId,
+            current.source,
+            threadId,
+            current.attributes_json,
+            attributes,
+            JSON.stringify(changedKeys),
+            new Date().toISOString(),
+          );
+        }
+      }
     }
   });
   apply.immediate();
+}
+
+function parseConversationAttributeJson(raw: string | null): Record<string, string> {
+  if (!raw) return {};
+  try {
+    const value = JSON.parse(raw) as unknown;
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+    );
+  } catch {
+    return {};
+  }
 }
 
 export async function summarizeInbox(db: Database.Database, orgId: string): Promise<InboxSummary> {
@@ -1369,8 +1479,82 @@ function inboxClauses(db: Database.Database, orgId: string, query: InboxQuery | 
       );
       params.push(query.before, query.before, query.before_id ?? "");
     }
+    if (query?.attribute_filter) {
+      clauses.push(sqliteAttributeFilterSql(query.attribute_filter.root, event, params));
+    }
     return { clauses, params };
   }
+
+function sqliteAttributeFilterSql(
+  node: ConversationAttributeFilterNode,
+  eventAlias: string,
+  params: unknown[],
+): string {
+  if (node.kind === "group") {
+    const joiner = node.operator === "and" ? " AND " : " OR ";
+    return `(${node.children.map((child) =>
+      sqliteAttributeFilterSql(child, eventAlias, params)).join(joiner)})`;
+  }
+  const base = `ai.org_id = ${eventAlias}.org_id
+    AND ai.thread_id = ${eventAlias}.thread_id
+    AND ai.field_key = ?`;
+  params.push(node.key);
+  if (node.operator === "empty") {
+    return `NOT EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base})`;
+  }
+  if (node.operator === "not_empty") {
+    return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base})`;
+  }
+  const column = attributeIndexColumn(node.field_type);
+  if (node.operator === "in") {
+    const values = (node.values ?? []).map((value) => typedAttributeValue(node.field_type, value));
+    params.push(...values);
+    return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base}
+      AND ai.${column} IN (${values.map(() => "?").join(", ")}))`;
+  }
+  if (node.operator === "between") {
+    const comparisons: string[] = [];
+    if (node.min !== undefined) {
+      comparisons.push(`ai.${column} >= ?`);
+      params.push(typedAttributeValue(node.field_type, node.min));
+    }
+    if (node.max !== undefined) {
+      comparisons.push(`ai.${column} <= ?`);
+      params.push(typedAttributeValue(node.field_type, node.max));
+    }
+    return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base}
+      AND ${comparisons.join(" AND ")})`;
+  }
+  if (node.operator === "contains" || node.operator === "not_contains") {
+    params.push(`%${escapeLike((node.value ?? "").toLocaleLowerCase())}%`);
+    const comparison = `ai.text_value LIKE ? ESCAPE '\\'`;
+    return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base}
+      AND ${node.operator === "contains" ? comparison : `NOT (${comparison})`})`;
+  }
+  params.push(typedAttributeValue(node.field_type, node.value ?? ""));
+  const operator = {
+    eq: "=",
+    ne: "<>",
+    lt: "<",
+    lte: "<=",
+    gt: ">",
+    gte: ">=",
+  }[node.operator];
+  return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base}
+    AND ai.${column} ${operator} ?)`;
+}
+
+function attributeIndexColumn(type: ConversationFieldType): string {
+  if (type === "number") return "number_value";
+  if (type === "date") return "date_value";
+  if (type === "datetime") return "datetime_value";
+  if (type === "enum") return "enum_value";
+  return "text_value";
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
 
 function toInboxItem(db: Database.Database, row: InboxRow): InboxItem {
     return {

@@ -2,13 +2,45 @@ import { MenuSelect } from "./MenuSelect";
 import { RecipeRow } from "./RecipeRow";
 import { InfoTip } from "./InfoTip";
 import {
+  attributeOperatorLabel,
+  attributeSummaryText,
   unitKindsForSource,
   withSuggestedName,
   type RecipeDraft,
   type Translate,
 } from "./recipe-draft";
 import { overlappingPriorityGroup, previewRecipeMatch, recipeTextMatches, recipeTitleMatches } from "./recipe-preview";
-import type { RecipeSourceOption } from "./types";
+import {
+  ATTRIBUTE_FILTER_MAX_DEPTH,
+  ATTRIBUTE_FILTER_MAX_IN_VALUES,
+  ATTRIBUTE_FILTER_MAX_PREDICATES,
+  ATTRIBUTE_FILTER_VALUE_LIMIT,
+  ATTRIBUTE_OPERATORS,
+  attributeCatalogProblem,
+  attributeFieldType,
+  attributeFilterIncompleteCount,
+  attributePredicateCount,
+  attributeUnknownOptionValues,
+  attributeValueProblem,
+  canNestAttributeGroup,
+  datetimeToLocalInput,
+  isAttributeValueValid,
+  localInputToDatetime,
+  operatorTakesNoValue,
+  summarizeAttributeFilter,
+  withAttributeOperator,
+  type AttributeCatalogProblem,
+  type AttributePredicate,
+  type AttributeValueProblem,
+} from "./attribute-filter-ui";
+import type { MessageKey } from "../../shared/i18n.ts";
+import type {
+  ConversationAttributeFilterNode,
+  ConversationAttributeOperator,
+  ConversationFieldOptionDefinition,
+  ConversationFieldType,
+  RecipeSourceOption,
+} from "./types";
 import { useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 type FilterKey = "text_contains" | "text_excludes" | "title_contains" | "title_excludes";
@@ -227,6 +259,549 @@ export function TextFilterConditions({
         ) : null}
       </div>
     </RecipeRow>
+  );
+}
+
+const ATTRIBUTE_TYPE_GLYPH: Record<ConversationFieldType, string> = {
+  text: "Aa",
+  enum: "\u25c9",
+  number: "#",
+  date: "\u25a6",
+  datetime: "\u25f7",
+};
+
+function newAttributePredicate(field: ConversationFieldOptionDefinition): AttributePredicate {
+  const type = attributeFieldType(field);
+  const base = {
+    kind: "predicate" as const,
+    key: field.key,
+    field_type: type,
+    ...(field.catalog_version ? { catalog_version: field.catalog_version } : {}),
+  };
+  if (type === "enum") return { ...base, operator: "in", values: [] };
+  if (type === "text") return { ...base, operator: "contains", value: "" };
+  return { ...base, operator: "gte", value: "" };
+}
+
+function replaceAttributeNode(
+  node: ConversationAttributeFilterNode,
+  path: number[],
+  replacement: ConversationAttributeFilterNode | null,
+): ConversationAttributeFilterNode | null {
+  if (path.length === 0) return replacement;
+  if (node.kind !== "group") return node;
+  const [index, ...rest] = path;
+  const child = node.children[index];
+  if (!child) return node;
+  const next = replaceAttributeNode(child, rest, replacement);
+  const children = next === null
+    ? node.children.filter((_, childIndex) => childIndex !== index)
+    : node.children.map((entry, childIndex) => childIndex === index ? next : entry);
+  return children.length === 0 ? null : { ...node, children };
+}
+
+export function AttributeFilterConditions({
+  draft,
+  setDraft,
+  sources,
+  t,
+}: {
+  draft: RecipeDraft;
+  setDraft: Dispatch<SetStateAction<RecipeDraft>>;
+  sources: RecipeSourceOption[];
+  t: Translate;
+}) {
+  const fields = sources.find((source) => source.id === draft.source)?.conversation_fields ?? [];
+  const saved = draft.attribute_filter?.root;
+  const root: AttributeGroup | undefined = !saved
+    ? undefined
+    : saved.kind === "group"
+      ? saved
+      : { kind: "group", operator: "and", children: [saved] };
+  const setRoot = (next: ConversationAttributeFilterNode | null) => {
+    setDraft((current) => ({
+      ...current,
+      attribute_filter: next ? { version: 1, root: next } : undefined,
+    }));
+  };
+  const updateAt = (path: number[], next: ConversationAttributeFilterNode | null) => {
+    if (!root) return;
+    setRoot(replaceAttributeNode(root, path, next));
+  };
+  const addFirst = () => {
+    const field = fields[0];
+    if (!field) return;
+    setRoot({ kind: "group", operator: "and", children: [newAttributePredicate(field)] });
+  };
+  if (draft.scope !== "source" && draft.scope !== "thread") return null;
+  const full = attributePredicateCount(root) >= ATTRIBUTE_FILTER_MAX_PREDICATES;
+  const incomplete = attributeFilterIncompleteCount(root);
+  const summary = summarizeAttributeFilter(root, fields, attributeSummaryText(t));
+  const context: AttributeEditorContext = { fields, updateAt, full, t };
+  return (
+    <RecipeRow
+      label={t("recipes.attributeConditions")}
+      hint={t("recipes.attributeConditionsHint")}
+    >
+      <div className={`recipe-conditions${root ? " has-conditions" : ""}`}>
+        {!root ? (
+          fields.length ? (
+            <button type="button" className="recipe-attr-add" onClick={addFirst}>
+              + {t("recipes.attributeAdd")}
+            </button>
+          ) : (
+            <p className="recipe-field-hint">{t("recipes.attributeNone")}</p>
+          )
+        ) : (
+          <AttributeGroupEditor node={root} path={[]} depth={1} context={context} />
+        )}
+        {root ? (
+          <p className={`recipe-attr-summary${summary ? "" : " is-pending"}`} role="status">
+            {summary
+              ? t(draft.trigger_kind === "attribute_change" ? "recipes.attributeSummaryChange" : "recipes.attributeSummary", { summary })
+              : t("recipes.attributeIncomplete", { count: incomplete })}
+          </p>
+        ) : null}
+        {full ? (
+          <p className="recipe-attr-note">{t("recipes.attributeLimitPredicates", { max: ATTRIBUTE_FILTER_MAX_PREDICATES })}</p>
+        ) : null}
+        {draft.trigger_kind === "attribute_change" ? (
+          <p className="recipe-attr-note">{t("recipes.attributeOrdinalHint")}</p>
+        ) : null}
+      </div>
+    </RecipeRow>
+  );
+}
+
+type AttributeGroup = Extract<ConversationAttributeFilterNode, { kind: "group" }>;
+
+interface AttributeEditorContext {
+  fields: ConversationFieldOptionDefinition[];
+  updateAt: (path: number[], next: ConversationAttributeFilterNode | null) => void;
+  full: boolean;
+  t: Translate;
+}
+
+function RemoveGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function AttributeGroupEditor({
+  node,
+  path,
+  depth,
+  context,
+}: {
+  node: AttributeGroup;
+  path: number[];
+  depth: number;
+  context: AttributeEditorContext;
+}) {
+  const { fields, updateAt, full, t } = context;
+  const nested = path.length > 0;
+  const nestable = canNestAttributeGroup(depth);
+  const firstField = fields[0];
+  return (
+    <div className={`recipe-attr-group${nested ? " is-nested" : ""}`} role="group" aria-label={t("recipes.attributeGroup")}>
+      <div className="recipe-attr-group-head">
+        <span>{t(nested ? "recipes.attributeGroupMatch" : "recipes.attributeRootMatch")}</span>
+        <div className="recipe-attr-seg" role="radiogroup" aria-label={t("recipes.attributeGroup")}>
+          {(["and", "or"] as const).map((operator) => (
+            <button
+              key={operator}
+              type="button"
+              role="radio"
+              aria-checked={node.operator === operator}
+              className={node.operator === operator ? "is-on" : undefined}
+              onClick={() => updateAt(path, { ...node, operator })}
+            >
+              {t(operator === "and" ? "recipes.attributeAllOf" : "recipes.attributeAnyOf")}
+            </button>
+          ))}
+        </div>
+        {nested ? (
+          <button
+            type="button"
+            className="recipe-condition-remove"
+            aria-label={t("recipes.attributeRemoveGroup")}
+            title={t("recipes.attributeRemoveGroup")}
+            onClick={() => updateAt(path, null)}
+          >
+            <RemoveGlyph />
+          </button>
+        ) : null}
+      </div>
+      {node.children.map((child, index) => (
+        <div className="recipe-attr-entry" key={`${path.join(".")}:${index}`}>
+          <span className="recipe-attr-conj">
+            {index === 0
+              ? t("recipes.attributeWhere")
+              : t(node.operator === "and" ? "recipes.attributeConjAnd" : "recipes.attributeConjOr")}
+          </span>
+          {child.kind === "group" ? (
+            <AttributeGroupEditor node={child} path={[...path, index]} depth={depth + 1} context={context} />
+          ) : (
+            <AttributePredicateEditor node={child} path={[...path, index]} context={context} />
+          )}
+        </div>
+      ))}
+      <div className="recipe-attr-actions">
+        <button
+          type="button"
+          className="recipe-attr-add"
+          disabled={full || !firstField}
+          onClick={() => firstField && updateAt(path, {
+            ...node,
+            children: [...node.children, newAttributePredicate(firstField)],
+          })}
+        >
+          + {t("recipes.attributeAdd")}
+        </button>
+        <button
+          type="button"
+          className="recipe-attr-add"
+          disabled={full || !firstField || !nestable}
+          title={nestable ? undefined : t("recipes.attributeLimitDepth", { max: ATTRIBUTE_FILTER_MAX_DEPTH })}
+          onClick={() => firstField && updateAt(path, {
+            ...node,
+            children: [...node.children, {
+              kind: "group",
+              operator: node.operator === "and" ? "or" : "and",
+              children: [newAttributePredicate(firstField)],
+            }],
+          })}
+        >
+          + {t("recipes.attributeAddGroup")}
+        </button>
+      </div>
+      {!nestable ? (
+        <p className="recipe-attr-note">{t("recipes.attributeLimitDepth", { max: ATTRIBUTE_FILTER_MAX_DEPTH })}</p>
+      ) : null}
+    </div>
+  );
+}
+
+const TYPE_NAME_KEY: Record<ConversationFieldType, MessageKey> = {
+  text: "recipes.attributeType.text",
+  enum: "recipes.attributeType.enum",
+  number: "recipes.attributeType.number",
+  date: "recipes.attributeType.date",
+  datetime: "recipes.attributeType.datetime",
+};
+
+function attributeProblemText(
+  problem: AttributeValueProblem | AttributeCatalogProblem,
+  node: AttributePredicate,
+  field: ConversationFieldOptionDefinition | undefined,
+  t: Translate,
+): string {
+  switch (problem.kind) {
+    case "need_value":
+      return t(node.field_type === "enum" ? "recipes.attributeNeedPick" : "recipes.attributeNeedValue");
+    case "invalid_value":
+      return node.field_type === "number"
+        ? t("recipes.attributeInvalidNumber", { value: problem.value })
+        : node.field_type === "date"
+          ? t("recipes.attributeInvalidDate", { value: problem.value })
+          : node.field_type === "datetime"
+            ? t("recipes.attributeInvalidDatetime", { value: problem.value })
+            : t("recipes.attributeTooLong", { max: ATTRIBUTE_FILTER_VALUE_LIMIT });
+    case "range_reversed":
+      return t("recipes.attributeRangeReversed");
+    case "too_many_values":
+      return t("recipes.attributeLimitValues", { max: ATTRIBUTE_FILTER_MAX_IN_VALUES });
+    case "field_removed":
+      return t("recipes.attributeFieldRemoved", { field: node.key });
+    case "type_changed":
+      return t("recipes.attributeTypeChanged", {
+        field: field?.label ?? node.key,
+        from: t(TYPE_NAME_KEY[problem.from]),
+        to: t(TYPE_NAME_KEY[problem.to]),
+      });
+    case "options_removed":
+      return t("recipes.attributeOptionsRemoved", { values: problem.values.join(t("recipes.attributeSummaryList")) });
+    case "catalog_changed":
+      return t("recipes.attributeCatalogChanged");
+  }
+}
+
+function AttributePredicateEditor({
+  node,
+  path,
+  context,
+}: {
+  node: AttributePredicate;
+  path: number[];
+  context: AttributeEditorContext;
+}) {
+  const { fields, updateAt, t } = context;
+  const field = fields.find((entry) => entry.key === node.key);
+  const catalogProblem = attributeCatalogProblem(node, fields);
+  const valueProblem = attributeValueProblem(node);
+  const problem = catalogProblem ?? valueProblem;
+  const quiet = !catalogProblem && valueProblem?.kind === "need_value";
+  const update = (next: AttributePredicate) => updateAt(path, next);
+  return (
+    <div className={`recipe-attr-row${problem && !quiet ? " has-problem" : ""}`}>
+      <div className="recipe-attr-controls">
+        <span className="recipe-attr-type" title={t(TYPE_NAME_KEY[node.field_type])} aria-hidden="true">
+          {ATTRIBUTE_TYPE_GLYPH[node.field_type]}
+        </span>
+        <select
+          className="recipe-attr-field"
+          aria-label={t("recipes.attributeField")}
+          value={node.key}
+          onChange={(event) => {
+            const nextField = fields.find((entry) => entry.key === event.target.value);
+            if (nextField) update(newAttributePredicate(nextField));
+          }}
+        >
+          {!field ? <option value={node.key}>{node.key}</option> : null}
+          {fields.map((entry) => (
+            <option key={entry.key} value={entry.key}>
+              {entry.label}
+            </option>
+          ))}
+        </select>
+        <select
+          className="recipe-attr-operator"
+          aria-label={t("recipes.attributeOperator")}
+          value={node.operator}
+          onChange={(event) => update(withAttributeOperator(node, event.target.value as ConversationAttributeOperator))}
+        >
+          {ATTRIBUTE_OPERATORS[node.field_type].map((operator) => (
+            <option key={operator} value={operator}>{attributeOperatorLabel(node.field_type, operator, t)}</option>
+          ))}
+        </select>
+        <AttributeValueEditor node={node} field={field} update={update} t={t} />
+        <button
+          type="button"
+          className="recipe-condition-remove"
+          aria-label={t("recipes.attributeRemove")}
+          title={t("recipes.attributeRemove")}
+          onClick={() => updateAt(path, null)}
+        >
+          <RemoveGlyph />
+        </button>
+      </div>
+      {problem ? (
+        <p className={`recipe-attr-problem${quiet ? " is-quiet" : ""}`}>
+          {attributeProblemText(problem, node, field, t)}
+          {catalogProblem?.kind === "catalog_changed" && field?.catalog_version ? (
+            <button
+              type="button"
+              className="recipe-attr-inline"
+              onClick={() => update({ ...node, catalog_version: field.catalog_version })}
+            >
+              {t("recipes.attributeCatalogKeep")}
+            </button>
+          ) : null}
+          {catalogProblem?.kind === "type_changed" && field ? (
+            <button
+              type="button"
+              className="recipe-attr-inline"
+              onClick={() => update(newAttributePredicate(field))}
+            >
+              {t("recipes.attributeUseCurrentType")}
+            </button>
+          ) : null}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function AttributeValueEditor({
+  node,
+  field,
+  update,
+  t,
+}: {
+  node: AttributePredicate;
+  field: ConversationFieldOptionDefinition | undefined;
+  update: (next: AttributePredicate) => void;
+  t: Translate;
+}) {
+  if (operatorTakesNoValue(node.operator)) return null;
+  const options = node.field_type === "enum" ? field?.options ?? [] : [];
+  if (options.length > 0 && node.operator !== "between") {
+    const multi = node.operator === "in";
+    const picked = multi ? node.values ?? [] : node.value ? [node.value] : [];
+    const capped = multi && picked.length >= ATTRIBUTE_FILTER_MAX_IN_VALUES;
+    const drop = (value: string) => update(multi
+      ? { ...node, values: picked.filter((entry) => entry !== value) }
+      : { ...node, value: "" });
+    return (
+      <div className="recipe-attr-options" role={multi ? "group" : "radiogroup"} aria-label={t("recipes.attributeValue")}>
+        {options.map((option) => {
+          const on = picked.includes(option.value);
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role={multi ? "checkbox" : "radio"}
+              aria-checked={on}
+              className={`recipe-attr-option${on ? " is-on" : ""}`}
+              disabled={capped && !on}
+              onClick={() => update(multi
+                ? { ...node, values: on ? picked.filter((value) => value !== option.value) : [...picked, option.value] }
+                : { ...node, value: option.value })}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+        {attributeUnknownOptionValues(node, field).map((value) => (
+          <span key={value} className="recipe-attr-token is-invalid">
+            {value}
+            <button
+              type="button"
+              aria-label={t("recipes.attributeRemoveValue", { value })}
+              onClick={() => drop(value)}
+            >
+              <RemoveGlyph />
+            </button>
+          </span>
+        ))}
+      </div>
+    );
+  }
+  if (node.operator === "in") return <AttributeTokenInput node={node} update={update} t={t} />;
+  if (node.operator === "between") {
+    return (
+      <span className="recipe-attr-range">
+        <AttributeScalarInput
+          type={node.field_type}
+          value={node.min}
+          label={t("recipes.attributeMin")}
+          onChange={(min) => update({ ...node, min: min || undefined })}
+          t={t}
+        />
+        <span>{t("recipes.attributeRangeTo")}</span>
+        <AttributeScalarInput
+          type={node.field_type}
+          value={node.max}
+          label={t("recipes.attributeMax")}
+          onChange={(max) => update({ ...node, max: max || undefined })}
+          t={t}
+        />
+      </span>
+    );
+  }
+  return (
+    <AttributeScalarInput
+      type={node.field_type}
+      value={node.value}
+      label={t("recipes.attributeValue")}
+      onChange={(value) => update({ ...node, value })}
+      t={t}
+    />
+  );
+}
+
+function AttributeScalarInput({
+  type,
+  value,
+  label,
+  onChange,
+  t,
+}: {
+  type: ConversationFieldType;
+  value: string | undefined;
+  label: string;
+  onChange: (value: string) => void;
+  t: Translate;
+}) {
+  if (type === "date") {
+    return <input type="date" className="recipe-attr-value" aria-label={label} value={value ?? ""}
+      onChange={(event) => onChange(event.target.value)} />;
+  }
+  if (type === "datetime") {
+    return <input type="datetime-local" className="recipe-attr-value" aria-label={label}
+      value={datetimeToLocalInput(value)} onChange={(event) => onChange(localInputToDatetime(event.target.value))} />;
+  }
+  return (
+    <input
+      className="recipe-attr-value"
+      aria-label={label}
+      inputMode={type === "number" ? "decimal" : undefined}
+      maxLength={ATTRIBUTE_FILTER_VALUE_LIMIT}
+      placeholder={t(type === "number" ? "recipes.attributeNumberPlaceholder" : "recipes.attributeTextPlaceholder")}
+      value={value ?? ""}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+
+const TOKEN_SEPARATOR = /[,\uff0c\n]/;
+
+function AttributeTokenInput({
+  node,
+  update,
+  t,
+}: {
+  node: AttributePredicate;
+  update: (next: AttributePredicate) => void;
+  t: Translate;
+}) {
+  const [text, setText] = useState("");
+  const values = node.values ?? [];
+  const capped = values.length >= ATTRIBUTE_FILTER_MAX_IN_VALUES;
+  const commit = (raw: string) => {
+    const parts = raw.split(TOKEN_SEPARATOR).map((part) => part.trim()).filter(Boolean);
+    setText("");
+    if (parts.length === 0) return;
+    update({ ...node, values: [...new Set([...values, ...parts])].slice(0, ATTRIBUTE_FILTER_MAX_IN_VALUES) });
+  };
+  const placeholderKey: MessageKey = node.field_type === "date"
+    ? "recipes.attributeTokensDatePlaceholder"
+    : node.field_type === "number"
+      ? "recipes.attributeTokensNumberPlaceholder"
+      : "recipes.attributeTokensPlaceholder";
+  return (
+    <div className="recipe-attr-tokens">
+      {values.map((value) => (
+        <span
+          key={value}
+          className={`recipe-attr-token${isAttributeValueValid(node.field_type, value) ? "" : " is-invalid"}`}
+        >
+          {value}
+          <button
+            type="button"
+            aria-label={t("recipes.attributeRemoveValue", { value })}
+            onClick={() => update({ ...node, values: values.filter((entry) => entry !== value) })}
+          >
+            <RemoveGlyph />
+          </button>
+        </span>
+      ))}
+      <input
+        aria-label={t("recipes.attributeValues")}
+        disabled={capped}
+        maxLength={ATTRIBUTE_FILTER_VALUE_LIMIT}
+        placeholder={values.length ? undefined : t(placeholderKey)}
+        value={text}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (TOKEN_SEPARATOR.test(next)) commit(next);
+          else setText(next);
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.key === "Process") return;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commit(text);
+          } else if (event.key === "Backspace" && !text && values.length) {
+            update({ ...node, values: values.slice(0, -1) });
+          }
+        }}
+        onBlur={() => commit(text)}
+      />
+    </div>
   );
 }
 

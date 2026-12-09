@@ -1938,10 +1938,10 @@ export function ConsoleApp() {
     setRecipeSeed(null);
   }, []);
   const recipeSources = useMemo(() => {
-    const kindsBySource = new Map(
+    const catalogsBySource = new Map(
       (engine?.catalog ?? []).map((item) => [
         item.source ?? item.connector_type,
-        item.unit_kinds ?? [],
+        item,
       ]),
     );
     return [
@@ -1954,7 +1954,8 @@ export function ConsoleApp() {
     ].map(([id, label]) => ({
       id,
       label,
-      unit_kinds: kindsBySource.get(id) ?? [],
+      unit_kinds: catalogsBySource.get(id)?.unit_kinds ?? [],
+      conversation_fields: catalogsBySource.get(id)?.conversation_fields ?? [],
     }));
   }, [engine]);
 

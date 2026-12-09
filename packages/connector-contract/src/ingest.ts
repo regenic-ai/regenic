@@ -192,6 +192,16 @@ export interface PollResult {
    * A later poll replaces the previous snapshot for the same source.
    */
   timing?: ConnectorTimingSample[];
+  /**
+   * Column bags for a page that has no records.
+   * The kernel stores them before committing the cursor.
+   * A page that already stamps the bag onto a record omits this.
+   */
+  conversation_updates?: Array<{
+    thread_id: string;
+    attributes: Record<string, string>;
+    observed_at: string;
+  }>;
 }
 
 export interface BackfillRange {

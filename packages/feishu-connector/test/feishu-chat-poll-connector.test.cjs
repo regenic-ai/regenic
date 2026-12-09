@@ -13,6 +13,7 @@ const {
   feishuMentionText,
   feishuOutgoingBody,
   feishuPlainMentionNames,
+  feishuConversationAttributes,
   feishuConversationKind,
   lastFeishuInbound,
   nextFeishuCursor,
@@ -64,6 +65,10 @@ function createConnector(client, extras = {}) {
   });
 }
 
+function surfaceOf(record) {
+  return JSON.parse(record.content.find((part) => part.role === "metadata").text);
+}
+
 function textItem(overrides = {}) {
   return {
     message_id: "om_1",
@@ -74,6 +79,38 @@ function textItem(overrides = {}) {
     ...overrides,
   };
 }
+
+describe("feishu conversation columns", () => {
+  it("declares the five columns and fills a bag from one chat read", () => {
+    assert.deepEqual(
+      feishuChatDriver.subjectCatalog().conversation_fields.map((field) => field.key),
+      ["chat_mode", "external", "description", "chat_tag", "user_count"],
+    );
+    assert.deepEqual(feishuConversationAttributes({
+      chat_mode: "group",
+      external: false,
+      description: " 华东客户 ",
+      chat_tag: "customer_service",
+      user_count: "18",
+    }), {
+      chat_mode: "group",
+      external: "internal",
+      description: "华东客户",
+      chat_tag: "customer_service",
+      user_count: "18",
+    });
+    assert.deepEqual(feishuConversationAttributes({
+      conversation_mode: "topic",
+      external: true,
+      user_count: "02",
+    }), {
+      chat_mode: "topic",
+      external: "external",
+    });
+    assert.equal(feishuConversationAttributes(null), undefined);
+    assert.equal(feishuConversationAttributes({}), undefined);
+  });
+});
 
 describe("feishuConversationKind", () => {
   it("does not default an unknown chat to group", () => {
@@ -173,6 +210,100 @@ describe("FeishuChatPollConnector", () => {
     );
     assert.equal(result.next_cursor, result.batch.next_cursor);
     assert.equal(result.has_more, true);
+  });
+
+  it("stamps conversation columns on the newest record only", async () => {
+    let reads = 0;
+    const connector = createConnector({
+      async listMessages() {
+        return {
+          items: [
+            textItem({ message_id: "om_old", create_time: "1723420800000" }),
+            textItem({ message_id: "om_new", create_time: "1723420900000", body: { content: JSON.stringify({ text: "Later" }) } }),
+          ],
+          has_more: false,
+        };
+      },
+      async getChat() {
+        reads += 1;
+        return {
+          chat_id: "oc_1",
+          name: "客户群",
+          chat_mode: "group",
+          external: true,
+          description: "华东客户",
+          chat_tag: "customer_service",
+          user_count: "18",
+        };
+      },
+    });
+    const result = await connector.poll(null);
+    assert.equal(reads, 1);
+    assert.equal(result.batch.records.length, 2);
+    const older = surfaceOf(result.batch.records[0]);
+    const newer = surfaceOf(result.batch.records[1]);
+    assert.equal(older.conversation_attributes, undefined);
+    assert.deepEqual(newer.conversation_attributes, {
+      chat_mode: "group",
+      external: "external",
+      description: "华东客户",
+      chat_tag: "customer_service",
+      user_count: "18",
+    });
+  });
+
+  it("publishes a column change when the chat has no new message", async () => {
+    let members = "18";
+    const connector = createConnector({
+      async listMessages() {
+        return { items: [], has_more: false };
+      },
+      async getChat() {
+        return {
+          chat_id: "oc_1",
+          name: "客户群",
+          chat_mode: "group",
+          external: true,
+          description: "华东客户",
+          chat_tag: "customer_service",
+          user_count: members,
+        };
+      },
+    });
+    const seeded = {
+      value: JSON.stringify({ recent_seeded: true, start_time: "1723420900" }),
+    };
+    const first = await connector.poll(seeded);
+    assert.equal(first.batch.records.length, 0);
+    assert.equal(first.conversation_updates?.length, 1);
+    assert.equal(first.conversation_updates[0].thread_id, "feishu:oc_1");
+    assert.equal(first.conversation_updates[0].attributes.user_count, "18");
+    assert.equal(first.conversation_updates[0].observed_at, "2026-08-12T00:00:00.000Z");
+    const again = await connector.poll({ value: first.next_cursor });
+    assert.equal(again.conversation_updates, undefined);
+    members = "19";
+    const changed = await connector.poll({ value: again.next_cursor });
+    assert.equal(changed.batch.records.length, 0);
+    assert.equal(changed.conversation_updates?.length, 1);
+    assert.equal(changed.conversation_updates[0].attributes.user_count, "19");
+    assert.equal(
+      changed.conversation_updates[0].observed_at,
+      first.conversation_updates[0].observed_at,
+    );
+  });
+
+  it("keeps the messages when the chat read fails", async () => {
+    const connector = createConnector({
+      async listMessages() {
+        return { items: [textItem()], has_more: false };
+      },
+      async getChat() {
+        throw new Error("chat unavailable");
+      },
+    });
+    const result = await connector.poll(null);
+    assert.equal(result.batch.records.length, 1);
+    assert.equal(surfaceOf(result.batch.records[0]).conversation_attributes, undefined);
   });
 
   it("does not stamp group when chat_mode is still unknown", async () => {

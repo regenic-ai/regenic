@@ -44,6 +44,8 @@ import {
   type PromptAnswer,
   createSessionTaskExecutor,
   type Recipe,
+  type RecipeMatch,
+  type RecipeTriggerKind,
   type SearchAnswerRecord,
   type TaskExecutor,
   type WorkItemCreation,
@@ -70,7 +72,7 @@ import { PersonalWorkChannel } from "./personal-work-channel";
 import { PersonalWorkDispatch } from "./personal-work-dispatch";
 import { workInboxFaces, type WorkInboxFace } from "./personal-work-faces";
 import { PersonalWorkFlush } from "./personal-work-flush";
-import { normalizeRecipe, type RecipeInput } from "./personal-work-recipe";
+import { normalizeMatch, normalizeRecipe, type RecipeInput } from "./personal-work-recipe";
 import {
   delay,
   isWorkTickShutdown,
@@ -882,6 +884,122 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   async listFlows(): Promise<FlowView[]> {
     return (await this.listRecipes()).map(flowViewFromRecipe);
+  }
+
+  async previewConversationAttributeMatch(input: {
+    match?: unknown;
+    trigger_kind?: unknown;
+  }): Promise<{ count: number; sample_ids: string[] }> {
+    if (!input.match || typeof input.match !== "object" || Array.isArray(input.match)) {
+      throw new PersonalConnectorError("invalid_config", "match is required", 400);
+    }
+    const match = normalizeMatch(input.match as RecipeMatch);
+    if (!match.attribute_filter) {
+      throw new PersonalConnectorError("invalid_config", "attribute_filter is required", 400);
+    }
+    const triggerKind: RecipeTriggerKind =
+      input.trigger_kind === "push" ||
+      input.trigger_kind === "pull" ||
+      input.trigger_kind === "manual" ||
+      input.trigger_kind === "attribute_change"
+        ? input.trigger_kind
+        : "push";
+    const source = match.source?.trim() ?? "";
+    const threadId = match.thread_id?.trim() ?? "";
+    if (!source && !threadId) {
+      throw new PersonalConnectorError("invalid_config", "source or thread_id is required", 400);
+    }
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const sweepQuery = {
+      heads: true as const,
+      sweep: true,
+      ...(source ? { source } : {}),
+      ...(threadId ? { thread_ids: [threadId] } : {}),
+      attribute_filter: match.attribute_filter,
+    };
+    const needsContentMatch = Boolean(
+      match.record_class ||
+      match.thread_facet ||
+      match.unit_kind ||
+      match.text_contains ||
+      match.text_excludes ||
+      match.title_contains ||
+      match.title_excludes
+    );
+    if (!needsContentMatch) {
+      const [count, samples] = await Promise.all([
+        authority.countInboxSweep(orgId, sweepQuery),
+        authority.listInboxSweep(orgId, { ...sweepQuery, limit: 3 }),
+      ]);
+      return {
+        count,
+        sample_ids: samples.flatMap((item) =>
+          item.event.thread_id ? [item.event.thread_id] : []
+        ),
+      };
+    }
+    const prefs = new Map(
+      (await authority.listConversationPrefs(orgId)).map((pref) => [pref.thread_id, pref]),
+    );
+    const matchWithoutAttributes = { ...match, attribute_filter: undefined };
+    const sampleIds: string[] = [];
+    let count = 0;
+    let before: string | undefined;
+    let before_id: string | undefined;
+    while (true) {
+      const page = await authority.listInboxSweep(orgId, {
+        ...sweepQuery,
+        limit: 200,
+        ...(before ? { before, before_id } : {}),
+      });
+      const hashes = page.flatMap((item) =>
+        item.event.content_hash ? [item.event.content_hash] : []
+      );
+      const bodies = await resolveInboxBodies(
+        authority,
+        this.runtime.requireHost().get("blobs"),
+        hashes,
+        "meta",
+      );
+      for (const item of page) {
+        const id = item.event.thread_id;
+        if (!id) continue;
+        const body = item.event.content_hash
+          ? bodies.get(item.event.content_hash)
+          : undefined;
+        const surface = body?.surface;
+        const record_class = recordClassFromType(surface?.type) ?? "utterance";
+        const subject = {
+          record_class,
+          thread_facet: projectThreadFacet({
+            record_class,
+            type: surface?.type,
+            prompts: false,
+            hint: surface?.thread_facet,
+          }),
+          source: item.event.source,
+          thread_id: id,
+          body_text: body?.body_text,
+          title: recipeConversationTitle({
+            customTitle: prefs.get(id)?.title,
+            conversationLabel: surface?.conversation_label,
+          }),
+          ...(normalizeUnitKind(surface?.unit_kind)
+            ? { unit_kind: normalizeUnitKind(surface?.unit_kind) }
+            : {}),
+        };
+        if (!recipeMatches(matchWithoutAttributes, subject, triggerKind)) continue;
+        count += 1;
+        if (sampleIds.length < 3) sampleIds.push(id);
+      }
+      if (page.length < 200) break;
+      const oldest = page.at(-1)?.event;
+      if (!oldest) break;
+      before = oldest.occurred_at;
+      before_id = oldest.id;
+    }
+    return { count, sample_ids: sampleIds };
   }
 
   async listRecipes(): Promise<RecipeView[]> {

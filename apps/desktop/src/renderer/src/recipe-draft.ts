@@ -1,5 +1,4 @@
 import { scheduledPullNextRun } from "../../../../../packages/domain/src/pull-schedule.ts";
-import { visibleScopeMatch } from "../../../../../packages/domain/src/recipe-match.ts";
 import { formatChatTime, formatNextRunWhen, formatTime } from "./format.ts";
 import { KernelRequestError } from "./kernel-request.ts";
 import { configForRecipeEdit, configFromCatalog } from "./recipe-params.ts";
@@ -9,6 +8,7 @@ import {
   previewRecipeMatch,
   recipeOutranks,
   recipesCanShareSubject,
+  visibleScopeMatch,
 } from "./recipe-preview.ts";
 import {
   DEFAULT_AT_MINUTE,
@@ -21,9 +21,16 @@ import {
   type ScheduleMode,
 } from "./schedule.ts";
 import type { MessageKey } from "../../shared/i18n.ts";
+import {
+  summarizeAttributeFilter,
+  type AttributeSummaryText,
+} from "./attribute-filter-ui.ts";
 import type {
   ExecutorCatalogEntry,
   RecipeConversationOption,
+  ConversationAttributeFilter,
+  ConversationAttributeOperator,
+  ConversationFieldType,
   RecipeLastRun,
   RecipeMatch,
   RecipeSeed,
@@ -34,6 +41,26 @@ import type {
 } from "./types";
 
 export type RecipeScope = "tasks" | "source" | "thread";
+
+export function attributeOperatorLabel(
+  type: ConversationFieldType,
+  operator: ConversationAttributeOperator,
+  t: Translate,
+): string {
+  const temporal = (type === "date" || type === "datetime")
+    && (operator === "gt" || operator === "gte" || operator === "lt" || operator === "lte");
+  return t((temporal ? `recipes.attributeOpTime.${operator}` : `recipes.attributeOp.${operator}`) as MessageKey);
+}
+
+export function attributeSummaryText(t: Translate): AttributeSummaryText {
+  return {
+    operator: (operator, type) => attributeOperatorLabel(type, operator, t),
+    and: t("recipes.attributeSummaryAnd"),
+    or: t("recipes.attributeSummaryOr"),
+    list: t("recipes.attributeSummaryList"),
+    range: (min, max) => t("recipes.attributeSummaryRange", { min, max }),
+  };
+}
 
 export type Translate = (
   key: MessageKey,
@@ -110,6 +137,7 @@ export function triggerChoices(
     { id: "push", label: t("recipes.triggerPush") },
     { id: "pull", label: t("recipes.triggerPull") },
     { id: "manual", label: t("recipes.triggerManual") },
+    { id: "attribute_change", label: t("recipes.triggerAttributeChange") },
   ];
 }
 
@@ -119,6 +147,9 @@ export function triggerHint(kind: RecipeTriggerKind, t: Translate): string {
   }
   if (kind === "manual") {
     return t("recipes.triggerManualHint");
+  }
+  if (kind === "attribute_change") {
+    return t("recipes.triggerAttributeChangeHint");
   }
   return t("recipes.triggerPushHint");
 }
@@ -163,6 +194,7 @@ export interface RecipeDraft {
   text_excludes: string;
   title_contains: string;
   title_excludes: string;
+  attribute_filter?: ConversationAttributeFilter;
   executor_type: string;
   config: Record<string, string>;
   can_write_back: boolean;
@@ -197,6 +229,7 @@ export function emptyDraft(executorType = ""): RecipeDraft {
     text_excludes: "",
     title_contains: "",
     title_excludes: "",
+    attribute_filter: undefined,
     executor_type: executorType,
     config: {},
     can_write_back: true,
@@ -361,6 +394,7 @@ export function draftFromRecipe(
     text_excludes: recipe.match.text_excludes ?? "",
     title_contains: recipe.match.title_contains ?? "",
     title_excludes: recipe.match.title_excludes ?? "",
+    attribute_filter: recipe.match.attribute_filter,
     executor_type: recipe.executor_type,
     config: configForRecipeEdit(catalog, config),
     can_write_back: recipe.can_write_back,
@@ -386,6 +420,7 @@ export function draftMatch(draft: RecipeDraft): RecipeMatch {
     ...(draft.scope === "source" && draft.title_excludes.trim()
       ? { title_excludes: draft.title_excludes }
       : {}),
+    ...(draft.attribute_filter ? { attribute_filter: draft.attribute_filter } : {}),
   };
 }
 
@@ -418,6 +453,9 @@ export function draftTrigger(draft: RecipeDraft): RecipeView["trigger"] {
   if (draft.trigger_kind === "manual") {
     return { kind: "manual" };
   }
+  if (draft.trigger_kind === "attribute_change") {
+    return { kind: "attribute_change" };
+  }
   return { kind: "push", coalesce: draft.coalesce };
 }
 
@@ -434,6 +472,9 @@ function matchIsSpecific(match: RecipeMatch): boolean {
 export function canAutoStart(match: RecipeMatch, draft: RecipeDraft): boolean {
   if (draft.trigger_kind === "pull") {
     return Boolean(matchIsSpecific(match) && draft.interval_ms);
+  }
+  if (draft.trigger_kind === "attribute_change") {
+    return Boolean(matchIsSpecific(match) && match.attribute_filter);
   }
   return matchIsSpecific(match);
 }
@@ -581,11 +622,15 @@ export function recipeChain(
     ...(recipe.match.title_excludes
       ? [t("recipes.filterTitleExcludesSummary", { text: recipe.match.title_excludes })]
       : []),
+    ...columnConditionCopy(recipe, sources, t),
   ].join(" · ");
-  const trigger =
-    kind === "pull"
-      ? scheduleCopy(recipe.trigger, t)
-      : t(kind === "manual" ? "recipes.triggerManual" : "recipes.triggerPush");
+  const trigger = kind === "pull"
+    ? scheduleCopy(recipe.trigger, t)
+    : t(kind === "manual"
+      ? "recipes.triggerManual"
+      : kind === "attribute_change"
+        ? "recipes.triggerAttributeChange"
+        : "recipes.triggerPush");
   const handler =
     recipe.max_concurrent && recipe.max_concurrent > 0
       ? `${executor} · ${t("recipes.outcomeConcurrent", { count: String(recipe.max_concurrent) })}`
@@ -796,6 +841,18 @@ export function nextRunCopy(recipe: RecipeView, t: Translate, now = new Date()):
     return t("recipes.nextRun", { when: next });
   }
   return null;
+}
+
+function columnConditionCopy(
+  recipe: RecipeView,
+  sources: RecipeSourceOption[],
+  t: Translate,
+): string[] {
+  const root = recipe.match.attribute_filter?.root;
+  if (!root) return [];
+  const fields = sources.find((source) => source.id === recipe.match.source)?.conversation_fields ?? [];
+  const summary = summarizeAttributeFilter(root, fields, attributeSummaryText(t));
+  return summary ? [summary] : [];
 }
 
 function matchWhenCopy(

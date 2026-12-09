@@ -49,6 +49,7 @@ export function workSubjectFromEvent(input: {
   prior_facet?: ThreadFacet;
   body_text?: string;
   title?: string;
+  attributes?: Readonly<Record<string, string>> | null;
 }): RecipeSubject | undefined {
   const record_class = recordClassFromType(input.type);
   if (!record_class) {
@@ -68,6 +69,7 @@ export function workSubjectFromEvent(input: {
     thread_id: input.thread_id,
     body_text: input.body_text,
     title: input.title,
+    attributes: input.attributes,
     ...(unit_kind ? { unit_kind } : {}),
   };
 }

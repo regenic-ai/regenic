@@ -39,12 +39,16 @@ async function fixture(t, options = {}) {
   await authority.putRecipe(recipe);
   let starts = 0;
   let lastTaskInstruction;
+  let lastEvidence = "";
+  let lastAttributeChange;
   const executor = {
     executor_type: "test",
     capabilities: () => ({}),
     async start(input) {
       starts++;
       lastTaskInstruction = input.task_instruction;
+      lastEvidence = input.evidence_text ?? "";
+      lastAttributeChange = input.attribute_change;
       return { status: "running", external_run_id: `execution-${starts}` };
     },
   };
@@ -83,6 +87,9 @@ async function fixture(t, options = {}) {
         external_id: `${scopeId}:message-${sequence}`, scope_id: scopeId,
         ...(options.unit_kind ? { unit_kind: options.unit_kind } : {}),
         ...(options.scopeName ? { scope_name: options.scopeName } : {}),
+        ...(options.conversationAttributes !== undefined
+          ? { conversation_attributes: options.conversationAttributes }
+          : {}),
         occurred_at: new Date(Date.parse(now) + sequence * 1000).toISOString(),
         actor_id: "person", type: options.type ?? "task", text,
       })],
@@ -101,6 +108,8 @@ async function fixture(t, options = {}) {
     ingest,
     starts: () => starts,
     taskInstruction: () => lastTaskInstruction,
+    evidence: () => lastEvidence,
+    attributeChange: () => lastAttributeChange,
     now,
   };
 }
@@ -1032,5 +1041,188 @@ describe("recipe text filters", () => {
     await f.dispatch.startItem({ ...item, head_event_id: undefined }, f.recipe);
     assert.equal(f.starts(), 0);
     assert.equal((await f.authority.listWorkRuns(ORG)).length, 0);
+  });
+});
+
+describe("conversation attribute change recipes", () => {
+  it("previews the complete recipe match, not only its column condition", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "status",
+        field_type: "enum",
+        operator: "eq",
+        value: "open",
+      },
+    };
+    const f = await fixture(t);
+    await f.ingest("one", {
+      scopeId: "design",
+      scopeName: "Design review",
+      conversationAttributes: { status: "open" },
+    });
+    await f.ingest("two", {
+      scopeId: "sales",
+      scopeName: "Sales review",
+      conversationAttributes: { status: "open" },
+    });
+    const preview = await f.service.previewConversationAttributeMatch({
+      match: {
+        source: "test-chat",
+        title_contains: "Design",
+        attribute_filter: filter,
+      },
+      trigger_kind: "attribute_change",
+    });
+    assert.equal(preview.count, 1);
+    assert.deepEqual(preview.sample_ids, ["test-chat:design"]);
+  });
+
+  it("triggers on every relevant matching change and carries a monotonic ordinal", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "status",
+        field_type: "enum",
+        operator: "eq",
+        value: "open",
+      },
+    };
+    const f = await fixture(t, {
+      match: { source: "test-chat", attribute_filter: filter },
+      trigger: { kind: "attribute_change" },
+    });
+
+    await f.ingest("pending", { conversationAttributes: { status: "pending" } });
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 0);
+
+    await f.ingest("opened", { conversationAttributes: { status: "open" } });
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 1);
+    let items = await f.authority.listWorkItems(ORG);
+    assert.equal(items.find((item) => item.trigger_context)?.trigger_context.ordinal, 1);
+    assert.match(f.evidence(), /Column change 1/);
+    assert.match(f.evidence(), /status: open/);
+    assert.equal(f.attributeChange().ordinal, 1);
+    assert.deepEqual(f.attributeChange().after, { status: "open" });
+
+    await f.ingest("pending again", { conversationAttributes: { status: "pending" } });
+    await f.dispatch.fillOpenSlots();
+    await f.ingest("opened again", { conversationAttributes: { status: "open" } });
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 2);
+    items = await f.authority.listWorkItems(ORG);
+    assert.deepEqual(
+      items.flatMap((item) => item.trigger_context ? [item.trigger_context.ordinal] : []).sort(),
+      [1, 2],
+    );
+  });
+
+  it("evaluates queued changes against each event snapshot", async (t) => {
+    const f = await fixture(t, {
+      match: {
+        source: "test-chat",
+        attribute_filter: {
+          version: 1,
+          root: {
+            kind: "predicate",
+            key: "status",
+            field_type: "enum",
+            operator: "eq",
+            value: "open",
+          },
+        },
+      },
+      trigger: { kind: "attribute_change" },
+    });
+    await f.ingest("pending", { conversationAttributes: { status: "pending" } });
+    await f.dispatch.fillOpenSlots();
+    await f.ingest("opened", { conversationAttributes: { status: "open" } });
+    await f.ingest("closed before dispatch", {
+      conversationAttributes: { status: "closed" },
+    });
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 1);
+    const item = (await f.authority.listWorkItems(ORG))
+      .find((candidate) => candidate.trigger_context);
+    assert.deepEqual(item.trigger_context.after, { status: "open" });
+  });
+
+  it("does not replay changes collected while automation is disabled", async (t) => {
+    const f = await fixture(t, {
+      match: {
+        source: "test-chat",
+        attribute_filter: {
+          version: 1,
+          root: {
+            kind: "predicate",
+            key: "status",
+            field_type: "enum",
+            operator: "eq",
+            value: "open",
+          },
+        },
+      },
+      trigger: { kind: "attribute_change" },
+    });
+    await f.ingest("baseline", { conversationAttributes: { status: "pending" } });
+    const previous = process.env.REGENIC_ATTRIBUTE_AUTOMATION;
+    process.env.REGENIC_ATTRIBUTE_AUTOMATION = "0";
+    t.after(() => {
+      if (previous === undefined) delete process.env.REGENIC_ATTRIBUTE_AUTOMATION;
+      else process.env.REGENIC_ATTRIBUTE_AUTOMATION = previous;
+    });
+    await f.ingest("opened while disabled", {
+      conversationAttributes: { status: "open" },
+    });
+    await f.dispatch.fillOpenSlots();
+    delete process.env.REGENIC_ATTRIBUTE_AUTOMATION;
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 0);
+    assert.deepEqual(await f.authority.listPendingConversationAttributeChanges(ORG), []);
+  });
+
+  it("runs every matching column-change rule once for the same change", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "status",
+        field_type: "enum",
+        operator: "eq",
+        value: "open",
+      },
+    };
+    const f = await fixture(t, {
+      match: { source: "test-chat", attribute_filter: filter },
+      trigger: { kind: "attribute_change" },
+    });
+    await f.authority.putRecipe(normalizeRecipe({
+      id: "narrower",
+      name: "Narrower",
+      match: {
+        source: "test-chat",
+        thread_id: "test-chat:room",
+        attribute_filter: filter,
+      },
+      trigger: { kind: "attribute_change" },
+      executor_type: "test",
+    }, ORG, f.now));
+    await f.ingest("baseline", { conversationAttributes: { status: "pending" } });
+    await f.ingest("opened", { conversationAttributes: { status: "open" } });
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 2);
+    const items = (await f.authority.listWorkItems(ORG))
+      .filter((item) => item.trigger_context);
+    assert.deepEqual(items.map((item) => item.recipe_id).sort(), ["filtered", "narrower"]);
+    assert.deepEqual(
+      items.map((item) => item.trigger_context.ordinal).sort(),
+      [1, 1],
+    );
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 2);
   });
 });

@@ -111,6 +111,13 @@ export interface FeishuChat {
   name?: string;
   chat_mode?: FeishuChatMode;
   p2p_target_id?: string;
+  /** Set when Feishu reports `topic`. Sync still treats that chat as a group. */
+  conversation_mode?: "topic";
+  description?: string;
+  external?: boolean;
+  chat_tag?: string;
+  /** Canonical integer string, such as `12`. */
+  user_count?: string;
 }
 
 export interface FeishuChatPage {
@@ -127,7 +134,7 @@ export interface FeishuImClient {
     types?: FeishuChatMode[];
     names?: boolean;
   }): Promise<FeishuChatPage>;
-  getChat?(chatId: string): Promise<FeishuChat | null>;
+  getChat?(chatId: string, options?: { maxAgeMs?: number }): Promise<FeishuChat | null>;
   sendText(input: {
     chat_id: string;
     text: string;
@@ -687,14 +694,15 @@ export class LarkCliClient implements FeishuImClient {
     };
   }
 
-  async getChat(chatId: string): Promise<FeishuChat | null> {
+  async getChat(chatId: string, options?: { maxAgeMs?: number }): Promise<FeishuChat | null> {
     const id = chatId.trim();
     if (!id) {
       return null;
     }
+    const maxAge = chatInfoMaxAge(options?.maxAgeMs);
     const cached = chatInfoCache.get(id);
     const now = Date.now();
-    if (cached && now - cached.at < CHAT_INFO_TTL_MS) {
+    if (cached && now - cached.at < maxAge) {
       return cached.chat ? { ...cached.chat } : null;
     }
     try {
@@ -1605,6 +1613,9 @@ function parseChat(value: unknown): FeishuChat[] {
   }
   const chatMode = stringValue(value.chat_mode);
   const p2pTargetId = stringValue(value.p2p_target_id);
+  const description = stringValue(value.description)?.trim();
+  const chatTag = stringValue(value.chat_tag)?.trim();
+  const userCount = memberCount(value.user_count);
   return [
     {
       chat_id: value.chat_id,
@@ -1612,8 +1623,30 @@ function parseChat(value: unknown): FeishuChat[] {
       chat_mode:
         chatMode === "p2p" || chatMode === "group" ? chatMode : undefined,
       ...(p2pTargetId ? { p2p_target_id: p2pTargetId } : {}),
+      ...(chatMode === "topic" ? { conversation_mode: "topic" as const } : {}),
+      ...(description ? { description } : {}),
+      ...(typeof value.external === "boolean" ? { external: value.external } : {}),
+      ...(chatTag ? { chat_tag: chatTag } : {}),
+      ...(userCount ? { user_count: userCount } : {}),
     },
   ];
+}
+
+const MEMBER_COUNT = /^(?:0|[1-9]\d*)$/;
+
+function memberCount(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) {
+    return MEMBER_COUNT.test(String(value)) ? String(value) : undefined;
+  }
+  const text = stringValue(value)?.trim();
+  return text && MEMBER_COUNT.test(text) ? text : undefined;
+}
+
+function chatInfoMaxAge(requested: number | undefined): number {
+  if (requested === undefined || !Number.isFinite(requested) || requested <= 0) {
+    return CHAT_INFO_TTL_MS;
+  }
+  return Math.min(CHAT_INFO_TTL_MS, requested);
 }
 
 const USER_NAME_TTL_MS = 10 * 60 * 1000;

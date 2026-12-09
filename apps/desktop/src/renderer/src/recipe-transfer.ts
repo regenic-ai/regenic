@@ -1,11 +1,15 @@
 import { flowConfigFromFields, type FlowWireConfig } from "./flow-wire.ts";
 import type {
+  ConversationAttributeFilter,
+  ConversationAttributeFilterNode,
+  ConversationAttributeOperator,
+  ConversationFieldType,
   RecipeMatch,
   RecipeTrigger,
   RecipeView,
 } from "./types";
 
-export const RECIPE_BUNDLE_VERSION = 2;
+export const RECIPE_BUNDLE_VERSION = 3;
 
 export interface RecipeTransferItem {
   name: string;
@@ -105,7 +109,102 @@ function parseMatch(value: unknown): RecipeMatch | null {
   if (typeof value.unit_kind === "string" && value.unit_kind.trim()) {
     match.unit_kind = value.unit_kind.trim();
   }
+  if (value.attribute_filter !== undefined) {
+    const filter = parseAttributeFilter(value.attribute_filter);
+    if (!filter) return null;
+    match.attribute_filter = filter;
+  }
   return match;
+}
+
+function parseAttributeFilter(value: unknown): ConversationAttributeFilter | null {
+  if (!isRecord(value) || value.version !== 1) return null;
+  const state = { predicates: 0 };
+  const root = parseAttributeNode(value.root, 1, state);
+  return root && state.predicates > 0 ? { version: 1, root } : null;
+}
+
+function parseAttributeNode(
+  value: unknown,
+  depth: number,
+  state: { predicates: number },
+): ConversationAttributeFilterNode | null {
+  if (!isRecord(value) || depth > 3) return null;
+  if (value.kind === "group") {
+    if (
+      (value.operator !== "and" && value.operator !== "or") ||
+      !Array.isArray(value.children) ||
+      value.children.length === 0
+    ) return null;
+    const children = value.children.map((child) =>
+      parseAttributeNode(child, depth + 1, state)
+    );
+    if (children.some((child) => child === null)) return null;
+    return {
+      kind: "group",
+      operator: value.operator,
+      children: children as ConversationAttributeFilterNode[],
+    };
+  }
+  const fieldTypes = ["text", "number", "date", "datetime", "enum"] as const;
+  const operators = [
+    "eq", "ne", "in", "contains", "not_contains", "between",
+    "lt", "lte", "gt", "gte", "empty", "not_empty",
+  ] as const;
+  if (
+    value.kind !== "predicate" ||
+    typeof value.key !== "string" ||
+    !/^[a-z][a-z0-9_]{0,31}$/.test(value.key) ||
+    !fieldTypes.includes(value.field_type as (typeof fieldTypes)[number]) ||
+    !operators.includes(value.operator as (typeof operators)[number])
+  ) return null;
+  state.predicates += 1;
+  if (state.predicates > 32) return null;
+  const requiredString = (input: unknown) =>
+    typeof input === "string" && input.trim().length > 0 && input.trim().length <= 200;
+  const optionalString = (input: unknown) => input === undefined || requiredString(input);
+  const fieldType = value.field_type as ConversationFieldType;
+  const operator = value.operator as ConversationAttributeOperator;
+  const allowed = fieldType === "text"
+    ? ["eq", "ne", "in", "contains", "not_contains", "empty", "not_empty"]
+    : fieldType === "enum"
+      ? ["eq", "ne", "in", "empty", "not_empty"]
+      : ["eq", "ne", "in", "between", "lt", "lte", "gt", "gte", "empty", "not_empty"];
+  if (
+    !allowed.includes(operator) ||
+    !optionalString(value.value) ||
+    !optionalString(value.min) ||
+    !optionalString(value.max) ||
+    !optionalString(value.catalog_version) ||
+    (value.values !== undefined && (
+      !Array.isArray(value.values) ||
+      value.values.length === 0 ||
+      value.values.length > 100 ||
+      value.values.some((item) => !requiredString(item))
+    ))
+  ) return null;
+  if (
+    (operator === "in" && !Array.isArray(value.values)) ||
+    (operator === "between" && value.min === undefined && value.max === undefined) ||
+    (operator !== "in" && operator !== "between" &&
+      operator !== "empty" && operator !== "not_empty" &&
+      !requiredString(value.value))
+  ) return null;
+  return {
+    kind: "predicate",
+    key: value.key,
+    field_type: fieldType,
+    operator,
+    ...(typeof value.value === "string" ? { value: value.value.trim() } : {}),
+    ...(Array.isArray(value.values)
+      ? { values: value.values.map((item) => String(item).trim()) }
+      : {}),
+    ...(typeof value.min === "string" ? { min: value.min.trim() } : {}),
+    ...(typeof value.max === "string" ? { max: value.max.trim() } : {}),
+    ...(typeof value.catalog_version === "string"
+      ? { catalog_version: value.catalog_version.trim() }
+      : {}),
+  };
 }
 
 function parseTrigger(value: unknown): RecipeTrigger | null {
@@ -162,6 +261,9 @@ function parseTrigger(value: unknown): RecipeTrigger | null {
   if (value.kind === "manual") {
     return { kind: "manual" };
   }
+  if (value.kind === "attribute_change") {
+    return { kind: "attribute_change" };
+  }
   if (value.kind === "push") {
     return { kind: "push", coalesce: value.coalesce !== false };
   }
@@ -178,7 +280,7 @@ export function parseRecipeBundle(raw: string): ParsedRecipeBundle {
   if (!isRecord(parsed)) {
     throw new Error("invalid_bundle");
   }
-  if (parsed.version !== RECIPE_BUNDLE_VERSION) {
+  if (parsed.version !== 2 && parsed.version !== RECIPE_BUNDLE_VERSION) {
     throw new Error("unsupported_version");
   }
   if (!Array.isArray(parsed.flows) || parsed.flows.length === 0) {
@@ -193,7 +295,7 @@ export function parseRecipeBundle(raw: string): ParsedRecipeBundle {
     recipes.push(next);
   }
   return {
-    version: RECIPE_BUNDLE_VERSION,
+    version: parsed.version,
     exported_at:
       typeof parsed.exported_at === "string" && parsed.exported_at.trim()
         ? parsed.exported_at

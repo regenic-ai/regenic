@@ -829,6 +829,75 @@ describe("LarkCliClient", () => {
     assert.equal(feishuChatOptionLabel(page.items[1]), "Direct · Ada");
   });
 
+  it("keeps conversation columns from a chat read and leaves topic in the group sync", () => {
+    const page = parseChatPage({
+      chats: [
+        {
+          chat_id: "oc_ext",
+          name: "客户群",
+          chat_mode: "group",
+          chat_status: "normal",
+          description: "  华东客户  ",
+          external: true,
+          chat_tag: "customer_service",
+          user_count: "18",
+        },
+        {
+          chat_id: "oc_topic",
+          name: "话题",
+          chat_mode: "topic",
+          chat_status: "normal",
+          external: false,
+          user_count: 3,
+        },
+        {
+          chat_id: "oc_bad",
+          name: "Bad count",
+          chat_mode: "group",
+          chat_status: "normal",
+          user_count: "02",
+        },
+      ],
+    });
+    assert.deepEqual(page.items.map((chat) => ({
+      chat_id: chat.chat_id,
+      chat_mode: chat.chat_mode,
+      conversation_mode: chat.conversation_mode,
+      description: chat.description,
+      external: chat.external,
+      chat_tag: chat.chat_tag,
+      user_count: chat.user_count,
+    })), [
+      {
+        chat_id: "oc_ext",
+        chat_mode: "group",
+        conversation_mode: undefined,
+        description: "华东客户",
+        external: true,
+        chat_tag: "customer_service",
+        user_count: "18",
+      },
+      {
+        chat_id: "oc_topic",
+        chat_mode: undefined,
+        conversation_mode: "topic",
+        description: undefined,
+        external: false,
+        chat_tag: undefined,
+        user_count: "3",
+      },
+      {
+        chat_id: "oc_bad",
+        chat_mode: "group",
+        conversation_mode: undefined,
+        description: undefined,
+        external: undefined,
+        chat_tag: undefined,
+        user_count: undefined,
+      },
+    ]);
+  });
+
   it("fills a nameless p2p chat from p2p_target_id", async () => {
     resetFeishuChatListCache();
     resetFeishuUserNameCache();

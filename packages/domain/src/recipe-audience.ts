@@ -8,7 +8,7 @@
  * This file has no imports so the desktop renderer can load it directly.
  */
 export function recipeCoversConversation(input: {
-  trigger: "push" | "pull" | "manual";
+  trigger: "push" | "pull" | "manual" | "attribute_change";
   /** Result of the kernel match for this conversation. False when there is no subject. */
   matched: boolean;
   /** This rule was told to stop following the conversation. */

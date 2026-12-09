@@ -422,6 +422,54 @@ export function mergeFeishuDisplayNames(
   return merged;
 }
 
+const FEISHU_CONVERSATION_MODES = new Set(["group", "p2p", "topic"]);
+const FEISHU_MEMBER_COUNT = /^(?:0|[1-9]\d*)$/;
+
+/** Fields already parsed from a Feishu chat. The poll stamps these onto one record. */
+export interface FeishuConversationColumnSource {
+  chat_mode?: string;
+  conversation_mode?: string;
+  external?: boolean;
+  description?: string;
+  chat_tag?: string;
+  user_count?: string;
+}
+
+/**
+ * The five conversation columns Feishu can fill from one chat read.
+ * Absent fields stay off the bag. An empty result does not clear a stored bag.
+ */
+export function feishuConversationAttributes(
+  chat: FeishuConversationColumnSource | null | undefined,
+): Record<string, string> | undefined {
+  if (!chat) {
+    return undefined;
+  }
+  const attributes: Record<string, string> = {};
+  const mode = chat.conversation_mode || chat.chat_mode;
+  if (mode && FEISHU_CONVERSATION_MODES.has(mode)) {
+    attributes.chat_mode = mode;
+  }
+  if (chat.external === true) {
+    attributes.external = "external";
+  } else if (chat.external === false) {
+    attributes.external = "internal";
+  }
+  const description = chat.description?.trim();
+  if (description) {
+    attributes.description = description;
+  }
+  const tag = chat.chat_tag?.trim();
+  if (tag) {
+    attributes.chat_tag = tag;
+  }
+  const count = chat.user_count?.trim();
+  if (count && FEISHU_MEMBER_COUNT.test(count)) {
+    attributes.user_count = count;
+  }
+  return Object.keys(attributes).length > 0 ? attributes : undefined;
+}
+
 export function feishuConversationKind(
   chatMode: string | undefined,
 ): "group" | "direct" | undefined {

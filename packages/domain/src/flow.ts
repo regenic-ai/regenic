@@ -277,7 +277,12 @@ function parseStandard(value: unknown): FlowStandardRef {
 }
 
 function parseTrigger(value: unknown): RecipeTrigger {
-  if (!isRecord(value) || (value.kind !== "push" && value.kind !== "pull" && value.kind !== "manual")) {
+  if (!isRecord(value) || (
+    value.kind !== "push" &&
+    value.kind !== "pull" &&
+    value.kind !== "manual" &&
+    value.kind !== "attribute_change"
+  )) {
     throw new FlowConfigError("Flow trigger is required");
   }
   const trigger: RecipeTrigger = { kind: value.kind };

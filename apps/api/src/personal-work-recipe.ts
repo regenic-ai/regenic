@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import {
   isRecordClass,
   isThreadFacet,
+  ConversationAttributeFilterError,
   normalizeRecipeMaxConcurrent,
+  normalizeConversationAttributeFilter,
   normalizeRecipeTrigger,
   normalizeUnitKind,
   recipeMatchIsSpecific,
@@ -51,6 +53,23 @@ export function normalizeRecipe(
   }
   const match = normalizeMatch(input.match ?? existing?.match ?? {});
   const trigger = normalizeRecipeTrigger(input.trigger ?? existing?.trigger, match);
+  if (trigger.kind === "attribute_change" && !match.attribute_filter) {
+    throw new PersonalConnectorError(
+      "invalid_config",
+      "attribute_change recipes need an attribute filter",
+      400,
+    );
+  }
+  if (
+    trigger.kind === "attribute_change" &&
+    process.env.REGENIC_ATTRIBUTE_AUTOMATION === "0"
+  ) {
+    throw new PersonalConnectorError(
+      "invalid_config",
+      "Conversation column automation is disabled",
+      409,
+    );
+  }
   if (recipeSpecificity(match) === 0 || !recipeMatchIsSpecific(match)) {
     throw new PersonalConnectorError(
       "invalid_config",
@@ -119,7 +138,16 @@ export function normalizeRecipe(
   };
 }
 
-function normalizeMatch(match: RecipeMatch): RecipeMatch {
+export function normalizeMatch(match: RecipeMatch): RecipeMatch {
+  let attribute_filter: RecipeMatch["attribute_filter"];
+  try {
+    attribute_filter = normalizeConversationAttributeFilter(match.attribute_filter);
+  } catch (error) {
+    if (error instanceof ConversationAttributeFilterError) {
+      throw new PersonalConnectorError("invalid_config", error.message, 400);
+    }
+    throw error;
+  }
   for (const key of ["text_contains", "text_excludes", "title_contains", "title_excludes"] as const) {
     if (
       match[key] !== undefined &&
@@ -159,5 +187,6 @@ function normalizeMatch(match: RecipeMatch): RecipeMatch {
     ...(match.text_excludes !== undefined ? { text_excludes: match.text_excludes } : {}),
     ...(match.title_contains !== undefined ? { title_contains: match.title_contains } : {}),
     ...(match.title_excludes !== undefined ? { title_excludes: match.title_excludes } : {}),
+    ...(attribute_filter ? { attribute_filter } : {}),
   });
 }
