@@ -506,9 +506,10 @@ export async function rememberConversationNames(
     const current = await db.queryOne<{
       display_name: string | null;
       attributes_json: Record<string, string> | null;
+      attributes_observed_at: unknown;
       source: string;
     }>(
-      `SELECT th.display_name, th.attributes_json, e.source
+      `SELECT th.display_name, th.attributes_json, th.attributes_observed_at, e.source
        FROM thread_heads th
        JOIN events e ON e.id = th.face_event_id
        WHERE th.org_id = $1 AND th.thread_id = $2
@@ -519,13 +520,26 @@ export async function rememberConversationNames(
     if (!current) continue;
     const next = usableConversationName(name.display_name, threadId);
     const rename = Boolean(next && shouldRememberConversationName(current.display_name, name, threadId));
-    const replaceAttributes = name.attributes !== undefined;
+    const observedAt = name.attributes_observed_at?.trim() || null;
+    const currentObservedAt = current.attributes_observed_at instanceof Date
+      ? current.attributes_observed_at.toISOString()
+      : current.attributes_observed_at
+        ? String(current.attributes_observed_at)
+        : null;
+    const storedObservedAt = observedAt ?? currentObservedAt;
+    const replaceAttributes = name.attributes !== undefined && (
+      !observedAt ||
+      !currentObservedAt ||
+      observedAt >= currentObservedAt
+    );
     if (!rename && !replaceAttributes) continue;
     const attributes = conversationAttributesJson(name.attributes);
     if (rename && replaceAttributes) {
       await db.query(
-        `UPDATE thread_heads SET display_name = $1, attributes_json = $2::jsonb WHERE org_id = $3 AND thread_id = $4`,
-        [next, attributes, orgId, threadId],
+        `UPDATE thread_heads
+         SET display_name = $1, attributes_json = $2::jsonb, attributes_observed_at = $3
+         WHERE org_id = $4 AND thread_id = $5`,
+        [next, attributes, storedObservedAt, orgId, threadId],
         client,
       );
     } else if (rename) {
@@ -536,8 +550,9 @@ export async function rememberConversationNames(
       );
     } else {
       await db.query(
-        `UPDATE thread_heads SET attributes_json = $1::jsonb WHERE org_id = $2 AND thread_id = $3`,
-        [attributes, orgId, threadId],
+        `UPDATE thread_heads SET attributes_json = $1::jsonb, attributes_observed_at = $2
+         WHERE org_id = $3 AND thread_id = $4`,
+        [attributes, storedObservedAt, orgId, threadId],
         client,
       );
     }

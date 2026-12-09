@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 101;
+export const LATEST_SCHEMA_VERSION = 102;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2303,7 +2303,23 @@ export const MIGRATIONS = [
           WHEN j.value NOT GLOB '*[^0-9.-]*'
             AND j.value GLOB '*[0-9]*'
             AND j.value NOT LIKE '%.%.%'
-            AND j.value NOT LIKE '%-%-%'
+            AND (
+              instr(j.value, '-') = 0 OR (
+                substr(j.value, 1, 1) = '-'
+                AND instr(substr(j.value, 2), '-') = 0
+              )
+            )
+            AND j.value NOT LIKE '.%'
+            AND j.value NOT LIKE '-.%'
+            AND j.value NOT LIKE '%.'
+            AND (
+              (CASE WHEN substr(j.value, 1, 1) = '-'
+                THEN substr(j.value, 2) ELSE j.value END) = '0'
+              OR (CASE WHEN substr(j.value, 1, 1) = '-'
+                THEN substr(j.value, 2) ELSE j.value END) LIKE '0.%'
+              OR (CASE WHEN substr(j.value, 1, 1) = '-'
+                THEN substr(j.value, 2) ELSE j.value END) NOT LIKE '0%'
+            )
           THEN CAST(j.value AS REAL)
           ELSE NULL
         END,
@@ -2341,5 +2357,9 @@ export const MIGRATIONS = [
       FROM recipe_attribute_trigger_state
       WHERE ordinal > 0;
     `,
+  },
+  {
+    version: 102,
+    sql: `ALTER TABLE thread_heads ADD COLUMN attributes_observed_at TEXT`,
   },
 ] as const;

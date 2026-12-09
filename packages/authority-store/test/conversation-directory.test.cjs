@@ -204,6 +204,39 @@ describe("conversation directory", () => {
 });
 
 describe("conversation attribute automation storage", () => {
+  it("does not backfill malformed SQLite numbers into the typed index", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-attribute-backfill-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const store = new SqliteAuthorityStore(path);
+    const at = "2026-12-09T06:00:00.000Z";
+    await store.commitIngest({
+      appends: [event("backfill-event", "backfill", at)],
+      dispositions: [decision("backfill-event", at)],
+    });
+    store.close();
+    const db = new Database(path);
+    db.prepare(`UPDATE thread_heads SET attributes_json = '{"score":"1-2"}'`).run();
+    db.exec(`
+      DROP TABLE recipe_attribute_trigger_events;
+      DROP TABLE recipe_attribute_trigger_state;
+      DROP TABLE conversation_attribute_changes;
+      DROP TABLE conversation_attribute_index;
+      DROP TABLE conversation_field_catalogs;
+      PRAGMA user_version = 99;
+    `);
+    db.close();
+    const migrated = new SqliteAuthorityStore(path);
+    migrated.close();
+    const verified = new Database(path, { readonly: true });
+    const row = verified.prepare(
+      `SELECT raw_value, number_value FROM conversation_attribute_index WHERE field_key = 'score'`,
+    ).get();
+    verified.close();
+    assert.equal(row.raw_value, "1-2");
+    assert.equal(row.number_value, null);
+  });
+
   it("indexes typed cells, filters sweeps, emits durable changes, and replays ordinals", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-attributes-"));
     roots.push(root);
@@ -220,7 +253,20 @@ describe("conversation attribute automation storage", () => {
       display_name: "",
       kind: "conversation",
       attributes: { status: "open", score: "12.5", due: "2026-12-10" },
+      attributes_observed_at: "2026-12-10T06:00:00.000Z",
     }]);
+    await store.rememberConversationNames("local-owner", [{
+      thread_id: head.event.thread_id,
+      display_name: "",
+      kind: "conversation",
+      attributes: { status: "closed" },
+      attributes_observed_at: "2026-12-09T06:00:00.000Z",
+    }]);
+    assert.deepEqual(
+      (await store.getConversationAttributes("local-owner", [head.event.thread_id]))
+        .get(head.event.thread_id),
+      { status: "open", score: "12.5", due: "2026-12-10" },
+    );
 
     const filter = {
       version: 1,

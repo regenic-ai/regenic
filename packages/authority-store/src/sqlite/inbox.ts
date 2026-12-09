@@ -422,7 +422,7 @@ export function rememberConversationNames(
   names: readonly ConversationNameUpdate[],
 ): void {
   const read = db.prepare(
-    `SELECT th.display_name, th.attributes_json, e.source
+    `SELECT th.display_name, th.attributes_json, th.attributes_observed_at, e.source
      FROM thread_heads th
      JOIN events e ON e.id = th.face_event_id
      WHERE th.org_id = ? AND th.thread_id = ?`,
@@ -431,10 +431,12 @@ export function rememberConversationNames(
     `UPDATE thread_heads SET display_name = ? WHERE org_id = ? AND thread_id = ?`,
   );
   const writeAttributes = db.prepare(
-    `UPDATE thread_heads SET attributes_json = ? WHERE org_id = ? AND thread_id = ?`,
+    `UPDATE thread_heads SET attributes_json = ?, attributes_observed_at = ?
+     WHERE org_id = ? AND thread_id = ?`,
   );
   const writeBoth = db.prepare(
-    `UPDATE thread_heads SET display_name = ?, attributes_json = ? WHERE org_id = ? AND thread_id = ?`,
+    `UPDATE thread_heads SET display_name = ?, attributes_json = ?, attributes_observed_at = ?
+     WHERE org_id = ? AND thread_id = ?`,
   );
   const deleteIndex = db.prepare(
     `DELETE FROM conversation_attribute_index WHERE org_id = ? AND thread_id = ?`,
@@ -461,17 +463,26 @@ export function rememberConversationNames(
       const current = read.get(orgId, threadId) as {
         display_name: string | null;
         attributes_json: string | null;
+        attributes_observed_at: string | null;
         source: string;
       } | undefined;
       if (!current) continue;
       const next = usableConversationName(name.display_name, threadId);
       const rename = Boolean(next && shouldRememberConversationName(current.display_name, name, threadId));
-      const replaceAttributes = name.attributes !== undefined;
+      const observedAt = name.attributes_observed_at?.trim() || null;
+      const storedObservedAt = observedAt ?? current.attributes_observed_at;
+      const replaceAttributes = name.attributes !== undefined && (
+        !observedAt ||
+        !current.attributes_observed_at ||
+        observedAt >= current.attributes_observed_at
+      );
       if (!rename && !replaceAttributes) continue;
       const attributes = conversationAttributesJson(name.attributes);
-      if (rename && replaceAttributes) writeBoth.run(next, attributes, orgId, threadId);
+      if (rename && replaceAttributes) {
+        writeBoth.run(next, attributes, storedObservedAt, orgId, threadId);
+      }
       else if (rename) writeName.run(next, orgId, threadId);
-      else writeAttributes.run(attributes, orgId, threadId);
+      else writeAttributes.run(attributes, storedObservedAt, orgId, threadId);
       if (replaceAttributes && current.attributes_json !== attributes) {
         const before = parseConversationAttributeJson(current.attributes_json);
         const after = name.attributes ?? {};

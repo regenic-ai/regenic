@@ -2344,6 +2344,10 @@ export class SqliteAuthorityStore
             const tableStart = migration.sql.indexOf("CREATE TABLE conversation_field_catalogs");
             this.database.exec(migration.sql.slice(tableStart));
           }
+        } else if (migration.version === 102) {
+          if (!this.columnExists("thread_heads", "attributes_observed_at")) {
+            this.database.exec(migration.sql);
+          }
         } else if (migration.version === 97) {
           // This database was already migrated, then its version was rewound
           // so an older checkout could open it. The column and triggers remain.
