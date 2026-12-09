@@ -722,6 +722,13 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("getConversationAttributes", [orgId, threadIds]);
   }
 
+  async readConversationAttributeDetail(
+    orgId: string,
+    threadId: string,
+  ): Promise<import("@regenic/domain").ConversationAttributeDetail | null> {
+    return this.reader.call("readConversationAttributeDetail", [orgId, threadId]);
+  }
+
   async listPendingConversationAttributeChanges(
     orgId: string,
     limit?: number,

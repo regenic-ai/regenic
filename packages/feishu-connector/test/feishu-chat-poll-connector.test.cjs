@@ -99,6 +99,7 @@ describe("feishu conversation columns", () => {
       chat_tag: "customer_service",
       user_count: "18",
     });
+    assert.equal(feishuConversationAttributes({ chat_tag: "no_tag", chat_mode: "group" })?.chat_tag, undefined);
     assert.deepEqual(feishuConversationAttributes({
       conversation_mode: "topic",
       external: true,

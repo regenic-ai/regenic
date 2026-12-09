@@ -82,6 +82,64 @@
   margin-left: auto;
 }
 
+.thread-attributes {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.thread-attributes-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.thread-attribute-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  margin: 0;
+}
+
+.thread-attribute {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.thread-attribute.is-text {
+  flex-basis: 100%;
+}
+
+.thread-attribute dt {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.thread-attribute dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.thread-attribute dd.is-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.thread-attribute dd.is-unknown {
+  color: var(--muted);
+  font-weight: 500;
+}
+
 .thread-title {
   display: block;
   min-width: 0;

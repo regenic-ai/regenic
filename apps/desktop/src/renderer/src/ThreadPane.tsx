@@ -24,6 +24,7 @@ import { ThreadRunCard } from "./ThreadRuns";
 import { PromptHandoffDock } from "./PromptHandoffDock";
 import { ThreadPromptPanel } from "./ThreadPromptPanel";
 import { threadSyncLabel, threadSyncTone } from "./format";
+import { ThreadAttributes } from "./ThreadAttributes";
 import { inboxListNavDelta, isTypingShortcutTarget, latestMessage, type InboxThread } from "./inbox";
 import {
   messageRole,
@@ -803,6 +804,7 @@ export const ThreadPane = memo(function ThreadPane({
             }}
           />
         ) : null}
+        <ThreadAttributes threadId={thread.id} />
       </header>
       {locateUnavailable || findMiss ? <p role="status" className="muted">{t("search.locateUnavailable")}</p> : null}
       <ThreadMessageList

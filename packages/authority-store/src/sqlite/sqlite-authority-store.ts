@@ -1109,6 +1109,36 @@ export class SqliteAuthorityStore
     return result;
   }
 
+  async readConversationAttributeDetail(
+    orgId: string,
+    threadId: string,
+  ): Promise<import("@regenic/domain").ConversationAttributeDetail | null> {
+    const id = threadId.trim();
+    if (!id) return null;
+    const row = this.database.prepare(
+      `SELECT attributes_json, attributes_observed_at FROM thread_heads
+       WHERE org_id = ? AND thread_id = ?`,
+    ).get(orgId, id) as { attributes_json: string | null; attributes_observed_at: string | null } | undefined;
+    if (!row) return null;
+    let attributes: Record<string, string> = {};
+    if (row.attributes_json) {
+      try {
+        const value = JSON.parse(row.attributes_json) as unknown;
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+          attributes = Object.fromEntries(
+            Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+          );
+        }
+      } catch {
+        attributes = {};
+      }
+    }
+    return {
+      attributes,
+      observed_at: row.attributes_observed_at,
+    };
+  }
+
   async listPendingConversationAttributeChanges(
     orgId: string,
     limit = 100,

@@ -55,6 +55,7 @@ export const AUTHORITY_READ_METHODS = [
   "listInboxSweep",
   "searchConversationDirectory",
   "getConversationAttributes",
+  "readConversationAttributeDetail",
   "listPendingConversationAttributeChanges",
   "summarizeInbox",
   "listConversationPrefs",

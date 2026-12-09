@@ -68,6 +68,7 @@ import {
 } from "./inbox-body";
 import { catalogMembersFromStreams } from "./connector-sync-members";
 import { CatalogProbeCache } from "./catalog-probe-cache";
+import { conversationAttributePanel, type ConversationAttributePanel } from "./conversation-attribute-view";
 import { PersonalConnectorError } from "./personal-errors";
 import { loadRememberedTaskStamps } from "./personal-task-stamp";
 import { wrapDriverError } from "./personal-connector-poll";
@@ -433,6 +434,40 @@ export class PersonalInboxService implements OnModuleDestroy {
     @Inject(KernelRuntimeService)
     private readonly kernelRuntime: KernelRuntimeService,
   ) {}
+
+  async conversationAttributes(
+    threadId: string,
+    locale: CopyLocale = DEFAULT_COPY_LOCALE,
+  ): Promise<ConversationAttributePanel | null> {
+    const trimmed = threadId.trim();
+    let thread;
+    try {
+      thread = parseConversationThread(trimmed);
+    } catch {
+      throw new PersonalConnectorError(
+        "invalid_thread",
+        "thread_id must look like source:target",
+        400,
+      );
+    }
+    if (!this.runtime.isReady()) return null;
+    const id = threadIdOf(thread);
+    const detail = await this.runtime
+      .requireHost()
+      .get("authority")
+      .readConversationAttributeDetail(this.runtime.orgId(), id);
+    if (!detail) return null;
+    const catalog = catalogFromDrivers(this.drivers, process.env, locale)
+      .find((item) => item.source === thread.source);
+    return conversationAttributePanel({
+      threadId: id,
+      source: thread.source,
+      sourceLabel: catalog?.title || thread.source,
+      observedAt: detail.observed_at,
+      attributes: detail.attributes,
+      fields: catalog?.conversation_fields ?? [],
+    });
+  }
 
   openAttachment(eventId: string, partIndex: number) {
     const host = this.runtime.requireHost();
