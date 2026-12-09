@@ -240,7 +240,7 @@ export class PersonalContextService {
   }
 
   private async searchExpandedObserved(input: unknown) {
-    const body = strictBody(input, new Set(["query", "kind", "limit", "filters", "context", "app_class"]));
+    const body = strictBody(input, new Set(["query", "kind", "sort", "limit", "filters", "context", "app_class"]));
     const appClass = requireSearchAppClass(body.app_class);
     const context = body.context === undefined
       ? {}
@@ -264,6 +264,7 @@ export class PersonalContextService {
     const search = await this.search({
       query: body.query,
       ...(body.kind === undefined ? {} : { kind: body.kind }),
+      ...(body.sort === undefined ? {} : { sort: body.sort }),
       limit,
       app_class: appClass,
       ...(requestedFilters === undefined ? {} : { filters: requestedFilters }),

@@ -29,18 +29,27 @@ const boundaryProperty = {
 const TOOLS = [
   tool(
     "search_conversations",
-    "Search ordinary app chats and files. Agent and executor sessions are left out unless app_class is \"agent\" or \"all\". Returns bounded conversation windows plus exact file matches in items[].matches; file-only hits have no message anchor. Unlocated semantic hits remain Event-level evidence.",
+    "Search ordinary app chats and files. Agent and executor sessions are left out unless app_class is \"agent\" or \"all\". Returns bounded conversation windows plus exact file matches in items[].matches; file-only hits have no message anchor. Unlocated semantic hits remain Event-level evidence. Choose sort from the question: newest for the latest match, oldest for the earliest, relevance when wording matters more than time (the default). When the question names a source, conversation, sender, or time window, pass that in filters instead of leaving it only in the query. Times are ISO-8601.",
     {
       query: stringProperty(),
       app_class: { type: "string", enum: ["app", "agent", "all"] },
       kind: { type: "string", enum: ["all", "messages", "files"] },
+      sort: {
+        type: "string",
+        enum: ["relevance", "newest", "oldest"],
+        description: "relevance ranks by the match and is the default. newest and oldest keep that end of the matches by occurred_at.",
+      },
       limit: integerProperty(1, 20),
       filters: {
         type: "object",
         additionalProperties: false,
+        description: "Bounds applied before ranking.",
         properties: {
-          sources: arrayProperty(stringProperty()),
-          thread_ids: arrayProperty(stringProperty()),
+          sources: { ...arrayProperty(stringProperty()), description: "Connector sources." },
+          thread_ids: { ...arrayProperty(stringProperty()), description: "Limit to these conversations." },
+          actor_ids: { ...arrayProperty(stringProperty()), description: "Limit to these senders." },
+          occurred_after: { ...stringProperty(), description: "Inclusive start, ISO-8601." },
+          occurred_before: { ...stringProperty(), description: "Inclusive end, ISO-8601." },
         },
       },
       context: {

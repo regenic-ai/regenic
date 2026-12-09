@@ -13,8 +13,12 @@ import {
   searchMessageText,
   searchSnippetPreview,
   searchWindowRequest,
+  isSearchPeriod,
+  isSearchSort,
   type SearchAnswerFilters,
   type SearchAppClass,
+  type SearchPeriod,
+  type SearchSort,
   type SearchWindowTarget,
 } from "./context-search";
 import { KernelRequestError } from "./kernel-request";
@@ -32,6 +36,7 @@ import type {
 import { isMessageKey, type MessageKey } from "../../shared/messages";
 
 const RECENT_KEY = "regenic.search.recent";
+const SORT_KEY = "regenic.search.sort";
 const RECENT_LIMIT = 8;
 const DEFAULT_LIMIT = 10;
 const INFORMATIONAL_FLAGS = new Set(["model_absent", "graph_absent", "rerank_absent"]);
@@ -45,6 +50,15 @@ function visibleSearchQuery(value: string): string {
 function searchTimingKey(id: string): MessageKey {
   const key = `search.timing.${id}`;
   return isMessageKey(key) ? key : "search.timing.other";
+}
+
+function loadSort(): SearchSort {
+  try {
+    const value = localStorage.getItem(SORT_KEY);
+    return value && isSearchSort(value) ? value : "newest";
+  } catch {
+    return "newest";
+  }
 }
 
 function loadRecent(): string[] {
@@ -87,6 +101,8 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
   const { t, locale } = useLocale();
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | "messages" | "files">("all");
+  const [sort, setSort] = useState<SearchSort>(loadSort);
+  const [period, setPeriod] = useState<SearchPeriod>("any");
   const [appClass, setAppClass] = useState<SearchAppClass>("app");
   const [source, setSource] = useState("");
   const [sources, setSources] = useState<Array<{ value: string; label: string }>>([]);
@@ -100,6 +116,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
   const [recent, setRecent] = useState<string[]>(loadRecent);
   const [result, setResult] = useState<PersonalExpandedSearchResult | null>(null);
   const [submitted, setSubmitted] = useState("");
+  const [submittedSort, setSubmittedSort] = useState<SearchSort>("newest");
   const [submittedFilters, setSubmittedFilters] = useState<SearchAnswerFilters | null>(null);
   const [submittedAppClass, setSubmittedAppClass] = useState<SearchAppClass>("app");
   const [busy, setBusy] = useState(false);
@@ -125,6 +142,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
       setBusy(false); setResult(null); setCards([]); setError(null);
       setOpening(null); setLoadingMore(null); setElapsed(null); setStartedAt(null);
       setSearchingQuery(""); setSubmittedFilters(null);
+      setSubmittedSort("newest");
       setSubmittedAppClass("app");
     };
     const unsubscribe = window.regenic?.onApiOriginChanged(reset);
@@ -133,17 +151,34 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
     };
   }, []);
 
-  const activeFilters = (source.trim() ? 1 : 0) + (lockedThreadId ? 0 : thread.trim() ? 1 : 0) + (limit !== DEFAULT_LIMIT ? 1 : 0);
+  const activeFilters = (source.trim() ? 1 : 0) + (lockedThreadId ? 0 : thread.trim() ? 1 : 0)
+    + (period !== "any" ? 1 : 0) + (limit !== DEFAULT_LIMIT ? 1 : 0);
 
   function cancel() {
     pending.current?.abort(); pending.current = null; setBusy(false);
   }
 
+  function chooseSort(value: SearchSort) {
+    setSort(value);
+    try { localStorage.setItem(SORT_KEY, value); } catch { /* storage unavailable */ }
+    if (query.trim() && (result || submitted)) {
+      void search(query, { source, thread, limit, period }, kind, appClass, value);
+    }
+  }
+
+  function choosePeriod(value: SearchPeriod) {
+    setPeriod(value);
+    if (query.trim() && (result || submitted)) {
+      void search(query, { source, thread, limit, period: value }, kind, appClass, sort);
+    }
+  }
+
   async function search(
     text = query,
-    filters = { source, thread, limit },
+    filters: { source: string; thread: string; limit: number; period?: SearchPeriod } = { source, thread, limit, period },
     searchKind = kind,
     searchAppClass = appClass,
+    searchSort = sort,
   ) {
     const scopedThread = lockedThreadId ?? filters.thread;
     pending.current?.abort();
@@ -159,6 +194,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
       const now = new Date();
       const searchInput = contextSearchInput(
         text, filters.source, scopedThread, filters.limit, searchKind, now, searchAppClass,
+        false, searchSort, filters.period ?? period,
       );
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
       const next = await searchPersonalContext(searchInput, signal).catch((caught: unknown) => {
@@ -180,6 +216,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
             }
           : null;
         setSubmitted(originalQuery); setSubmittedFilters(answerFilters);
+        setSubmittedSort(searchSort);
         setSubmittedAppClass(searchAppClass);
         if (searchInput.limit !== limit) setLimit(searchInput.limit);
         setElapsed(Math.round(performance.now() - started));
@@ -259,7 +296,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
   }
 
   function clearFilters() {
-    setSource(""); setThread(""); setThreadTitle(""); setLimit(DEFAULT_LIMIT);
+    setSource(""); setThread(""); setThreadTitle(""); setLimit(DEFAULT_LIMIT); setPeriod("any");
   }
 
   useEffect(() => {
@@ -403,6 +440,14 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
                 }}>{t(`search.appClass.${value}`)}</button>
             ))}
           </div>
+          <div className="search-recent" role="group" aria-label={t("search.sort")}>
+            {(["relevance", "newest", "oldest"] as const).map((value) => (
+              <button type="button" className="search-recent-chip" key={value}
+                aria-pressed={sort === value} onClick={() => chooseSort(value)}>
+                {t(`search.sort.${value}`)}
+              </button>
+            ))}
+          </div>
           <button type="button" className={`link search-filter-toggle${filtersOpen ? " is-open" : ""}`}
             aria-expanded={filtersOpen} onClick={() => setFiltersOpen((value) => !value)}>
             {activeFilters ? t("search.filtersActive", { count: activeFilters }) : t("search.filters")}
@@ -441,6 +486,17 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
                 />
               </label>
             )}
+            <label className="field">{t("search.period")}
+              <MenuSelect
+                value={period}
+                ariaLabel={t("search.period")}
+                options={(["any", "day", "week", "month", "year"] as const).map((value) => ({
+                  value,
+                  label: t(`search.period.${value}`),
+                }))}
+                onChange={(value) => { if (isSearchPeriod(value)) choosePeriod(value); }}
+              />
+            </label>
             <label className="field">{t("search.limit")}
               <MenuSelect
                 value={String(limit)}
@@ -504,6 +560,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
           <>
             <div className="semantic-search-meta">
               <span className="search-summary">{summary}</span>
+              <span className="muted">{t(`search.sort.${submittedSort}`)}</span>
               <span className="muted">{t(`search.appClass.${submittedAppClass}`)}</span>
               <span className={`search-mode${result.generation ? " is-hybrid" : ""}`}
                 title={t(result.generation ? "search.hybridHint" : "search.lexicalHint")}>
@@ -597,7 +654,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
                   icon={<SearchIcon />}
                   title={t("search.emptyTitle")}
                   actions={activeFilters ? <button type="button" className="ghost" onClick={() => {
-                    clearFilters(); void search(submitted, { source: "", thread: "", limit: DEFAULT_LIMIT });
+                    clearFilters(); void search(submitted, { source: "", thread: "", limit: DEFAULT_LIMIT, period: "any" });
                   }}>{t("search.clearFiltersAndRetry")}</button> : null}
                 >
                   <p>{t("search.empty")}</p>

@@ -111,6 +111,9 @@ export class IndexedEventRetriever implements ContextRetriever {
       limit: scope.limit,
       authority_path: scope.authority_path,
       ...(plan.request.filters ? { filters: plan.request.filters } : {}),
+      ...(plan.request.search_sort && plan.request.search_sort !== "relevance"
+        ? { sort: plan.request.search_sort }
+        : {}),
       stamp: scope.stamp,
     });
     const flags = rankedDegradation(result);

@@ -11,6 +11,7 @@ import {
   hashContextBundlePayload,
   hashContextRequest,
   hashContextSnapshot,
+  compareSearchCandidateOrder,
   validateContextBundle,
   validateContextCandidate,
   validateContextRequest,
@@ -598,9 +599,7 @@ export class DeterministicContextEngine implements ContextEngine {
       }
       current.rank_score = rankScore(current.candidate, this.retrievalProfile);
     }
-    return [...byResource.values()].sort((left, right) =>
-      right.rank_score - left.rank_score || compare(left.candidate.candidate_id, right.candidate.candidate_id),
-    );
+    return [...byResource.values()].sort((left, right) => compareFused(request, left, right));
   }
 
   private assembleBudget(
@@ -625,8 +624,7 @@ export class DeterministicContextEngine implements ContextEngine {
     const orderedCandidates = [...candidates].sort((left, right) =>
       (sectionOrder.get(left.section) ?? Number.MAX_SAFE_INTEGER) -
         (sectionOrder.get(right.section) ?? Number.MAX_SAFE_INTEGER) ||
-      right.rank_score - left.rank_score ||
-      compare(left.candidate.candidate_id, right.candidate.candidate_id),
+      compareFused(request, left, right),
     );
     for (const candidate of orderedCandidates) {
       const ledger = sectionLedgers.get(candidate.section) ?? emptySectionLedger(candidate.section);
@@ -1342,6 +1340,22 @@ function validateProfiles(
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function compareFused(
+  request: ContextRequest,
+  left: ScoredRetrievedCandidate,
+  right: ScoredRetrievedCandidate,
+): number {
+  return compareSearchCandidateOrder(request.search_sort, {
+    rank_score: left.rank_score,
+    occurred_at: left.item.evidence[0]?.occurred_at ?? "",
+    candidate_id: left.candidate.candidate_id,
+  }, {
+    rank_score: right.rank_score,
+    occurred_at: right.item.evidence[0]?.occurred_at ?? "",
+    candidate_id: right.candidate.candidate_id,
+  });
 }
 
 function clone<T>(value: T): T {

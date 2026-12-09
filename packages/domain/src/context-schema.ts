@@ -38,6 +38,7 @@ import {
   CONTEXT_ALLOWED_USES,
   CONTEXT_ANCHOR_KINDS,
   CONTEXT_REQUEST_SCHEMA_VERSION,
+  CONTEXT_SEARCH_SORTS,
   type ContextRequest,
 } from "./context-request";
 import {
@@ -225,6 +226,7 @@ const contextFiltersSchema = z.object({
 export const ContextSearchInputSchema = z.object({
   query: querySchema,
   kind: z.enum(["all", "messages", "files"]).optional(),
+  sort: z.enum(CONTEXT_SEARCH_SORTS).optional(),
   filters: contextFiltersSchema.optional(),
   temporal: z.object({ mode: z.literal("current") }).strict().optional(),
   limit: positiveIntegerSchema.max(100).optional(),
@@ -241,6 +243,7 @@ export const ContextRequestSchema: z.ZodType<ContextRequest> = z
     allowed_uses: z.array(z.enum(CONTEXT_ALLOWED_USES)).min(1).max(CONTEXT_ALLOWED_USES.length),
     query: querySchema.optional(),
     search_kind: z.enum(["all", "messages", "files"]).optional(),
+    search_sort: z.enum(CONTEXT_SEARCH_SORTS).optional(),
     anchors: z
       .array(z.object({ kind: z.enum(CONTEXT_ANCHOR_KINDS), id: nonEmptyStringSchema }).strict())
       .max(100)

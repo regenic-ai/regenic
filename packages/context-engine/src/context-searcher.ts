@@ -53,6 +53,7 @@ export function contextSearchRequest(
     allowed_uses: ["display"],
     query: body.query.trim(),
     search_kind: body.kind ?? "all",
+    ...(body.sort && body.sort !== "relevance" ? { search_sort: body.sort } : {}),
     ...(body.filters ? { filters: body.filters } : {}),
     temporal: { mode: "current" },
     budget: { profile: "personal-search-v1", max_tokens: 8_000, max_items: limit, max_raw_evidence: limit },

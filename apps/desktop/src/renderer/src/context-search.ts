@@ -7,6 +7,34 @@ export interface SearchTimeRange {
 
 export type SearchAppClass = "app" | "agent" | "all";
 
+export const SEARCH_SORTS = ["relevance", "newest", "oldest"] as const;
+export type SearchSort = (typeof SEARCH_SORTS)[number];
+
+export const SEARCH_PERIODS = ["any", "day", "week", "month", "year"] as const;
+export type SearchPeriod = (typeof SEARCH_PERIODS)[number];
+
+export function isSearchSort(value: string): value is SearchSort {
+  return (SEARCH_SORTS as readonly string[]).includes(value);
+}
+
+export function isSearchPeriod(value: string): value is SearchPeriod {
+  return (SEARCH_PERIODS as readonly string[]).includes(value);
+}
+
+/** Explicit time window for the filter bar. A phrase in the query is left alone when the period is any. */
+export function searchPeriodRange(period: SearchPeriod, now = new Date()): SearchTimeRange | undefined {
+  const days = period === "day" ? 1
+    : period === "week" ? 7
+      : period === "month" ? 30
+        : period === "year" ? 365
+          : 0;
+  if (!days || !Number.isFinite(now.getTime())) return undefined;
+  return {
+    occurred_after: new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString(),
+    occurred_before: now.toISOString(),
+  };
+}
+
 export interface SearchAnswerFilters extends SearchTimeRange {
   sources?: string[];
   thread_ids?: string[];
@@ -107,24 +135,29 @@ export function contextSearchInput(
   now = new Date(),
   appClass: SearchAppClass = "app",
   literal = false,
+  sort: SearchSort = "relevance",
+  period: SearchPeriod = "any",
 ) {
-  if (!query.trim() || query.length > 8000 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
+  if (!query.trim() || query.length > 8000 || !Number.isInteger(limit) || limit < 1 || limit > 20
+    || !isSearchSort(sort) || !isSearchPeriod(period)) {
     throw new Error("search.invalid");
   }
   const plan = literal
     ? { query: query.trim(), intent: "lookup" as const }
     : planContextSearchQuery(query, now);
-  const effectiveLimit = plan.time_range && plan.intent !== "lookup"
+  const timeRange = searchPeriodRange(period, now) ?? plan.time_range;
+  const effectiveLimit = timeRange && plan.intent !== "lookup" && period === "any"
     ? Math.max(limit, 20)
     : limit;
   const filters = {
     ...(source.trim() ? { sources: [source.trim()] } : {}),
     ...(thread.trim() ? { thread_ids: [thread.trim()] } : {}),
-    ...(plan.time_range ?? {}),
+    ...(timeRange ?? {}),
   };
   return {
     query: plan.query, limit: effectiveLimit, kind,
     app_class: appClass,
+    ...(sort === "relevance" ? {} : { sort }),
     ...(Object.keys(filters).length ? { filters } : {}),
     context: SEARCH_CONTEXT,
   };

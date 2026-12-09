@@ -72,18 +72,27 @@ const TOOLS = [
   {
     name: "search_conversations",
     description:
-      "Search ordinary app chats and files. Agent and executor sessions are left out, so earlier AI transcripts are not treated as source evidence. Pass app_class \"agent\" to search only those sessions, or \"all\" to search both. Use only when the task needs other chats. Hits may concern someone else; check before relying on them.",
+      "Search ordinary app chats and files. Agent and executor sessions are left out, so earlier AI transcripts are not treated as source evidence. Pass app_class \"agent\" to search only those sessions, or \"all\" to search both. Use only when the task needs other chats. Hits may concern someone else; check before relying on them. Choose sort from the task: newest for the latest match, oldest for the earliest, relevance when wording matters more than time (the default). When the task names a source, conversation, sender, or time window, pass that in filters instead of leaving it only in the query. Times are ISO-8601.",
     properties: {
       query: str,
       app_class: { type: "string", enum: ["app", "agent", "all"] },
       kind: { type: "string", enum: ["all", "messages", "files"] },
+      sort: {
+        type: "string",
+        enum: ["relevance", "newest", "oldest"],
+        description: "relevance ranks by the match and is the default. newest and oldest keep that end of the matches by occurred_at.",
+      },
       limit: int(1, 20),
       filters: {
         type: "object",
         additionalProperties: false,
+        description: "Bounds applied before ranking.",
         properties: {
-          sources: { type: "array", items: str },
-          thread_ids: { type: "array", items: str },
+          sources: { type: "array", items: str, description: "Connector sources." },
+          thread_ids: { type: "array", items: str, description: "Limit to these conversations." },
+          actor_ids: { type: "array", items: str, description: "Limit to these senders." },
+          occurred_after: { ...str, description: "Inclusive start, ISO-8601." },
+          occurred_before: { ...str, description: "Inclusive end, ISO-8601." },
         },
       },
       context: {

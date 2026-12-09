@@ -219,6 +219,29 @@ test("search turns explicit rolling periods into filters and removes them from s
   );
   assert.equal(planContextSearchQuery("列出近一个月发布的视频", now).intent, "list");
   assert.equal(planContextSearchQuery("hollyland 最近在跟谁对接", now).intent, "lookup");
+  assert.equal("sort" in contextSearchInput("x", "", "", 1), false);
+  assert.deepEqual(
+    contextSearchInput("budget", "", "", 10, "all", now, "app", false, "newest", "day"),
+    {
+      query: "budget",
+      limit: 10,
+      kind: "all",
+      app_class: "app",
+      sort: "newest",
+      filters: {
+        occurred_after: "2026-11-07T03:04:05.000Z",
+        occurred_before: "2026-11-08T03:04:05.000Z",
+      },
+      context: SEARCH_CONTEXT,
+    },
+  );
+  const overridden = contextSearchInput(
+    "最近一个月预算", "", "", 10, "all", now, "app", false, "oldest", "week",
+  );
+  assert.equal(overridden.sort, "oldest");
+  assert.equal(overridden.query, "预算");
+  assert.equal(overridden.filters?.occurred_after, "2026-11-01T03:04:05.000Z");
+  assert.equal(overridden.filters?.occurred_before, now.toISOString());
   assert.equal(
     planContextSearchQuery("最近一个月", new Date("2026-03-31T12:00:00.000Z"))
       .time_range?.occurred_after,

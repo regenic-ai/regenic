@@ -81,7 +81,11 @@ export interface ContextLexicalIndex {
   /** Load the ranked head set before a search. Startup and search share one run. */
   prepareRanked?(input: import("./search-head-filter").RankedHeadQuery): Promise<void>;
   matchRanked?(
-    input: import("./search-head-filter").RankedHeadQuery & { query: string; limit: number },
+    input: import("./search-head-filter").RankedHeadQuery & {
+      query: string;
+      limit: number;
+      sort?: import("./context-request").ContextSearchSort;
+    },
   ): Promise<RankedLexicalMatchResult>;
   /**
    * True when stored documents predate filename and attachment text.

@@ -504,6 +504,10 @@ describe("agent context MCP", () => {
       listed.body.result.tools.map((tool) => tool.name),
       ["read_task_conversation", "read_conversation_window", "search_conversations"],
     );
+    const searchTool = listed.body.result.tools.find((tool) => tool.name === "search_conversations");
+    assert.deepEqual(searchTool.inputSchema.properties.sort.enum, ["relevance", "newest", "oldest"]);
+    assert.equal(typeof searchTool.inputSchema.properties.filters.properties.occurred_after.description, "string");
+    assert.match(searchTool.description, /newest/);
     assert.equal(listed.body.result.tools[0].inputSchema.properties.run_id, undefined);
 
     const read = await mcp(origin, token, "tools/call", {

@@ -52,6 +52,11 @@ export interface ContextRequestFilters {
   app_scope?: ContextAppScope;
 }
 
+/** How a personal search orders matches. Omitted means relevance. */
+export const CONTEXT_SEARCH_SORTS = ["relevance", "newest", "oldest"] as const;
+
+export type ContextSearchSort = (typeof CONTEXT_SEARCH_SORTS)[number];
+
 export interface ContextRequest {
   schema_version: typeof CONTEXT_REQUEST_SCHEMA_VERSION;
   id: string;
@@ -62,6 +67,8 @@ export interface ContextRequest {
   allowed_uses: ContextAllowedUse[];
   query?: string;
   search_kind?: import("./context-search").ContextSearchKind;
+  /** Present only for newest or oldest. Relevance stays omitted so existing request hashes hold. */
+  search_sort?: ContextSearchSort;
   anchors?: ContextAnchor[];
   filters?: ContextRequestFilters;
   temporal: ContextTemporalSelection;

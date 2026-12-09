@@ -23,6 +23,8 @@ import {
   hasRankedHeadQueryFilters,
   rankedHeadCorpusFilters,
   rankedHeadQueryWhere,
+  rankedMatchOrderSql,
+  type ContextSearchSort,
   authorityEventsAfterSql,
   authorityHeadPageSql,
   authorityHeadQualifyFrom,
@@ -265,7 +267,9 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     })();
   }
 
-  async matchRanked(input: RankedHeadQuery & { query: string; limit: number }): Promise<RankedLexicalMatchResult> {
+  async matchRanked(
+    input: RankedHeadQuery & { query: string; limit: number; sort?: ContextSearchSort },
+  ): Promise<RankedLexicalMatchResult> {
     const status = await this.getStatus(input.org_id);
     if (!status.available || !status.generation) {
       return { available: status.available, matched: [], authorized_count: 0, covered_count: 0 };
@@ -273,8 +277,9 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     await this.prepareRanked(input);
     const expression = matchExpression(input.query ?? "");
     const limit = Number.isSafeInteger(input.limit) && input.limit > 0 ? input.limit : 0;
-    if (hasRankedHeadQueryFilters(input.filters)) {
-      return this.matchRankedScoped(input, status.generation, expression, limit);
+    const sort = input.sort === "newest" || input.sort === "oldest" ? input.sort : "relevance";
+    if (hasRankedHeadQueryFilters(input.filters) || sort !== "relevance") {
+      return this.matchRankedScoped(input, status.generation, expression, limit, sort);
     }
     const counts = this.database.prepare(`
       SELECT
@@ -312,8 +317,10 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     generation: string,
     expression: string | null,
     limit: number,
+    sort: ContextSearchSort = "relevance",
   ): RankedLexicalMatchResult {
     const where = rankedHeadQueryWhere(input.org_id, input.filters);
+    const order = rankedMatchOrderSql(sort);
     return withAttachedAuthority(this.database, input.authority_path, () => {
       const counts = this.database.prepare(`
         SELECT COUNT(*) AS authorized_count,
@@ -341,7 +348,7 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
             JOIN context_lexical_documents_fts f ON f.rowid = d.rowid
             WHERE ${where.sql}
               AND context_lexical_documents_fts MATCH ?
-            ORDER BY bm25(context_lexical_documents_fts), d.event_id
+            ORDER BY ${order}
             LIMIT ?
           `).all(input.org_id, generation, ...where.params, expression, limit) as LexicalKeyRow[]
         : [];

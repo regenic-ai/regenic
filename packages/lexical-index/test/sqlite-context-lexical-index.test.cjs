@@ -504,4 +504,66 @@ describe("SQLite Context lexical index", () => {
     reopened.close();
     authority.close();
   });
+
+  it("keeps the newest or oldest lexical match when the result window is short", async () => {
+    const Database = require("better-sqlite3");
+    const dir = await root();
+    const authorityPath = join(dir, "authority.db");
+    const authority = new Database(authorityPath);
+    authority.exec(`
+      CREATE TABLE events (
+        id TEXT PRIMARY KEY, org_id TEXT NOT NULL, source TEXT NOT NULL, external_id TEXT NOT NULL,
+        operation TEXT NOT NULL, content_hash TEXT, parent_event_id TEXT, thread_id TEXT, actor_id TEXT,
+        required_scope_ids_json TEXT, occurred_at TEXT NOT NULL, ingested_at TEXT NOT NULL
+      );
+      CREATE TABLE source_heads (
+        org_id TEXT NOT NULL, source TEXT NOT NULL, external_id TEXT NOT NULL,
+        current_event_id TEXT NOT NULL, PRIMARY KEY (org_id, source, external_id)
+      );
+      CREATE TABLE blobs (content_hash TEXT PRIMARY KEY, media_type TEXT NOT NULL);
+    `);
+    const insertEvent = authority.prepare(`
+      INSERT INTO events (
+        id, org_id, source, external_id, operation, content_hash, thread_id, actor_id,
+        required_scope_ids_json, occurred_at, ingested_at
+      ) VALUES (?, 'example-org', 'synthetic', ?, 'create', ?, 'thread-1', 'actor-1', ?, ?, ?)
+    `);
+    const scope = JSON.stringify(["scope"]);
+    insertEvent.run("event-a", "message-a", HASH_A, scope, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    insertEvent.run("event-b", "message-b", HASH_B, scope, "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
+    authority.prepare(`
+      INSERT INTO source_heads (org_id, source, external_id, current_event_id)
+      VALUES ('example-org', 'synthetic', ?, ?)
+    `).run("message-a", "event-a");
+    authority.prepare(`
+      INSERT INTO source_heads (org_id, source, external_id, current_event_id)
+      VALUES ('example-org', 'synthetic', ?, ?)
+    `).run("message-b", "event-b");
+    const insertBlob = authority.prepare("INSERT INTO blobs (content_hash, media_type) VALUES (?, 'text/plain')");
+    insertBlob.run(HASH_A);
+    insertBlob.run(HASH_B);
+    const index = new SqliteContextLexicalIndex(join(dir, "lexical.db"));
+    try {
+      await index.replaceOrganization(replacement([
+        { event_id: "event-a", content_hash: HASH_A, text: "alpha report" },
+        { event_id: "event-b", content_hash: HASH_B, text: "alpha report" },
+      ]));
+      const query = {
+        org_id: "example-org", query: "alpha", limit: 1,
+        authority_path: authorityPath, stamp: "1:0",
+      };
+      assert.deepEqual((await index.matchRanked(query)).matched.map((key) => key.event_id), ["event-a"]);
+      assert.deepEqual(
+        (await index.matchRanked({ ...query, sort: "newest" })).matched.map((key) => key.event_id),
+        ["event-b"],
+      );
+      assert.deepEqual(
+        (await index.matchRanked({ ...query, sort: "oldest" })).matched.map((key) => key.event_id),
+        ["event-a"],
+      );
+    } finally {
+      index.close();
+      authority.close();
+    }
+  });
 });
