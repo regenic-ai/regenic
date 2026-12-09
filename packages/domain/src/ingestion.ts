@@ -370,6 +370,12 @@ export interface ConversationAttributeChange {
   occurred_at: string;
 }
 
+/** Attribute bag for the owner of one open conversation. */
+export interface ConversationAttributeDetail {
+  attributes: Record<string, string>;
+  observed_at: string | null;
+}
+
 export interface AttributeTriggerClaim {
   org_id: string;
   recipe_id: string;
@@ -880,6 +886,11 @@ export interface AuthorityStore {
     orgId: string,
     threadIds: readonly string[],
   ): Promise<Map<string, Record<string, string>>>;
+  /** One conversation, for the owner opening that conversation. Not a list. */
+  readConversationAttributeDetail(
+    orgId: string,
+    threadId: string,
+  ): Promise<ConversationAttributeDetail | null>;
   listPendingConversationAttributeChanges(
     orgId: string,
     limit?: number,

@@ -711,7 +711,7 @@ export class LarkCliClient implements FeishuImClient {
         path: `/open-apis/im/v1/chats/${encodeURIComponent(id)}`,
         params: { user_id_type: "open_id" },
       });
-      const chat = parseChat(payload)[0] ?? null;
+      const chat = parseChat(singleChatPayload(payload, id))[0] ?? null;
       if (chat && !chat.name && chat.p2p_target_id) {
         await this.fillP2pNames([chat]);
       }
@@ -1601,6 +1601,15 @@ export function parseChatPage(value: unknown): FeishuChatPage {
     has_more: root.has_more === true,
     page_token: stringValue(root.page_token),
   };
+}
+
+/** GET /chats/:id returns the chat fields and omits chat_id. */
+function singleChatPayload(value: unknown, chatId: string): unknown {
+  const root = isObject(value) && isObject(value.data) ? value.data : value;
+  if (!isObject(root) || typeof root.chat_id === "string") {
+    return root;
+  }
+  return { ...root, chat_id: chatId };
 }
 
 function parseChat(value: unknown): FeishuChat[] {

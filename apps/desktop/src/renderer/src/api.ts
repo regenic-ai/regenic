@@ -1418,6 +1418,39 @@ export async function fetchRecipes(): Promise<RecipeView[]> {
   return Array.isArray(items) ? items.map(recipeFromFlowRecord) : [];
 }
 
+export interface ThreadAttributeField {
+  key: string;
+  label: string;
+  type: "text" | "number" | "date" | "datetime" | "enum";
+  value: string;
+  display: string;
+  known_option: boolean;
+}
+
+export interface ThreadAttributePanel {
+  thread_id: string;
+  source: string;
+  source_label: string;
+  observed_at: string | null;
+  fields: ThreadAttributeField[];
+}
+
+export async function fetchThreadAttributes(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<ThreadAttributePanel | null> {
+  const params = new URLSearchParams({ locale: activeLocale() });
+  const response = await fetch(
+    `${origin()}/v1/me/threads/${encodeURIComponent(threadId)}/attributes?${params.toString()}`,
+    { signal },
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`thread attributes ${response.status}`);
+  }
+  return response.json() as Promise<ThreadAttributePanel>;
+}
+
 export async function previewConversationAttributeMatch(input: {
   match: RecipeView["match"];
   trigger_kind: RecipeView["trigger"]["kind"];

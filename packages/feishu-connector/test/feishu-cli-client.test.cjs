@@ -353,6 +353,56 @@ describe("LarkCliClient", () => {
     assert.equal(fetched.length, 1);
   });
 
+  it("reads column fields when the chat payload omits chat_id", async () => {
+    const client = new LarkCliClient({
+      command: "lark-cli",
+      async spawn() {
+        throw new Error("CLI should not run when HTTP works");
+      },
+      userToken: {
+        async token() {
+          return "u-test";
+        },
+        async refresh() {},
+        async identity() {
+          return { app_id: "cli_1", user_open_id: "ou_1", brand: "feishu" };
+        },
+        async brand() {
+          return "feishu";
+        },
+      },
+      async fetch() {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              code: 0,
+              data: {
+                chat_mode: "group",
+                chat_status: "normal",
+                description: "每周同步",
+                external: false,
+                chat_tag: "department",
+                user_count: "18",
+              },
+            });
+          },
+          async json() {
+            return JSON.parse(await this.text());
+          },
+        };
+      },
+    });
+    const chat = await client.getChat("oc_live");
+    assert.equal(chat?.chat_id, "oc_live");
+    assert.equal(chat?.chat_mode, "group");
+    assert.equal(chat?.description, "每周同步");
+    assert.equal(chat?.external, false);
+    assert.equal(chat?.chat_tag, "department");
+    assert.equal(chat?.user_count, "18");
+  });
+
   it("downloads file bytes over HTTP before starting lark-cli", async () => {
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const fetched = [];

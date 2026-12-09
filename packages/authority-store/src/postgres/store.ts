@@ -1038,6 +1038,49 @@ export class PostgresAuthorityStore
     }));
   }
 
+  async readConversationAttributeDetail(
+    orgId: string,
+    threadId: string,
+  ): Promise<import("@regenic/domain").ConversationAttributeDetail | null> {
+    const id = threadId.trim();
+    if (!id) return null;
+    const rows = await this.sql.query<{
+      attributes_json: Record<string, unknown> | string | null;
+      attributes_observed_at: Date | string | null;
+    }>(
+      `SELECT attributes_json, attributes_observed_at FROM thread_heads
+       WHERE org_id = $1 AND thread_id = $2`,
+      [orgId, id],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    const raw = row.attributes_json;
+    let parsed: Record<string, unknown> = {};
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      parsed = raw;
+    } else if (typeof raw === "string") {
+      try {
+        const value = JSON.parse(raw) as unknown;
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+          parsed = value as Record<string, unknown>;
+        }
+      } catch {
+        parsed = {};
+      }
+    }
+    const observed = row.attributes_observed_at;
+    return {
+      attributes: Object.fromEntries(
+        Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      ),
+      observed_at: observed instanceof Date
+        ? observed.toISOString()
+        : typeof observed === "string" && Number.isFinite(Date.parse(observed))
+          ? new Date(observed).toISOString()
+          : null,
+    };
+  }
+
   async listPendingConversationAttributeChanges(
     orgId: string,
     limit = 100,

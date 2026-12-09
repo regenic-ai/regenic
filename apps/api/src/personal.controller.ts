@@ -339,6 +339,23 @@ export class PersonalController {
     });
   }
 
+  @Get("threads/:threadId/attributes")
+  async threadAttributes(
+    @Param("threadId") threadId: string,
+    @Query("locale") locale?: string,
+    @Headers("accept-language") acceptLanguage?: string,
+  ) {
+    const panel = await this.guard(() =>
+      this.inbox.conversationAttributes(threadId, requestLocale(locale, acceptLanguage)),
+    );
+    if (!panel) {
+      throw new NotFoundException({
+        error: { code: "not_found", message: "Conversation not found" },
+      });
+    }
+    return panel;
+  }
+
   @Get("inbox/:event_id")
   async getInboxItem(
     @Param("event_id") eventId: string,

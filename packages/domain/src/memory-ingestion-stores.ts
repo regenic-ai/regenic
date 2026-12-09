@@ -44,6 +44,7 @@ import type {
   CommitSyncPageResult,
   ConversationIntakeCommit,
   ConversationAttributeChange,
+  ConversationAttributeDetail,
   AttributeTriggerClaim,
   ConversationFieldCatalogWrite,
   IngestAppend,
@@ -1158,6 +1159,15 @@ export class MemoryAuthorityStore
       if (attributes) result.set(threadId.trim(), { ...attributes });
     }
     return result;
+  }
+
+  async readConversationAttributeDetail(
+    orgId: string,
+    threadId: string,
+  ): Promise<ConversationAttributeDetail | null> {
+    const attributes = this.conversationAttributes.get(prefKey(orgId, threadId.trim()));
+    if (!attributes) return null;
+    return { attributes: { ...attributes }, observed_at: null };
   }
 
   async listPendingConversationAttributeChanges(

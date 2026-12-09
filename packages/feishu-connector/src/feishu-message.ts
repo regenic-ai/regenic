@@ -460,7 +460,7 @@ export function feishuConversationAttributes(
     attributes.description = description;
   }
   const tag = chat.chat_tag?.trim();
-  if (tag) {
+  if (tag && tag !== "no_tag") {
     attributes.chat_tag = tag;
   }
   const count = chat.user_count?.trim();
