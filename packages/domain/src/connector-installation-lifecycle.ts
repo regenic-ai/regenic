@@ -38,6 +38,9 @@ const RESOURCE_PORTS = new Set([
   "poll", "listDirectory", "send", "verifyWebhook", "handleWebhook",
 ]);
 
+/** Delete fences work, runs the stop hook, and returns so the row can be removed. */
+const DELETE_STOP_BUDGET_MS = 2_000;
+
 /** Admission and draining are opt-in: legacy drivers keep their exact behavior. */
 export class ConnectorInstallationLifecycle {
   private readonly activations = new Map<string, Activation>();
@@ -196,9 +199,10 @@ export class ConnectorInstallationLifecycle {
     installation: ConnectorInstallation,
     host: ConnectorHost,
     reason: ConnectorStopReason,
-    timeoutMs = 10_000,
+    timeoutMs?: number,
   ): Promise<void> {
     if (!driver?.stopInstallation) return;
+    const budget = timeoutMs ?? (reason === "delete" ? DELETE_STOP_BUDGET_MS : 10_000);
     const activation = this.activation(installation.id);
     activation.blocked = true;
     activation.abort.abort();
@@ -206,13 +210,15 @@ export class ConnectorInstallationLifecycle {
     if (activation.stopping) return activation.stopping;
     const abort = new AbortController();
     const started = Date.now();
-    const remaining = () => Math.max(1, timeoutMs - (Date.now() - started));
-    const timer = setTimeout(() => abort.abort(), timeoutMs);
+    const remaining = () => Math.max(1, budget - (Date.now() - started));
+    const timer = setTimeout(() => abort.abort(), budget);
     const work = (async () => {
       if (activation.pendingStop) {
         await withDeadline(activation.pendingStop, remaining() / 2, "previous connector stop");
       }
       // On drain timeout still attempt teardown, so an owned child can be killed.
+      // Delete does not wait out work that ignored the abort: the row is removed
+      // inside this budget either way.
       let drainError: unknown;
       try {
         await withDeadline(Promise.allSettled([...activation.active]), remaining() / 2, "connector drain");
@@ -235,7 +241,7 @@ export class ConnectorInstallationLifecycle {
         remaining(),
         "connector stop",
       );
-      if (drainError) throw drainError;
+      if (drainError && reason !== "delete") throw drainError;
       for (const dispose of activation.disposers) dispose();
       activation.stopped = true;
     })();

@@ -1289,10 +1289,21 @@ export class SqliteAuthorityStore
       this.database.prepare(`DELETE FROM blob_references WHERE owner_org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM conversation_lifecycle_jobs WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM work_deliveries WHERE org_id = ?`).run(orgId);
+      this.database.prepare(
+        `UPDATE work_items
+         SET current_run_id = NULL, acknowledged_run_id = NULL
+         WHERE org_id = ?`,
+      ).run(orgId);
       this.database.prepare(`DELETE FROM work_runs WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM search_answers WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM aggregate_fact_cache WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM work_items WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM recipe_attribute_trigger_events WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM recipe_attribute_trigger_state WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM conversation_attribute_changes WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM conversation_field_catalogs WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM thread_revisions WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM recipe_thread_stops WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM context_snapshot_index WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM context_bundles WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM context_snapshots WHERE org_id = ?`).run(orgId);
@@ -1331,6 +1342,8 @@ export class SqliteAuthorityStore
         .prepare(`DELETE FROM outbound_attempts WHERE org_id = ?`)
         .run(orgId);
       this.database.prepare(`DELETE FROM source_heads WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM recipe_thread_stops WHERE org_id = ?`).run(orgId);
+      this.database.prepare(`DELETE FROM thread_revisions WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM thread_heads WHERE org_id = ?`).run(orgId);
       this.database.prepare(`DELETE FROM events WHERE org_id = ?`).run(orgId);
       this.database
