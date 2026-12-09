@@ -1347,6 +1347,20 @@ export class PersonalInboxService implements OnModuleDestroy {
       this.drivers.stopInstallation(installation, host, "clear")));
     const failure = stopped.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
+    for (const installation of installations) {
+      if (installation.status === "disabled") continue;
+      const disabled = await authority.setInstallationStatus({
+        id: installation.id,
+        org_id: installation.org_id,
+        status: "disabled",
+        updated_at: new Date(
+          Math.max(Date.now(), Date.parse(installation.updated_at) + 1),
+        ).toISOString(),
+      });
+      if (!disabled) {
+        throw new Error(`Connector installation disappeared while clearing: ${installation.id}`);
+      }
+    }
     const result = await authority.clearOperationalData(
       this.runtime.orgId(),
       new Date().toISOString(),
@@ -1375,9 +1389,6 @@ export class PersonalInboxService implements OnModuleDestroy {
     this.kernelRuntime.inboxSummary.clear(this.runtime.orgId());
     this.kernelRuntime.clearInstallationSnapshots();
     this.touchInboxDigest({ immediate: true });
-    for (const installation of installations) {
-      this.drivers.installationLifecycle.resume(installation.id);
-    }
     return result;
   }
 

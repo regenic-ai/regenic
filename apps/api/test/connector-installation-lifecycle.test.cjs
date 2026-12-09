@@ -117,12 +117,11 @@ test("disable, enable, reconfigure and delete await local stop in order without 
   assert.equal(f.calls.filter((call) => call === "delete").length, 1);
 });
 
-for (const operation of ["disable", "delete", "reconfigure"]) {
+for (const operation of ["disable", "reconfigure"]) {
   test(`${operation} failure preserves installation/config and maps to explicit 502 lifecycle_failed`, async () => {
     const f = fixture({ stopInstallation: async () => { throw new Error("child is still running"); } });
     const invoke = {
       disable: () => f.service.setStatus("installation", "disabled"),
-      delete: () => f.service.uninstall("installation"),
       reconfigure: () => f.service.updateConfig("installation", { endpoint: "new" }),
     };
     await assert.rejects(invoke[operation](), {
@@ -137,21 +136,49 @@ for (const operation of ["disable", "delete", "reconfigure"]) {
   });
 }
 
-test("an uncooperative hook maps timeout to 504 and a late success does not reopen admission", async () => {
+test("uninstall removes the installation when the stop hook fails", async () => {
+  const f = fixture({ stopInstallation: async () => { throw new Error("child is still running"); } });
+  await f.service.uninstall("installation");
+  assert.equal(f.current, null);
+  assert.deepEqual(f.calls, ["delete", "snapshots"]);
+});
+
+test("uninstall removes the installation inside the delete budget when the stop hook does not return", async () => {
   let release;
   const hook = new Promise((resolve) => { release = resolve; });
   const f = fixture({ stopInstallation: async () => hook });
   const stop = f.drivers.stopInstallation.bind(f.drivers);
   f.drivers.stopInstallation = (...args) => stop(...args, 30);
-  await assert.rejects(f.service.uninstall("installation"), {
-    code: "deadline_exceeded", httpStatus: 504,
-  });
-  assert.equal(f.current.id, "installation");
+  const started = Date.now();
+  await f.service.uninstall("installation");
+  assert.ok(Date.now() - started < 1_000);
+  assert.equal(f.current, null);
+  assert.deepEqual(f.calls, ["delete", "snapshots"]);
   release();
   await setImmediate();
-  await assert.rejects(f.service.setStatus("installation", "enabled"), { code: "lifecycle_failed" });
+});
+
+test("uninstall removes the installation inside the delete budget when admitted work ignores abort", async () => {
+  const f = fixture();
+  let release;
+  let entered;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const startedWork = new Promise((resolve) => { entered = resolve; });
+  const work = f.service.connectorState().exclusiveStream("installation", "stream", async () => {
+    entered();
+    await gate;
+  });
+  await startedWork;
+  const stop = f.drivers.stopInstallation.bind(f.drivers);
+  f.drivers.stopInstallation = (...args) => stop(...args, 40);
+  const started = Date.now();
   await f.service.uninstall("installation");
+  assert.ok(Date.now() - started < 1_000);
   assert.equal(f.current, null);
+  assert.ok(f.calls.includes("stop:delete:old"));
+  assert.ok(f.calls.includes("delete"));
+  release();
+  await work.catch(() => undefined);
 });
 
 test("installation transitions serialize and full host stream work drains before stop/delete", async () => {
@@ -243,15 +270,19 @@ test("failed status update rolls back a saved enable handshake", async () => {
   assert.equal(f.current.config.connection_id, undefined);
 });
 
-test("clear stops before data reset, keeps credentials/config, and resumes only after cache cleanup", async () => {
+test("clear stops before data reset, keeps config, and leaves connectors disabled", async () => {
   const f = fixture();
   await f.activate();
   await f.service.pauseForStoreClear();
   await f.inbox.clearStore();
   f.service.resumeAfterMaintenance();
-  assert.equal(f.current.status, "enabled");
+  assert.equal(f.current.status, "disabled");
   assert.equal(f.current.config.endpoint, "old");
-  assert.deepEqual(f.calls, ["start", "stop:clear:old", "clear", "blobs", "cache", "index", "snapshots"]);
+  assert.deepEqual(f.calls, [
+    "start", "stop:clear:old", "disabled", "clear", "blobs", "cache", "index", "snapshots",
+  ]);
+  await assert.rejects(f.activate(), /stopped/);
+  await f.service.setStatus("installation", "enabled");
   await f.activate();
   assert.equal(f.calls.at(-1), "start");
 });

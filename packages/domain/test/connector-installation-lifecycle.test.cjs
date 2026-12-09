@@ -166,6 +166,23 @@ test("a late async factory cannot register or restart after the fence", async ()
   assert.equal(connectors.listStreams(installation.id).length, 0);
 });
 
+test("delete finishes inside its budget when admitted work ignores the abort", async () => {
+  const hung = deferred();
+  const entered = deferred();
+  const { registry, driver, host, calls } = fixture({
+    resolveStreams: async () => { entered.resolve(); await hung.promise; return []; },
+  });
+  const work = driver.resolveStreams(installation, host, {});
+  await entered.promise;
+  const started = Date.now();
+  await registry.stopInstallation(installation, host, "delete", 40);
+  assert.ok(Date.now() - started < 1_000);
+  assert.deepEqual(calls, ["start", "delete"]);
+  assert.throws(() => driver.resolveStreams(installation, host, {}), /stopped/);
+  hung.resolve();
+  await work.catch(() => undefined);
+});
+
 test("uncooperative work has a bounded drain, still attempts stop, and cannot resume on timeout", async () => {
   const hung = deferred();
   const entered = deferred();

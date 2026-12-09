@@ -204,7 +204,12 @@ function currentHostAbort(): AbortSignal | undefined {
 class LarkCliSlotPool {
   private active = 0;
   private readonly bySlot = new Map<LarkCliSlot, number>();
-  private readonly waiters: Array<{ slot: LarkCliSlot; resolve: () => void }> = [];
+  private readonly waiters: Array<{
+    slot: LarkCliSlot;
+    claimed: boolean;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }> = [];
 
   constructor(
     private readonly options: {
@@ -233,9 +238,33 @@ class LarkCliSlotPool {
       noteLarkSlotWait(slot, 0);
       return;
     }
+    const signal = currentHostAbort();
+    if (signal?.aborted) {
+      throw new LarkDeadlineError("lark slot");
+    }
     const started = Date.now();
-    await new Promise<void>((resolve) => {
-      this.waiters.push({ slot, resolve });
+    await new Promise<void>((resolve, reject) => {
+      const waiter = {
+        slot,
+        claimed: false,
+        resolve: () => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        },
+        reject: (error: unknown) => {
+          signal?.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      };
+      const onAbort = () => {
+        if (waiter.claimed) return;
+        waiter.claimed = true;
+        const index = this.waiters.indexOf(waiter);
+        if (index >= 0) this.waiters.splice(index, 1);
+        waiter.reject(new LarkDeadlineError("lark slot"));
+      };
+      this.waiters.push(waiter);
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
     });
     noteLarkSlotWait(slot, Date.now() - started);
   }
@@ -279,10 +308,11 @@ class LarkCliSlotPool {
   private flushWaiters(): void {
     for (let index = 0; index < this.waiters.length; ) {
       const waiter = this.waiters[index];
-      if (!waiter || !this.canAcquire(waiter.slot)) {
+      if (!waiter || waiter.claimed || !this.canAcquire(waiter.slot)) {
         index += 1;
         continue;
       }
+      waiter.claimed = true;
       this.waiters.splice(index, 1);
       this.tryAcquire(waiter.slot);
       waiter.resolve();
@@ -482,15 +512,26 @@ async function retryTransientLark<T>(work: () => Promise<T>): Promise<T> {
       if (budgetMs(pause) < pause) {
         throw error;
       }
-      await delay(pause);
+      await delay(pause, signal);
     }
   }
   throw last;
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new LarkDeadlineError("lark call"));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new LarkDeadlineError("lark call"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
