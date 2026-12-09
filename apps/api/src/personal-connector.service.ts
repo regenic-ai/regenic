@@ -740,7 +740,12 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   async uninstall(installationId: string): Promise<{ id: string; removed: true }> {
     const removed = await this.changeInstallation(() =>
       connectorInstall.uninstall(this.connectorState(), installationId));
-    await this.executors?.removeConnectorExecutors(installationId);
+    await this.executors?.removeConnectorExecutors(installationId).catch((error: unknown) => {
+      console.error("connector executor cleanup failed", {
+        installation_id: installationId,
+        error,
+      });
+    });
     return removed;
   }
 

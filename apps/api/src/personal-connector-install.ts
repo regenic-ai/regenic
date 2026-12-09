@@ -213,7 +213,17 @@ export async function uninstall(state: ConnectorState, installationId: string): 
   if (!current || current.org_id !== state.runtime.orgId()) {
     return { id: installationId, removed: true };
   }
-  await state.drivers.stopInstallation(current, state.runtime.requireHost(), "delete");
+  try {
+    // Admission is already fenced. A hook or drain that misses the delete
+    // budget must not leave the installation on screen.
+    await state.drivers.stopInstallation(current, state.runtime.requireHost(), "delete");
+  } catch (error) {
+    console.error("connector uninstall continued after stop failed", {
+      installation_id: current.id,
+      connector_type: current.connector_type,
+      error,
+    });
+  }
   await retainInstallationAgentScope(state.runtime, state.drivers, current);
   await store.deleteInstallation(current.id, state.runtime.orgId());
   try {

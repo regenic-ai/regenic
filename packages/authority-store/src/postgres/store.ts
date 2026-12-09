@@ -1063,6 +1063,13 @@ export class PostgresAuthorityStore
       );
       await this.execute(`DELETE FROM conversation_lifecycle_jobs WHERE org_id = $1`, [orgId], client);
       await this.execute(`DELETE FROM work_deliveries WHERE org_id = $1`, [orgId], client);
+      await this.execute(
+        `UPDATE work_items
+         SET current_run_id = NULL, acknowledged_run_id = NULL
+         WHERE org_id = $1`,
+        [orgId],
+        client,
+      );
       await this.execute(`DELETE FROM work_runs WHERE org_id = $1`, [orgId], client);
       await this.execute(`DELETE FROM search_answers WHERE org_id = $1`, [orgId], client);
       await this.execute(`DELETE FROM aggregate_fact_cache WHERE org_id = $1`, [orgId], client);
@@ -1115,6 +1122,8 @@ export class PostgresAuthorityStore
         client,
       );
       await this.execute(`DELETE FROM source_heads WHERE org_id = $1`, [orgId], client);
+      await this.execute(`DELETE FROM recipe_thread_stops WHERE org_id = $1`, [orgId], client);
+      await this.execute(`DELETE FROM thread_revisions WHERE org_id = $1`, [orgId], client);
       await this.execute(`DELETE FROM thread_heads WHERE org_id = $1`, [orgId], client);
       await this.execute(`DELETE FROM events WHERE org_id = $1`, [orgId], client);
       await this.execute(

@@ -28,6 +28,7 @@ const {
   resetLarkCliSlot,
   resetLarkUserTokenCache,
   runInLarkSlot,
+  runWithHostAbort,
   withLarkCliSlot,
   resolveLarkCommand,
   unwrapLarkCli,
@@ -444,6 +445,30 @@ describe("LarkCliClient", () => {
     await Promise.all([...holders, extra]);
     assert.equal(historyStarted, true);
     assert.ok(larkSlotWaitSnapshot().find((row) => row.slot === "history").max_ms > 0);
+  });
+
+  it("drops a queued lark slot when the host aborts", async () => {
+    let releaseHistory;
+    const historyHeld = new Promise((resolve) => {
+      releaseHistory = resolve;
+    });
+    const holders = Array.from({ length: LARK_CLI_HISTORY_SLOTS }, () =>
+      runInLarkSlot("history", () => withLarkCliSlot(() => historyHeld)),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const controller = new AbortController();
+    let started = false;
+    const queued = runWithHostAbort(controller.signal, () =>
+      runInLarkSlot("history", () => withLarkCliSlot(async () => {
+        started = true;
+      })),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort();
+    await assert.rejects(queued, /lark slot/);
+    assert.equal(started, false);
+    releaseHistory();
+    await Promise.all(holders);
   });
 
   it("falls back to im +messages-resources-download when HTTP returns JSON", async () => {

@@ -2050,6 +2050,20 @@ describe("local ingestion persistence", () => {
       expected_recipe: savedRecipe,
     });
     assert.equal(createdWork.outcome, "applied");
+    authorityStore.database.prepare(`
+      INSERT INTO work_runs (
+        id, org_id, work_item_id, recipe_id, executor_type, status,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "drop-run", "local-owner", "drop-work", "keep-recipe", "dsh", "running",
+      "2026-08-26T00:00:00.000Z", "2026-08-26T00:00:00.000Z",
+    );
+    authorityStore.database.prepare(`
+      UPDATE work_items
+      SET current_run_id = ?, acknowledged_run_id = ?
+      WHERE org_id = ? AND id = ?
+    `).run("drop-run", "drop-run", "local-owner", "drop-work");
     await authorityStore.applySyncCatalogPage({
       installation_id: "keep-connector",
       members: [

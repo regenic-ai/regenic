@@ -256,7 +256,12 @@ export class FsBlobStore implements FencedBlobStore {
   }
 
   async clear(): Promise<void> {
-    await rm(this.root, { recursive: true, force: true });
+    await rm(this.root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
     await mkdir(this.root, { recursive: true });
   }
 
