@@ -291,6 +291,39 @@ describe("recipe draft", () => {
     assert.doesNotMatch(send, /recipes\.outcomeBackTo/);
   });
 
+  it("labels a column-change rule and repeats its column condition", () => {
+    const recipe: RecipeView = {
+      ...rule,
+      trigger: { kind: "attribute_change" },
+      match: {
+        source: "feishu",
+        attribute_filter: {
+          version: 1,
+          root: {
+            kind: "group",
+            operator: "and",
+            children: [
+              { kind: "predicate", key: "stage", field_type: "enum", operator: "in", values: ["quote", "won"] },
+              { kind: "predicate", key: "amount", field_type: "number", operator: "gte", value: "50000" },
+            ],
+          },
+        },
+      },
+    };
+    const labels = recipeChain(recipe, [{
+      id: "feishu",
+      label: "Feishu",
+      conversation_fields: [
+        { key: "stage", label: "Stage", type: "enum", options: [{ value: "quote", label: "Quote" }, { value: "won", label: "Won" }] },
+        { key: "amount", label: "Amount", type: "number" },
+      ],
+    }], [], "DSH", t as never);
+    assert.equal(labels.find((step) => step.stage === "trigger")?.label, "recipes.triggerAttributeChange");
+    const source = labels.find((step) => step.stage === "source")?.label ?? "";
+    assert.match(source, /Stage recipes\.attributeOp\.in Quote/);
+    assert.match(source, /Wonrecipes\.attributeSummaryAndAmount/);
+  });
+
   it("names a saved write-back chat on the list", () => {
     const saved: RecipeView = {
       ...rule,

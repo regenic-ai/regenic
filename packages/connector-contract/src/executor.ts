@@ -240,6 +240,18 @@ export function workContextMcpServers(
   };
 }
 
+/**
+ * The column change that opened this run. Delivered to the executor for this
+ * run only. Inbox, directory, context retrieval and MCP do not receive it.
+ */
+export interface ExecutorAttributeChange {
+  event_id: string;
+  ordinal: number;
+  changed_keys: string[];
+  before: Record<string, string> | null;
+  after: Record<string, string> | null;
+}
+
 /** Fields an executor may read. A full WorkItem remains assignable. */
 export interface ExecutorWorkRef {
   id: string;
@@ -262,6 +274,8 @@ export interface ExecutorStartInput {
   /** Shared rule instruction; falls back to executor_config.prompt/instruction for old callers. */
   task_instruction?: string;
   evidence_text: string;
+  /** Set when this run was opened by a conversation-column change. */
+  attribute_change?: ExecutorAttributeChange;
   conversation?: WorkConversationEvidence;
 }
 
@@ -689,17 +703,20 @@ export async function prepareLocalAgentStart(
     input.work_item.id,
     selfServe ? { self_serve: {} } : undefined,
   );
-  const evidence_text = staged?.cwd
-    ? formatWorkEvidence({
-        thread_id: input.work_item.thread_id,
-        record_class: input.work_item.record_class,
-        thread_facet: input.work_item.thread_facet,
-        source: input.work_item.thread_id.split(":")[0] ?? "",
-        text: composeWorkspaceTaskEvidence({
-          current_line: conversation?.current_line,
-        }),
-      })
-    : input.evidence_text;
+  const evidence_text = appendAttributeChangeEvidence(
+    staged?.cwd
+      ? formatWorkEvidence({
+          thread_id: input.work_item.thread_id,
+          record_class: input.work_item.record_class,
+          thread_facet: input.work_item.thread_facet,
+          source: input.work_item.thread_id.split(":")[0] ?? "",
+          text: composeWorkspaceTaskEvidence({
+            current_line: conversation?.current_line,
+          }),
+        })
+      : input.evidence_text,
+    staged?.cwd ? input.attribute_change : undefined,
+  );
   return {
     spawn: {
       ...(staged?.cwd ? { cwd: staged.cwd } : {}),
@@ -710,6 +727,35 @@ export async function prepareLocalAgentStart(
     evidence_text,
     self_serve: selfServe && Boolean(staged?.cwd),
   };
+}
+
+function attributeBagLines(title: string, values: Record<string, string> | null): string[] {
+  const entries = Object.entries(values ?? {}).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  if (entries.length === 0) return [`${title}:`, "(empty)"];
+  return [
+    `${title}:`,
+    ...entries.map(([key, value]) => `${key}: ${value.replace(/[\r\n]+/g, " ")}`),
+  ];
+}
+
+/** Readable column change for the executor prompt. Stable key order. */
+export function formatAttributeChangeEvidence(change: ExecutorAttributeChange): string {
+  return [
+    `Column change ${change.ordinal}`,
+    `event: ${change.event_id}`,
+    `changed: ${change.changed_keys.join(", ")}`,
+    ...attributeBagLines("before", change.before),
+    ...attributeBagLines("after", change.after),
+  ].join("\n");
+}
+
+export function appendAttributeChangeEvidence(
+  evidence: string,
+  change: ExecutorAttributeChange | undefined,
+): string {
+  if (!change) return evidence;
+  const block = formatAttributeChangeEvidence(change);
+  return evidence.trim() ? `${evidence.trim()}\n\n${block}` : block;
 }
 
 export function formatWorkEvidence(input: {

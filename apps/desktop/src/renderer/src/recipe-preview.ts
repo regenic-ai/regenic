@@ -185,10 +185,11 @@ function triggerKindOf(recipe: { trigger?: { kind?: TriggerKind } | null }): Tri
 
 /**
  * Mirrors @regenic/domain recipeAllowsBind: only push/manual rules compete for a
- * chat. Scheduled (pull) rules run on their own clock and never preempt.
+ * chat. Scheduled rules run on their own clock. Column-change rules each run
+ * once for the same change and never preempt one another.
  */
 export function competesForChat(kind: TriggerKind): boolean {
-  return kind === "push" || kind === "manual" || kind === "attribute_change";
+  return kind === "push" || kind === "manual";
 }
 
 /** Same order as selectRecipeForSubject: specificity, then push before manual, then id. */

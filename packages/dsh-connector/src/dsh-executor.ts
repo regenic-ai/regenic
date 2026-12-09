@@ -1,4 +1,5 @@
 import {
+  appendAttributeChangeEvidence,
   composeWorkspaceTaskEvidence,
   formatWorkEvidence,
   handleFromWait,
@@ -133,17 +134,20 @@ export const dshTaskExecutor: TaskExecutor = {
           selfServe && access ? { self_serve: { run_id: access.run_id } } : undefined,
         )
       : undefined;
-    const evidence_text = staged?.cwd
-      ? formatWorkEvidence({
-          thread_id: input.work_item.thread_id,
-          record_class: input.work_item.record_class,
-          thread_facet: input.work_item.thread_facet,
-          source: input.work_item.thread_id.split(":")[0] ?? "",
-          text: composeWorkspaceTaskEvidence({
-            current_line: input.conversation?.current_line,
-          }),
-        })
-      : input.evidence_text;
+    const evidence_text = appendAttributeChangeEvidence(
+      staged?.cwd
+        ? formatWorkEvidence({
+            thread_id: input.work_item.thread_id,
+            record_class: input.work_item.record_class,
+            thread_facet: input.work_item.thread_facet,
+            source: input.work_item.thread_id.split(":")[0] ?? "",
+            text: composeWorkspaceTaskEvidence({
+              current_line: input.conversation?.current_line,
+            }),
+          })
+        : input.evidence_text,
+      staged?.cwd ? input.attribute_change : undefined,
+    );
     const stdin = composeDshStdin({
       skill: dshSkillOf(input.recipe.executor_config),
       prompt: withUnattendedReplyRules(

@@ -411,6 +411,13 @@ describe("recipe match preview", () => {
     });
     assert.equal(preview.preempted_by, undefined);
     assert.deepEqual(overlappingPriorityGroup(scheduled, [base, scheduled]), []);
+    const column: RecipeView = {
+      ...base,
+      id: "0-column",
+      name: "Column",
+      trigger: { kind: "attribute_change" },
+    };
+    assert.deepEqual(overlappingPriorityGroup(column, [base, column]), []);
     const rows = overlappingPriorityGroup(manual, [base, scheduled, manual]);
     assert.deepEqual(
       rows.map((row) => row.id),

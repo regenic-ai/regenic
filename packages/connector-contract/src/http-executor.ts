@@ -80,6 +80,7 @@ export function createHttpTaskExecutor(options: HttpExecutorOptions): TaskExecut
             input.task_instruction ?? taskInstructionOf(input.recipe.executor_config),
           ),
           evidence_text: input.evidence_text,
+          ...(input.attribute_change ? { attribute_change: input.attribute_change } : {}),
           executor_config: input.recipe.executor_config,
           ...(input.run_id ? { run_id: input.run_id } : {}),
         },

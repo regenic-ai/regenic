@@ -553,7 +553,7 @@ export function RecipesPage({
   } | null>(null);
   useEffect(() => {
     const match = draftMatch(draft);
-    if (!match.attribute_filter) {
+    if (!match.attribute_filter || attributeFilterIncompleteCount(match.attribute_filter.root) > 0) {
       setAttributePreview(null);
       return;
     }

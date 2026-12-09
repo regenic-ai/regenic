@@ -35,6 +35,7 @@ import {
   collectFeishuUserIds,
   extractFeishuMedia,
   extractFeishuText,
+  feishuConversationAttributes,
   feishuConversationKind,
   feishuCreateTimeMs,
   feishuCreateTimeToIso,
@@ -169,6 +170,37 @@ export class FeishuChatPollConnector {
     }
   }
 
+  /** One chat read per minute. Only the newest record in this batch carries the bag. */
+  private async attachConversationAttributes(
+    records: IngestBatch["records"],
+  ): Promise<void> {
+    if (records.length === 0 || typeof this.client.getChat !== "function") {
+      return;
+    }
+    let chat;
+    try {
+      chat = await this.client.getChat(this.options.chat_id, { maxAgeMs: 60_000 });
+    } catch {
+      return;
+    }
+    const attributes = feishuConversationAttributes(chat);
+    if (!attributes) {
+      return;
+    }
+    let index = 0;
+    for (let cursor = 1; cursor < records.length; cursor += 1) {
+      const candidate = records[cursor];
+      const current = records[index];
+      if (candidate && current && candidate.occurred_at >= current.occurred_at) {
+        index = cursor;
+      }
+    }
+    const newest = records[index];
+    if (newest) {
+      records[index] = stampConversationAttributes(newest, attributes);
+    }
+  }
+
   private async selfUserId(): Promise<string | undefined> {
     const configured = this.options.self_user_id?.trim();
     if (configured) {
@@ -288,6 +320,7 @@ export class FeishuChatPollConnector {
       ? await this.drainMediaJobs(jobs, nowMs, mediaFloorMs(options?.before))
       : { records: [], jobs };
     records.push(...drained.records);
+    await this.attachConversationAttributes(records);
     this.persistMediaJobs(drained.jobs, wantMedia);
     const sort = request?.sort_type ?? "ByCreateTimeAsc";
     // History moves only when this call continued a desc page token.
@@ -1341,6 +1374,36 @@ export function selectFeishuMediaPull(
   return inWindow
     .sort((left, right) => Date.parse(right.occurred_at) - Date.parse(left.occurred_at))
     .slice(0, MAX_FEISHU_MEDIA_JOBS_PER_POLL);
+}
+
+function stampConversationAttributes(
+  record: IngestBatch["records"][number],
+  attributes: Record<string, string>,
+): IngestBatch["records"][number] {
+  const parts = record.content;
+  if (!parts) {
+    return record;
+  }
+  let stamped = false;
+  const content = parts.map((part) => {
+    if (stamped || part.role !== "metadata" || typeof part.text !== "string") {
+      return part;
+    }
+    try {
+      const surface = JSON.parse(part.text) as Record<string, unknown>;
+      if (!surface || typeof surface !== "object" || Array.isArray(surface)) {
+        return part;
+      }
+      stamped = true;
+      return {
+        ...part,
+        text: JSON.stringify({ ...surface, conversation_attributes: attributes }),
+      };
+    } catch {
+      return part;
+    }
+  });
+  return stamped ? { ...record, content } : record;
 }
 
 function clearRequeued(job: FeishuMediaJob): FeishuMediaJob {

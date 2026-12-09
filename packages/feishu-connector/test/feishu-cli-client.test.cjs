@@ -28,6 +28,7 @@ const {
   resetLarkCliSlot,
   resetLarkUserTokenCache,
   runInLarkSlot,
+  runWithHostAbort,
   withLarkCliSlot,
   resolveLarkCommand,
   unwrapLarkCli,
@@ -446,6 +447,30 @@ describe("LarkCliClient", () => {
     assert.ok(larkSlotWaitSnapshot().find((row) => row.slot === "history").max_ms > 0);
   });
 
+  it("drops a queued lark slot when the host aborts", async () => {
+    let releaseHistory;
+    const historyHeld = new Promise((resolve) => {
+      releaseHistory = resolve;
+    });
+    const holders = Array.from({ length: LARK_CLI_HISTORY_SLOTS }, () =>
+      runInLarkSlot("history", () => withLarkCliSlot(() => historyHeld)),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const controller = new AbortController();
+    let started = false;
+    const queued = runWithHostAbort(controller.signal, () =>
+      runInLarkSlot("history", () => withLarkCliSlot(async () => {
+        started = true;
+      })),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort();
+    await assert.rejects(queued, /lark slot/);
+    assert.equal(started, false);
+    releaseHistory();
+    await Promise.all(holders);
+  });
+
   it("falls back to im +messages-resources-download when HTTP returns JSON", async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const calls = [];
@@ -802,6 +827,75 @@ describe("LarkCliClient", () => {
     ]);
     assert.equal(feishuChatOptionLabel(page.items[0]), "Group · Live");
     assert.equal(feishuChatOptionLabel(page.items[1]), "Direct · Ada");
+  });
+
+  it("keeps conversation columns from a chat read and leaves topic in the group sync", () => {
+    const page = parseChatPage({
+      chats: [
+        {
+          chat_id: "oc_ext",
+          name: "客户群",
+          chat_mode: "group",
+          chat_status: "normal",
+          description: "  华东客户  ",
+          external: true,
+          chat_tag: "customer_service",
+          user_count: "18",
+        },
+        {
+          chat_id: "oc_topic",
+          name: "话题",
+          chat_mode: "topic",
+          chat_status: "normal",
+          external: false,
+          user_count: 3,
+        },
+        {
+          chat_id: "oc_bad",
+          name: "Bad count",
+          chat_mode: "group",
+          chat_status: "normal",
+          user_count: "02",
+        },
+      ],
+    });
+    assert.deepEqual(page.items.map((chat) => ({
+      chat_id: chat.chat_id,
+      chat_mode: chat.chat_mode,
+      conversation_mode: chat.conversation_mode,
+      description: chat.description,
+      external: chat.external,
+      chat_tag: chat.chat_tag,
+      user_count: chat.user_count,
+    })), [
+      {
+        chat_id: "oc_ext",
+        chat_mode: "group",
+        conversation_mode: undefined,
+        description: "华东客户",
+        external: true,
+        chat_tag: "customer_service",
+        user_count: "18",
+      },
+      {
+        chat_id: "oc_topic",
+        chat_mode: undefined,
+        conversation_mode: "topic",
+        description: undefined,
+        external: false,
+        chat_tag: undefined,
+        user_count: "3",
+      },
+      {
+        chat_id: "oc_bad",
+        chat_mode: "group",
+        conversation_mode: undefined,
+        description: undefined,
+        external: undefined,
+        chat_tag: undefined,
+        user_count: undefined,
+      },
+    ]);
   });
 
   it("fills a nameless p2p chat from p2p_target_id", async () => {

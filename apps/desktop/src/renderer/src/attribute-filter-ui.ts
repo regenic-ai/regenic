@@ -111,6 +111,17 @@ export function attributeValueProblem(node: AttributePredicate): AttributeValueP
   return isAttributeValueValid(node.field_type, value) ? null : { kind: "invalid_value", value };
 }
 
+/** Enum values saved on the condition that the current catalog no longer lists. */
+export function attributeUnknownOptionValues(
+  node: AttributePredicate,
+  field: ConversationFieldOptionDefinition | undefined,
+): string[] {
+  if (node.field_type !== "enum" || !field?.options?.length || operatorTakesNoValue(node.operator)) return [];
+  const known = new Set(field.options.map((option) => option.value));
+  const picked = node.operator === "in" ? node.values ?? [] : node.value ? [node.value] : [];
+  return picked.filter((value) => !known.has(value));
+}
+
 /** Pass `fields` only once the source catalog has loaded; an empty list means unknown. */
 export function attributeCatalogProblem(
   node: AttributePredicate,
@@ -123,12 +134,8 @@ export function attributeCatalogProblem(
   if (currentType !== node.field_type) {
     return { kind: "type_changed", from: node.field_type, to: currentType };
   }
-  if (node.field_type === "enum" && field.options?.length) {
-    const known = new Set(field.options.map((option) => option.value));
-    const picked = node.operator === "in" ? node.values ?? [] : node.value ? [node.value] : [];
-    const removed = picked.filter((value) => !known.has(value));
-    if (removed.length) return { kind: "options_removed", values: removed };
-  }
+  const removed = attributeUnknownOptionValues(node, field);
+  if (removed.length) return { kind: "options_removed", values: removed };
   return node.catalog_version && field.catalog_version && node.catalog_version !== field.catalog_version
     ? { kind: "catalog_changed" }
     : null;

@@ -2,6 +2,8 @@ import { MenuSelect } from "./MenuSelect";
 import { RecipeRow } from "./RecipeRow";
 import { InfoTip } from "./InfoTip";
 import {
+  attributeOperatorLabel,
+  attributeSummaryText,
   unitKindsForSource,
   withSuggestedName,
   type RecipeDraft,
@@ -18,6 +20,7 @@ import {
   attributeFieldType,
   attributeFilterIncompleteCount,
   attributePredicateCount,
+  attributeUnknownOptionValues,
   attributeValueProblem,
   canNestAttributeGroup,
   datetimeToLocalInput,
@@ -28,7 +31,6 @@ import {
   withAttributeOperator,
   type AttributeCatalogProblem,
   type AttributePredicate,
-  type AttributeSummaryText,
   type AttributeValueProblem,
 } from "./attribute-filter-ui";
 import type { MessageKey } from "../../shared/i18n.ts";
@@ -281,26 +283,6 @@ function newAttributePredicate(field: ConversationFieldOptionDefinition): Attrib
   return { ...base, operator: "gte", value: "" };
 }
 
-function attributeOperatorLabel(
-  type: ConversationFieldType,
-  operator: ConversationAttributeOperator,
-  t: Translate,
-): string {
-  const temporal = (type === "date" || type === "datetime")
-    && (operator === "gt" || operator === "gte" || operator === "lt" || operator === "lte");
-  return t((temporal ? `recipes.attributeOpTime.${operator}` : `recipes.attributeOp.${operator}`) as MessageKey);
-}
-
-function attributeSummaryText(t: Translate): AttributeSummaryText {
-  return {
-    operator: (operator, type) => attributeOperatorLabel(type, operator, t),
-    and: t("recipes.attributeSummaryAnd"),
-    or: t("recipes.attributeSummaryOr"),
-    list: t("recipes.attributeSummaryList"),
-    range: (min, max) => t("recipes.attributeSummaryRange", { min, max }),
-  };
-}
-
 function replaceAttributeNode(
   node: ConversationAttributeFilterNode,
   path: number[],
@@ -496,6 +478,9 @@ function AttributeGroupEditor({
           + {t("recipes.attributeAddGroup")}
         </button>
       </div>
+      {!nestable ? (
+        <p className="recipe-attr-note">{t("recipes.attributeLimitDepth", { max: ATTRIBUTE_FILTER_MAX_DEPTH })}</p>
+      ) : null}
     </div>
   );
 }
@@ -606,6 +591,24 @@ function AttributePredicateEditor({
       {problem ? (
         <p className={`recipe-attr-problem${quiet ? " is-quiet" : ""}`}>
           {attributeProblemText(problem, node, field, t)}
+          {catalogProblem?.kind === "catalog_changed" && field?.catalog_version ? (
+            <button
+              type="button"
+              className="recipe-attr-inline"
+              onClick={() => update({ ...node, catalog_version: field.catalog_version })}
+            >
+              {t("recipes.attributeCatalogKeep")}
+            </button>
+          ) : null}
+          {catalogProblem?.kind === "type_changed" && field ? (
+            <button
+              type="button"
+              className="recipe-attr-inline"
+              onClick={() => update(newAttributePredicate(field))}
+            >
+              {t("recipes.attributeUseCurrentType")}
+            </button>
+          ) : null}
         </p>
       ) : null}
     </div>
@@ -629,6 +632,9 @@ function AttributeValueEditor({
     const multi = node.operator === "in";
     const picked = multi ? node.values ?? [] : node.value ? [node.value] : [];
     const capped = multi && picked.length >= ATTRIBUTE_FILTER_MAX_IN_VALUES;
+    const drop = (value: string) => update(multi
+      ? { ...node, values: picked.filter((entry) => entry !== value) }
+      : { ...node, value: "" });
     return (
       <div className="recipe-attr-options" role={multi ? "group" : "radiogroup"} aria-label={t("recipes.attributeValue")}>
         {options.map((option) => {
@@ -649,6 +655,18 @@ function AttributeValueEditor({
             </button>
           );
         })}
+        {attributeUnknownOptionValues(node, field).map((value) => (
+          <span key={value} className="recipe-attr-token is-invalid">
+            {value}
+            <button
+              type="button"
+              aria-label={t("recipes.attributeRemoveValue", { value })}
+              onClick={() => drop(value)}
+            >
+              <RemoveGlyph />
+            </button>
+          </span>
+        ))}
       </div>
     );
   }
@@ -773,6 +791,7 @@ function AttributeTokenInput({
           else setText(next);
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.key === "Process") return;
           if (event.key === "Enter") {
             event.preventDefault();
             commit(text);

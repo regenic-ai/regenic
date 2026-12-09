@@ -21,10 +21,16 @@ import {
   type ScheduleMode,
 } from "./schedule.ts";
 import type { MessageKey } from "../../shared/i18n.ts";
+import {
+  summarizeAttributeFilter,
+  type AttributeSummaryText,
+} from "./attribute-filter-ui.ts";
 import type {
   ExecutorCatalogEntry,
   RecipeConversationOption,
   ConversationAttributeFilter,
+  ConversationAttributeOperator,
+  ConversationFieldType,
   RecipeLastRun,
   RecipeMatch,
   RecipeSeed,
@@ -35,6 +41,26 @@ import type {
 } from "./types";
 
 export type RecipeScope = "tasks" | "source" | "thread";
+
+export function attributeOperatorLabel(
+  type: ConversationFieldType,
+  operator: ConversationAttributeOperator,
+  t: Translate,
+): string {
+  const temporal = (type === "date" || type === "datetime")
+    && (operator === "gt" || operator === "gte" || operator === "lt" || operator === "lte");
+  return t((temporal ? `recipes.attributeOpTime.${operator}` : `recipes.attributeOp.${operator}`) as MessageKey);
+}
+
+export function attributeSummaryText(t: Translate): AttributeSummaryText {
+  return {
+    operator: (operator, type) => attributeOperatorLabel(type, operator, t),
+    and: t("recipes.attributeSummaryAnd"),
+    or: t("recipes.attributeSummaryOr"),
+    list: t("recipes.attributeSummaryList"),
+    range: (min, max) => t("recipes.attributeSummaryRange", { min, max }),
+  };
+}
 
 export type Translate = (
   key: MessageKey,
@@ -596,11 +622,15 @@ export function recipeChain(
     ...(recipe.match.title_excludes
       ? [t("recipes.filterTitleExcludesSummary", { text: recipe.match.title_excludes })]
       : []),
+    ...columnConditionCopy(recipe, sources, t),
   ].join(" · ");
-  const trigger =
-    kind === "pull"
-      ? scheduleCopy(recipe.trigger, t)
-      : t(kind === "manual" ? "recipes.triggerManual" : "recipes.triggerPush");
+  const trigger = kind === "pull"
+    ? scheduleCopy(recipe.trigger, t)
+    : t(kind === "manual"
+      ? "recipes.triggerManual"
+      : kind === "attribute_change"
+        ? "recipes.triggerAttributeChange"
+        : "recipes.triggerPush");
   const handler =
     recipe.max_concurrent && recipe.max_concurrent > 0
       ? `${executor} · ${t("recipes.outcomeConcurrent", { count: String(recipe.max_concurrent) })}`
@@ -811,6 +841,18 @@ export function nextRunCopy(recipe: RecipeView, t: Translate, now = new Date()):
     return t("recipes.nextRun", { when: next });
   }
   return null;
+}
+
+function columnConditionCopy(
+  recipe: RecipeView,
+  sources: RecipeSourceOption[],
+  t: Translate,
+): string[] {
+  const root = recipe.match.attribute_filter?.root;
+  if (!root) return [];
+  const fields = sources.find((source) => source.id === recipe.match.source)?.conversation_fields ?? [];
+  const summary = summarizeAttributeFilter(root, fields, attributeSummaryText(t));
+  return summary ? [summary] : [];
 }
 
 function matchWhenCopy(

@@ -39,12 +39,16 @@ async function fixture(t, options = {}) {
   await authority.putRecipe(recipe);
   let starts = 0;
   let lastTaskInstruction;
+  let lastEvidence = "";
+  let lastAttributeChange;
   const executor = {
     executor_type: "test",
     capabilities: () => ({}),
     async start(input) {
       starts++;
       lastTaskInstruction = input.task_instruction;
+      lastEvidence = input.evidence_text ?? "";
+      lastAttributeChange = input.attribute_change;
       return { status: "running", external_run_id: `execution-${starts}` };
     },
   };
@@ -104,6 +108,8 @@ async function fixture(t, options = {}) {
     ingest,
     starts: () => starts,
     taskInstruction: () => lastTaskInstruction,
+    evidence: () => lastEvidence,
+    attributeChange: () => lastAttributeChange,
     now,
   };
 }
@@ -1098,6 +1104,10 @@ describe("conversation attribute change recipes", () => {
     assert.equal(f.starts(), 1);
     let items = await f.authority.listWorkItems(ORG);
     assert.equal(items.find((item) => item.trigger_context)?.trigger_context.ordinal, 1);
+    assert.match(f.evidence(), /Column change 1/);
+    assert.match(f.evidence(), /status: open/);
+    assert.equal(f.attributeChange().ordinal, 1);
+    assert.deepEqual(f.attributeChange().after, { status: "open" });
 
     await f.ingest("pending again", { conversationAttributes: { status: "pending" } });
     await f.dispatch.fillOpenSlots();
@@ -1172,5 +1182,45 @@ describe("conversation attribute change recipes", () => {
     await f.dispatch.fillOpenSlots();
     assert.equal(f.starts(), 0);
     assert.deepEqual(await f.authority.listPendingConversationAttributeChanges(ORG), []);
+  });
+
+  it("runs every matching column-change rule once for the same change", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "status",
+        field_type: "enum",
+        operator: "eq",
+        value: "open",
+      },
+    };
+    const f = await fixture(t, {
+      match: { source: "test-chat", attribute_filter: filter },
+      trigger: { kind: "attribute_change" },
+    });
+    await f.authority.putRecipe(normalizeRecipe({
+      id: "narrower",
+      name: "Narrower",
+      match: {
+        source: "test-chat",
+        thread_id: "test-chat:room",
+        attribute_filter: filter,
+      },
+      trigger: { kind: "attribute_change" },
+      executor_type: "test",
+    }, ORG, f.now));
+    await f.ingest("opened", { conversationAttributes: { status: "open" } });
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 2);
+    const items = (await f.authority.listWorkItems(ORG))
+      .filter((item) => item.trigger_context);
+    assert.deepEqual(items.map((item) => item.recipe_id).sort(), ["filtered", "narrower"]);
+    assert.deepEqual(
+      items.map((item) => item.trigger_context.ordinal).sort(),
+      [1, 1],
+    );
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 2);
   });
 });

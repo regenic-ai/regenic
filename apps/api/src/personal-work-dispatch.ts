@@ -6,6 +6,7 @@ import {
   conversationId,
   deliveryErrorMessage,
   failedWorkStart,
+  appendAttributeChangeEvidence,
   formatWorkEvidence,
   formatWorkRunHistory,
   currentJobOnSession,
@@ -170,9 +171,8 @@ export class PersonalWorkDispatch {
         left.id.localeCompare(right.id));
 
     for (const change of changes) {
-      let selected:
-        | { recipe: Recipe; target: Awaited<ReturnType<PersonalWorkDispatch["pullThreadTarget"]>>[number] }
-        | undefined;
+      let matched = false;
+      let pending = false;
       for (const recipe of candidates) {
         if (
           stopped.has(`${recipe.id}\0${change.thread_id}`) ||
@@ -187,57 +187,55 @@ export class PersonalWorkDispatch {
           change.thread_id,
           change.after ?? {},
         );
-        if (target) {
-          selected = { recipe, target };
-          break;
+        if (!target) continue;
+        matched = true;
+        const now = new Date().toISOString();
+        const ordinal = await authority.claimAttributeTrigger({
+          org_id: orgId,
+          recipe_id: recipe.id,
+          thread_id: change.thread_id,
+          event_id: change.id,
+          now,
+        });
+        if (ordinal === null) {
+          pending = true;
+          continue;
+        }
+        const unit_key = `attribute:${recipe.id}:${change.id}`;
+        const existing = await authority.getWorkItemByUnitKey(orgId, change.thread_id, unit_key);
+        if (!existing) {
+          const result = await authority.createWorkItem({
+            item: {
+              id: `work-${randomUUID()}`,
+              org_id: orgId,
+              thread_id: change.thread_id,
+              unit_key,
+              record_class: target.subject.record_class,
+              thread_facet: target.subject.thread_facet,
+              status: "open",
+              recipe_id: recipe.id,
+              trigger_context: {
+                event_id: change.id,
+                ordinal,
+                changed_keys: change.changed_keys,
+                before: change.before,
+                after: change.after,
+              },
+              created_at: now,
+              updated_at: now,
+            },
+            recipe,
+            expected_recipe: recipe,
+          });
+          if (result.outcome === "conflict") pending = true;
         }
       }
-      if (!selected) {
-        await authority.markConversationAttributeChangeConsumed(
-          orgId,
-          change.id,
-          new Date().toISOString(),
-        );
-        continue;
-      }
-      const now = new Date().toISOString();
-      const ordinal = await authority.claimAttributeTrigger({
-        org_id: orgId,
-        recipe_id: selected.recipe.id,
-        thread_id: change.thread_id,
-        event_id: change.id,
-        now,
-      });
-      if (ordinal === null) continue;
-      const unit_key = `attribute:${selected.recipe.id}:${change.id}`;
-      const existing = await authority.getWorkItemByUnitKey(orgId, change.thread_id, unit_key);
-      if (!existing) {
-        const result = await authority.createWorkItem({
-          item: {
-            id: `work-${randomUUID()}`,
-            org_id: orgId,
-            thread_id: change.thread_id,
-            unit_key,
-            record_class: selected.target.subject.record_class,
-            thread_facet: selected.target.subject.thread_facet,
-            status: "open",
-            recipe_id: selected.recipe.id,
-            trigger_context: {
-              event_id: change.id,
-              ordinal,
-              changed_keys: change.changed_keys,
-              before: change.before,
-              after: change.after,
-            },
-            created_at: now,
-            updated_at: now,
-          },
-          recipe: selected.recipe,
-          expected_recipe: selected.recipe,
-        });
-        if (result.outcome === "conflict") continue;
-      }
-      await authority.markConversationAttributeChangeConsumed(orgId, change.id, now);
+      if (matched && pending) continue;
+      await authority.markConversationAttributeChangeConsumed(
+        orgId,
+        change.id,
+        new Date().toISOString(),
+      );
     }
     processSyncMetrics.record({
       name: "attribute_automation_dispatch_ms",
@@ -1134,13 +1132,19 @@ export class PersonalWorkDispatch {
           work_item: runningItem,
           recipe: frozenRecipe,
           task_instruction: taskInstructionOf(frozenRecipe.executor_config),
-          evidence_text: formatWorkEvidence({
-            thread_id: item.thread_id,
-            record_class: item.record_class,
-            thread_facet: item.thread_facet,
-            source: item.thread_id.split(":")[0] ?? "",
-            text: composed.inline_text,
-          }),
+          evidence_text: appendAttributeChangeEvidence(
+            formatWorkEvidence({
+              thread_id: item.thread_id,
+              record_class: item.record_class,
+              thread_facet: item.thread_facet,
+              source: item.thread_id.split(":")[0] ?? "",
+              text: composed.inline_text,
+            }),
+            runningItem.trigger_context,
+          ),
+          ...(runningItem.trigger_context
+            ? { attribute_change: runningItem.trigger_context }
+            : {}),
           conversation: frozenRecipe.include_context
             ? {
                 current: composed.current,

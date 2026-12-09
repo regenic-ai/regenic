@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   attributeCatalogProblem,
   attributeFilterIncompleteCount,
+  attributeUnknownOptionValues,
   attributeValueProblem,
   canNestAttributeGroup,
   datetimeToLocalInput,
@@ -94,6 +95,8 @@ describe("attribute filter editor model", () => {
     );
     const root: ConversationAttributeFilterNode = { kind: "group", operator: "and", children: [stale] };
     assert.equal(attributeFilterIncompleteCount(root), 0);
+    assert.deepEqual(attributeUnknownOptionValues(stale, fields[0]), ["lost"]);
+    assert.deepEqual(attributeUnknownOptionValues(stale, undefined), []);
   });
 
   it("keeps the picked value when switching operators and never stores empty bounds", () => {
