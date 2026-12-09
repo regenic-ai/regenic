@@ -33,6 +33,7 @@ import {
   AttributeFilterConditions,
   unitKindField,
 } from "./RecipeEditor";
+import { attributeFilterIncompleteCount } from "./attribute-filter-ui";
 import { RecipeParams } from "./RecipeParams";
 import { RecipeRow } from "./RecipeRow";
 import { RecipeRunHistory } from "./RecipeRunHistory";
@@ -861,6 +862,10 @@ export function RecipesPage({
     const match = draftMatch(draft);
     if (!canAutoStart(match, draft)) {
       setError(scopeError(draft, t));
+      return false;
+    }
+    if (attributeFilterIncompleteCount(match.attribute_filter?.root) > 0) {
+      setError(t("recipes.attributeSaveBlocked"));
       return false;
     }
     const required = missingRequiredField(catalog, draft.config);
