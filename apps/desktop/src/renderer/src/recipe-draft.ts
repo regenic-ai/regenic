@@ -1,5 +1,4 @@
 import { scheduledPullNextRun } from "../../../../../packages/domain/src/pull-schedule.ts";
-import { visibleScopeMatch } from "../../../../../packages/domain/src/recipe-match.ts";
 import { formatChatTime, formatNextRunWhen, formatTime } from "./format.ts";
 import { KernelRequestError } from "./kernel-request.ts";
 import { configForRecipeEdit, configFromCatalog } from "./recipe-params.ts";
@@ -9,6 +8,7 @@ import {
   previewRecipeMatch,
   recipeOutranks,
   recipesCanShareSubject,
+  visibleScopeMatch,
 } from "./recipe-preview.ts";
 import {
   DEFAULT_AT_MINUTE,
@@ -24,6 +24,7 @@ import type { MessageKey } from "../../shared/i18n.ts";
 import type {
   ExecutorCatalogEntry,
   RecipeConversationOption,
+  ConversationAttributeFilter,
   RecipeLastRun,
   RecipeMatch,
   RecipeSeed,
@@ -110,6 +111,7 @@ export function triggerChoices(
     { id: "push", label: t("recipes.triggerPush") },
     { id: "pull", label: t("recipes.triggerPull") },
     { id: "manual", label: t("recipes.triggerManual") },
+    { id: "attribute_change", label: t("recipes.triggerAttributeChange") },
   ];
 }
 
@@ -119,6 +121,9 @@ export function triggerHint(kind: RecipeTriggerKind, t: Translate): string {
   }
   if (kind === "manual") {
     return t("recipes.triggerManualHint");
+  }
+  if (kind === "attribute_change") {
+    return t("recipes.triggerAttributeChangeHint");
   }
   return t("recipes.triggerPushHint");
 }
@@ -163,6 +168,7 @@ export interface RecipeDraft {
   text_excludes: string;
   title_contains: string;
   title_excludes: string;
+  attribute_filter?: ConversationAttributeFilter;
   executor_type: string;
   config: Record<string, string>;
   can_write_back: boolean;
@@ -197,6 +203,7 @@ export function emptyDraft(executorType = ""): RecipeDraft {
     text_excludes: "",
     title_contains: "",
     title_excludes: "",
+    attribute_filter: undefined,
     executor_type: executorType,
     config: {},
     can_write_back: true,
@@ -361,6 +368,7 @@ export function draftFromRecipe(
     text_excludes: recipe.match.text_excludes ?? "",
     title_contains: recipe.match.title_contains ?? "",
     title_excludes: recipe.match.title_excludes ?? "",
+    attribute_filter: recipe.match.attribute_filter,
     executor_type: recipe.executor_type,
     config: configForRecipeEdit(catalog, config),
     can_write_back: recipe.can_write_back,
@@ -386,6 +394,7 @@ export function draftMatch(draft: RecipeDraft): RecipeMatch {
     ...(draft.scope === "source" && draft.title_excludes.trim()
       ? { title_excludes: draft.title_excludes }
       : {}),
+    ...(draft.attribute_filter ? { attribute_filter: draft.attribute_filter } : {}),
   };
 }
 
@@ -418,6 +427,9 @@ export function draftTrigger(draft: RecipeDraft): RecipeView["trigger"] {
   if (draft.trigger_kind === "manual") {
     return { kind: "manual" };
   }
+  if (draft.trigger_kind === "attribute_change") {
+    return { kind: "attribute_change" };
+  }
   return { kind: "push", coalesce: draft.coalesce };
 }
 
@@ -434,6 +446,9 @@ function matchIsSpecific(match: RecipeMatch): boolean {
 export function canAutoStart(match: RecipeMatch, draft: RecipeDraft): boolean {
   if (draft.trigger_kind === "pull") {
     return Boolean(matchIsSpecific(match) && draft.interval_ms);
+  }
+  if (draft.trigger_kind === "attribute_change") {
+    return Boolean(matchIsSpecific(match) && match.attribute_filter);
   }
   return matchIsSpecific(match);
 }

@@ -12,12 +12,14 @@ import {
   isActiveWorkStatus,
   isPullDue,
   parseConversationThread,
+  processSyncMetrics,
   pullUnitKey,
   ACTIVE_WORK_STATUSES,
   OCCUPIED_RECIPE_STATUSES,
   WORK_OBSERVE_AGAIN_STATUSES,
   failedStartRetriesRemain,
   recipeAllowsPullDispatch,
+  recipeAllowsAttributeChangeDispatch,
   recipeAllowsPushDispatch,
   recipeHasStartCapacity,
   recipeStartInflight,
@@ -26,6 +28,8 @@ import {
   recipeConversationTitle,
   recipeCoversConversation,
   recipeMatches,
+  recipeSpecificity,
+  conversationAttributeFilterKeys,
   recipeTextMatches,
   recipeTitleMatches,
   recipeTriggerOf,
@@ -56,6 +60,11 @@ import { isSystemRecipeId } from "./personal-system-work";
 /** Failed retries are a second pass so open work is not stuck behind them. */
 const FAILED_RETRY_PAGE = 20;
 
+function persistedRunTriggerKind(recipe: Recipe): "push" | "pull" | "manual" {
+  const kind = recipeTriggerOf(recipe).kind;
+  return kind === "attribute_change" ? "push" : kind;
+}
+
 export class PersonalWorkDispatch {
   private readonly starting = new Map<string, string>();
   /** Per-recipe claim order so parallel starts reserve slots one at a time. */
@@ -84,6 +93,7 @@ export class PersonalWorkDispatch {
       const host = this.runtime.requireHost();
       const orgId = this.runtime.orgId();
       const authority = host.get("authority");
+      await this.dispatchAttributeChanges();
       const [recipes, items, hiddenIds, stops] = await Promise.all([
         authority.listRecipes(orgId),
         authority.listWorkItems(orgId, {
@@ -117,6 +127,111 @@ export class PersonalWorkDispatch {
     }
   }
 
+  private async dispatchAttributeChanges(): Promise<void> {
+    if (process.env.REGENIC_ATTRIBUTE_AUTOMATION === "0") return;
+    const startedAt = Date.now();
+    const host = this.runtime.requireHost();
+    const authority = host.get("authority");
+    const orgId = this.runtime.orgId();
+    const changes = await authority.listPendingConversationAttributeChanges(orgId, 100);
+    if (changes.length === 0) return;
+    processSyncMetrics.record({
+      name: "attribute_automation_candidates",
+      value: changes.length,
+      labels: { operation: "attribute_change" },
+    });
+    const oldest = changes[0];
+    if (oldest) {
+      processSyncMetrics.record({
+        name: "attribute_automation_outbox_lag_ms",
+        value: Math.max(0, Date.now() - Date.parse(oldest.occurred_at)),
+        labels: { operation: "attribute_change" },
+      });
+    }
+    const [recipes, stops] = await Promise.all([
+      authority.listRecipes(orgId),
+      authority.listRecipeStops(orgId),
+    ]);
+    const stopped = new Set(stops.map((stop) => `${stop.recipe_id}\0${stop.thread_id}`));
+    const candidates = recipes
+      .filter(recipeAllowsAttributeChangeDispatch)
+      .sort((left, right) =>
+        recipeSpecificity(right.match) - recipeSpecificity(left.match) ||
+        left.id.localeCompare(right.id));
+
+    for (const change of changes) {
+      let selected:
+        | { recipe: Recipe; target: Awaited<ReturnType<PersonalWorkDispatch["pullThreadTarget"]>>[number] }
+        | undefined;
+      for (const recipe of candidates) {
+        if (
+          stopped.has(`${recipe.id}\0${change.thread_id}`) ||
+          (recipe.match.source && recipe.match.source !== change.source) ||
+          !conversationAttributeFilterKeys(recipe.match.attribute_filter)
+            .some((key) => change.changed_keys.includes(key))
+        ) {
+          continue;
+        }
+        const [target] = await this.pullThreadTarget(recipe, change.thread_id);
+        if (target) {
+          selected = { recipe, target };
+          break;
+        }
+      }
+      if (!selected) {
+        await authority.markConversationAttributeChangeConsumed(
+          orgId,
+          change.id,
+          new Date().toISOString(),
+        );
+        continue;
+      }
+      const now = new Date().toISOString();
+      const ordinal = await authority.claimAttributeTrigger({
+        org_id: orgId,
+        recipe_id: selected.recipe.id,
+        thread_id: change.thread_id,
+        event_id: change.id,
+        now,
+      });
+      if (ordinal === null) continue;
+      const unit_key = `attribute:${selected.recipe.id}:${change.id}`;
+      const existing = await authority.getWorkItemByUnitKey(orgId, change.thread_id, unit_key);
+      if (!existing) {
+        const result = await authority.createWorkItem({
+          item: {
+            id: `work-${randomUUID()}`,
+            org_id: orgId,
+            thread_id: change.thread_id,
+            unit_key,
+            record_class: selected.target.subject.record_class,
+            thread_facet: selected.target.subject.thread_facet,
+            status: "open",
+            recipe_id: selected.recipe.id,
+            trigger_context: {
+              event_id: change.id,
+              ordinal,
+              changed_keys: change.changed_keys,
+              before: change.before,
+              after: change.after,
+            },
+            created_at: now,
+            updated_at: now,
+          },
+          recipe: selected.recipe,
+          expected_recipe: selected.recipe,
+        });
+        if (result.outcome === "conflict") continue;
+      }
+      await authority.markConversationAttributeChangeConsumed(orgId, change.id, now);
+    }
+    processSyncMetrics.record({
+      name: "attribute_automation_dispatch_ms",
+      value: Math.max(0, Date.now() - startedAt),
+      labels: { operation: "attribute_change" },
+    });
+  }
+
   private async resumeListedItem(
     item: WorkItem,
     recipes: Recipe[],
@@ -132,7 +247,9 @@ export class PersonalWorkDispatch {
     const recipe = recipes.find((row) => row.id === item.recipe_id);
     if (
       !recipe ||
-      (!recipeAllowsPushDispatch(recipe) && !recipeAllowsPullDispatch(recipe))
+      (!recipeAllowsPushDispatch(recipe) &&
+        !recipeAllowsPullDispatch(recipe) &&
+        !recipeAllowsAttributeChangeDispatch(recipe))
     ) {
       return;
     }
@@ -345,11 +462,30 @@ export class PersonalWorkDispatch {
     const authority = host.get("authority");
     const source = recipe.match.source?.trim();
     const [listed, prefs, hiddenExecutors] = await Promise.all([
-      authority.listInboxSweep(orgId, {
-        heads: true,
-        sweep: true,
-        ...(source ? { source } : {}),
-      }),
+      (async () => {
+        const rows: Awaited<ReturnType<typeof authority.listInboxSweep>> = [];
+        let before: string | undefined;
+        let before_id: string | undefined;
+        while (true) {
+          const page = await authority.listInboxSweep(orgId, {
+            heads: true,
+            sweep: true,
+            limit: 200,
+            ...(source ? { source } : {}),
+            ...(recipe.match.attribute_filter
+              ? { attribute_filter: recipe.match.attribute_filter }
+              : {}),
+            ...(before ? { before, before_id } : {}),
+          });
+          rows.push(...page);
+          if (page.length < 200) break;
+          const oldest = page.at(-1)?.event;
+          if (!oldest) break;
+          before = oldest.occurred_at;
+          before_id = oldest.id;
+        }
+        return rows;
+      })(),
       authority.listConversationPrefs(orgId),
       authority.listHiddenExecutorThreadIds(orgId),
     ]);
@@ -364,7 +500,7 @@ export class PersonalWorkDispatch {
       heads.set(id, item);
     }
     const blobs = host.get("blobs");
-    const [bodies, jobs] = await Promise.all([
+    const [bodies, jobs, conversationAttributes] = await Promise.all([
       resolveInboxBodies(
         authority,
         blobs,
@@ -372,6 +508,7 @@ export class PersonalWorkDispatch {
         "meta",
       ),
       authority.listWorkItemsByThreads(orgId, [...heads.keys()]),
+      authority.getConversationAttributes(orgId, [...heads.keys()]),
     ]);
     const wantsTitle = Boolean(
       recipe.match.title_contains || recipe.match.title_excludes,
@@ -444,6 +581,7 @@ export class PersonalWorkDispatch {
             stamp?.conversation_label ??
             rememberedNames.get(id),
         }),
+        attributes: conversationAttributes.get(id),
         hint: surface?.thread_facet,
       });
       const subject = job
@@ -499,10 +637,11 @@ export class PersonalWorkDispatch {
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const authority = host.get("authority");
-    const [shown, hidden, pref] = await Promise.all([
+    const [shown, hidden, pref, attributes] = await Promise.all([
       authority.listInbox(orgId, { heads: true, list: "shown", thread_ids: [threadId] }),
       authority.listInbox(orgId, { heads: true, list: "hidden", thread_ids: [threadId] }),
       authority.getConversationPref(orgId, threadId),
+      authority.getConversationAttributes(orgId, [threadId]),
     ]);
     const item = [...shown, ...hidden].find((row) => row.event.thread_id?.trim() === threadId);
     const bodies = item?.event.content_hash
@@ -527,6 +666,7 @@ export class PersonalWorkDispatch {
         customTitle: pref?.title,
         conversationLabel: surface?.conversation_label,
       }),
+      attributes: attributes.get(threadId),
       hint: surface?.thread_facet,
     });
     if (!subject || !recipeMatches(recipe.match, subject, "pull")) {
@@ -877,7 +1017,7 @@ export class PersonalWorkDispatch {
       status: "running",
       start_state: "pending",
       write_back_required: writeBackRequired,
-      trigger_kind: recipeTriggerOf(recipe).kind,
+      trigger_kind: persistedRunTriggerKind(recipe),
       hide_on_success: recipe.hide_on_success === true,
       ...(!isSystemRecipeId(recipe.id) && this.completionPolicyVersion?.() === 1
         ? { completion_policy_version: 1 as const } : {}),
@@ -1314,7 +1454,8 @@ export class PersonalWorkDispatch {
         ...failedWorkStart({ item, recipe, error, now }),
         executor_config: recipe.executor_config,
         include_context: recipeWantsContext(recipe),
-        status: "failed", write_back_required: false, trigger_kind: recipeTriggerOf(recipe).kind,
+        status: "failed", write_back_required: false,
+        trigger_kind: persistedRunTriggerKind(recipe),
       },
       mode: mode === "auto" ? "automatic" : mode,
       rebind: mode === "manual" && rebind ? "manual" : undefined,

@@ -8,6 +8,7 @@ import type {
 import type { ContentPart, JsonValue } from "./ingestion";
 import type { RecordClass } from "./record-class";
 import type { ThreadFacet } from "./thread-facet";
+import type { ConversationAttributeFilter } from "./conversation-attribute-filter";
 import type { SearchAnswerRecord } from "./search-answer";
 import type {
   CommitWorkObservation, CommitWorkObservationResult,
@@ -67,9 +68,11 @@ export interface RecipeMatch {
    */
   title_contains?: string;
   title_excludes?: string;
+  /** Typed, versioned predicates over the conversation's connector-owned columns. */
+  attribute_filter?: ConversationAttributeFilter;
 }
 
-export const RECIPE_TRIGGER_KINDS = ["push", "pull", "manual"] as const;
+export const RECIPE_TRIGGER_KINDS = ["push", "pull", "manual", "attribute_change"] as const;
 
 export type RecipeTriggerKind = (typeof RECIPE_TRIGGER_KINDS)[number];
 
@@ -114,6 +117,14 @@ export interface RecipeTrigger {
   timezone?: string;
   /** Push only. Default true: one follow-up on the latest head after the current run. */
   coalesce?: boolean;
+}
+
+export interface AttributeChangeTriggerContext {
+  event_id: string;
+  ordinal: number;
+  changed_keys: string[];
+  before: Record<string, string> | null;
+  after: Record<string, string> | null;
 }
 
 export interface Recipe {
@@ -184,6 +195,8 @@ export interface WorkItem {
   thread_facet: ThreadFacet;
   status: WorkItemStatus;
   recipe_id?: string;
+  /** Present for a work item opened by an attribute-change automation. */
+  trigger_context?: AttributeChangeTriggerContext;
   created_at: string;
   updated_at: string;
 }

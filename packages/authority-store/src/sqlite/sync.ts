@@ -66,6 +66,7 @@ import {
 } from "./events";
 import {
   rememberCatalogConversationNames,
+  rememberConversationNames,
   setConversationPolicyVisibilityUnlocked,
   putDispositionIfAbsentWithinTransaction,
 } from "./inbox";
@@ -509,6 +510,9 @@ export function commitSyncPageUnlocked(db: Database.Database, input: CommitSyncP
           refreshExistingFaces: input.refresh_thread_faces !== false,
         })
       : [];
+    if (input.conversation_updates?.length) {
+      rememberConversationNames(db, input.attempt.org_id, input.conversation_updates);
+    }
     for (const observation of input.work_observations ?? []) {
       const result = observeWorkItemUnlocked(db, observation);
       if (result.outcome === "conflict") throw new AuthorityConflictError();

@@ -83,6 +83,9 @@ async function fixture(t, options = {}) {
         external_id: `${scopeId}:message-${sequence}`, scope_id: scopeId,
         ...(options.unit_kind ? { unit_kind: options.unit_kind } : {}),
         ...(options.scopeName ? { scope_name: options.scopeName } : {}),
+        ...(options.conversationAttributes !== undefined
+          ? { conversation_attributes: options.conversationAttributes }
+          : {}),
         occurred_at: new Date(Date.parse(now) + sequence * 1000).toISOString(),
         actor_id: "person", type: options.type ?? "task", text,
       })],
@@ -1032,5 +1035,45 @@ describe("recipe text filters", () => {
     await f.dispatch.startItem({ ...item, head_event_id: undefined }, f.recipe);
     assert.equal(f.starts(), 0);
     assert.equal((await f.authority.listWorkRuns(ORG)).length, 0);
+  });
+});
+
+describe("conversation attribute change recipes", () => {
+  it("triggers on every relevant matching change and carries a monotonic ordinal", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "status",
+        field_type: "enum",
+        operator: "eq",
+        value: "open",
+      },
+    };
+    const f = await fixture(t, {
+      match: { source: "test-chat", attribute_filter: filter },
+      trigger: { kind: "attribute_change" },
+    });
+
+    await f.ingest("pending", { conversationAttributes: { status: "pending" } });
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 0);
+
+    await f.ingest("opened", { conversationAttributes: { status: "open" } });
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 1);
+    let items = await f.authority.listWorkItems(ORG);
+    assert.equal(items.find((item) => item.trigger_context)?.trigger_context.ordinal, 1);
+
+    await f.ingest("pending again", { conversationAttributes: { status: "pending" } });
+    await f.dispatch.fillOpenSlots();
+    await f.ingest("opened again", { conversationAttributes: { status: "open" } });
+    await f.dispatch.fillOpenSlots();
+    assert.equal(f.starts(), 2);
+    items = await f.authority.listWorkItems(ORG);
+    assert.deepEqual(
+      items.flatMap((item) => item.trigger_context ? [item.trigger_context.ordinal] : []).sort(),
+      [1, 2],
+    );
   });
 });

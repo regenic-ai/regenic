@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 96;
+export const PG_SCHEMA_VERSION = 97;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1080,6 +1080,91 @@ ON CONFLICT DO NOTHING;
     version: 96,
     sql: `ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS checkpoint_json JSONB`,
   },
+  {
+    version: 97,
+    sql: `
+      ALTER TABLE work_items ADD COLUMN IF NOT EXISTS trigger_context_json JSONB;
+      CREATE TABLE IF NOT EXISTS conversation_field_catalogs (
+        org_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        field_key TEXT NOT NULL,
+        field_type TEXT NOT NULL CHECK (field_type IN ('text', 'number', 'date', 'datetime', 'enum')),
+        label_json JSONB,
+        options_json JSONB,
+        schema_version TEXT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, source, field_key)
+      );
+      CREATE TABLE IF NOT EXISTS conversation_attribute_index (
+        org_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        field_key TEXT NOT NULL,
+        raw_value TEXT NOT NULL,
+        text_value TEXT,
+        enum_value TEXT,
+        number_value DOUBLE PRECISION,
+        date_value INTEGER,
+        datetime_value BIGINT,
+        PRIMARY KEY (org_id, thread_id, field_key),
+        FOREIGN KEY (org_id, thread_id) REFERENCES thread_heads(org_id, thread_id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS conversation_attribute_text_idx
+        ON conversation_attribute_index (org_id, source, field_key, text_value, thread_id);
+      CREATE INDEX IF NOT EXISTS conversation_attribute_number_idx
+        ON conversation_attribute_index (org_id, source, field_key, number_value, thread_id);
+      CREATE INDEX IF NOT EXISTS conversation_attribute_enum_idx
+        ON conversation_attribute_index (org_id, source, field_key, enum_value, thread_id);
+      CREATE INDEX IF NOT EXISTS conversation_attribute_date_idx
+        ON conversation_attribute_index (org_id, source, field_key, date_value, thread_id);
+      CREATE INDEX IF NOT EXISTS conversation_attribute_datetime_idx
+        ON conversation_attribute_index (org_id, source, field_key, datetime_value, thread_id);
+      CREATE TABLE IF NOT EXISTS conversation_attribute_changes (
+        seq BIGSERIAL PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        org_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        before_json JSONB,
+        after_json JSONB,
+        changed_keys_json JSONB NOT NULL,
+        occurred_at TIMESTAMPTZ NOT NULL,
+        consumed_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS conversation_attribute_changes_pending_idx
+        ON conversation_attribute_changes (consumed_at, seq);
+      CREATE TABLE IF NOT EXISTS recipe_attribute_trigger_state (
+        org_id TEXT NOT NULL,
+        recipe_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+        last_event_id TEXT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, recipe_id, thread_id),
+        UNIQUE (org_id, recipe_id, last_event_id)
+      );
+      INSERT INTO conversation_attribute_index (
+        org_id, source, thread_id, field_key, raw_value, text_value, enum_value,
+        number_value, date_value, datetime_value
+      )
+      SELECT th.org_id, e.source, th.thread_id, item.key, item.value,
+        lower(item.value), item.value,
+        CASE WHEN item.value ~ '^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+          THEN item.value::double precision ELSE NULL END,
+        CASE WHEN item.value ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          AND pg_input_is_valid(item.value, 'date')
+          AND to_char(to_date(item.value, 'YYYY-MM-DD'), 'YYYY-MM-DD') = item.value
+          THEN (to_date(item.value, 'YYYY-MM-DD') - DATE '1970-01-01')::integer ELSE NULL END,
+        CASE WHEN item.value ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$'
+          AND pg_input_is_valid(item.value, 'timestamp with time zone')
+          THEN floor(extract(epoch FROM item.value::timestamptz) * 1000)::bigint ELSE NULL END
+      FROM thread_heads th
+      JOIN events e ON e.id = th.face_event_id
+      CROSS JOIN LATERAL jsonb_each_text(th.attributes_json) item
+      WHERE th.attributes_json IS NOT NULL
+      ON CONFLICT (org_id, thread_id, field_key) DO NOTHING
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1344,6 +1429,7 @@ CREATE TABLE work_items (
   thread_facet TEXT NOT NULL,
   status TEXT NOT NULL,
   recipe_id TEXT,
+  trigger_context_json JSONB,
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL,
   UNIQUE (org_id, thread_id, unit_key)
@@ -1819,6 +1905,69 @@ CREATE TABLE thread_heads (
 
 CREATE INDEX thread_heads_org_face_idx
   ON thread_heads (org_id, has_current_work, face_occurred_at DESC, face_event_id DESC);
+
+CREATE TABLE conversation_field_catalogs (
+  org_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  field_key TEXT NOT NULL,
+  field_type TEXT NOT NULL CHECK (field_type IN ('text', 'number', 'date', 'datetime', 'enum')),
+  label_json JSONB,
+  options_json JSONB,
+  schema_version TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, source, field_key)
+);
+
+CREATE TABLE conversation_attribute_index (
+  org_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  field_key TEXT NOT NULL,
+  raw_value TEXT NOT NULL,
+  text_value TEXT,
+  enum_value TEXT,
+  number_value DOUBLE PRECISION,
+  date_value INTEGER,
+  datetime_value BIGINT,
+  PRIMARY KEY (org_id, thread_id, field_key),
+  FOREIGN KEY (org_id, thread_id) REFERENCES thread_heads(org_id, thread_id) ON DELETE CASCADE
+);
+CREATE INDEX conversation_attribute_text_idx
+  ON conversation_attribute_index (org_id, source, field_key, text_value, thread_id);
+CREATE INDEX conversation_attribute_number_idx
+  ON conversation_attribute_index (org_id, source, field_key, number_value, thread_id);
+CREATE INDEX conversation_attribute_enum_idx
+  ON conversation_attribute_index (org_id, source, field_key, enum_value, thread_id);
+CREATE INDEX conversation_attribute_date_idx
+  ON conversation_attribute_index (org_id, source, field_key, date_value, thread_id);
+CREATE INDEX conversation_attribute_datetime_idx
+  ON conversation_attribute_index (org_id, source, field_key, datetime_value, thread_id);
+
+CREATE TABLE conversation_attribute_changes (
+  seq BIGSERIAL PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  org_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  before_json JSONB,
+  after_json JSONB,
+  changed_keys_json JSONB NOT NULL,
+  occurred_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ
+);
+CREATE INDEX conversation_attribute_changes_pending_idx
+  ON conversation_attribute_changes (consumed_at, seq);
+
+CREATE TABLE recipe_attribute_trigger_state (
+  org_id TEXT NOT NULL,
+  recipe_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+  last_event_id TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, recipe_id, thread_id),
+  UNIQUE (org_id, recipe_id, last_event_id)
+);
 
 CREATE TABLE thread_revisions (
   org_id TEXT NOT NULL,

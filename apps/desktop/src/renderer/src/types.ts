@@ -363,9 +363,42 @@ export interface RecipeMatch {
   text_excludes?: string;
   title_contains?: string;
   title_excludes?: string;
+  attribute_filter?: ConversationAttributeFilter;
 }
 
-export type RecipeTriggerKind = "push" | "pull" | "manual";
+export type ConversationFieldType = "text" | "number" | "date" | "datetime" | "enum";
+export type ConversationAttributeOperator =
+  | "eq" | "ne" | "in" | "contains" | "not_contains" | "between"
+  | "lt" | "lte" | "gt" | "gte" | "empty" | "not_empty";
+export type ConversationAttributeFilterNode =
+  | {
+      kind: "predicate";
+      key: string;
+      field_type: ConversationFieldType;
+      operator: ConversationAttributeOperator;
+      value?: string;
+      values?: string[];
+      min?: string;
+      max?: string;
+      catalog_version?: string;
+    }
+  | { kind: "group"; operator: "and" | "or"; children: ConversationAttributeFilterNode[] };
+export interface ConversationAttributeFilter {
+  version: 1;
+  root: ConversationAttributeFilterNode;
+}
+export interface ConversationFieldOption {
+  value: string;
+  label: string;
+}
+export interface ConversationFieldOptionDefinition {
+  key: string;
+  label: string;
+  type?: Exclude<ConversationFieldType, "text">;
+  options?: ConversationFieldOption[];
+}
+
+export type RecipeTriggerKind = "push" | "pull" | "manual" | "attribute_change";
 
 export interface RecipeTrigger {
   kind: RecipeTriggerKind;
@@ -444,6 +477,7 @@ export interface RecipeSourceOption {
   id: string;
   label: string;
   unit_kinds?: RecipeUnitKindOption[];
+  conversation_fields?: ConversationFieldOptionDefinition[];
 }
 
 export interface RecipeConversationOption {
@@ -826,6 +860,7 @@ export interface ConnectorCatalogItem {
   install_confirm?: ConnectorInstallConfirm;
   import_files?: ConnectorImportFiles;
   unit_kinds?: RecipeUnitKindOption[];
+  conversation_fields?: ConversationFieldOptionDefinition[];
   docs: CatalogDocRef[];
 }
 

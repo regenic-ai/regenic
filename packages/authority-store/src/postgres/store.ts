@@ -1006,6 +1006,136 @@ export class PostgresAuthorityStore
     return rememberConversationNames(this.sql, orgId, names);
   }
 
+  async getConversationAttributes(
+    orgId: string,
+    threadIds: readonly string[],
+  ): Promise<Map<string, Record<string, string>>> {
+    const ids = [...new Set(threadIds.map((id) => id.trim()).filter(Boolean))];
+    if (ids.length === 0) return new Map();
+    const rows = await this.sql.query<{
+      thread_id: string;
+      attributes_json: Record<string, unknown> | string | null;
+    }>(
+      `SELECT thread_id, attributes_json FROM thread_heads
+       WHERE org_id = $1 AND thread_id = ANY($2::text[])`,
+      [orgId, ids],
+    );
+    return new Map(rows.flatMap((row) => {
+      if (!row.attributes_json) return [];
+      const value = typeof row.attributes_json === "string"
+        ? JSON.parse(row.attributes_json) as Record<string, unknown>
+        : row.attributes_json;
+      return [[row.thread_id, Object.fromEntries(
+        Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      )]];
+    }));
+  }
+
+  async listPendingConversationAttributeChanges(
+    orgId: string,
+    limit = 100,
+  ): Promise<import("@regenic/domain").ConversationAttributeChange[]> {
+    const rows = await this.sql.query<{
+      seq: number | string;
+      id: string;
+      org_id: string;
+      source: string;
+      thread_id: string;
+      before_json: Record<string, string> | string | null;
+      after_json: Record<string, string> | string | null;
+      changed_keys_json: string[] | string;
+      occurred_at: unknown;
+    }>(
+      `SELECT * FROM conversation_attribute_changes
+       WHERE org_id = $1 AND consumed_at IS NULL
+       ORDER BY seq ASC LIMIT $2`,
+      [orgId, Math.max(1, Math.min(500, Math.floor(limit)))],
+    );
+    const json = <T>(value: T | string | null): T | null =>
+      value === null ? null : typeof value === "string" ? JSON.parse(value) as T : value;
+    return rows.map((row) => ({
+      seq: Number(row.seq),
+      id: row.id,
+      org_id: row.org_id,
+      source: row.source,
+      thread_id: row.thread_id,
+      before: json(row.before_json),
+      after: json(row.after_json),
+      changed_keys: json(row.changed_keys_json) ?? [],
+      occurred_at: row.occurred_at instanceof Date
+        ? row.occurred_at.toISOString()
+        : String(row.occurred_at),
+    }));
+  }
+
+  async markConversationAttributeChangeConsumed(
+    orgId: string,
+    eventId: string,
+    consumedAt: string,
+  ): Promise<void> {
+    await this.sql.execute(
+      `UPDATE conversation_attribute_changes SET consumed_at = COALESCE(consumed_at, $1)
+       WHERE org_id = $2 AND id = $3`,
+      [consumedAt, orgId, eventId],
+    );
+  }
+
+  async claimAttributeTrigger(
+    input: import("@regenic/domain").AttributeTriggerClaim,
+  ): Promise<number | null> {
+    const row = await this.sql.queryOne<{ ordinal: number | string }>(
+      `INSERT INTO recipe_attribute_trigger_state (
+         org_id, recipe_id, thread_id, ordinal, last_event_id, updated_at
+       ) VALUES ($1, $2, $3, 1, $4, $5)
+       ON CONFLICT (org_id, recipe_id, thread_id) DO UPDATE SET
+         ordinal = recipe_attribute_trigger_state.ordinal + 1,
+         last_event_id = EXCLUDED.last_event_id,
+         updated_at = EXCLUDED.updated_at
+       WHERE recipe_attribute_trigger_state.last_event_id <> EXCLUDED.last_event_id
+       RETURNING ordinal`,
+      [input.org_id, input.recipe_id, input.thread_id, input.event_id, input.now],
+    );
+    if (row) return Number(row.ordinal);
+    const replay = await this.sql.queryOne<{ ordinal: number | string }>(
+      `SELECT ordinal FROM recipe_attribute_trigger_state
+       WHERE org_id = $1 AND recipe_id = $2 AND thread_id = $3 AND last_event_id = $4`,
+      [input.org_id, input.recipe_id, input.thread_id, input.event_id],
+    );
+    return replay ? Number(replay.ordinal) : null;
+  }
+
+  async replaceConversationFieldCatalog(
+    orgId: string,
+    catalog: import("@regenic/domain").ConversationFieldCatalogWrite,
+  ): Promise<void> {
+    await this.withTx(async (client) => {
+      await this.sql.execute(
+        `DELETE FROM conversation_field_catalogs WHERE org_id = $1 AND source = $2`,
+        [orgId, catalog.source],
+        client,
+      );
+      for (const field of catalog.fields) {
+        await this.sql.execute(
+          `INSERT INTO conversation_field_catalogs (
+             org_id, source, field_key, field_type, label_json, options_json,
+             schema_version, updated_at
+           ) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8)`,
+          [
+            orgId,
+            catalog.source,
+            field.key,
+            field.type,
+            field.label ? JSON.stringify(field.label) : null,
+            field.options ? JSON.stringify(field.options) : null,
+            catalog.schema_version,
+            catalog.updated_at,
+          ],
+          client,
+        );
+      }
+    });
+  }
+
   async summarizeInbox(orgId: string): Promise<InboxSummary> {
     return summarizeInbox(this.sql, orgId);
   }
@@ -1630,7 +1760,8 @@ export class PostgresAuthorityStore
       request.ingest.dispositions.length === 0 &&
       repairs.length === 0 &&
       request.work_observations.length === 0 &&
-      request.visibility.length === 0
+      request.visibility.length === 0 &&
+      !request.conversation_updates?.length
     ) {
       return [];
     }
@@ -1659,8 +1790,22 @@ export class PostgresAuthorityStore
           thread_id: item.thread_id,
         })),
         ...request.visibility.map(({ org_id, thread_id }) => ({ org_id, thread_id })),
+        ...(request.conversation_updates ?? []).flatMap(({ thread_id }) => {
+          const org_id = request.ingest.appends[0]?.org_id
+            ?? request.work_observations[0]?.item.org_id
+            ?? request.visibility[0]?.org_id
+            ?? repairs[0]?.decision.org_id;
+          return org_id ? [{ org_id, thread_id }] : [];
+        }),
       ];
       const events = await commitIngestOn(this.sql, client, request.ingest, threads);
+      const orgId = request.ingest.appends[0]?.org_id
+        ?? request.work_observations[0]?.item.org_id
+        ?? request.visibility[0]?.org_id
+        ?? repairs[0]?.decision.org_id;
+      if (orgId && request.conversation_updates?.length) {
+        await rememberConversationNames(this.sql, orgId, request.conversation_updates, client);
+      }
       const compareIdentityPart = (left: string, right: string): number =>
         left < right ? -1 : left > right ? 1 : 0;
       const repairIdentities = repairs.flatMap((repair) => repair.identities)
@@ -1804,6 +1949,10 @@ export class PostgresAuthorityStore
               org_id: item.org_id,
               thread_id: item.thread_id,
             })),
+            ...(input.conversation_updates ?? []).map(({ thread_id }) => ({
+              org_id: input.attempt.org_id,
+              thread_id,
+            })),
           ])
           : [];
         if (!input.ingest) {
@@ -1814,7 +1963,19 @@ export class PostgresAuthorityStore
               org_id: item.org_id,
               thread_id: item.thread_id,
             })),
+            ...(input.conversation_updates ?? []).map(({ thread_id }) => ({
+              org_id: input.attempt.org_id,
+              thread_id,
+            })),
           ]);
+        }
+        if (input.conversation_updates?.length) {
+          await rememberConversationNames(
+            this.sql,
+            input.attempt.org_id,
+            input.conversation_updates,
+            client,
+          );
         }
         for (const observation of input.work_observations ?? []) {
           const result = await observeWorkItemOn(this.sql, observation, client);

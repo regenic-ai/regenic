@@ -202,3 +202,57 @@ describe("conversation directory", () => {
     }
   });
 });
+
+describe("conversation attribute automation storage", () => {
+  it("indexes typed cells, filters sweeps, emits durable changes, and replays ordinals", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-attributes-"));
+    roots.push(root);
+    const store = new SqliteAuthorityStore(join(root, "authority.db"));
+    const at = "2026-12-09T06:00:00.000Z";
+    await store.commitIngest({
+      appends: [event("attribute-event", "account", at)],
+      dispositions: [decision("attribute-event", at)],
+    });
+    const [head] = await store.listInboxSweep("local-owner", { heads: true, sweep: true });
+    assert.ok(head?.event.thread_id);
+    await store.rememberConversationNames("local-owner", [{
+      thread_id: head.event.thread_id,
+      display_name: "",
+      kind: "conversation",
+      attributes: { status: "open", score: "12.5", due: "2026-12-10" },
+    }]);
+
+    const filter = {
+      version: 1,
+      root: {
+        kind: "group",
+        operator: "and",
+        children: [
+          { kind: "predicate", key: "status", field_type: "enum", operator: "eq", value: "open" },
+          { kind: "predicate", key: "score", field_type: "number", operator: "gte", value: "10" },
+        ],
+      },
+    };
+    const matches = await store.listInboxSweep("local-owner", {
+      heads: true,
+      sweep: true,
+      attribute_filter: filter,
+    });
+    assert.deepEqual(matches.map((item) => item.event.thread_id), [head.event.thread_id]);
+
+    const [change] = await store.listPendingConversationAttributeChanges("local-owner");
+    assert.deepEqual(change.changed_keys, ["due", "score", "status"]);
+    const claim = {
+      org_id: "local-owner",
+      recipe_id: "recipe-attributes",
+      thread_id: head.event.thread_id,
+      event_id: change.id,
+      now: at,
+    };
+    assert.equal(await store.claimAttributeTrigger(claim), 1);
+    assert.equal(await store.claimAttributeTrigger(claim), 1);
+    await store.markConversationAttributeChangeConsumed("local-owner", change.id, at);
+    assert.deepEqual(await store.listPendingConversationAttributeChanges("local-owner"), []);
+    store.close();
+  });
+});

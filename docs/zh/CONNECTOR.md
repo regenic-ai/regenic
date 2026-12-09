@@ -244,6 +244,7 @@ Personal API 编排另有编译期能力边界：每个 `PersonalConnectorServic
 是不带单位和千分位的十进制数，`date` 表示值写成 `YYYY-MM-DD`，`datetime` 表示值是以 `Z`
 结尾的 UTC ISO 8601 时刻，`enum` 表示值是 `options` 里某项的 `value`。状态这类会被筛选的字段
 用 `enum`，记录里写稳定编码，显示文字放在选项的 `label` 里。值仍是字符串，Regenic 不校验。见 [RFC 0012](rfcs/0012-conversation-attributes.md)。
+自动化可以把这些字段组成最多三层的 AND/OR 条件树，也可以在相关字段变化且新值满足条件时触发。连接器应把会参与筛选的状态声明成稳定类型，并在同一条负责属性包的记录上整包改写；不要靠显示文字或消息正文模拟列。
 `conversation_kind` 是拓扑（`group` / `direct`），
 只给人看。`unit_kind` 是工单类型，给 Recipe 相等匹配，不是对话名，也不
 是 `record_class`。`activity` 是渠道无关的线程状态：`working`（对端还在

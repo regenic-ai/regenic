@@ -1171,6 +1171,33 @@ export class PersonalInboxService implements OnModuleDestroy {
         return [];
       }
       const extras = catalogFromDrivers(this.drivers, process.env, query.locale);
+      if (this.runtime.isReady()) {
+        const authority = this.runtime.requireHost().get("authority");
+        const updatedAt = new Date().toISOString();
+        for (const source of extras) {
+          const schema = (source.conversation_fields ?? []).map((field) => ({
+            key: field.key,
+            type: field.type ?? "text",
+            options: field.options?.map((option) => ({ value: option.value })),
+          }));
+          const schemaVersion = createHash("sha256")
+            .update(JSON.stringify(schema))
+            .digest("hex");
+          void authority.replaceConversationFieldCatalog(orgId, {
+            source: source.source,
+            schema_version: schemaVersion,
+            updated_at: updatedAt,
+            fields: (source.conversation_fields ?? []).map((field) => ({
+              key: field.key,
+              label: field.label,
+              type: field.type ?? "text",
+              ...(field.options ? { options: field.options } : {}),
+            })),
+          }).catch(() => {
+            // Catalog persistence is a cache warm-up; Engine remains readable.
+          });
+        }
+      }
       this.catalogProbes.schedule(this.drivers);
       const probed = this.catalogProbes.peek();
       return connectorCatalog(installations, {

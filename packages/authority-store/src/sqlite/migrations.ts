@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 99;
+export const LATEST_SCHEMA_VERSION = 100;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2224,5 +2224,101 @@ export const MIGRATIONS = [
   {
     version: 99,
     sql: `CREATE INDEX IF NOT EXISTS extension_changes_at_idx ON extension_changes (at);`,
+  },
+  {
+    version: 100,
+    sql: `
+      ALTER TABLE work_items ADD COLUMN trigger_context_json TEXT
+        CHECK (trigger_context_json IS NULL OR json_valid(trigger_context_json));
+
+      CREATE TABLE conversation_field_catalogs (
+        org_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        field_key TEXT NOT NULL,
+        field_type TEXT NOT NULL CHECK (field_type IN ('text', 'number', 'date', 'datetime', 'enum')),
+        label_json TEXT,
+        options_json TEXT,
+        schema_version TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, source, field_key)
+      );
+
+      CREATE TABLE conversation_attribute_index (
+        org_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        field_key TEXT NOT NULL,
+        raw_value TEXT NOT NULL,
+        text_value TEXT,
+        enum_value TEXT,
+        number_value REAL,
+        date_value INTEGER,
+        datetime_value INTEGER,
+        PRIMARY KEY (org_id, thread_id, field_key),
+        FOREIGN KEY (org_id, thread_id) REFERENCES thread_heads(org_id, thread_id) ON DELETE CASCADE
+      );
+      CREATE INDEX conversation_attribute_text_idx
+        ON conversation_attribute_index (org_id, source, field_key, text_value, thread_id);
+      CREATE INDEX conversation_attribute_number_idx
+        ON conversation_attribute_index (org_id, source, field_key, number_value, thread_id);
+      CREATE INDEX conversation_attribute_enum_idx
+        ON conversation_attribute_index (org_id, source, field_key, enum_value, thread_id);
+      CREATE INDEX conversation_attribute_date_idx
+        ON conversation_attribute_index (org_id, source, field_key, date_value, thread_id);
+      CREATE INDEX conversation_attribute_datetime_idx
+        ON conversation_attribute_index (org_id, source, field_key, datetime_value, thread_id);
+
+      CREATE TABLE conversation_attribute_changes (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        org_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        before_json TEXT,
+        after_json TEXT,
+        changed_keys_json TEXT NOT NULL,
+        occurred_at TEXT NOT NULL,
+        consumed_at TEXT
+      );
+      CREATE INDEX conversation_attribute_changes_pending_idx
+        ON conversation_attribute_changes (consumed_at, seq);
+
+      CREATE TABLE recipe_attribute_trigger_state (
+        org_id TEXT NOT NULL,
+        recipe_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+        last_event_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, recipe_id, thread_id),
+        UNIQUE (org_id, recipe_id, last_event_id)
+      );
+
+      INSERT INTO conversation_attribute_index (
+        org_id, source, thread_id, field_key, raw_value, text_value, enum_value,
+        number_value, date_value, datetime_value
+      )
+      SELECT th.org_id, e.source, th.thread_id, j.key, j.value, lower(j.value), j.value,
+        CASE
+          WHEN j.value NOT GLOB '*[^0-9.-]*'
+            AND j.value GLOB '*[0-9]*'
+            AND j.value NOT LIKE '%.%.%'
+            AND j.value NOT LIKE '%-%-%'
+          THEN CAST(j.value AS REAL)
+          ELSE NULL
+        END,
+        CASE WHEN strftime('%Y-%m-%d', j.value) = j.value
+          THEN CAST(julianday(j.value) - julianday('1970-01-01') AS INTEGER)
+          ELSE NULL
+        END,
+        CASE WHEN j.value GLOB '????-??-??T??:??:??*Z'
+          THEN CAST((julianday(j.value) - julianday('1970-01-01')) * 86400000 AS INTEGER)
+          ELSE NULL
+        END
+      FROM thread_heads th
+      JOIN events e ON e.id = th.face_event_id
+      JOIN json_each(th.attributes_json) j
+      WHERE th.attributes_json IS NOT NULL AND json_valid(th.attributes_json);
+    `,
   },
 ] as const;

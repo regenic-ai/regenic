@@ -29,7 +29,10 @@ export type SyncMetricName =
   | "push_lag_ms"
   | "push_backpressure"
   | "push_tail_errors"
-  | "push_reconcile_ms";
+  | "push_reconcile_ms"
+  | "attribute_automation_candidates"
+  | "attribute_automation_outbox_lag_ms"
+  | "attribute_automation_dispatch_ms";
 
 export interface SyncMetricLabels {
   installation_id?: string;

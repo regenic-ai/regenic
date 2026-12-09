@@ -595,6 +595,17 @@ export class PersonalController {
     return this.guard(() => this.work.recipeActivity(id));
   }
 
+  @Post("flows/preview")
+  previewFlow(
+    @Body() body: {
+      source?: unknown;
+      thread_id?: unknown;
+      attribute_filter?: unknown;
+    } | undefined,
+  ) {
+    return this.guard(() => this.work.previewConversationAttributeMatch(body ?? {}));
+  }
+
   @Post("flows")
   createFlow(@Body() body: { name?: string; config?: unknown } | undefined) {
     return this.guard(() => this.work.putFlow(body ?? {}));

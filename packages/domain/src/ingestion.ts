@@ -13,6 +13,7 @@ import type { SyncPollHint, SyncStore } from "./sync-contracts";
 import type { SyncWorkStore } from "./sync-work";
 import type { DeliveryReceipt } from "./egress";
 import type { WorkItemObservation } from "./work-transition";
+import type { ConversationAttributeFilter } from "./conversation-attribute-filter";
 
 
 import type {
@@ -352,7 +353,41 @@ export interface ConversationIntakeCommit {
   ingest: IngestCommitRequest;
   work_observations: WorkItemObservation[];
   visibility: ConversationPolicyVisibility[];
+  /** Conversation name/attribute projection committed atomically with intake. */
+  conversation_updates?: ConversationNameUpdate[];
   disposition_repairs?: DispositionRepair[];
+}
+
+export interface ConversationAttributeChange {
+  seq: number;
+  id: string;
+  org_id: string;
+  source: string;
+  thread_id: string;
+  before: Record<string, string> | null;
+  after: Record<string, string> | null;
+  changed_keys: string[];
+  occurred_at: string;
+}
+
+export interface AttributeTriggerClaim {
+  org_id: string;
+  recipe_id: string;
+  thread_id: string;
+  event_id: string;
+  now: string;
+}
+
+export interface ConversationFieldCatalogWrite {
+  source: string;
+  schema_version: string;
+  updated_at: string;
+  fields: Array<{
+    key: string;
+    label?: string;
+    type: "text" | "number" | "date" | "datetime" | "enum";
+    options?: Array<{ value: string; label?: string }>;
+  }>;
 }
 
 export function assertDispositionRepairs(
@@ -413,6 +448,7 @@ export interface CommitSyncPage {
   disposition_repairs?: DispositionRepair[];
   settle: SettleIngestAttempt;
   prefs?: ConversationPolicyVisibility[];
+  conversation_updates?: ConversationNameUpdate[];
   /**
    * History pages are older than the face already on the thread.
    * When false, an existing face is left in place. A thread with no face
@@ -708,6 +744,8 @@ export interface InboxQuery extends EventListQuery {
    * the user hid is left out. Tombstones are left out.
    */
   sweep?: boolean;
+  /** Internal server-side predicate; attribute values are not projected in inbox rows. */
+  attribute_filter?: ConversationAttributeFilter;
 }
 
 export interface InboxSummary {
@@ -836,6 +874,24 @@ export interface AuthorityStore {
   rememberConversationNames(
     orgId: string,
     names: readonly ConversationNameUpdate[],
+  ): Promise<void>;
+  getConversationAttributes(
+    orgId: string,
+    threadIds: readonly string[],
+  ): Promise<Map<string, Record<string, string>>>;
+  listPendingConversationAttributeChanges(
+    orgId: string,
+    limit?: number,
+  ): Promise<ConversationAttributeChange[]>;
+  markConversationAttributeChangeConsumed(
+    orgId: string,
+    eventId: string,
+    consumedAt: string,
+  ): Promise<void>;
+  claimAttributeTrigger(input: AttributeTriggerClaim): Promise<number | null>;
+  replaceConversationFieldCatalog(
+    orgId: string,
+    catalog: ConversationFieldCatalogWrite,
   ): Promise<void>;
   summarizeInbox(orgId: string): Promise<InboxSummary>;
   listConversationPrefs(orgId: string): Promise<ConversationPref[]>;

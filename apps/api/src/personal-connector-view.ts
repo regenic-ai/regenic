@@ -4,6 +4,8 @@ import {
   resolveInstallCatalog,
   resolveInstallPresentation,
   resolveSubjectKinds,
+  readSubjectCatalog,
+  resolveCopyText,
   sourceLabelFromCatalog,
   type ChannelDriver,
   type ConnectorInstallation,
@@ -97,6 +99,12 @@ export interface ConnectorCatalogItem {
   install_confirm?: ConnectorInstallConfirm;
   import_files?: ConnectorImportFiles;
   unit_kinds: Array<{ id: string; label: string }>;
+  conversation_fields?: Array<{
+    key: string;
+    label: string;
+    type?: "number" | "date" | "datetime" | "enum";
+    options?: Array<{ value: string; label: string }>;
+  }>;
   docs: CatalogDocRef[];
 }
 
@@ -132,6 +140,7 @@ interface CatalogDefinition {
   install_confirm?: ConnectorInstallConfirm;
   import_files?: ConnectorImportFiles;
   unit_kinds: Array<{ id: string; label: string }>;
+  conversation_fields?: ConnectorCatalogItem["conversation_fields"];
   docs: CatalogDocRef[];
 }
 
@@ -158,6 +167,20 @@ function catalogDefinitionFromDriver(
   const resolved = resolveInstallCatalog(catalog, tables, locale);
   const importFiles =
     typeof driver.parseImport === "function" ? resolved.import_files : undefined;
+  const conversationFields = (readSubjectCatalog(driver.subjectCatalog?.()).conversation_fields ?? [])
+    .map((field) => ({
+      key: field.key,
+      label: resolveCopyText(tables, locale, field.label) || field.key,
+      ...(field.type && field.type !== "text" ? { type: field.type } : {}),
+      ...(field.type === "enum" && field.options
+        ? {
+            options: field.options.map((option) => ({
+              value: option.value,
+              label: resolveCopyText(tables, locale, option.label) || option.value,
+            })),
+          }
+        : {}),
+    }));
   return {
     connector_type: driver.connector_type,
     source: driver.source,
@@ -168,6 +191,7 @@ function catalogDefinitionFromDriver(
     singleton: resolved.singleton,
     form_version: resolved.form_version,
     unit_kinds: resolveSubjectKinds(driver.subjectCatalog?.(), tables, locale),
+    ...(conversationFields.length > 0 ? { conversation_fields: conversationFields } : {}),
     fields: (resolved.fields ?? []).map((field) => ({
       key: field.key,
       label: field.label,

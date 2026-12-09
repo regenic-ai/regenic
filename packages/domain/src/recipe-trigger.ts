@@ -63,7 +63,7 @@ export function recipeAllowsAutoStart(match: RecipeMatch): boolean {
 }
 
 export function isRecipeTriggerKind(value: unknown): value is RecipeTriggerKind {
-  return value === "push" || value === "pull" || value === "manual";
+  return value === "push" || value === "pull" || value === "manual" || value === "attribute_change";
 }
 
 export function inferLegacyRecipeTrigger(match: RecipeMatch): RecipeTrigger {
@@ -94,6 +94,9 @@ export function normalizeRecipeTrigger(
   }
   if (kind === "manual") {
     return { kind: "manual" };
+  }
+  if (kind === "attribute_change") {
+    return { kind: "attribute_change" };
   }
   return {
     kind: "push",
@@ -133,6 +136,15 @@ export function recipeAllowsPullDispatch(recipe: Recipe): boolean {
     trigger.kind === "pull" &&
     recipeMatchIsSpecific(recipe.match) &&
     isPullIntervalMs(trigger.interval_ms)
+  );
+}
+
+export function recipeAllowsAttributeChangeDispatch(recipe: Recipe): boolean {
+  return (
+    recipe.enabled &&
+    recipeTriggerOf(recipe).kind === "attribute_change" &&
+    recipeMatchIsSpecific(recipe.match) &&
+    Boolean(recipe.match.attribute_filter)
   );
 }
 

@@ -1,6 +1,10 @@
 import type { RecordClass } from "./record-class";
 import type { ThreadFacet } from "./thread-facet";
 import type { Recipe, RecipeMatch, RecipeTriggerKind } from "./work";
+import {
+  conversationAttributeFilterMatches,
+  conversationAttributeFiltersCanOverlap,
+} from "./conversation-attribute-filter";
 
 export interface RecipeSubject {
   record_class: RecordClass;
@@ -11,6 +15,7 @@ export interface RecipeSubject {
   body_text?: string;
   /** Display title: a renamed conversation wins over the app's conversation label. */
   title?: string;
+  attributes?: Readonly<Record<string, string>> | null;
 }
 
 /** Title a recipe filter should see. Custom names win; whitespace is collapsed. */
@@ -35,6 +40,7 @@ export const RECIPE_MATCH_WEIGHTS = {
   thread_facet: 1,
   /** A name filter splits one app, so it beats that app with no name filter. */
   conversation_name: 1,
+  conversation_attributes: 1,
 } as const;
 
 /**
@@ -48,6 +54,7 @@ export function visibleScopeMatch(match: RecipeMatch): RecipeMatch {
   const text = {
     ...(match.text_contains ? { text_contains: match.text_contains } : {}),
     ...(match.text_excludes ? { text_excludes: match.text_excludes } : {}),
+    ...(match.attribute_filter ? { attribute_filter: match.attribute_filter } : {}),
   };
   if (match.thread_id?.trim()) {
     return { thread_id: match.thread_id.trim(), ...text };
@@ -91,6 +98,9 @@ export function recipeSpecificity(match: RecipeMatch): number {
   if (visible.title_contains || visible.title_excludes) {
     score += RECIPE_MATCH_WEIGHTS.conversation_name;
   }
+  if (visible.attribute_filter) {
+    score += RECIPE_MATCH_WEIGHTS.conversation_attributes;
+  }
   return score;
 }
 
@@ -121,7 +131,8 @@ export function recipeMatches(
   if (triggerKind === "push" && !recipeTextMatches(match, subject.body_text)) {
     return false;
   }
-  return recipeTitleMatches(match, subject.title);
+  return recipeTitleMatches(match, subject.title)
+    && conversationAttributeFilterMatches(match.attribute_filter, subject.attributes);
 }
 
 function literalSubstringMatches(
@@ -195,6 +206,9 @@ export function recipesCanShareSubject(
       right.title_excludes,
     )
   ) {
+    return false;
+  }
+  if (!conversationAttributeFiltersCanOverlap(left.attribute_filter, right.attribute_filter)) {
     return false;
   }
   if (left.thread_id && right.thread_id && left.thread_id !== right.thread_id) {

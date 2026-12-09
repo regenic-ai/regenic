@@ -21,6 +21,8 @@ import {
   normalizeInboxListView,
   normalizeInboxSort,
   normalizeUnitKind,
+  normalizeConversationAttributeFilter,
+  ConversationAttributeFilterError,
   parseConversationThread,
   validatePersonalDispatchPolicy,
   projectThreadFacet,
@@ -882,6 +884,58 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   async listFlows(): Promise<FlowView[]> {
     return (await this.listRecipes()).map(flowViewFromRecipe);
+  }
+
+  async previewConversationAttributeMatch(input: {
+    source?: unknown;
+    thread_id?: unknown;
+    attribute_filter?: unknown;
+  }): Promise<{ count: number; sample_ids: string[] }> {
+    let attribute_filter;
+    try {
+      attribute_filter = normalizeConversationAttributeFilter(input.attribute_filter);
+    } catch (error) {
+      if (error instanceof ConversationAttributeFilterError) {
+        throw new PersonalConnectorError("invalid_config", error.message, 400);
+      }
+      throw error;
+    }
+    if (!attribute_filter) {
+      throw new PersonalConnectorError("invalid_config", "attribute_filter is required", 400);
+    }
+    const source = typeof input.source === "string" ? input.source.trim() : "";
+    const threadId = typeof input.thread_id === "string" ? input.thread_id.trim() : "";
+    if (!source && !threadId) {
+      throw new PersonalConnectorError("invalid_config", "source or thread_id is required", 400);
+    }
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const sampleIds: string[] = [];
+    let count = 0;
+    let before: string | undefined;
+    let before_id: string | undefined;
+    while (true) {
+      const page = await authority.listInboxSweep(orgId, {
+        heads: true,
+        sweep: true,
+        limit: 200,
+        ...(source ? { source } : {}),
+        ...(threadId ? { thread_ids: [threadId] } : {}),
+        attribute_filter,
+        ...(before ? { before, before_id } : {}),
+      });
+      count += page.length;
+      for (const item of page) {
+        const id = item.event.thread_id;
+        if (id && sampleIds.length < 3) sampleIds.push(id);
+      }
+      if (page.length < 200) break;
+      const oldest = page.at(-1)?.event;
+      if (!oldest) break;
+      before = oldest.occurred_at;
+      before_id = oldest.id;
+    }
+    return { count, sample_ids: sampleIds };
   }
 
   async listRecipes(): Promise<RecipeView[]> {

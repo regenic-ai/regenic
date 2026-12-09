@@ -1,11 +1,12 @@
 import { flowConfigFromFields, type FlowWireConfig } from "./flow-wire.ts";
+import { normalizeConversationAttributeFilter } from "../../../../../packages/domain/src/conversation-attribute-filter.ts";
 import type {
   RecipeMatch,
   RecipeTrigger,
   RecipeView,
 } from "./types";
 
-export const RECIPE_BUNDLE_VERSION = 2;
+export const RECIPE_BUNDLE_VERSION = 3;
 
 export interface RecipeTransferItem {
   name: string;
@@ -105,6 +106,13 @@ function parseMatch(value: unknown): RecipeMatch | null {
   if (typeof value.unit_kind === "string" && value.unit_kind.trim()) {
     match.unit_kind = value.unit_kind.trim();
   }
+  if (value.attribute_filter !== undefined) {
+    try {
+      match.attribute_filter = normalizeConversationAttributeFilter(value.attribute_filter);
+    } catch {
+      return null;
+    }
+  }
   return match;
 }
 
@@ -162,6 +170,9 @@ function parseTrigger(value: unknown): RecipeTrigger | null {
   if (value.kind === "manual") {
     return { kind: "manual" };
   }
+  if (value.kind === "attribute_change") {
+    return { kind: "attribute_change" };
+  }
   if (value.kind === "push") {
     return { kind: "push", coalesce: value.coalesce !== false };
   }
@@ -178,7 +189,7 @@ export function parseRecipeBundle(raw: string): ParsedRecipeBundle {
   if (!isRecord(parsed)) {
     throw new Error("invalid_bundle");
   }
-  if (parsed.version !== RECIPE_BUNDLE_VERSION) {
+  if (parsed.version !== 2 && parsed.version !== RECIPE_BUNDLE_VERSION) {
     throw new Error("unsupported_version");
   }
   if (!Array.isArray(parsed.flows) || parsed.flows.length === 0) {
@@ -193,7 +204,7 @@ export function parseRecipeBundle(raw: string): ParsedRecipeBundle {
     recipes.push(next);
   }
   return {
-    version: RECIPE_BUNDLE_VERSION,
+    version: parsed.version,
     exported_at:
       typeof parsed.exported_at === "string" && parsed.exported_at.trim()
         ? parsed.exported_at

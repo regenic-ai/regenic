@@ -29,6 +29,10 @@ import {
   numberConversationDirectorySql,
   shouldRememberConversationName,
   usableConversationName,
+  indexConversationAttributes,
+  typedAttributeValue,
+  type ConversationAttributeFilterNode,
+  type ConversationFieldType,
   type ConversationDirectoryEntry,
   type ConversationDirectoryQuery,
   type ConversationNameUpdate,
@@ -479,13 +483,23 @@ export async function rememberConversationNames(
   db: PgSql,
   orgId: string,
   names: readonly ConversationNameUpdate[],
+  client?: PoolClient,
 ): Promise<void> {
   for (const name of names) {
     const threadId = name.thread_id.trim();
     if (!threadId) continue;
-    const current = await db.queryOne<{ display_name: string | null }>(
-      `SELECT display_name FROM thread_heads WHERE org_id = $1 AND thread_id = $2`,
+    const current = await db.queryOne<{
+      display_name: string | null;
+      attributes_json: Record<string, string> | null;
+      source: string;
+    }>(
+      `SELECT th.display_name, th.attributes_json, e.source
+       FROM thread_heads th
+       JOIN events e ON e.id = th.face_event_id
+       WHERE th.org_id = $1 AND th.thread_id = $2
+       FOR UPDATE OF th`,
       [orgId, threadId],
+      client,
     );
     if (!current) continue;
     const next = usableConversationName(name.display_name, threadId);
@@ -497,17 +511,87 @@ export async function rememberConversationNames(
       await db.query(
         `UPDATE thread_heads SET display_name = $1, attributes_json = $2::jsonb WHERE org_id = $3 AND thread_id = $4`,
         [next, attributes, orgId, threadId],
+        client,
       );
     } else if (rename) {
       await db.query(
         `UPDATE thread_heads SET display_name = $1 WHERE org_id = $2 AND thread_id = $3`,
         [next, orgId, threadId],
+        client,
       );
     } else {
       await db.query(
         `UPDATE thread_heads SET attributes_json = $1::jsonb WHERE org_id = $2 AND thread_id = $3`,
         [attributes, orgId, threadId],
+        client,
       );
+    }
+    if (replaceAttributes) {
+      const before = current.attributes_json ?? {};
+      const after = name.attributes ?? {};
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        const catalog = await db.query<{
+          field_key: string;
+          field_type: ConversationFieldType;
+        }>(
+          `SELECT field_key, field_type
+           FROM conversation_field_catalogs
+           WHERE org_id = $1 AND source = $2`,
+          [orgId, current.source],
+          client,
+        );
+        const types = Object.fromEntries(
+          catalog.map((field) => [field.field_key, field.field_type]),
+        );
+        await db.query(
+          `DELETE FROM conversation_attribute_index WHERE org_id = $1 AND thread_id = $2`,
+          [orgId, threadId],
+          client,
+        );
+        for (const cell of indexConversationAttributes(after, types)) {
+          await db.query(
+            `INSERT INTO conversation_attribute_index (
+               org_id, source, thread_id, field_key, raw_value,
+               text_value, enum_value, number_value, date_value, datetime_value
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+            [
+              orgId,
+              current.source,
+              threadId,
+              cell.key,
+              cell.raw_value,
+              cell.text_value,
+              cell.enum_value,
+              cell.number_value,
+              cell.date_value,
+              cell.datetime_value,
+            ],
+            client,
+          );
+        }
+        const changedKeys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+          .filter((key) => before[key] !== after[key])
+          .sort();
+        if (changedKeys.length > 0) {
+          await db.query(
+            `INSERT INTO conversation_attribute_changes (
+               id, org_id, source, thread_id, before_json, after_json,
+               changed_keys_json, occurred_at, consumed_at
+             ) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, NULL)`,
+            [
+              `attr-${randomUUID()}`,
+              orgId,
+              current.source,
+              threadId,
+              Object.keys(before).length ? JSON.stringify(before) : null,
+              Object.keys(after).length ? JSON.stringify(after) : null,
+              JSON.stringify(changedKeys),
+              new Date().toISOString(),
+            ],
+            client,
+          );
+        }
+      }
     }
   }
 }
@@ -1238,8 +1322,76 @@ function inboxClauses(db: PgSql, orgId: string, query: InboxQuery | undefined, d
         `(${event}.occurred_at < ${p(query.before)} OR (${event}.occurred_at = ${p(query.before)} AND ${event}.id < ${p(query.before_id ?? "")}))`,
       );
     }
+    if (query?.attribute_filter) {
+      clauses.push(postgresAttributeFilterSql(query.attribute_filter.root, event, p));
+    }
     return clauses;
   }
+
+function postgresAttributeFilterSql(
+  node: ConversationAttributeFilterNode,
+  eventAlias: string,
+  p: (value: unknown) => string,
+): string {
+  if (node.kind === "group") {
+    const joiner = node.operator === "and" ? " AND " : " OR ";
+    return `(${node.children.map((child) =>
+      postgresAttributeFilterSql(child, eventAlias, p)).join(joiner)})`;
+  }
+  const base = `ai.org_id = ${eventAlias}.org_id
+    AND ai.thread_id = ${eventAlias}.thread_id
+    AND ai.field_key = ${p(node.key)}`;
+  if (node.operator === "empty") {
+    return `NOT EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base})`;
+  }
+  if (node.operator === "not_empty") {
+    return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base})`;
+  }
+  const column = attributeIndexColumn(node.field_type);
+  if (node.operator === "in") {
+    return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base}
+      AND ai.${column} IN (${(node.values ?? [])
+        .map((value) => p(typedAttributeValue(node.field_type, value))).join(", ")}))`;
+  }
+  if (node.operator === "between") {
+    const comparisons: string[] = [];
+    if (node.min !== undefined) {
+      comparisons.push(`ai.${column} >= ${p(typedAttributeValue(node.field_type, node.min))}`);
+    }
+    if (node.max !== undefined) {
+      comparisons.push(`ai.${column} <= ${p(typedAttributeValue(node.field_type, node.max))}`);
+    }
+    return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base}
+      AND ${comparisons.join(" AND ")})`;
+  }
+  if (node.operator === "contains" || node.operator === "not_contains") {
+    const comparison = `ai.text_value LIKE ${p(`%${escapeLike((node.value ?? "").toLocaleLowerCase())}%`)} ESCAPE E'\\\\'`;
+    return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base}
+      AND ${node.operator === "contains" ? comparison : `NOT (${comparison})`})`;
+  }
+  const operator = {
+    eq: "=",
+    ne: "<>",
+    lt: "<",
+    lte: "<=",
+    gt: ">",
+    gte: ">=",
+  }[node.operator];
+  return `EXISTS (SELECT 1 FROM conversation_attribute_index ai WHERE ${base}
+    AND ai.${column} ${operator} ${p(typedAttributeValue(node.field_type, node.value ?? ""))})`;
+}
+
+function attributeIndexColumn(type: ConversationFieldType): string {
+  if (type === "number") return "number_value";
+  if (type === "date") return "date_value";
+  if (type === "datetime") return "datetime_value";
+  if (type === "enum") return "enum_value";
+  return "text_value";
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
 
 function toInboxItem(db: PgSql, row: InboxRow): InboxItem {
     return {
