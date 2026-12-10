@@ -65,6 +65,7 @@ import {
   CATALOG_CHAT_PAGES,
   larkCliCatalogHint,
   larkCliReady,
+  listFeishuCatalogChatPage,
   listFeishuCatalogChats,
   probeLarkCli,
 } from "./probe";
@@ -619,16 +620,46 @@ export const feishuChatDriver: ChannelDriver = {
     return runInLarkSlot("interactive", async () => {
       const chats = await listFeishuCatalogChats({ env, strict: true });
       return {
-        chat_ids: chats.map((chat) => ({
-          value: chat.chat_id,
-          label: feishuChatOptionLabel(chat),
-          kind: chat.chat_mode === "p2p" ? "p2p" : "group",
-          title: chat.name?.trim() || undefined,
-        })),
+        chat_ids: chats.map((chat) => catalogChatOption(chat)),
+      };
+    });
+  },
+
+  async listCatalogFieldOptionsPage({ env, field, query, cursor, limit, values }) {
+    if (field !== "chat_ids") {
+      return { options: [] };
+    }
+    return runInLarkSlot("interactive", async () => {
+      const page = await listFeishuCatalogChatPage({
+        env,
+        query,
+        cursor,
+        limit,
+        kinds: catalogChatKinds(values?.kinds),
+        strict: true,
+      });
+      return {
+        options: page.chats.map((chat) => catalogChatOption(chat)),
+        next_cursor: page.next_cursor,
       };
     });
   },
 };
+
+function catalogChatOption(chat: FeishuChat) {
+  return {
+    value: chat.chat_id,
+    label: feishuChatOptionLabel(chat),
+    kind: chat.chat_mode === "p2p" ? "p2p" : "group",
+    title: chat.name?.trim() || undefined,
+  };
+}
+
+function catalogChatKinds(value: unknown): FeishuChatMode[] | undefined {
+  const raw = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
+  const kinds = raw.filter((item): item is FeishuChatMode => item === "group" || item === "p2p");
+  return kinds.length > 0 ? kinds : undefined;
+}
 
 const FEISHU_WRITE_BACK_GROUPS = [
   ["同意", "通过", "批准", "Approve", "approve", "Yes", "yes"],

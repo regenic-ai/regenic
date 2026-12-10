@@ -31,6 +31,8 @@ export interface LarkUserTokenSourceOptions {
   env?: NodeJS.ProcessEnv;
   command?: string;
   spawn?: FeishuSpawn;
+  /** Bound a CLI refresh so an interactive caller is not stuck behind the sync timeout. */
+  refreshTimeoutMs?: number;
   readIdentity?: (env?: NodeJS.ProcessEnv) => Promise<LarkCliIdentity | undefined>;
   readSecret?: (service: string, account: string) => Promise<string | undefined>;
   now?: () => number;
@@ -442,7 +444,7 @@ export function createLarkUserTokenSource(
         await spawnFn({
           command: [command, "auth", "status", "--verify", "--json"],
           env,
-          timeout_ms: 15_000,
+          timeout_ms: options.refreshTimeoutMs ?? 15_000,
         });
       } catch {
         // CLI still owns login. A failed verify just forces the next HTTP
@@ -464,7 +466,7 @@ export function createLarkUserTokenSource(
       return undefined;
     }
     if (!isFresh(stored.expires_at, at) && options.spawn) {
-      await refresh();
+      await settleWithin(refresh(), options.refreshTimeoutMs ?? 15_000);
       stored = await loadStored();
     }
     if (!stored) {
@@ -488,6 +490,23 @@ export function createLarkUserTokenSource(
       return (await identity())?.brand ?? cached?.brand;
     },
   };
+}
+
+/** Resolve when the work settles or the bound elapses, whichever is first. */
+function settleWithin(work: Promise<unknown>, timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, timeoutMs);
+    work.then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+    );
+  });
 }
 
 function isFresh(expiresAt: number | undefined, now: number): boolean {

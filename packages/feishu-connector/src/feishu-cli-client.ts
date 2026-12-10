@@ -760,13 +760,74 @@ export class LarkCliClient implements FeishuImClient {
     types?: FeishuChatMode[],
     options?: { deadline?: number },
   ): Promise<FeishuChat[]> {
-    const key = `all:${normalizeChatTypes(types).join(",")}`;
+    const key = chatListCacheKey(maxPages, types);
     if (options?.deadline) {
-      return this.fetchAllChats(maxPages, types, options.deadline);
+      const cached = freshChatList(key, CHAT_LIST_TTL_MS);
+      if (cached) {
+        return cached;
+      }
+      const loaded = await this.fetchChatPages(
+        maxPages,
+        normalizeChatTypes(types),
+        options.deadline,
+      );
+      // A walk cut off by the deadline is not the directory. Caching it would
+      // hide every chat the timer did not reach for the whole TTL.
+      if (loaded.complete) {
+        chatListCache.set(key, {
+          at: Date.now(),
+          chats: loaded.chats,
+          exhaustive: loaded.exhaustive,
+        });
+      }
+      return loaded.chats;
     }
-    return this.cachedChatList(key, CHAT_LIST_TTL_MS, () =>
-      this.fetchAllChats(maxPages, types),
+    return this.cachedDirectory(key, CHAT_LIST_TTL_MS, () =>
+      this.fetchChatPages(maxPages, normalizeChatTypes(types)),
     );
+  }
+
+  /**
+   * A directory search may use this only when the source said there were no
+   * further pages. A page cap is a sync cache, not an answer that the name is absent.
+   */
+  peekCachedChats(maxPages: number, types?: FeishuChatMode[]): FeishuChat[] | undefined {
+    const cached = chatListCache.get(chatListCacheKey(maxPages, types));
+    if (!cached?.exhaustive || Date.now() - cached.at >= CHAT_LIST_TTL_MS) {
+      return undefined;
+    }
+    return cached.chats;
+  }
+
+  private async cachedDirectory(
+    key: string,
+    ttlMs: number,
+    load: () => Promise<{ chats: FeishuChat[]; exhaustive: boolean }>,
+  ): Promise<FeishuChat[]> {
+    const cached = freshChatList(key, ttlMs);
+    if (cached) {
+      return cached;
+    }
+    const pending = chatListInflight.get(key);
+    if (pending) {
+      return pending;
+    }
+    const job = load().then((loaded) => {
+      chatListCache.set(key, {
+        at: Date.now(),
+        chats: loaded.chats,
+        exhaustive: loaded.exhaustive,
+      });
+      return loaded.chats;
+    });
+    chatListInflight.set(key, job);
+    try {
+      return await job;
+    } finally {
+      if (chatListInflight.get(key) === job) {
+        chatListInflight.delete(key);
+      }
+    }
   }
 
   private async cachedChatList(
@@ -796,24 +857,19 @@ export class LarkCliClient implements FeishuImClient {
     }
   }
 
-  private async fetchAllChats(
-    maxPages: number,
-    types?: FeishuChatMode[],
-    deadline?: number,
-  ): Promise<FeishuChat[]> {
-    return this.fetchChatPages(maxPages, normalizeChatTypes(types), deadline);
-  }
-
   private async fetchChatPages(
     maxPages: number,
     types: FeishuChatMode[],
     deadline?: number,
-  ): Promise<FeishuChat[]> {
+  ): Promise<{ chats: FeishuChat[]; complete: boolean; exhaustive: boolean }> {
     const chats: FeishuChat[] = [];
     let pageToken: string | undefined;
+    let complete = true;
+    let exhaustive = false;
     for (let page = 0; page < maxPages; page += 1) {
       const remaining = deadline ? deadline - Date.now() : 0;
       if (deadline && remaining <= 0) {
+        complete = false;
         break;
       }
       try {
@@ -829,17 +885,19 @@ export class LarkCliClient implements FeishuImClient {
         );
         chats.push(...result.items);
         if (!result.has_more || !result.page_token) {
+          exhaustive = true;
           break;
         }
         pageToken = result.page_token;
       } catch (error) {
         if (chats.length > 0 || (deadline && error instanceof LarkDeadlineError)) {
+          complete = false;
           break;
         }
         throw error;
       }
     }
-    return chats;
+    return { chats, complete, exhaustive };
   }
 
   async sendText(input: {
@@ -1668,7 +1726,7 @@ const chatMemberCache = new Map<string, { list: FeishuChatMemberList; at: number
 const chatMemberInflight = new Map<string, Promise<FeishuChatMemberList>>();
 const userNameInflight = new Map<string, Promise<Map<string, string>>>();
 const chatInfoCache = new Map<string, { chat: FeishuChat | null; at: number }>();
-const chatListCache = new Map<string, { at: number; chats: FeishuChat[] }>();
+const chatListCache = new Map<string, { at: number; chats: FeishuChat[]; exhaustive?: boolean }>();
 const chatListInflight = new Map<string, Promise<FeishuChat[]>>();
 
 export function resetFeishuUserNameCache(): void {
@@ -1747,6 +1805,18 @@ function senderName(sender: Record<string, unknown>): string | undefined {
 export function feishuChatOptionLabel(chat: FeishuChat): string {
   const kind = chat.chat_mode === "p2p" ? "Direct" : "Group";
   return chat.name ? `${kind} · ${chat.name}` : `${kind} · ${chat.chat_id}`;
+}
+
+function chatListCacheKey(maxPages: number, types?: FeishuChatMode[]): string {
+  return `all:${normalizeChatTypes(types).join(",")}:p${maxPages}`;
+}
+
+function freshChatList(key: string, ttlMs: number): FeishuChat[] | undefined {
+  const cached = chatListCache.get(key);
+  if (!cached || Date.now() - cached.at >= ttlMs) {
+    return undefined;
+  }
+  return cached.chats;
 }
 
 function normalizeChatTypes(types?: FeishuChatMode[]): FeishuChatMode[] {
