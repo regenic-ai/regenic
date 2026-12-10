@@ -158,6 +158,8 @@ export interface LarkCliClientOptions {
   timeout_ms?: number;
   userToken?: FeishuUserTokenSource;
   fetch?: typeof fetch;
+  /** Catalog paths fail closed instead of occupying a CLI slot. */
+  httpOnly?: boolean;
 }
 
 /** One deadline for a message list, retries included. */
@@ -644,11 +646,170 @@ export class LarkCliClient implements FeishuImClient {
     names?: boolean;
   }): Promise<FeishuChatPage> {
     const types = normalizeChatTypes(input.types);
-    const page = await this.listChatsViaOpenApi(input, types);
-    if (input.names !== false) {
-      await this.fillP2pNames(page.items);
+    const pageSize = Math.min(Math.max(1, input.page_size), 100);
+    const named = input.names !== false;
+    const key = await this.chatPageCacheKey(
+      types,
+      pageSize,
+      input.page_token,
+      named,
+    );
+    const ttl = input.page_token ? CHAT_PAGE_TAIL_TTL_MS : CHAT_PAGE_TTL_MS;
+    const cached = chatPageCache.get(key);
+    const now = Date.now();
+    if (cached && now - cached.at < ttl) {
+      return cloneChatPage(cached.page);
     }
-    return page;
+    const pending = chatPageInflight.get(key);
+    if (pending) {
+      return pending.then(cloneChatPage);
+    }
+    if (!input.page_token && cached) {
+      void this.loadChatPage(key, { ...input, page_size: pageSize }, types, named);
+      return cloneChatPage(cached.page);
+    }
+    return this.loadChatPage(key, { ...input, page_size: pageSize }, types, named);
+  }
+
+  private async loadChatPage(
+    key: string,
+    input: {
+      page_size: number;
+      page_token?: string;
+      names?: boolean;
+    },
+    types: FeishuChatMode[],
+    named: boolean,
+  ): Promise<FeishuChatPage> {
+    const pending = chatPageInflight.get(key);
+    if (pending) {
+      return pending.then(cloneChatPage);
+    }
+    const job = (async () => {
+      const page = await this.listChatsViaOpenApi(input, types);
+      if (named) {
+        await this.fillP2pNames(page.items);
+      }
+      chatPageCache.set(key, { at: Date.now(), page });
+      return page;
+    })().finally(() => {
+      if (chatPageInflight.get(key) === job) {
+        chatPageInflight.delete(key);
+      }
+    });
+    chatPageInflight.set(key, job);
+    return job.then(cloneChatPage);
+  }
+
+  private async chatPageCacheKey(
+    types: FeishuChatMode[],
+    pageSize: number,
+    pageToken: string | undefined,
+    named: boolean,
+  ): Promise<string> {
+    const who = await this.cacheIdentity();
+    return `${who}|page:${types.join(",")}:sByActiveTimeDesc:n${pageSize}:t${pageToken ?? ""}:${named ? "named" : "id"}`;
+  }
+
+  async searchJoinedChats(input: {
+    query: string;
+    page_size: number;
+    page_token?: string;
+  }): Promise<FeishuChatPage> {
+    const query = input.query.trim().slice(0, 64);
+    if (!query) {
+      return { items: [], has_more: false };
+    }
+    const pageSize = Math.min(Math.max(1, input.page_size), 100);
+    const key = `${await this.cacheIdentity()}|search:${query}:n${pageSize}:t${input.page_token ?? ""}`;
+    const cached = chatSearchCache.get(key);
+    const now = Date.now();
+    if (cached && now - cached.at < CHAT_SEARCH_TTL_MS) {
+      return cloneChatPage(cached.page);
+    }
+    const pending = chatSearchInflight.get(key);
+    if (pending) {
+      return pending.then(cloneChatPage);
+    }
+    const job = (async () => {
+      const payload = await this.request({
+        method: "POST",
+        path: "/open-apis/im/v2/chats/search",
+        params: {
+          page_size: pageSize,
+          user_id_type: "open_id",
+          ...(input.page_token ? { page_token: input.page_token } : {}),
+        },
+        data: {
+          query,
+          filter: {
+            search_types: ["private", "public_joined", "external"],
+          },
+        },
+      });
+      const page = parseChatPage(payload);
+      const labeled = {
+        ...page,
+        items: page.items.map((chat) => ({
+          ...chat,
+          chat_mode: chat.chat_mode ?? "group",
+        })),
+      };
+      chatSearchCache.set(key, { at: Date.now(), page: labeled });
+      return labeled;
+    })().finally(() => {
+      if (chatSearchInflight.get(key) === job) {
+        chatSearchInflight.delete(key);
+      }
+    });
+    chatSearchInflight.set(key, job);
+    return job.then(cloneChatPage);
+  }
+
+  async searchP2pChats(input: {
+    query: string;
+    page_size: number;
+  }): Promise<FeishuChat[]> {
+    const query = input.query.trim().slice(0, 50);
+    if (!query) {
+      return [];
+    }
+    const pageSize = Math.min(Math.max(1, input.page_size), 30);
+    const key = `${await this.cacheIdentity()}|p2p:${query}:n${pageSize}`;
+    const cached = p2pSearchCache.get(key);
+    const now = Date.now();
+    if (cached && now - cached.at < CHAT_SEARCH_TTL_MS) {
+      return cached.chats.map((chat) => ({ ...chat }));
+    }
+    const pending = p2pSearchInflight.get(key);
+    if (pending) {
+      return pending.then((chats) => chats.map((chat) => ({ ...chat })));
+    }
+    const job = (async () => {
+      const payload = await this.request({
+        method: "POST",
+        path: "/open-apis/contact/v3/users/search",
+        params: { page_size: pageSize },
+        data: {
+          query,
+          filter: { has_contact: true },
+        },
+      });
+      const chats = parseP2pSearchChats(payload);
+      p2pSearchCache.set(key, { at: Date.now(), chats });
+      return chats;
+    })().finally(() => {
+      if (p2pSearchInflight.get(key) === job) {
+        p2pSearchInflight.delete(key);
+      }
+    });
+    p2pSearchInflight.set(key, job);
+    return job.then((chats) => chats.map((chat) => ({ ...chat })));
+  }
+
+  private async cacheIdentity(): Promise<string> {
+    const identity = await this.options.userToken?.identity();
+    return identity ? `${identity.app_id}:${identity.user_open_id}` : "";
   }
 
   /**
@@ -681,6 +842,9 @@ export class LarkCliClient implements FeishuImClient {
     const viaHttp = this.options.userToken
       ? await this.requestViaHttp(request)
       : undefined;
+    if (viaHttp === undefined && this.options.httpOnly) {
+      throw new FeishuApiError("Feishu user token is unavailable");
+    }
     const page = parseChatPage(
       viaHttp !== undefined ? viaHttp : await this.requestViaCli(request),
     );
@@ -727,32 +891,12 @@ export class LarkCliClient implements FeishuImClient {
     types?: FeishuChatMode[],
     options?: { names?: boolean },
   ): Promise<FeishuChat[]> {
-    const named = options?.names !== false;
-    const key = `recent:${normalizeChatTypes(types).join(",")}:${named ? "named" : "id"}`;
-    return this.cachedChatList(key, RECENT_CHAT_LIST_TTL_MS, async () => {
-      const normalized = normalizeChatTypes(types);
-      if (normalized.includes("group") && normalized.includes("p2p")) {
-        const [groupPage, p2pPage] = await Promise.all([
-          this.listChats({
-            page_size: 50,
-            types: ["group"],
-            names: named,
-          }),
-          this.listChats({
-            page_size: 50,
-            types: ["p2p"],
-            names: named,
-          }),
-        ]);
-        return [...groupPage.items, ...p2pPage.items];
-      }
-      const page = await this.listChats({
-        page_size: 50,
-        types,
-        names: named,
-      });
-      return page.items;
+    const page = await this.listChats({
+      page_size: 50,
+      types,
+      names: options?.names !== false,
     });
+    return page.items;
   }
 
   async listAllChats(
@@ -1236,6 +1380,9 @@ export class LarkCliClient implements FeishuImClient {
     if (viaHttp !== undefined) {
       return viaHttp;
     }
+    if (this.options.httpOnly) {
+      throw new FeishuApiError("Feishu user token is unavailable");
+    }
     // CLI only when there is no usable user token (or auth refresh failed).
     // Transient HTTP failures must not silently occupy the CLI process pool.
     return this.requestViaCli(input);
@@ -1688,7 +1835,13 @@ function parseChat(value: unknown): FeishuChat[] {
       chat_id: value.chat_id,
       name: stringValue(value.name) ?? localizedName(value.localized_name),
       chat_mode:
-        chatMode === "p2p" || chatMode === "group" ? chatMode : undefined,
+        chatMode === "p2p"
+          ? "p2p"
+          : chatMode === "group" ||
+              chatMode === "DEFAULT" ||
+              chatMode === "default"
+            ? "group"
+            : undefined,
       ...(p2pTargetId ? { p2p_target_id: p2pTargetId } : {}),
       ...(chatMode === "topic" ? { conversation_mode: "topic" as const } : {}),
       ...(description ? { description } : {}),
@@ -1719,7 +1872,8 @@ function chatInfoMaxAge(requested: number | undefined): number {
 const USER_NAME_TTL_MS = 10 * 60 * 1000;
 const CHAT_INFO_TTL_MS = 10 * 60 * 1000;
 const CHAT_LIST_TTL_MS = 5 * 60_000;
-const RECENT_CHAT_LIST_TTL_MS = 2 * 60_000;
+const CHAT_PAGE_TTL_MS = 2 * 60_000;
+const CHAT_PAGE_TAIL_TTL_MS = 60_000;
 const CHAT_MEMBER_TTL_MS = 2 * 60_000;
 const userNameCache = new Map<string, { name: string; at: number }>();
 const chatMemberCache = new Map<string, { list: FeishuChatMemberList; at: number }>();
@@ -1728,6 +1882,13 @@ const userNameInflight = new Map<string, Promise<Map<string, string>>>();
 const chatInfoCache = new Map<string, { chat: FeishuChat | null; at: number }>();
 const chatListCache = new Map<string, { at: number; chats: FeishuChat[]; exhaustive?: boolean }>();
 const chatListInflight = new Map<string, Promise<FeishuChat[]>>();
+const chatPageCache = new Map<string, { at: number; page: FeishuChatPage }>();
+const chatPageInflight = new Map<string, Promise<FeishuChatPage>>();
+const chatSearchCache = new Map<string, { at: number; page: FeishuChatPage }>();
+const chatSearchInflight = new Map<string, Promise<FeishuChatPage>>();
+const p2pSearchCache = new Map<string, { at: number; chats: FeishuChat[] }>();
+const p2pSearchInflight = new Map<string, Promise<FeishuChat[]>>();
+const CHAT_SEARCH_TTL_MS = 60_000;
 
 export function resetFeishuUserNameCache(): void {
   userNameCache.clear();
@@ -1746,6 +1907,59 @@ export function resetFeishuChatInfoCache(): void {
 export function resetFeishuChatListCache(): void {
   chatListCache.clear();
   chatListInflight.clear();
+  chatPageCache.clear();
+  chatPageInflight.clear();
+  chatSearchCache.clear();
+  chatSearchInflight.clear();
+  p2pSearchCache.clear();
+  p2pSearchInflight.clear();
+}
+
+function cloneChatPage(page: FeishuChatPage): FeishuChatPage {
+  return {
+    items: page.items.map((chat) => ({ ...chat })),
+    has_more: page.has_more,
+    page_token: page.page_token,
+  };
+}
+
+export function parseP2pSearchChats(value: unknown): FeishuChat[] {
+  const root = isObject(value) && isObject(value.data) ? value.data : value;
+  const raw = isObject(root)
+    ? Array.isArray(root.items)
+      ? root.items
+      : Array.isArray(root.users)
+        ? root.users
+        : []
+    : [];
+  const chats: FeishuChat[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!isObject(item)) {
+      continue;
+    }
+    const meta = isObject(item.meta_data) ? item.meta_data : item;
+    const chatId =
+      stringValue(meta.chat_id) ??
+      stringValue(item.p2p_chat_id) ??
+      stringValue(item.chat_id);
+    if (!chatId || seen.has(chatId)) {
+      continue;
+    }
+    seen.add(chatId);
+    chats.push({
+      chat_id: chatId,
+      name:
+        localizedName(meta.i18n_names) ??
+        localizedName(item.localized_name) ??
+        stringValue(item.name) ??
+        stringValue(item.display_info),
+      chat_mode: "p2p",
+      p2p_target_id:
+        stringValue(item.id) ?? stringValue(item.open_id) ?? stringValue(meta.id),
+    });
+  }
+  return chats;
 }
 
 export function parseUserNamePage(value: unknown): Map<string, string> {

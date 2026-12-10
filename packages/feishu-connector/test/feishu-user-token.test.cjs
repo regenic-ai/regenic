@@ -8,6 +8,7 @@ const {
   feishuOpenApiBaseUrl,
   isFeishuTokenError,
   FeishuApiError,
+  LARK_CLI_REFRESH_TIMEOUT_MS,
   larkCliSecretFileName,
   larkCliTokenAccount,
   parseLarkCliIdentity,
@@ -74,9 +75,8 @@ describe("lark user token", () => {
     });
   });
 
-  it("returns a cached access token and refreshes through lark-cli when stale", async () => {
+  it("returns a cached access token without spawning lark-cli", async () => {
     let now = 1_700_000_000_000;
-    let refreshed = false;
     const spawned = [];
     const source = createLarkUserTokenSource({
       now: () => now,
@@ -84,28 +84,121 @@ describe("lark user token", () => {
         return { app_id: "cli_1", user_open_id: "ou_1", brand: "feishu" };
       },
       async readSecret() {
-        return JSON.stringify(
-          refreshed
-            ? { accessToken: "u-new", expiresAt: 1_700_001_200_000 }
-            : { accessToken: "u-old", expiresAt: 1_700_000_600_000 },
-        );
+        return JSON.stringify({
+          accessToken: "u-old",
+          expiresAt: 1_700_000_600_000,
+        });
       },
       async spawn(input) {
         spawned.push(input.command);
-        refreshed = true;
         return { stdout: "{}", stderr: "", exit_code: 0 };
       },
     });
     assert.equal(await source.token(), "u-old");
     now = 1_700_000_500_000;
-    assert.equal(await source.token(), "u-new");
-    assert.deepEqual(spawned, [["lark-cli", "auth", "status", "--verify", "--json"]]);
+    assert.equal(await source.token(), "u-old");
+    now = 1_700_000_700_000;
+    assert.equal(await source.token(), "u-old");
+    assert.deepEqual(spawned, []);
+  });
+
+  it("does not spawn CLI when identity or the keychain token is missing", async () => {
+    const spawned = [];
+    const missingIdentity = createLarkUserTokenSource({
+      async readIdentity() {
+        return undefined;
+      },
+      async spawn(input) {
+        spawned.push(input.command);
+        return { stdout: "{}", stderr: "", exit_code: 0 };
+      },
+    });
+    assert.equal(await missingIdentity.token(), undefined);
+    const missingSecret = createLarkUserTokenSource({
+      async readIdentity() {
+        return { app_id: "cli_1", user_open_id: "ou_1" };
+      },
+      async readSecret() {
+        return undefined;
+      },
+      async spawn(input) {
+        spawned.push(input.command);
+        return { stdout: "{}", stderr: "", exit_code: 0 };
+      },
+    });
+    assert.equal(await missingSecret.token(), undefined);
+    assert.deepEqual(spawned, []);
+  });
+
+  it("keeps tokens and in-flight refresh per identity", async () => {
+    const sourceA = createLarkUserTokenSource({
+      async readIdentity() {
+        return { app_id: "cli_1", user_open_id: "ou_a" };
+      },
+      async readSecret(_service, account) {
+        return JSON.stringify({ accessToken: `u-${account}` });
+      },
+    });
+    const sourceB = createLarkUserTokenSource({
+      async readIdentity() {
+        return { app_id: "cli_1", user_open_id: "ou_b" };
+      },
+      async readSecret(_service, account) {
+        return JSON.stringify({ accessToken: `u-${account}` });
+      },
+    });
+    assert.equal(await sourceA.token(), "u-cli_1:ou_a");
+    assert.equal(await sourceB.token(), "u-cli_1:ou_b");
+  });
+
+  it("lets an interactive caller stop waiting while a shared verify keeps running", async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const spawned = [];
+    const interactive = createLarkUserTokenSource({
+      refreshWaitMs: 20,
+      async readIdentity() {
+        return { app_id: "cli_1", user_open_id: "ou_1" };
+      },
+      async spawn(input) {
+        spawned.push(input);
+        await gate;
+        return { stdout: "{}", stderr: "", exit_code: 0 };
+      },
+    });
+    const sync = createLarkUserTokenSource({
+      async readIdentity() {
+        return { app_id: "cli_1", user_open_id: "ou_1" };
+      },
+      async spawn() {
+        throw new Error("shared refresh must not spawn twice");
+      },
+    });
+    const waiting = interactive.refresh();
+    const started = Date.now();
+    await waiting;
+    assert.ok(Date.now() - started < 200);
+    const done = sync.refresh();
+    release();
+    await done;
+    assert.equal(spawned.length, 1);
+    assert.deepEqual(spawned[0].command, [
+      "lark-cli",
+      "auth",
+      "status",
+      "--verify",
+      "--json",
+    ]);
+    assert.equal(spawned[0].timeout_ms, LARK_CLI_REFRESH_TIMEOUT_MS);
   });
 
   it("maps Feishu and Lark API hosts and token errors", () => {
     assert.equal(feishuOpenApiBaseUrl("feishu"), "https://open.feishu.cn");
     assert.equal(feishuOpenApiBaseUrl("lark"), "https://open.larksuite.com");
     assert.equal(isFeishuTokenError(new FeishuApiError("token invalid", "99991663")), true);
+    assert.equal(isFeishuTokenError(new FeishuApiError("scope missing", "99991679")), false);
     assert.equal(isFeishuTokenError(new FeishuApiError("not in chat", "230002")), false);
   });
 

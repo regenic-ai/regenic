@@ -18,7 +18,6 @@ const TOKEN_CODES = new Set([
   "99991664",
   "99991668",
   "99991677",
-  "99991679",
 ]);
 
 export function feishuOpenApiBaseUrl(brand?: string): string {
