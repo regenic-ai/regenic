@@ -190,6 +190,14 @@ it("rejects an invalid native vector acceleration proof", async () => {
   );
 });
 
+it("leaves a time-ordered search on the lexical matches", async () => {
+  const f = fixture();
+  const result = await f.engine.assemble({ ...request, search_sort: "newest" });
+  assert.deepEqual(result.snapshot.selected.map((value) => value.resource_id), ["literal"]);
+  assert.equal(f.calls, 0);
+  assert.equal(result.snapshot.retrieval_trace, undefined);
+});
+
 it("admits semantic zero-lexical evidence, deduplicates and pins replayable retrieval trace", async () => {
   const f = fixture();
   const result = await f.engine.assemble(request);

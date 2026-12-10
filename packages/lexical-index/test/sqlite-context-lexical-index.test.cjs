@@ -561,6 +561,34 @@ describe("SQLite Context lexical index", () => {
         (await index.matchRanked({ ...query, sort: "oldest" })).matched.map((key) => key.event_id),
         ["event-a"],
       );
+      const offsetHash = "d".repeat(64);
+      insertEvent.run("event-offset", "message-offset", HASH_C, scope, "2026-01-01T08:00:00.000+08:00", "2026-01-01T00:00:00.000Z");
+      insertEvent.run("event-later", "message-later", offsetHash, scope, "2026-01-01T01:00:00.000Z", "2026-01-01T01:00:00.000Z");
+      authority.prepare(`
+        INSERT INTO source_heads (org_id, source, external_id, current_event_id)
+        VALUES ('example-org', 'synthetic', ?, ?)
+      `).run("message-offset", "event-offset");
+      authority.prepare(`
+        INSERT INTO source_heads (org_id, source, external_id, current_event_id)
+        VALUES ('example-org', 'synthetic', ?, ?)
+      `).run("message-later", "event-later");
+      insertBlob.run(HASH_C);
+      insertBlob.run(offsetHash);
+      await index.replaceOrganization(replacement([
+        { event_id: "event-a", content_hash: HASH_A, text: "alpha report" },
+        { event_id: "event-b", content_hash: HASH_B, text: "alpha report" },
+        { event_id: "event-offset", content_hash: HASH_C, text: "beta report" },
+        { event_id: "event-later", content_hash: offsetHash, text: "beta report" },
+      ]));
+      const offsetQuery = { ...query, query: "beta" };
+      assert.deepEqual(
+        (await index.matchRanked({ ...offsetQuery, sort: "newest" })).matched.map((key) => key.event_id),
+        ["event-later"],
+      );
+      assert.deepEqual(
+        (await index.matchRanked({ ...offsetQuery, sort: "oldest" })).matched.map((key) => key.event_id),
+        ["event-offset"],
+      );
     } finally {
       index.close();
       authority.close();

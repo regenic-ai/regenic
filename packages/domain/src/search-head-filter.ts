@@ -23,10 +23,11 @@ export function rankedHeadCorpusFilters(
 /**
  * ORDER BY for a ranked FTS match. Time orders require the events alias `e`.
  * The clause is chosen from the sort enum, never from caller text.
+ * julianday compares instants, so an offset timestamp sorts with its UTC time.
  */
 export function rankedMatchOrderSql(sort: ContextSearchSort | undefined): string {
-  if (sort === "newest") return "e.occurred_at DESC, d.event_id";
-  if (sort === "oldest") return "e.occurred_at ASC, d.event_id";
+  if (sort === "newest") return "julianday(e.occurred_at) DESC, d.event_id";
+  if (sort === "oldest") return "julianday(e.occurred_at) ASC, d.event_id";
   return "bm25(context_lexical_documents_fts), d.event_id";
 }
 

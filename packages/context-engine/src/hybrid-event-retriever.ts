@@ -101,7 +101,7 @@ export class HybridEventRetriever implements ContextRetriever {
       : plan;
     const lexicalResult = await this.lexical.retrieve(lexicalPlan, materialize);
     const lexical = Array.isArray(lexicalResult) ? { candidates: lexicalResult } : lexicalResult;
-    if (!plan.request.query || (plan.request.requested_kinds && !plan.request.requested_kinds.includes("event"))) return lexical;
+    if (chronologicalSearch(plan) || !plan.request.query || (plan.request.requested_kinds && !plan.request.requested_kinds.includes("event"))) return lexical;
     const query = plan.request.query;
     const eligible = eligibleEventSources(plan).filter((source) => source.event.content_hash);
     const allowed = new Map(eligible.map((source) => [source.event.event_id, source]));
@@ -394,7 +394,11 @@ export class HybridEventRetriever implements ContextRetriever {
     const scope = plan.index_scope!;
     const lexicalResult = await this.lexical.retrieve(plan, materialize);
     const lexical = Array.isArray(lexicalResult) ? { candidates: lexicalResult } : lexicalResult;
-    if (!plan.request.query || (plan.request.requested_kinds && !plan.request.requested_kinds.includes("event"))) {
+    if (
+      chronologicalSearch(plan)
+      || !plan.request.query
+      || (plan.request.requested_kinds && !plan.request.requested_kinds.includes("event"))
+    ) {
       return lexical;
     }
     const query = plan.request.query;
@@ -772,6 +776,11 @@ function validateVectorCoverageProof(
   ) {
     throw new ContextEngineError("invalid_candidate", "Inconsistent vector coverage proof");
   }
+}
+
+/** Newest and oldest scan lexical matches by time. A vector neighbor list cannot supply that end of the corpus. */
+function chronologicalSearch(plan: AuthorizedContextRetrievalPlan): boolean {
+  return plan.request.search_sort === "newest" || plan.request.search_sort === "oldest";
 }
 
 function vectorCandidateLimit(plan: AuthorizedContextRetrievalPlan): number {

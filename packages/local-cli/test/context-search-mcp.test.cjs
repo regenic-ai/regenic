@@ -153,6 +153,8 @@ test("context search MCP exposes expanded search and continuation tools", async 
     ["query"],
   );
   assert.deepEqual(responses[1].result.tools[0].inputSchema.properties.kind.enum, ["all", "messages", "files"]);
+  assert.match(responses[1].result.tools[0].description, /paraphrase is missing/);
+  assert.match(responses[1].result.tools[0].inputSchema.properties.sort.description, /share the query words/);
   assert.equal(
     responses[2].result.structuredContent.conversations[0].messages[1].external_id,
     "customer-a:2",

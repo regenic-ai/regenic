@@ -508,6 +508,8 @@ describe("agent context MCP", () => {
     assert.deepEqual(searchTool.inputSchema.properties.sort.enum, ["relevance", "newest", "oldest"]);
     assert.equal(typeof searchTool.inputSchema.properties.filters.properties.occurred_after.description, "string");
     assert.match(searchTool.description, /newest/);
+    assert.match(searchTool.description, /paraphrase is missing/);
+    assert.match(searchTool.inputSchema.properties.sort.description, /share the query words/);
     assert.equal(listed.body.result.tools[0].inputSchema.properties.run_id, undefined);
 
     const read = await mcp(origin, token, "tools/call", {

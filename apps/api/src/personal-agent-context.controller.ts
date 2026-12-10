@@ -72,7 +72,7 @@ const TOOLS = [
   {
     name: "search_conversations",
     description:
-      "Search ordinary app chats and files. Agent and executor sessions are left out, so earlier AI transcripts are not treated as source evidence. Pass app_class \"agent\" to search only those sessions, or \"all\" to search both. Use only when the task needs other chats. Hits may concern someone else; check before relying on them. Choose sort from the task: newest for the latest match, oldest for the earliest, relevance when wording matters more than time (the default). When the task names a source, conversation, sender, or time window, pass that in filters instead of leaving it only in the query. Times are ISO-8601.",
+      "Search ordinary app chats and files. Agent and executor sessions are left out, so earlier AI transcripts are not treated as source evidence. Pass app_class \"agent\" to search only those sessions, or \"all\" to search both. Use only when the task needs other chats. Hits may concern someone else; check before relying on them. newest and oldest return only messages that share the query words, ordered by time, so a paraphrase is missing. relevance (the default) also matches by meaning, and the list is not in time order. When the task names a source, conversation, sender, or time window, pass that in filters instead of leaving it only in the query. Times are ISO-8601.",
     properties: {
       query: str,
       app_class: { type: "string", enum: ["app", "agent", "all"] },
@@ -80,7 +80,7 @@ const TOOLS = [
       sort: {
         type: "string",
         enum: ["relevance", "newest", "oldest"],
-        description: "relevance ranks by the match and is the default. newest and oldest keep that end of the matches by occurred_at.",
+        description: "relevance (default) also matches by meaning, so a paraphrase can appear, and the list is not in time order. newest and oldest return only messages that share the query words, at that end of time.",
       },
       limit: int(1, 20),
       filters: {

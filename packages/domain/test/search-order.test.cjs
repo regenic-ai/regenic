@@ -25,7 +25,7 @@ describe("search candidate order", () => {
   it("chooses a fixed SQL order clause for each sort", () => {
     assert.equal(rankedMatchOrderSql(undefined), "bm25(context_lexical_documents_fts), d.event_id");
     assert.equal(rankedMatchOrderSql("relevance"), "bm25(context_lexical_documents_fts), d.event_id");
-    assert.equal(rankedMatchOrderSql("newest"), "e.occurred_at DESC, d.event_id");
-    assert.equal(rankedMatchOrderSql("oldest"), "e.occurred_at ASC, d.event_id");
+    assert.equal(rankedMatchOrderSql("newest"), "julianday(e.occurred_at) DESC, d.event_id");
+    assert.equal(rankedMatchOrderSql("oldest"), "julianday(e.occurred_at) ASC, d.event_id");
   });
 });
