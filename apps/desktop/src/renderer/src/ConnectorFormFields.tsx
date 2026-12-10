@@ -5,6 +5,7 @@ import { connectorFieldInvalid, type ConnectorFormValues } from "./connector-for
 import { useLocale } from "./LocaleContext";
 import { InfoTip } from "./InfoTip";
 import type { ConnectorField, ConnectorFieldOption } from "./types";
+import { connectorChoicesLocked } from "./connector-option-pages";
 import { useConnectorFieldOptions } from "./useConnectorFieldOptions";
 
 export function ConnectorFormFields({
@@ -150,6 +151,11 @@ function ConnectorOptionsField({
   const options = [...missing, ...visible];
   const nextCursor = page.next_cursor;
   const custom = customValue.trim();
+  const choicesLocked = connectorChoicesLocked(
+    field.dynamic_options ? pending : pending || loading,
+    options.length,
+    enabled,
+  );
   const customDisabled = field.dynamic_options && !enabled;
   const addCustom = () => {
     if (!custom || selected.includes(custom) || customDisabled) return;
@@ -190,7 +196,7 @@ function ConnectorOptionsField({
     <ul className="check-list" aria-label={field.label}>
       {options.map((option) => <li key={option.value}>
         <label className={`check-item${selected.includes(option.value) ? " active" : ""}`}>
-          <input type={multiple ? "checkbox" : "radio"} name={field.key} disabled={pending || (field.dynamic_options && !enabled)}
+          <input type={multiple ? "checkbox" : "radio"} name={field.key} disabled={choicesLocked}
             checked={selected.includes(option.value)} onChange={() => {
               if (!multiple) { onChange(option.value); return; }
               const next = selected.includes(option.value) ? selected.filter((id) => id !== option.value) : [...selected, option.value];

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   appendConnectorOptionsPage,
+  connectorChoicesLocked,
   connectorOptionPagesForRequest,
   type ConnectorOptionPages,
 } from "../src/renderer/src/connector-option-pages.ts";
@@ -33,6 +34,13 @@ describe("connector options request boundaries", () => {
     }).page, {
       options: [{ value: "a", label: "Updated" }, { value: "b", label: "B" }], next_cursor: "100",
     });
+  });
+
+  it("leaves choices usable once a page is on screen", () => {
+    assert.equal(connectorChoicesLocked(true, 0, true), true);
+    assert.equal(connectorChoicesLocked(true, 2, true), false);
+    assert.equal(connectorChoicesLocked(false, 0, true), false);
+    assert.equal(connectorChoicesLocked(false, 2, false), true);
   });
 
   it("replaces the first page on retry and clears an exhausted cursor", () => {

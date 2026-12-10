@@ -136,7 +136,7 @@ sidecar **就绪**只表示进程在、端口已听、`/health` 的 `mode=person
 | GET | `/v1/me/events` | **应用内 SSE**（不是渠道 webhook）。事件：`inbox.digest`（`{ digest }`，与 `/v1/me/engine` 的 `inbox_digest` 同形）、`thread.updated`（`{ thread_id }`，connector hydrate 或 ingest 后）。30s heartbeat。桌面连上后列表轮询退到 60s；断线指数退避重连 |
 | GET | `/v1/me/inbox/:event_id` | 单条 + 出处 + 正文 |
 | GET | `/v1/me/engine` | 内核、库路径、live pull 间隔/上次 tick、已安装连接器、未安装目录、已安装 Agent 与 Agent 种类目录。目录项带 `docs`。`inbox_count` 是显示列表里的会话数。本接口只读本机快照 + 上次 catalog 探测缓存，不候 CLI / 远端。`detail=0` 跳过 attempt 列表，仍带 `inbox_digest`（含最新 Event、conversation prefs；有 live surface 时追加 `&s=`）以及执行器安装 |
-| GET | `/v1/me/engine/catalog-options` | 安装/编辑弹层的下拉选项（如飞书 `chat_ids`）。`connector_type` + `locale`。有硬超时，超时返回已拿到的页 |
+| GET | `/v1/me/engine/catalog-options` | 安装/编辑弹层的下拉选项（如飞书 `chat_ids`）。`connector_type` + `locale`。动态字段走 POST，每次只取一页；8 秒是单次请求的上限，不是整份目录的预算。旧的整表加载在时限内返回已拿到的页 |
 | GET | `/v1/me/store` | 当前内核本机数据盘点：会话 / 消息 / 工单 / 附件 / 链路 / 连接器 / Agent 数量 |
 | POST | `/v1/me/store/clear` | 清空工作台、导入历史、附件和工单，重置连接器游标。保留已安装连接器、Agent 和链路。已启用的连接器会从头再拉。设置页二次确认后调用 |
 | POST | `/v1/me/connectors` | 从目录安装（DSH / 飞书 / Cursor），不接收 token；安装后立刻种最近一批，响应不等待历史拉完 |

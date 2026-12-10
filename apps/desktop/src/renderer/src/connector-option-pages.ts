@@ -11,6 +11,15 @@ export interface ConnectorOptionPages {
   page: ConnectorOptionsPage;
 }
 
+/** A later page must not lock choices already on screen. */
+export function connectorChoicesLocked(
+  pending: boolean,
+  optionCount: number,
+  enabled: boolean,
+): boolean {
+  return !enabled || (pending && optionCount === 0);
+}
+
 export function connectorOptionPagesForRequest(
   state: ConnectorOptionPages,
   requestKey: string,

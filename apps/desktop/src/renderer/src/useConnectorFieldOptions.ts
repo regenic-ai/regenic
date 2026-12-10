@@ -55,7 +55,7 @@ export function useConnectorFieldOptions(
     pending: field.dynamic_options && enabled && (state.requestKey !== requestKey || state.pending),
     error: state.requestKey === requestKey && state.error,
     retry: () => setState((current) => ({
-      ...current, requestKey, cursor: undefined, page: { options: [] },
+      ...current, requestKey, cursor: undefined,
       error: false, pending: true, attempt: current.attempt + 1,
     })),
     loadMore: () => {
