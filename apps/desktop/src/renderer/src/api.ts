@@ -1908,6 +1908,7 @@ export async function searchPersonalContext(
     };
     context?: { before?: number; after?: number; reply_depth?: number; max_messages?: number };
     cursor?: string;
+    hits_only?: boolean;
   },
   signal?: AbortSignal,
 ): Promise<PersonalExpandedSearchResult> {

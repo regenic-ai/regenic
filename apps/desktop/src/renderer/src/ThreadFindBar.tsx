@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { searchPersonalContext } from "./api";
-import { contextSearchInput, orderedFindHits, type FindHit } from "./context-search";
+import { collectFindHits, orderedFindHits, type FindHit } from "./context-search";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon, SearchIcon } from "./Icons";
 import { useLocale } from "./LocaleContext";
 
@@ -16,9 +16,11 @@ export function ThreadFindBar({ threadId, anchorAt, onLocate, onState, onClose }
   const [query, setQuery] = useState("");
   const [searchedFor, setSearchedFor] = useState("");
   const [hits, setHits] = useState<FindHit[]>([]);
+  const [capped, setCapped] = useState(false);
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
+  const pending = useRef<AbortController | null>(null);
   const locate = useRef(onLocate);
   const report = useRef(onState);
   const anchor = useRef(anchorAt);
@@ -29,29 +31,41 @@ export function ThreadFindBar({ threadId, anchorAt, onLocate, onState, onClose }
   async function run(text: string) {
     const trimmed = text.trim();
     const ticket = ++request.current;
+    pending.current?.abort();
     if (!trimmed) {
+      pending.current = null;
       setHits([]);
+      setCapped(false);
       setSearchedFor("");
       setBusy(false);
       return;
     }
+    const controller = new AbortController();
+    pending.current = controller;
     setBusy(true);
     try {
-      const result = await searchPersonalContext(
-        contextSearchInput(trimmed, "", threadId, 20, "messages", new Date(), "all", true),
+      const collected = await collectFindHits(
+        searchPersonalContext,
+        trimmed,
+        threadId,
+        controller.signal,
       );
       if (ticket !== request.current) return;
-      const ordered = orderedFindHits(result.items, anchor.current());
+      const ordered = orderedFindHits(collected.items, anchor.current());
       setHits(ordered.hits);
+      setCapped(collected.capped);
       setIndex(ordered.index);
       const current = ordered.hits[ordered.index];
       if (current) await locate.current(current);
     } catch {
-      if (ticket === request.current) setHits([]);
+      if (controller.signal.aborted || ticket !== request.current) return;
+      setHits([]);
+      setCapped(false);
     } finally {
       if (ticket === request.current) {
         setSearchedFor(trimmed);
         setBusy(false);
+        if (pending.current === controller) pending.current = null;
       }
     }
   }
@@ -60,7 +74,10 @@ export function ThreadFindBar({ threadId, anchorAt, onLocate, onState, onClose }
     report.current({ query, eventId: hits[index]?.id ?? null });
   }, [query, hits, index]);
 
-  useEffect(() => () => report.current({ query: "", eventId: null }), []);
+  useEffect(() => () => {
+    pending.current?.abort();
+    report.current({ query: "", eventId: null });
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void run(query), 300);
@@ -75,6 +92,7 @@ export function ThreadFindBar({ threadId, anchorAt, onLocate, onState, onClose }
   }
 
   const settled = !busy && searchedFor === query.trim() && Boolean(searchedFor);
+  const countKey = capped ? "search.find.countCapped" : "search.find.count";
   return (
     <form
       className={`thread-find${settled && !hits.length ? " is-empty" : ""}`}
@@ -104,7 +122,9 @@ export function ThreadFindBar({ threadId, anchorAt, onLocate, onState, onClose }
       />
       <span className="thread-find-count" aria-live="polite">
         {busy ? <span className="thread-find-spinner" aria-hidden="true" />
-          : settled ? (hits.length ? t("search.find.count", { current: index + 1, total: hits.length }) : t("search.find.none")) : null}
+          : settled ? (hits.length
+            ? t(countKey, { current: index + 1, total: hits.length })
+            : t("search.find.none")) : null}
       </span>
       <span className="thread-find-divider" aria-hidden="true" />
       <button type="button" className="item-tool" aria-label={t("search.find.prev")} title={`${t("search.find.prev")} (⇧↩)`}

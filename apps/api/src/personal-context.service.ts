@@ -516,9 +516,10 @@ export class PersonalContextService {
 
   private async searchExpandedObserved(input: unknown) {
     const body = strictBody(input, new Set([
-      "query", "kind", "sort", "limit", "filters", "context", "app_class", "cursor",
+      "query", "kind", "sort", "limit", "filters", "context", "app_class", "cursor", "hits_only",
     ]));
     const appClass = requireSearchAppClass(body.app_class);
+    const hitsOnly = optionalBoolean(body.hits_only, "hits_only") === true;
     const context = body.context === undefined
       ? {}
       : strictNestedBody(body.context, new Set([
@@ -529,8 +530,8 @@ export class PersonalContextService {
     const replyDepth = boundedInteger(context.reply_depth ?? 8, "context.reply_depth", 0, 8);
     const maxMessages = boundedInteger(context.max_messages ?? 40, "context.max_messages", 1, 100);
     const requestedLimit = body.limit ?? 20;
-    const limit = boundedInteger(requestedLimit, "limit", 1, 20);
-    if (limit > maxMessages) {
+    const limit = boundedInteger(requestedLimit, "limit", 1, hitsOnly ? 100 : 20);
+    if (!hitsOnly && limit > maxMessages) {
       throw new PersonalContextError(
         "invalid_request",
         HttpStatus.BAD_REQUEST,
@@ -548,14 +549,16 @@ export class PersonalContextService {
       sort: body.sort,
       filters: requestedFilters,
       app_class: appClass,
-      context: { before, after, reply_depth: replyDepth, max_messages: maxMessages },
+      ...(hitsOnly
+        ? { hits_only: true }
+        : { context: { before, after, reply_depth: replyDepth, max_messages: maxMessages } }),
     });
     const chronological = body.sort === "newest" || body.sort === "oldest";
     const chronologicalInput = {
       query: body.query,
       ...(body.kind === undefined ? {} : { kind: body.kind }),
       sort: body.sort,
-      limit: limit + 1,
+      limit: Math.min(limit + 1, 100),
       app_class: appClass,
       ...(requestedFilters === undefined ? {} : { filters: requestedFilters }),
     };
@@ -573,8 +576,8 @@ export class PersonalContextService {
         }, fingerprint, limit);
     const messageHits = search.items.filter((hit) => !hit.matches ||
       hit.matches.some((match) => match.kind !== "file"));
-    if (!messageHits.length) {
-      return { ...search, conversations: [], expansion: expansionSummary(0, maxMessages) };
+    if (hitsOnly || !messageHits.length) {
+      return { ...search, conversations: [], expansion: expansionSummary(0, hitsOnly ? 0 : maxMessages) };
     }
 
     return timeSearchStage("expand", () => this.runContext(async () => {
@@ -2215,6 +2218,12 @@ function optionalRightsLevel(value: unknown): ProposalRecord["rights_level"] {
 
 function optionalString(value: unknown): string | undefined {
   return value === undefined ? undefined : requiredString(value, "value");
+}
+
+function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (value === true || value === false) return value;
+  throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, `${field} must be a boolean`);
 }
 
 function standardBindings(value: unknown): ProposalRecord["standard_bindings"] {

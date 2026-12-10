@@ -997,6 +997,56 @@ describe("personal context API", () => {
     assert.equal(separatedSecond.conversations[0].continuation.gaps_authoritative, true);
     assert.equal(separatedSecond.conversations[0].continuation.gaps.length, 1);
   });
+  it("returns chronological hits without expanding windows when hits_only is set", async () => {
+    const root = await createRoot();
+    const { origin } = await startApi(
+      root,
+      { driver: "none" },
+      undefined,
+      ingestConversationEvidence,
+    );
+    const request = {
+      query: "selected",
+      sort: "oldest",
+      kind: "messages",
+      hits_only: true,
+      limit: 1,
+    };
+    const firstResponse = await postJson(`${origin}/v1/me/context/search/expand`, request);
+    assert.equal(firstResponse.response.status, 200, firstResponse.text);
+    const first = JSON.parse(firstResponse.text);
+    assert.equal(first.items.length, 1);
+    assert.deepEqual(first.conversations, []);
+    assert.equal(first.has_more, true);
+    assert.equal(typeof first.next_cursor, "string");
+
+    const secondResponse = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      cursor: first.next_cursor,
+    });
+    assert.equal(secondResponse.response.status, 200, secondResponse.text);
+    const second = JSON.parse(secondResponse.text);
+    assert.equal(second.items.length, 1);
+    assert.notEqual(second.items[0].event_id, first.items[0].event_id);
+    assert.deepEqual(second.conversations, []);
+
+    const tooWide = await postJson(`${origin}/v1/me/context/search/expand`, {
+      query: "selected",
+      limit: 21,
+    });
+    assert.equal(tooWide.response.status, 400, tooWide.text);
+    const hitsPage = await postJson(`${origin}/v1/me/context/search/expand`, {
+      query: "selected",
+      hits_only: true,
+      limit: 50,
+    });
+    assert.equal(hitsPage.response.status, 200, hitsPage.text);
+    const invalidFlag = await postJson(`${origin}/v1/me/context/search/expand`, {
+      query: "selected",
+      hits_only: "yes",
+    });
+    assert.equal(invalidFlag.response.status, 400, invalidFlag.text);
+  });
   it("expands around attachment-only neighbors instead of failing the search", async () => {
     const root = await createRoot();
     const { origin } = await startApi(

@@ -103,6 +103,57 @@ export interface FindHit {
   occurredAt: string;
 }
 
+/** Precise search page size. Infinite scroll continues past this. */
+export const SEARCH_RESULT_PAGE = 20;
+/** One chronological hits-only page for in-thread find. Peek uses page+1, under the engine max of 100. */
+export const THREAD_FIND_PAGE = 50;
+/** Chrome-style find still stops somewhere; the count then shows N+. */
+export const THREAD_FIND_MAX = 500;
+
+export function threadFindSearchInput(query: string, threadId: string, cursor?: string) {
+  return {
+    query: query.trim(),
+    kind: "messages" as const,
+    sort: "oldest" as const,
+    app_class: "all" as const,
+    limit: THREAD_FIND_PAGE,
+    hits_only: true as const,
+    filters: { thread_ids: [threadId] },
+    ...(cursor ? { cursor } : {}),
+  };
+}
+
+export async function collectFindHits<T extends { event_id: string; occurred_at: string }>(
+  search: (
+    input: ReturnType<typeof threadFindSearchInput>,
+    signal?: AbortSignal,
+  ) => Promise<{ items: T[]; has_more: boolean; next_cursor?: string }>,
+  query: string,
+  threadId: string,
+  signal?: AbortSignal,
+  maxHits = THREAD_FIND_MAX,
+): Promise<{ items: T[]; capped: boolean }> {
+  const items: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  while (items.length < maxHits) {
+    const page = await search(threadFindSearchInput(query, threadId, cursor), signal);
+    for (let index = 0; index < page.items.length; index += 1) {
+      const item = page.items[index];
+      if (seen.has(item.event_id)) continue;
+      seen.add(item.event_id);
+      items.push(item);
+      if (items.length >= maxHits) {
+        const unread = page.items.slice(index + 1).some((later) => !seen.has(later.event_id));
+        return { items, capped: unread || page.has_more };
+      }
+    }
+    if (!page.has_more || !page.next_cursor) return { items, capped: false };
+    cursor = page.next_cursor;
+  }
+  return { items, capped: true };
+}
+
 /** In-thread find walks hits in conversation order, starting at the first one in or below the viewport. */
 export function orderedFindHits(
   items: ReadonlyArray<{ event_id: string; occurred_at: string }>,

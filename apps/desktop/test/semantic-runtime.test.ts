@@ -23,6 +23,9 @@ import {
   mergeSearchMessages,
   mergeSearchResults,
   orderedFindHits,
+  collectFindHits,
+  threadFindSearchInput,
+  THREAD_FIND_PAGE,
   planContextSearchQuery,
   searchAnswerConversations,
   searchAnswerSegments,
@@ -140,7 +143,7 @@ test("semantic actions and search input are bounded and literal", () => {
   assert.ok(contextSearchInput("x", "", "", 20).limit <= SEARCH_CONTEXT.max_messages);
 });
 
-test("in-thread find walks hits in time order from the viewport", () => {
+test("in-thread find walks hits in time order from the viewport", async () => {
   const items = [
     { event_id: "later", occurred_at: "2026-11-19T09:24:00.000Z" },
     { event_id: "early", occurred_at: "2026-11-17T12:08:00.000Z" },
@@ -157,6 +160,34 @@ test("in-thread find walks hits in time order from the viewport", () => {
   });
   assert.equal(orderedFindHits(items, Date.parse("2026-11-20T00:00:00.000Z")).index, 2);
   assert.equal(orderedFindHits(items, null).index, 2);
+  const findInput = threadFindSearchInput("发票", "feishu:chat-1");
+  assert.equal(findInput.sort, "oldest");
+  assert.equal(findInput.hits_only, true);
+  assert.equal(findInput.limit, THREAD_FIND_PAGE);
+  assert.deepEqual(findInput.filters, { thread_ids: ["feishu:chat-1"] });
+  const pages = [
+    {
+      items: [
+        { event_id: "a", occurred_at: "2026-11-17T00:00:00.000Z" },
+        { event_id: "b", occurred_at: "2026-11-18T00:00:00.000Z" },
+      ],
+      has_more: true,
+      next_cursor: "page-2",
+    },
+    {
+      items: [{ event_id: "c", occurred_at: "2026-11-19T00:00:00.000Z" }],
+      has_more: false,
+    },
+  ];
+  const collected = await collectFindHits(async (input) => {
+    const page = input.cursor === "page-2" ? pages[1] : pages[0];
+    return page;
+  }, "发票", "feishu:chat-1");
+  assert.deepEqual(collected.items.map((item) => item.event_id), ["a", "b", "c"]);
+  assert.equal(collected.capped, false);
+  const capped = await collectFindHits(async () => pages[0], "发票", "feishu:chat-1", undefined, 2);
+  assert.deepEqual(capped.items.map((item) => item.event_id), ["a", "b"]);
+  assert.equal(capped.capped, true);
   assert.deepEqual(findMarkRanges("发一下发票，发票回单", "发票"), [[3, 5], [6, 8]]);
   assert.deepEqual(findMarkRanges("Invoice", "invoice"), [[0, 7]]);
   assert.deepEqual(findMarkRanges("没有这个词", "发票"), []);

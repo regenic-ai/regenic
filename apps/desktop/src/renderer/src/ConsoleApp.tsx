@@ -174,6 +174,7 @@ export function ConsoleApp() {
   const extensionRestarting = useRef(false);
   const extensionSlot = useRef<HTMLDivElement>(null);
   const [askSeed, setAskSeed] = useState<SearchAskRequest | null>(null);
+  const [searchOpened, setSearchOpened] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1",
   );
@@ -1506,11 +1507,15 @@ export function ConsoleApp() {
       return !value;
     });
   }, []);
+  useEffect(() => {
+    if (nav === "search") setSearchOpened(true);
+  }, [nav]);
   const openSearch = useCallback(() => {
     setExtensionPage(null);
+    setSearchOpened(true);
     setNav("search");
     window.requestAnimationFrame(() => {
-      document.getElementById("context-query")?.focus();
+      document.getElementById("context-query")?.focus({ preventScroll: true });
     });
   }, []);
   useEffect(() => {
@@ -2142,20 +2147,26 @@ export function ConsoleApp() {
             onChanged={refresh}
           />
         ) : null}
-        {!extensionPage && nav === "search" ? <SearchPage
-          onSettings={() => setNav("settings")}
-          ask={askSeed}
-          onAskConsumed={() => setAskSeed(null)}
-          onOpenConversation={(item) => {
-          const thread = groupInboxThreads([item])[0];
-          if (!thread) { setError(t("search.noConversation")); return; }
-          selectedThreadRef.current = thread;
-          setMessagesByThread((previous) => rememberThreadMessages(previous, thread.id,
-            mergeRecentInbox(previous[thread.id] ?? [], [item])));
-          setSelectedId(thread.id);
-          setLocatedEvent({ thread_id: thread.id, event_id: item.event.id });
-          setNav("inbox");
-        }} /> : null}
+        {searchOpened || nav === "search" ? (
+          <div className="search-page-host" hidden={Boolean(extensionPage) || nav !== "search"}>
+            <SearchPage
+              active={!extensionPage && nav === "search"}
+              onSettings={() => setNav("settings")}
+              ask={askSeed}
+              onAskConsumed={() => setAskSeed(null)}
+              onOpenConversation={(item) => {
+                const thread = groupInboxThreads([item])[0];
+                if (!thread) { setError(t("search.noConversation")); return; }
+                selectedThreadRef.current = thread;
+                setMessagesByThread((previous) => rememberThreadMessages(previous, thread.id,
+                  mergeRecentInbox(previous[thread.id] ?? [], [item])));
+                setSelectedId(thread.id);
+                setLocatedEvent({ thread_id: thread.id, event_id: item.event.id });
+                setNav("inbox");
+              }}
+            />
+          </div>
+        ) : null}
         {!extensionPage && nav === "status" ? (
           <StatusPage status={shellStatus} onOpenConnections={() => setNav("engine")} />
         ) : null}
