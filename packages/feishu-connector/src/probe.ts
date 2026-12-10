@@ -270,26 +270,22 @@ async function searchCatalogChats(
   const position = parseFindCursor(input.cursor);
   const needGroup = wantsGroup && (input.cursor ? position.group : true);
   const needP2p = wantsP2p && (input.cursor ? position.p2p : true);
-  const sizes = searchPageSizes({
-    limit: input.limit,
-    group: needGroup,
-    p2p: needP2p,
-  });
-  const groupWork: Promise<FeishuChatPage> = sizes.group > 0
+  const groupWork: Promise<FeishuChatPage> = needGroup
     ? client.searchJoinedChats({
         query: input.query,
-        page_size: sizes.group,
+        page_size: input.limit,
         page_token: position.group_token,
       })
     : Promise.resolve({ items: [], has_more: false });
-  const p2pWork: Promise<FeishuChat[]> = sizes.p2p > 0
+  const p2pWork: Promise<FeishuChat[]> = needP2p
     ? client.searchP2pChats({
         query: input.query,
-        page_size: sizes.p2p,
+        page_size: Math.min(input.limit, 30),
       })
     : Promise.resolve([]);
   const [groupResult, p2pResult] = await Promise.allSettled([groupWork, p2pWork]);
-  const chats: FeishuChat[] = [];
+  const people: FeishuChat[] = [];
+  const groups: FeishuChat[] = [];
   const seen = new Set<string>();
   let groupMore = false;
   let groupToken: string | undefined;
@@ -297,13 +293,25 @@ async function searchCatalogChats(
   let retryP2p = false;
   let groupError: unknown;
   let p2pError: unknown;
+  if (p2pResult.status === "fulfilled") {
+    for (const chat of p2pResult.value) {
+      if (seen.has(chat.chat_id)) {
+        continue;
+      }
+      seen.add(chat.chat_id);
+      people.push(chat);
+    }
+  } else {
+    p2pError = p2pResult.reason;
+    retryP2p = needP2p;
+  }
   if (groupResult.status === "fulfilled") {
     for (const chat of groupResult.value.items) {
       if (seen.has(chat.chat_id)) {
         continue;
       }
       seen.add(chat.chat_id);
-      chats.push(chat);
+      groups.push(chat);
     }
     groupMore = Boolean(
       groupResult.value.has_more && groupResult.value.page_token,
@@ -313,23 +321,13 @@ async function searchCatalogChats(
     groupError = groupResult.reason;
     retryGroup = needGroup;
   }
-  if (p2pResult.status === "fulfilled") {
-    for (const chat of p2pResult.value) {
-      if (seen.has(chat.chat_id)) {
-        continue;
-      }
-      seen.add(chat.chat_id);
-      chats.push(chat);
-    }
-  } else {
-    p2pError = p2pResult.reason;
-    retryP2p = needP2p;
-  }
-  if (chats.length === 0 && (groupError || p2pError)) {
+  if (people.length === 0 && groups.length === 0 && (groupError || p2pError)) {
     throw groupError ?? p2pError;
   }
+  // People are the precise hit (at most 30). Groups fill the rest so a
+  // common character never 502s the picker, and a name is not buried.
   return {
-    chats: chats.slice(0, input.limit),
+    chats: [...people, ...groups].slice(0, input.limit),
     next_cursor: encodeFindCursor({
       group: groupMore || retryGroup,
       group_token: groupMore
@@ -339,25 +337,6 @@ async function searchCatalogChats(
           : undefined,
       p2p: retryP2p,
     }),
-  };
-}
-
-function searchPageSizes(input: {
-  limit: number;
-  group: boolean;
-  p2p: boolean;
-}): { group: number; p2p: number } {
-  if (input.group && input.p2p) {
-    const p2p = Math.min(30, Math.max(1, Math.floor(input.limit / 2)));
-    const group = input.limit - p2p;
-    if (group < 1) {
-      return { group: input.limit, p2p: 0 };
-    }
-    return { group, p2p };
-  }
-  return {
-    group: input.group ? input.limit : 0,
-    p2p: input.p2p ? Math.min(input.limit, 30) : 0,
   };
 }
 

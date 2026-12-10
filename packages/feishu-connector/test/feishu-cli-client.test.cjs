@@ -1902,10 +1902,10 @@ describe("LarkCliClient", () => {
     ]);
     assert.deepEqual(
       page.chats.map((chat) => chat.chat_id),
-      ["oc_group", "oc_ada"],
+      ["oc_ada", "oc_group"],
     );
-    assert.equal(page.chats[0].chat_mode, "group");
-    assert.equal(page.chats[1].chat_mode, "p2p");
+    assert.equal(page.chats[0].chat_mode, "p2p");
+    assert.equal(page.chats[1].chat_mode, "group");
     assert.equal(page.next_cursor, `f:g:${encodeURIComponent("g2")}`);
     const more = await listFeishuCatalogChatPage({
       query: "合伙",
@@ -1968,12 +1968,14 @@ describe("LarkCliClient", () => {
         throw new Error("catalog search must not spawn CLI");
       },
     });
-    const requested = sizes.reduce((sum, item) => sum + item.pageSize, 0);
     assert.equal(sizes.length, 2);
-    assert.ok(requested <= 50);
     assert.ok(page.chats.length <= 50);
+    assert.equal(page.chats.length, 50);
+    assert.equal(page.chats[0].chat_mode, "p2p");
     assert.ok(page.chats.some((chat) => chat.chat_mode === "group"));
-    assert.ok(page.chats.some((chat) => chat.chat_mode === "p2p"));
+    assert.ok(
+      page.chats.filter((chat) => chat.chat_mode === "p2p").length <= 30,
+    );
     resetFeishuChatListCache();
   });
 
