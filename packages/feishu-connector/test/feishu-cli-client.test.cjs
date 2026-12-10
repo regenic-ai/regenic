@@ -1902,6 +1902,55 @@ describe("LarkCliClient", () => {
     resetFeishuChatListCache();
   });
 
+  it("does not treat a capped chat list as a finished name search", async () => {
+    resetLarkCliProbeCache();
+    resetFeishuChatListCache();
+    let calls = 0;
+    const spawn = async (input) => {
+      if (input.command.includes("auth")) {
+        return {
+          stdout: JSON.stringify({ ok: true, identity: "user" }),
+          stderr: "",
+          exit_code: 0,
+        };
+      }
+      calls += 1;
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          data: {
+            items: [
+              {
+                chat_id: `oc_${calls}`,
+                name: "其他",
+                chat_mode: "group",
+                chat_status: "normal",
+              },
+            ],
+            has_more: true,
+            page_token: `p${calls}`,
+          },
+        }),
+        stderr: "",
+        exit_code: 0,
+      };
+    };
+    const client = new LarkCliClient({ spawn });
+    await client.listAllChats(40);
+    const afterCap = calls;
+    const page = await listFeishuCatalogChatPage({
+      now: () => 1,
+      query: "合伙",
+      limit: 1,
+      spawn,
+    });
+    assert.ok(calls > afterCap);
+    assert.equal(page.chats.length, 0);
+    assert.ok(page.next_cursor);
+    resetLarkCliProbeCache();
+    resetFeishuChatListCache();
+  });
+
   it("stops a cold conversation search once the page is full", async () => {
     resetLarkCliProbeCache();
     resetFeishuChatListCache();

@@ -11,6 +11,23 @@ export interface ConnectorOptionPages {
   page: ConnectorOptionsPage;
 }
 
+/** Empty name searches keep going on their own. A person should not have to page through a directory that has not answered yet. */
+export const CONNECTOR_SEARCH_FOLLOW_LIMIT = 4;
+
+export function connectorSearchContinuation(
+  query: string,
+  optionCount: number,
+  cursor: string | undefined,
+  nextCursor: string | undefined,
+  followed: number,
+): string | undefined {
+  const next = nextCursor?.trim();
+  if (!query.trim() || optionCount > 0 || !next || next === cursor || followed >= CONNECTOR_SEARCH_FOLLOW_LIMIT) {
+    return undefined;
+  }
+  return next;
+}
+
 /** A later page must not lock choices already on screen. */
 export function connectorChoicesLocked(
   pending: boolean,

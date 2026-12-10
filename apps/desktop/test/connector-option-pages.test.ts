@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   appendConnectorOptionsPage,
   connectorChoicesLocked,
+  connectorSearchContinuation,
   connectorOptionPagesForRequest,
   type ConnectorOptionPages,
 } from "../src/renderer/src/connector-option-pages.ts";
@@ -34,6 +35,14 @@ describe("connector options request boundaries", () => {
     }).page, {
       options: [{ value: "a", label: "Updated" }, { value: "b", label: "B" }], next_cursor: "100",
     });
+  });
+
+  it("keeps searching a name until the directory answers, then lets the person pick", () => {
+    assert.equal(connectorSearchContinuation("合伙", 0, undefined, "s:0:p2", 0), "s:0:p2");
+    assert.equal(connectorSearchContinuation("合伙", 1, "s:0:p2", "s:0:p3", 1), undefined);
+    assert.equal(connectorSearchContinuation("  ", 0, undefined, "p:next", 0), undefined);
+    assert.equal(connectorSearchContinuation("合伙", 0, "s:0:p2", "s:0:p2", 0), undefined);
+    assert.equal(connectorSearchContinuation("合伙", 0, undefined, "s:0:p9", 4), undefined);
   });
 
   it("leaves choices usable once a page is on screen", () => {

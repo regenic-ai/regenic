@@ -78,7 +78,6 @@ export function isLarkCliMissing(error: unknown): boolean {
 export const CATALOG_CHAT_PAGES = 40;
 /** Leave headroom under the kernel deadline so this call resolves with a page. */
 const CATALOG_PAGE_BUDGET_MS = DEFAULT_CATALOG_OPTIONS_TIMEOUT_MS - 1_500;
-const CATALOG_SEARCH_PAGES = 4;
 const CATALOG_PAGE_TIMEOUT_MS = 2_500;
 /** Interactive install must not wait out a sync-length token refresh. */
 const CATALOG_TOKEN_REFRESH_MS = 2_000;
@@ -264,7 +263,7 @@ async function scanCatalogChats(
   let skip = position.skip;
   const matches: FeishuChat[] = [];
   const seen = new Set<string>();
-  for (let page = 0; page < CATALOG_SEARCH_PAGES && matches.length < input.limit; page += 1) {
+  for (let page = 0; page < CATALOG_CHAT_PAGES && matches.length < input.limit; page += 1) {
     if (page > 0 && Date.now() >= input.deadline) {
       break;
     }

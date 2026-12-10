@@ -186,11 +186,11 @@ function ConnectorOptionsField({
       placeholder={t("connector.search", { label: field.label })}
       onChange={(event) => setQuery(event.target.value)}
       onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} /> : null}
-    {pending || loading ? <p className="field-empty" role="status">{t("connector.loadingOptions")}</p> : null}
+    {(pending || loading) && !error ? <p className="field-empty" role="status">{t(query.trim() ? "connector.searching" : "connector.loadingOptions")}</p> : null}
     {error ? <div className="action-error" role="alert">{t("connector.optionsFailed")}{" "}
       <button type="button" className="ghost" onClick={retry}>{t("connector.retryOptions")}</button>
     </div> : null}
-    {!options.length && !pending && !loading && !error ? <p className="field-empty">
+    {!options.length && !pending && !loading && !error && !(query.trim() && nextCursor) ? <p className="field-empty">
       {t(query ? "connector.noMatches" : "connector.noOptions")}
     </p> : null}
     <ul className="check-list" aria-label={field.label}>
@@ -206,7 +206,7 @@ function ConnectorOptionsField({
         </label>
       </li>)}
     </ul>
-    {field.dynamic_options && nextCursor ? <button type="button" className="ghost" disabled={pending || !enabled}
-      onClick={loadMore}>{t("connector.moreOptions")}</button> : null}
+    {field.dynamic_options && nextCursor && (!query.trim() || visible.length > 0 || (!pending && !loading)) ? <button type="button" className="ghost" disabled={pending || !enabled}
+      onClick={loadMore}>{t(query.trim() ? "connector.keepSearching" : "connector.moreOptions")}</button> : null}
   </div>;
 }
