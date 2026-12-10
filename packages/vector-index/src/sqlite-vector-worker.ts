@@ -8,7 +8,10 @@ if (!port) {
 
 let engine: SqliteContextVectorEngine;
 try {
-  engine = new SqliteContextVectorEngine(workerData.path, workerData.options);
+  engine = new SqliteContextVectorEngine(workerData.path, {
+    ...(workerData.options ?? {}),
+    readonly: workerData.readonly === true,
+  });
   port.postMessage({ type: "ready" });
 } catch (error) {
   port.postMessage({ type: "fatal", error: describeError(error) });

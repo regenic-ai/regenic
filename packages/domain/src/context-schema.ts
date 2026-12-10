@@ -38,6 +38,7 @@ import {
   CONTEXT_ALLOWED_USES,
   CONTEXT_ANCHOR_KINDS,
   CONTEXT_REQUEST_SCHEMA_VERSION,
+  CONTEXT_SEARCH_SORTS,
   type ContextRequest,
 } from "./context-request";
 import {
@@ -225,6 +226,7 @@ const contextFiltersSchema = z.object({
 export const ContextSearchInputSchema = z.object({
   query: querySchema,
   kind: z.enum(["all", "messages", "files"]).optional(),
+  sort: z.enum(CONTEXT_SEARCH_SORTS).optional(),
   filters: contextFiltersSchema.optional(),
   temporal: z.object({ mode: z.literal("current") }).strict().optional(),
   limit: positiveIntegerSchema.max(100).optional(),
@@ -241,6 +243,11 @@ export const ContextRequestSchema: z.ZodType<ContextRequest> = z
     allowed_uses: z.array(z.enum(CONTEXT_ALLOWED_USES)).min(1).max(CONTEXT_ALLOWED_USES.length),
     query: querySchema.optional(),
     search_kind: z.enum(["all", "messages", "files"]).optional(),
+    search_sort: z.enum(CONTEXT_SEARCH_SORTS).optional(),
+    search_after: z.object({
+      occurred_at: timestampSchema,
+      event_id: nonEmptyStringSchema,
+    }).strict().optional(),
     anchors: z
       .array(z.object({ kind: z.enum(CONTEXT_ANCHOR_KINDS), id: nonEmptyStringSchema }).strict())
       .max(100)
@@ -269,6 +276,13 @@ export const ContextRequestSchema: z.ZodType<ContextRequest> = z
     }
     if (request.requested_kinds && hasDuplicates(request.requested_kinds)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["requested_kinds"], message: "Requested kinds must be unique" });
+    }
+    if (request.search_after && request.search_sort !== "newest" && request.search_sort !== "oldest") {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["search_after"],
+        message: "Search after requires chronological search",
+      });
     }
   });
 

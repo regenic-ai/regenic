@@ -504,6 +504,15 @@ describe("agent context MCP", () => {
       listed.body.result.tools.map((tool) => tool.name),
       ["read_task_conversation", "read_conversation_window", "search_conversations"],
     );
+    const searchTool = listed.body.result.tools.find((tool) => tool.name === "search_conversations");
+    assert.deepEqual(searchTool.inputSchema.properties.sort.enum, ["relevance", "newest", "oldest"]);
+    assert.equal(typeof searchTool.inputSchema.properties.filters.properties.occurred_after.description, "string");
+    assert.match(searchTool.description, /newest/);
+    assert.match(searchTool.description, /paraphrase is missing/);
+    assert.match(searchTool.description, /has_more/);
+    assert.match(searchTool.description, /next_cursor/);
+    assert.equal(searchTool.inputSchema.properties.cursor.maxLength, 512);
+    assert.match(searchTool.inputSchema.properties.sort.description, /share the query words/);
     assert.equal(listed.body.result.tools[0].inputSchema.properties.run_id, undefined);
 
     const read = await mcp(origin, token, "tools/call", {
@@ -889,6 +898,154 @@ describe("personal context API", () => {
       const invalid = await postJson(`${origin}/v1/me/context/search/expand`, body);
       assert.equal(invalid.response.status, 400, invalid.text);
     }
+  });
+  it("continues expanded search pages without repeating hits or re-expanding prior pages", async () => {
+    const root = await createRoot();
+    const { origin } = await startApi(
+      root,
+      { driver: "none" },
+      undefined,
+      ingestConversationEvidence,
+    );
+    const request = {
+      query: "selected",
+      limit: 1,
+      context: { before: 0, after: 0, reply_depth: 0, max_messages: 1 },
+    };
+    const firstResponse = await postJson(`${origin}/v1/me/context/search/expand`, request);
+    assert.equal(firstResponse.response.status, 200, firstResponse.text);
+    const first = JSON.parse(firstResponse.text);
+    assert.equal(first.items.length, 1);
+    assert.equal(first.conversations.length, 1);
+    assert.equal(first.has_more, true);
+    assert.equal(typeof first.next_cursor, "string");
+
+    const secondResponse = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      cursor: first.next_cursor,
+    });
+    assert.equal(secondResponse.response.status, 200, secondResponse.text);
+    const second = JSON.parse(secondResponse.text);
+    assert.equal(second.items.length, 1);
+    assert.notEqual(second.items[0].event_id, first.items[0].event_id);
+    assert.equal(second.items[0].rank, 2);
+    assert.equal(second.conversations.length, 1);
+    assert.deepEqual(second.conversations[0].anchor_event_ids, [second.items[0].event_id]);
+    assert.equal(second.has_more, false);
+    assert.equal(second.exhausted, true);
+    assert.equal(second.next_cursor, undefined);
+
+    const mismatched = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      query: "creator",
+      cursor: first.next_cursor,
+    });
+    assert.equal(mismatched.response.status, 400, mismatched.text);
+    const malformed = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      cursor: "not-a-cursor",
+    });
+    assert.equal(malformed.response.status, 400, malformed.text);
+  });
+  it("uses chronological search-after pages and reports cross-page gaps from the thread store", async () => {
+    const root = await createRoot();
+    const { origin } = await startApi(
+      root,
+      { driver: "none" },
+      undefined,
+      ingestConversationEvidence,
+    );
+    const request = {
+      query: "selected",
+      sort: "newest",
+      limit: 1,
+      context: { before: 0, after: 0, reply_depth: 0, max_messages: 1 },
+    };
+    const first = JSON.parse((await postJson(
+      `${origin}/v1/me/context/search/expand`,
+      request,
+    )).text);
+    assert.equal(first.has_more, true);
+    assert.equal(first.exhausted, false);
+    assert.equal(typeof first.search_session, "string");
+    assert.equal(first.conversations[0].continuation.gaps_authoritative, true);
+
+    const secondResponse = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      cursor: first.next_cursor,
+    });
+    assert.equal(secondResponse.response.status, 200, secondResponse.text);
+    const second = JSON.parse(secondResponse.text);
+    assert.equal(second.items[0].rank, 2);
+    assert.notEqual(second.items[0].event_id, first.items[0].event_id);
+    assert.equal(second.search_session, first.search_session);
+    assert.equal(second.has_more, false);
+    assert.equal(second.exhausted, true);
+    assert.equal(second.result_limit, undefined);
+    assert.equal(second.conversations[0].continuation.gaps_authoritative, true);
+    assert.deepEqual(second.conversations[0].continuation.gaps, []);
+
+    const separatedRequest = { ...request, query: "Alice" };
+    const separatedFirst = JSON.parse((await postJson(
+      `${origin}/v1/me/context/search/expand`,
+      separatedRequest,
+    )).text);
+    const separatedSecond = JSON.parse((await postJson(
+      `${origin}/v1/me/context/search/expand`,
+      { ...separatedRequest, cursor: separatedFirst.next_cursor },
+    )).text);
+    assert.equal(separatedSecond.conversations[0].continuation.gaps_authoritative, true);
+    assert.equal(separatedSecond.conversations[0].continuation.gaps.length, 1);
+  });
+  it("returns chronological hits without expanding windows when hits_only is set", async () => {
+    const root = await createRoot();
+    const { origin } = await startApi(
+      root,
+      { driver: "none" },
+      undefined,
+      ingestConversationEvidence,
+    );
+    const request = {
+      query: "selected",
+      sort: "oldest",
+      kind: "messages",
+      hits_only: true,
+      limit: 1,
+    };
+    const firstResponse = await postJson(`${origin}/v1/me/context/search/expand`, request);
+    assert.equal(firstResponse.response.status, 200, firstResponse.text);
+    const first = JSON.parse(firstResponse.text);
+    assert.equal(first.items.length, 1);
+    assert.deepEqual(first.conversations, []);
+    assert.equal(first.has_more, true);
+    assert.equal(typeof first.next_cursor, "string");
+
+    const secondResponse = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      cursor: first.next_cursor,
+    });
+    assert.equal(secondResponse.response.status, 200, secondResponse.text);
+    const second = JSON.parse(secondResponse.text);
+    assert.equal(second.items.length, 1);
+    assert.notEqual(second.items[0].event_id, first.items[0].event_id);
+    assert.deepEqual(second.conversations, []);
+
+    const tooWide = await postJson(`${origin}/v1/me/context/search/expand`, {
+      query: "selected",
+      limit: 21,
+    });
+    assert.equal(tooWide.response.status, 400, tooWide.text);
+    const hitsPage = await postJson(`${origin}/v1/me/context/search/expand`, {
+      query: "selected",
+      hits_only: true,
+      limit: 50,
+    });
+    assert.equal(hitsPage.response.status, 200, hitsPage.text);
+    const invalidFlag = await postJson(`${origin}/v1/me/context/search/expand`, {
+      query: "selected",
+      hits_only: "yes",
+    });
+    assert.equal(invalidFlag.response.status, 400, invalidFlag.text);
   });
   it("expands around attachment-only neighbors instead of failing the search", async () => {
     const root = await createRoot();

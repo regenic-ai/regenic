@@ -11,6 +11,8 @@ import {
   hashContextBundlePayload,
   hashContextRequest,
   hashContextSnapshot,
+  compareSearchCandidateOrder,
+  isChronologicalSearchSort,
   validateContextBundle,
   validateContextCandidate,
   validateContextRequest,
@@ -272,7 +274,12 @@ export class DeterministicContextEngine implements ContextEngine {
     });
     const readEpoch = `authorized-stamp:${stamp}:${policyHash}`;
     const requested = Math.max(stableRequest.budget.max_items, stableRequest.budget.max_raw_evidence);
-    const limit = Math.min(200, Math.max(50, requested * 10));
+    // Relevance needs an oversized pool for lexical/vector fusion. A chronological
+    // page is already totally ordered by the index, so retrieving beyond the
+    // requested lookahead only rematerializes later pages and delays the first one.
+    const limit = isChronologicalSearchSort(stableRequest.search_sort)
+      ? requested
+      : Math.min(200, Math.max(50, requested * 10));
     const loaded = new Map<string, AuthorizedContextSourceEvent>();
     const materialize: ContextEventMaterializer = async (eventIds) => {
       const unique = [...new Set(eventIds)];
@@ -356,8 +363,13 @@ export class DeterministicContextEngine implements ContextEngine {
     ));
     const assembled = timeSearchStageSync("publish", () => {
       assertProtectedCandidates(protectedEventIds, ranked);
-      const dominated = suppressSupersededEvidence(stableRequest.query, ranked, protectedEventIds);
-      const candidates = preferEvidenceNearQueryDate(stableRequest.query, dominated, protectedEventIds);
+      const timeOrdered = isChronologicalSearchSort(stableRequest.search_sort);
+      const dominated = timeOrdered
+        ? ranked
+        : suppressSupersededEvidence(stableRequest.query, ranked, protectedEventIds);
+      const candidates = timeOrdered
+        ? dominated
+        : preferEvidenceNearQueryDate(stableRequest.query, dominated, protectedEventIds);
       return this.assembleBudget(stableRequest, candidates, protectedEventIds);
     });
     const { snapshot, bundle } = timeSearchStageSync("publish", () => {
@@ -598,9 +610,7 @@ export class DeterministicContextEngine implements ContextEngine {
       }
       current.rank_score = rankScore(current.candidate, this.retrievalProfile);
     }
-    return [...byResource.values()].sort((left, right) =>
-      right.rank_score - left.rank_score || compare(left.candidate.candidate_id, right.candidate.candidate_id),
-    );
+    return [...byResource.values()].sort((left, right) => compareFused(request, left, right));
   }
 
   private assembleBudget(
@@ -625,8 +635,7 @@ export class DeterministicContextEngine implements ContextEngine {
     const orderedCandidates = [...candidates].sort((left, right) =>
       (sectionOrder.get(left.section) ?? Number.MAX_SAFE_INTEGER) -
         (sectionOrder.get(right.section) ?? Number.MAX_SAFE_INTEGER) ||
-      right.rank_score - left.rank_score ||
-      compare(left.candidate.candidate_id, right.candidate.candidate_id),
+      compareFused(request, left, right),
     );
     for (const candidate of orderedCandidates) {
       const ledger = sectionLedgers.get(candidate.section) ?? emptySectionLedger(candidate.section);
@@ -1342,6 +1351,22 @@ function validateProfiles(
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function compareFused(
+  request: ContextRequest,
+  left: ScoredRetrievedCandidate,
+  right: ScoredRetrievedCandidate,
+): number {
+  return compareSearchCandidateOrder(request.search_sort, {
+    rank_score: left.rank_score,
+    occurred_at: left.item.evidence[0]?.occurred_at ?? "",
+    candidate_id: left.candidate.candidate_id,
+  }, {
+    rank_score: right.rank_score,
+    occurred_at: right.item.evidence[0]?.occurred_at ?? "",
+    candidate_id: right.candidate.candidate_id,
+  });
 }
 
 function clone<T>(value: T): T {

@@ -1,3 +1,8 @@
+import type {
+  PersonalContextSearchResult,
+  PersonalSearchConversation,
+} from "./types";
+
 export const SEARCH_CONTEXT = { before: 2, after: 2, reply_depth: 8, max_messages: 40 } as const;
 
 export interface SearchTimeRange {
@@ -6,6 +11,34 @@ export interface SearchTimeRange {
 }
 
 export type SearchAppClass = "app" | "agent" | "all";
+
+export const SEARCH_SORTS = ["relevance", "newest", "oldest"] as const;
+export type SearchSort = (typeof SEARCH_SORTS)[number];
+
+export const SEARCH_PERIODS = ["any", "day", "week", "month", "year"] as const;
+export type SearchPeriod = (typeof SEARCH_PERIODS)[number];
+
+export function isSearchSort(value: string): value is SearchSort {
+  return (SEARCH_SORTS as readonly string[]).includes(value);
+}
+
+export function isSearchPeriod(value: string): value is SearchPeriod {
+  return (SEARCH_PERIODS as readonly string[]).includes(value);
+}
+
+/** Explicit time window for the filter bar. A phrase in the query is left alone when the period is any. */
+export function searchPeriodRange(period: SearchPeriod, now = new Date()): SearchTimeRange | undefined {
+  const days = period === "day" ? 1
+    : period === "week" ? 7
+      : period === "month" ? 30
+        : period === "year" ? 365
+          : 0;
+  if (!days || !Number.isFinite(now.getTime())) return undefined;
+  return {
+    occurred_after: new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString(),
+    occurred_before: now.toISOString(),
+  };
+}
 
 export interface SearchAnswerFilters extends SearchTimeRange {
   sources?: string[];
@@ -70,6 +103,57 @@ export interface FindHit {
   occurredAt: string;
 }
 
+/** Precise search page size. Infinite scroll continues past this. */
+export const SEARCH_RESULT_PAGE = 20;
+/** One chronological hits-only page for in-thread find. Peek uses page+1, under the engine max of 100. */
+export const THREAD_FIND_PAGE = 50;
+/** Chrome-style find still stops somewhere; the count then shows N+. */
+export const THREAD_FIND_MAX = 500;
+
+export function threadFindSearchInput(query: string, threadId: string, cursor?: string) {
+  return {
+    query: query.trim(),
+    kind: "messages" as const,
+    sort: "oldest" as const,
+    app_class: "all" as const,
+    limit: THREAD_FIND_PAGE,
+    hits_only: true as const,
+    filters: { thread_ids: [threadId] },
+    ...(cursor ? { cursor } : {}),
+  };
+}
+
+export async function collectFindHits<T extends { event_id: string; occurred_at: string }>(
+  search: (
+    input: ReturnType<typeof threadFindSearchInput>,
+    signal?: AbortSignal,
+  ) => Promise<{ items: T[]; has_more: boolean; next_cursor?: string }>,
+  query: string,
+  threadId: string,
+  signal?: AbortSignal,
+  maxHits = THREAD_FIND_MAX,
+): Promise<{ items: T[]; capped: boolean }> {
+  const items: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  while (items.length < maxHits) {
+    const page = await search(threadFindSearchInput(query, threadId, cursor), signal);
+    for (let index = 0; index < page.items.length; index += 1) {
+      const item = page.items[index];
+      if (seen.has(item.event_id)) continue;
+      seen.add(item.event_id);
+      items.push(item);
+      if (items.length >= maxHits) {
+        const unread = page.items.slice(index + 1).some((later) => !seen.has(later.event_id));
+        return { items, capped: unread || page.has_more };
+      }
+    }
+    if (!page.has_more || !page.next_cursor) return { items, capped: false };
+    cursor = page.next_cursor;
+  }
+  return { items, capped: true };
+}
+
 /** In-thread find walks hits in conversation order, starting at the first one in or below the viewport. */
 export function orderedFindHits(
   items: ReadonlyArray<{ event_id: string; occurred_at: string }>,
@@ -107,24 +191,29 @@ export function contextSearchInput(
   now = new Date(),
   appClass: SearchAppClass = "app",
   literal = false,
+  sort: SearchSort = "relevance",
+  period: SearchPeriod = "any",
 ) {
-  if (!query.trim() || query.length > 8000 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
+  if (!query.trim() || query.length > 8000 || !Number.isInteger(limit) || limit < 1 || limit > 20
+    || !isSearchSort(sort) || !isSearchPeriod(period)) {
     throw new Error("search.invalid");
   }
   const plan = literal
     ? { query: query.trim(), intent: "lookup" as const }
     : planContextSearchQuery(query, now);
-  const effectiveLimit = plan.time_range && plan.intent !== "lookup"
+  const timeRange = searchPeriodRange(period, now) ?? plan.time_range;
+  const effectiveLimit = timeRange && plan.intent !== "lookup" && period === "any"
     ? Math.max(limit, 20)
     : limit;
   const filters = {
     ...(source.trim() ? { sources: [source.trim()] } : {}),
     ...(thread.trim() ? { thread_ids: [thread.trim()] } : {}),
-    ...(plan.time_range ?? {}),
+    ...(timeRange ?? {}),
   };
   return {
     query: plan.query, limit: effectiveLimit, kind,
     app_class: appClass,
+    ...(sort === "relevance" ? {} : { sort }),
     ...(Object.keys(filters).length ? { filters } : {}),
     context: SEARCH_CONTEXT,
   };
@@ -188,6 +277,93 @@ export function mergeSearchMessages<T extends { occurred_at: string; event_id: s
   for (const message of incoming) byId.set(message.event_id, message);
   const key = (message: T) => `${message.occurred_at}\u0000${message.event_id}`;
   return [...byId.values()].sort((left, right) => key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0);
+}
+
+/** Appends one stable search page without duplicating an Event already displayed. */
+export function mergeSearchResults<T extends PersonalContextSearchResult>(current: T, incoming: T): T {
+  const sameSession = current.search_session !== undefined
+    && current.search_session === incoming.search_session;
+  if (!sameSession && (
+    current.read_epoch !== incoming.read_epoch
+    || current.snapshot_id !== incoming.snapshot_id
+  )) {
+    return incoming;
+  }
+  const byId = new Map(current.items.map((item) => [item.event_id, item]));
+  for (const item of incoming.items) {
+    const previous = byId.get(item.event_id);
+    if (!previous || item.rank < previous.rank) byId.set(item.event_id, item);
+  }
+  return {
+    ...current,
+    items: [...byId.values()].sort((left, right) => left.rank - right.rank),
+    degradation_flags: [...new Set([...current.degradation_flags, ...incoming.degradation_flags])],
+    truncated: incoming.truncated,
+    has_more: incoming.has_more,
+    exhausted: incoming.exhausted,
+    ...(incoming.result_limit === undefined
+      ? { result_limit: undefined }
+      : { result_limit: incoming.result_limit }),
+    ...(incoming.search_session ? { search_session: incoming.search_session } : {}),
+    ...(incoming.next_cursor ? { next_cursor: incoming.next_cursor } : { next_cursor: undefined }),
+  };
+}
+
+/** Unions page-local conversation windows into one card per thread. */
+export function mergeSearchConversations(
+  current: readonly PersonalSearchConversation[],
+  incoming: readonly PersonalSearchConversation[],
+  rankByEventId: ReadonlyMap<string, number>,
+): PersonalSearchConversation[] {
+  const byThread = new Map(current.map((card) => [card.thread_id, card]));
+  for (const next of incoming) {
+    const previous = byThread.get(next.thread_id);
+    if (!previous) {
+      byThread.set(next.thread_id, next);
+      continue;
+    }
+    const messages = mergeSearchMessages(previous.messages, next.messages);
+    const windows = [previous, next].sort((left, right) => {
+      const leftAt = left.messages[0]?.occurred_at ?? "";
+      const rightAt = right.messages[0]?.occurred_at ?? "";
+      return leftAt.localeCompare(rightAt);
+    });
+    const gaps = next.continuation.gaps_authoritative
+      ? [...next.continuation.gaps]
+      : [...previous.continuation.gaps, ...next.continuation.gaps];
+    const anchors = [...new Set([...previous.anchor_event_ids, ...next.anchor_event_ids])]
+      .sort((left, right) =>
+        (rankByEventId.get(left) ?? Number.MAX_SAFE_INTEGER)
+        - (rankByEventId.get(right) ?? Number.MAX_SAFE_INTEGER));
+    byThread.set(next.thread_id, {
+      ...previous,
+      anchor_event_ids: anchors,
+      messages,
+      truncated: previous.truncated || next.truncated,
+      continuation: {
+        before: windows[0]?.continuation.before ?? null,
+        after: windows.at(-1)?.continuation.after ?? null,
+        gaps: dedupeSearchGaps(gaps),
+        ...(next.continuation.gaps_authoritative ? { gaps_authoritative: true } : {}),
+      },
+    });
+  }
+  return [...byThread.values()].sort((left, right) =>
+    (rankByEventId.get(left.anchor_event_ids[0] ?? "") ?? Number.MAX_SAFE_INTEGER)
+    - (rankByEventId.get(right.anchor_event_ids[0] ?? "") ?? Number.MAX_SAFE_INTEGER));
+}
+
+function dedupeSearchGaps(
+  gaps: PersonalSearchConversation["continuation"]["gaps"],
+): PersonalSearchConversation["continuation"]["gaps"] {
+  const byKey = new Map(gaps.map((gap) => [
+    `${gap.after.occurred_at}\u0000${gap.after.event_id}\u0000${gap.before.occurred_at}\u0000${gap.before.event_id}`,
+    gap,
+  ]));
+  return [...byKey.values()].sort((left, right) =>
+    `${left.after.occurred_at}\u0000${left.after.event_id}`.localeCompare(
+      `${right.after.occurred_at}\u0000${right.after.event_id}`,
+    ));
 }
 
 export type SearchWindowTarget = { kind: "before" } | { kind: "after" } | { kind: "gap"; index: number };

@@ -1294,4 +1294,98 @@ describe("reconcile changed authority heads without a full snapshot", () => {
     );
     db.close();
   });
+
+  it("searches the committed ranked index while the writer holds the write lock", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-vector-reader-"));
+    const path = join(root, "vectors.db");
+    const authorityPath = join(root, "authority.db");
+    let index = new SqliteContextVectorIndex(path);
+    await index.registerGeneration("org", generation);
+    await index.close();
+    const database = new Database(path);
+    const contentHash = "c".repeat(64);
+    const vector = Buffer.alloc(model.dimensions * 4);
+    vector.writeFloatLE(1, 0);
+    database.transaction(() => {
+      const insertHead = database.prepare("INSERT INTO source_heads VALUES (?, ?, ?, ?, ?)");
+      const insertCoverage = database.prepare("INSERT INTO coverage VALUES (?, ?, ?, ?, ?, ?, ?)");
+      const insertChunk = database.prepare(
+        "INSERT INTO chunks (org_id,generation,event_id,ordinal,start,end,text_hash,vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      );
+      for (const eventId of ["event-a", "event-b"]) {
+        insertHead.run("org", "synthetic", eventId, eventId, 1);
+        insertCoverage.run("org", generation.id, eventId, contentHash, "synthetic", eventId, 1);
+        insertChunk.run("org", generation.id, eventId, 0, 0, 2, contentHash, vector);
+      }
+    })();
+    database.close();
+    index = new SqliteContextVectorIndex(path);
+    t.after(async () => {
+      await index.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    const authority = new Database(authorityPath);
+    authority.exec(`
+      CREATE TABLE events (
+        id TEXT PRIMARY KEY, org_id TEXT NOT NULL, source TEXT NOT NULL, external_id TEXT NOT NULL,
+        operation TEXT NOT NULL, content_hash TEXT, parent_event_id TEXT, thread_id TEXT, actor_id TEXT,
+        required_scope_ids_json TEXT, occurred_at TEXT NOT NULL, ingested_at TEXT NOT NULL
+      );
+      CREATE TABLE source_heads (
+        org_id TEXT NOT NULL, source TEXT NOT NULL, external_id TEXT NOT NULL,
+        current_event_id TEXT NOT NULL, PRIMARY KEY (org_id, source, external_id)
+      );
+      CREATE TABLE blobs (content_hash TEXT PRIMARY KEY, media_type TEXT NOT NULL);
+    `);
+    authority.prepare("INSERT INTO blobs (content_hash, media_type) VALUES (?, 'text/plain')").run(contentHash);
+    const insertEvent = authority.prepare(`
+      INSERT INTO events (
+        id, org_id, source, external_id, operation, content_hash, thread_id, actor_id,
+        required_scope_ids_json, occurred_at, ingested_at
+      ) VALUES (?, 'org', 'synthetic', ?, 'create', ?, 'thread', 'actor-1', '["scope"]', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')
+    `);
+    const insertAuthorityHead = authority.prepare(`
+      INSERT INTO source_heads (org_id, source, external_id, current_event_id)
+      VALUES ('org', 'synthetic', ?, ?)
+    `);
+    for (const eventId of ["event-a", "event-b"]) {
+      insertEvent.run(eventId, eventId, contentHash);
+      insertAuthorityHead.run(eventId, eventId);
+    }
+    const rankedQuery = {
+      org_id: "org",
+      generation: generation.id,
+      authority_path: authorityPath,
+      stamp: "1:0",
+      query_vector: [1, 0],
+      limit: 10,
+    };
+    const built = await index.matchRanked(rankedQuery);
+    assert.equal(built.matched.length, 2);
+    const beforeDb = new Database(path, { readonly: true });
+    const before = beforeDb.prepare(
+      "SELECT scope_key FROM vector_ranked_scope WHERE singleton = 1",
+    ).get();
+    beforeDb.close();
+    const lock = new Database(path);
+    lock.exec("BEGIN IMMEDIATE");
+    try {
+      const started = performance.now();
+      const searched = await index.matchRanked({ ...rankedQuery, stamp: "9:0" });
+      const elapsed = performance.now() - started;
+      assert.equal(searched.matched.length, 2);
+      assert.ok(elapsed < 1500, `reader search waited ${elapsed.toFixed(1)}ms behind the writer lock`);
+    } finally {
+      lock.exec("ROLLBACK");
+      lock.close();
+      authority.close();
+    }
+    const afterDb = new Database(path, { readonly: true });
+    const after = afterDb.prepare(
+      "SELECT scope_key FROM vector_ranked_scope WHERE singleton = 1",
+    ).get();
+    afterDb.close();
+    assert.equal(after.scope_key, before.scope_key);
+    assert.match(before.scope_key, /^1:0/);
+  });
 });

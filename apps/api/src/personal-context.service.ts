@@ -28,6 +28,7 @@ import {
   type ContextArtifact,
   type ContextReplayRequest,
   type ContextRequest,
+  type ContextSearchAfter,
   type ContextSnapshot,
   type ProposalRecord,
   type DecisionRecord,
@@ -55,6 +56,7 @@ import {
   type ContextAuthorityRead,
   type ContextVectorIndex,
   CONTENT_PARTS_MEDIA_TYPE,
+  canonicalContextJson,
   parseStoredContentParts,
   storedPartContentHash,
   storedPartBytes,
@@ -62,6 +64,7 @@ import {
   searchInProgress,
   searchObservationActive,
   timeSearchStage,
+  THREAD_WINDOW_PROBE_CAP,
 } from "@regenic/domain";
 import {
   ContextEngineError,
@@ -70,6 +73,7 @@ import {
   ContextQuestionAnswerer,
   ContextQuestionError,
   type ContextAnswerResult,
+  type ContextSearchResult,
 } from "@regenic/context-engine";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { openEventAttachment } from "./attachment-file";
@@ -110,9 +114,54 @@ const DIFF_KEYS = new Set([
 ]);
 const DESKTOP_CONTEXT_CONSUMER = "desktop-context-pilot";
 const DESKTOP_CONTEXT_PURPOSE = "display context for the open personal conversation";
+const SEARCH_CONTINUATION_HITS = 100;
+const SEARCH_CONTINUATION_TTL_MS = 10 * 60 * 1000;
+const SEARCH_CONTINUATION_MAX_SESSIONS = 32;
+const SEARCH_CURSOR_MAX_LENGTH = 512;
+
+interface SearchPageContinuation {
+  has_more: boolean;
+  next_cursor?: string;
+  /** True only when the engine proved that no further matching hit exists. */
+  exhausted: boolean;
+  /** Present when a ranked search stopped at its stable candidate boundary. */
+  result_limit?: number;
+  search_session?: string;
+}
+
+interface SearchWindowSegment {
+  first: ContextSearchAfter;
+  last: ContextSearchAfter;
+}
+
+interface SearchConversationWindowState {
+  read_epoch: string;
+  segments: SearchWindowSegment[];
+}
+
+interface SearchContinuationBase {
+  fingerprint: string;
+  expires_at: number;
+  conversation_windows: Map<string, SearchConversationWindowState>;
+}
+
+interface RankedSearchContinuation extends SearchContinuationBase {
+  kind: "ranked";
+  result: ContextSearchResult;
+}
+
+interface ChronologicalSearchContinuation extends SearchContinuationBase {
+  kind: "chronological";
+  after: ContextSearchAfter;
+  next_offset: number;
+}
+
+type SearchContinuation = RankedSearchContinuation | ChronologicalSearchContinuation;
 
 @Injectable()
 export class PersonalContextService {
+  private readonly searchContinuations = new Map<string, SearchContinuation>();
+
   constructor(
     @Inject(PersonalRuntimeService)
     private readonly runtime: PersonalRuntimeService,
@@ -193,22 +242,22 @@ export class PersonalContextService {
     return this.runContext(() => this.runtime.requireHost().get("context").assemble(request));
   }
 
-  async search(input: unknown) {
+  async search(input: unknown, searchAfter?: ContextSearchAfter) {
     try {
-      if (searchObservationActive()) return await this.searchObserved(input);
-      const { value, timing } = await observeSearch(() => this.searchObserved(input));
+      if (searchObservationActive()) return await this.searchObserved(input, searchAfter);
+      const { value, timing } = await observeSearch(() => this.searchObserved(input, searchAfter));
       return { ...value, timing };
     } finally {
       this.resumeProjection();
     }
   }
 
-  private async searchObserved(input: unknown) {
+  private async searchObserved(input: unknown, searchAfter?: ContextSearchAfter) {
     return this.runContext(async () => {
       const { appClass, body } = splitSearchAppClass(input);
       const request = contextSearchRequest(await timeSearchStage("read", () => this.filtersForSearch(body, appClass)), {
         id: randomUUID(), org_id: this.runtime.orgId(), principal: this.principal(),
-      });
+      }, searchAfter);
       return new ContextSearcher(this.runtime.requireHost().get("context")).search(request);
     });
   }
@@ -239,9 +288,238 @@ export class PersonalContextService {
     this.projections?.noteSearchFinished();
   }
 
+  private async startRankedSearchContinuation(
+    input: Parameters<PersonalContextService["search"]>[0],
+    fingerprint: string,
+    pageSize: number,
+  ): Promise<ContextSearchResult & SearchPageContinuation> {
+    this.pruneSearchContinuations();
+    const result = await this.search(input);
+    if (result.items.length <= pageSize) {
+      return {
+        ...result,
+        has_more: false,
+        exhausted: !result.truncated,
+        ...(result.truncated ? { result_limit: SEARCH_CONTINUATION_HITS } : {}),
+      };
+    }
+    const id = randomUUID();
+    this.searchContinuations.set(id, {
+      kind: "ranked",
+      fingerprint,
+      expires_at: Date.now() + SEARCH_CONTINUATION_TTL_MS,
+      conversation_windows: new Map(),
+      result,
+    });
+    this.pruneSearchContinuations();
+    return this.rankedSearchContinuationPage(id, 0, pageSize);
+  }
+
+  private async startChronologicalSearchContinuation(
+    input: Parameters<PersonalContextService["search"]>[0],
+    fingerprint: string,
+    pageSize: number,
+  ): Promise<ContextSearchResult & SearchPageContinuation> {
+    this.pruneSearchContinuations();
+    const result = await this.search(input);
+    if (result.items.length <= pageSize) {
+      return { ...result, has_more: false, exhausted: true };
+    }
+    const items = result.items.slice(0, pageSize);
+    const last = items.at(-1)!;
+    const id = randomUUID();
+    this.searchContinuations.set(id, {
+      kind: "chronological",
+      fingerprint,
+      expires_at: Date.now() + SEARCH_CONTINUATION_TTL_MS,
+      conversation_windows: new Map(),
+      after: { occurred_at: last.occurred_at, event_id: last.event_id },
+      next_offset: pageSize,
+    });
+    this.pruneSearchContinuations();
+    return {
+      ...result,
+      items,
+      has_more: true,
+      exhausted: false,
+      search_session: id,
+      next_cursor: encodeSearchCursor(id, pageSize),
+    };
+  }
+
+  private async continueSearch(
+    cursor: string,
+    fingerprint: string,
+    pageSize: number,
+    chronologicalInput: Parameters<PersonalContextService["search"]>[0],
+  ): Promise<ContextSearchResult & SearchPageContinuation> {
+    this.pruneSearchContinuations();
+    const decoded = decodeSearchCursor(cursor);
+    const continuation = this.searchContinuations.get(decoded.id);
+    if (!continuation || continuation.expires_at <= Date.now()) {
+      throw contextChanged();
+    }
+    if (continuation.fingerprint !== fingerprint) {
+      throw new PersonalContextError(
+        "invalid_request",
+        HttpStatus.BAD_REQUEST,
+        "Search cursor does not match this query",
+      );
+    }
+    if (decoded.offset < 1) {
+      throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, "Invalid search cursor");
+    }
+    continuation.expires_at = Date.now() + SEARCH_CONTINUATION_TTL_MS;
+    this.searchContinuations.delete(decoded.id);
+    this.searchContinuations.set(decoded.id, continuation);
+    if (continuation.kind === "ranked") {
+      if (decoded.offset >= continuation.result.items.length) {
+        throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, "Invalid search cursor");
+      }
+      return this.rankedSearchContinuationPage(decoded.id, decoded.offset, pageSize);
+    }
+    if (decoded.offset !== continuation.next_offset) {
+      throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, "Invalid search cursor");
+    }
+    const result = await this.search(chronologicalInput, continuation.after);
+    const pageItems = result.items.slice(0, pageSize).map((item, index) => ({
+      ...item,
+      rank: decoded.offset + index + 1,
+    }));
+    const hasMore = result.items.length > pageSize;
+    if (!hasMore) {
+      continuation.next_offset = -1;
+      return {
+        ...result,
+        items: pageItems,
+        has_more: false,
+        exhausted: true,
+        search_session: decoded.id,
+      };
+    }
+    const last = pageItems.at(-1)!;
+    const nextOffset = decoded.offset + pageItems.length;
+    continuation.after = { occurred_at: last.occurred_at, event_id: last.event_id };
+    continuation.next_offset = nextOffset;
+    return {
+      ...result,
+      items: pageItems,
+      has_more: true,
+      exhausted: false,
+      search_session: decoded.id,
+      next_cursor: encodeSearchCursor(decoded.id, nextOffset),
+    };
+  }
+
+  private rankedSearchContinuationPage(
+    id: string,
+    offset: number,
+    pageSize: number,
+  ): ContextSearchResult & SearchPageContinuation {
+    const continuation = this.searchContinuations.get(id);
+    if (!continuation || continuation.kind !== "ranked") throw contextChanged();
+    const end = Math.min(offset + pageSize, continuation.result.items.length);
+    const hasMore = end < continuation.result.items.length;
+    return {
+      ...continuation.result,
+      items: continuation.result.items.slice(offset, end),
+      has_more: hasMore,
+      exhausted: !hasMore && !continuation.result.truncated,
+      ...(!hasMore && continuation.result.truncated
+        ? { result_limit: SEARCH_CONTINUATION_HITS }
+        : {}),
+      search_session: id,
+      ...(hasMore ? { next_cursor: encodeSearchCursor(id, end) } : {}),
+    };
+  }
+
+  private pruneSearchContinuations(): void {
+    const now = Date.now();
+    for (const [id, continuation] of this.searchContinuations) {
+      if (continuation.expires_at <= now) this.searchContinuations.delete(id);
+    }
+    while (this.searchContinuations.size > SEARCH_CONTINUATION_MAX_SESSIONS) {
+      const oldest = this.searchContinuations.keys().next().value as string | undefined;
+      if (!oldest) break;
+      this.searchContinuations.delete(oldest);
+    }
+  }
+
+  private async makeConversationGapsAuthoritative(
+    sessionId: string | undefined,
+    conversations: Array<{
+      thread_id: string;
+      read_epoch: string;
+      messages: Array<{ occurred_at: string; event_id: string }>;
+      continuation: {
+        gaps: Array<{ after: ContextSearchAfter; before: ContextSearchAfter }>;
+        gaps_authoritative?: boolean;
+      };
+    }>,
+  ): Promise<void> {
+    if (!sessionId) {
+      for (const conversation of conversations) {
+        conversation.continuation.gaps_authoritative = true;
+      }
+      return;
+    }
+    const continuation = this.searchContinuations.get(sessionId);
+    if (!continuation) throw contextChanged();
+    const reader = this.runtime.requireHost().get("context-authority");
+    if (!reader.readThreadWindow) throw new Error("Thread window reads are unavailable");
+    for (const conversation of conversations) {
+      const previous = continuation.conversation_windows.get(conversation.thread_id);
+      if (previous && previous.read_epoch !== conversation.read_epoch) throw contextChanged();
+      const segments = mergeSearchWindowSegments([
+        ...(previous?.segments ?? []),
+        ...searchWindowSegments(conversation.messages, conversation.continuation.gaps),
+      ]);
+      const probes = segments.slice(0, -1).map((segment, index) => ({
+        kind: "between" as const,
+        boundary: segment.last,
+        until: segments[index + 1].first,
+      }));
+      const occupied: boolean[] = [];
+      for (let offset = 0; offset < probes.length; offset += THREAD_WINDOW_PROBE_CAP) {
+        const read = await reader.readThreadWindow(
+          this.runtime.orgId(),
+          conversation.thread_id,
+          { probes: probes.slice(offset, offset + THREAD_WINDOW_PROBE_CAP) },
+        );
+        if (read.read_epoch !== conversation.read_epoch) throw contextChanged();
+        occupied.push(...read.probes);
+      }
+      const joined: SearchWindowSegment[] = [];
+      const gaps: Array<{ after: ContextSearchAfter; before: ContextSearchAfter }> = [];
+      for (const [index, segment] of segments.entries()) {
+        const prior = joined.at(-1);
+        if (!prior) {
+          joined.push(segment);
+          continue;
+        }
+        const hasGap = occupied[index - 1] ?? false;
+        if (hasGap) {
+          gaps.push({ after: prior.last, before: segment.first });
+          joined.push(segment);
+        } else {
+          prior.last = segment.last;
+        }
+      }
+      continuation.conversation_windows.set(conversation.thread_id, {
+        read_epoch: conversation.read_epoch,
+        segments: joined,
+      });
+      conversation.continuation.gaps = gaps;
+      conversation.continuation.gaps_authoritative = true;
+    }
+  }
+
   private async searchExpandedObserved(input: unknown) {
-    const body = strictBody(input, new Set(["query", "kind", "limit", "filters", "context", "app_class"]));
+    const body = strictBody(input, new Set([
+      "query", "kind", "sort", "limit", "filters", "context", "app_class", "cursor", "hits_only",
+    ]));
     const appClass = requireSearchAppClass(body.app_class);
+    const hitsOnly = optionalBoolean(body.hits_only, "hits_only") === true;
     const context = body.context === undefined
       ? {}
       : strictNestedBody(body.context, new Set([
@@ -252,8 +530,8 @@ export class PersonalContextService {
     const replyDepth = boundedInteger(context.reply_depth ?? 8, "context.reply_depth", 0, 8);
     const maxMessages = boundedInteger(context.max_messages ?? 40, "context.max_messages", 1, 100);
     const requestedLimit = body.limit ?? 20;
-    const limit = boundedInteger(requestedLimit, "limit", 1, 20);
-    if (limit > maxMessages) {
+    const limit = boundedInteger(requestedLimit, "limit", 1, hitsOnly ? 100 : 20);
+    if (!hitsOnly && limit > maxMessages) {
       throw new PersonalContextError(
         "invalid_request",
         HttpStatus.BAD_REQUEST,
@@ -261,17 +539,45 @@ export class PersonalContextService {
       );
     }
     const requestedFilters = stripAppScope(body.filters);
-    const search = await this.search({
+    const cursor = optionalString(body.cursor);
+    if (cursor && cursor.length > SEARCH_CURSOR_MAX_LENGTH) {
+      throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, "Invalid search cursor");
+    }
+    const fingerprint = searchContinuationFingerprint({
+      query: body.query,
+      kind: body.kind,
+      sort: body.sort,
+      filters: requestedFilters,
+      app_class: appClass,
+      ...(hitsOnly
+        ? { hits_only: true }
+        : { context: { before, after, reply_depth: replyDepth, max_messages: maxMessages } }),
+    });
+    const chronological = body.sort === "newest" || body.sort === "oldest";
+    const chronologicalInput = {
       query: body.query,
       ...(body.kind === undefined ? {} : { kind: body.kind }),
-      limit,
+      sort: body.sort,
+      limit: Math.min(limit + 1, 100),
       app_class: appClass,
       ...(requestedFilters === undefined ? {} : { filters: requestedFilters }),
-    });
+    };
+    const search = cursor
+      ? await this.continueSearch(cursor, fingerprint, limit, chronologicalInput)
+      : chronological
+        ? await this.startChronologicalSearchContinuation(chronologicalInput, fingerprint, limit)
+        : await this.startRankedSearchContinuation({
+          query: body.query,
+          ...(body.kind === undefined ? {} : { kind: body.kind }),
+          ...(body.sort === undefined ? {} : { sort: body.sort }),
+          limit: SEARCH_CONTINUATION_HITS,
+          app_class: appClass,
+          ...(requestedFilters === undefined ? {} : { filters: requestedFilters }),
+        }, fingerprint, limit);
     const messageHits = search.items.filter((hit) => !hit.matches ||
       hit.matches.some((match) => match.kind !== "file"));
-    if (!messageHits.length) {
-      return { ...search, conversations: [], expansion: expansionSummary(0, maxMessages) };
+    if (hitsOnly || !messageHits.length) {
+      return { ...search, conversations: [], expansion: expansionSummary(0, hitsOnly ? 0 : maxMessages) };
     }
 
     return timeSearchStage("expand", () => this.runContext(async () => {
@@ -359,6 +665,7 @@ export class PersonalContextService {
         });
       }
 
+      await this.makeConversationGapsAuthoritative(search.search_session, conversations);
       return {
         ...search,
         conversations,
@@ -1743,6 +2050,41 @@ function boundedInteger(value: unknown, field: string, min: number, max: number)
   return value;
 }
 
+function searchWindowSegments(
+  messages: Array<{ occurred_at: string; event_id: string }>,
+  gaps: Array<{ after: ContextSearchAfter; before: ContextSearchAfter }>,
+): SearchWindowSegment[] {
+  const gapBefore = new Set(gaps.map((gap) => gap.before.event_id));
+  const segments: SearchWindowSegment[] = [];
+  for (const message of messages) {
+    const boundary = { occurred_at: message.occurred_at, event_id: message.event_id };
+    const current = segments.at(-1);
+    if (!current || gapBefore.has(message.event_id)) {
+      segments.push({ first: boundary, last: boundary });
+    } else {
+      current.last = boundary;
+    }
+  }
+  return segments;
+}
+
+function mergeSearchWindowSegments(segments: SearchWindowSegment[]): SearchWindowSegment[] {
+  const key = (boundary: ContextSearchAfter) => `${boundary.occurred_at}\u0000${boundary.event_id}`;
+  const sorted = segments
+    .map((segment) => ({ first: { ...segment.first }, last: { ...segment.last } }))
+    .sort((left, right) => key(left.first).localeCompare(key(right.first)));
+  const merged: SearchWindowSegment[] = [];
+  for (const segment of sorted) {
+    const previous = merged.at(-1);
+    if (!previous || key(segment.first) > key(previous.last)) {
+      merged.push(segment);
+    } else if (key(segment.last) > key(previous.last)) {
+      previous.last = segment.last;
+    }
+  }
+  return merged;
+}
+
 function contextBoundary(event: ContextAuthorityRead["events"][number]) {
   return { occurred_at: event.occurred_at, event_id: event.id };
 }
@@ -1771,6 +2113,35 @@ function contextChanged(): PersonalContextError {
     HttpStatus.CONFLICT,
     "Search results changed while expanding context; search again",
   );
+}
+
+function searchContinuationFingerprint(value: unknown): string {
+  return createHash("sha256").update(canonicalContextJson(value)).digest("hex");
+}
+
+function encodeSearchCursor(id: string, offset: number): string {
+  return Buffer.from(JSON.stringify({ v: 1, id, offset }), "utf8").toString("base64url");
+}
+
+function decodeSearchCursor(cursor: string): { id: string; offset: number } {
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
+      v?: unknown;
+      id?: unknown;
+      offset?: unknown;
+    };
+    if (
+      parsed.v !== 1
+      || typeof parsed.id !== "string"
+      || !parsed.id
+      || !Number.isSafeInteger(parsed.offset)
+    ) {
+      throw new Error("invalid");
+    }
+    return { id: parsed.id, offset: parsed.offset as number };
+  } catch {
+    throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, "Invalid search cursor");
+  }
 }
 
 function modelError(error: unknown): PersonalContextError {
@@ -1847,6 +2218,12 @@ function optionalRightsLevel(value: unknown): ProposalRecord["rights_level"] {
 
 function optionalString(value: unknown): string | undefined {
   return value === undefined ? undefined : requiredString(value, "value");
+}
+
+function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (value === true || value === false) return value;
+  throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, `${field} must be a boolean`);
 }
 
 function standardBindings(value: unknown): ProposalRecord["standard_bindings"] {

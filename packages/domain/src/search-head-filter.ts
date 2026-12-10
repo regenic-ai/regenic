@@ -1,5 +1,5 @@
 import { canonicalContextJson } from "./context-canonical";
-import type { ContextRequestFilters } from "./context-request";
+import type { ContextRequestFilters, ContextSearchSort } from "./context-request";
 
 /** Shared by the lexical and vector indexes. Both already depend on domain, not on the authority store. */
 export interface RankedHeadQuery {
@@ -18,6 +18,17 @@ export function rankedHeadCorpusFilters(
   filters: ContextRequestFilters | undefined,
 ): ContextRequestFilters | undefined {
   return filters?.app_scope ? { app_scope: filters.app_scope } : undefined;
+}
+
+/**
+ * ORDER BY for a ranked FTS match. Time orders require the events alias `e`.
+ * The clause is chosen from the sort enum, never from caller text.
+ * julianday compares instants, so an offset timestamp sorts with its UTC time.
+ */
+export function rankedMatchOrderSql(sort: ContextSearchSort | undefined): string {
+  if (sort === "newest") return "julianday(e.occurred_at) DESC, d.event_id";
+  if (sort === "oldest") return "julianday(e.occurred_at) ASC, d.event_id";
+  return "bm25(context_lexical_documents_fts), d.event_id";
 }
 
 /** True when a request needs a predicate in addition to its reusable corpus. */

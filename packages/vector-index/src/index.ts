@@ -40,6 +40,14 @@ import { isVectorIndexOpenFailure, SqliteContextVectorIndex } from "./sqlite-vec
 
 export class VectorIndexSchemaError extends Error {}
 
+/** The committed ranked index cannot answer this query, so search must use the writer. */
+export class VectorIndexWriteRequiredError extends Error {
+  constructor() {
+    super("Vector search needs the writer to refresh the committed index");
+    this.name = "VectorIndexWriteRequiredError";
+  }
+}
+
 function parseOrigin(json: string | null, hash: string, length: number): ContextChunkOrigin | undefined {
   if (json === null) return undefined;
   let value: ContextChunkOrigin;
@@ -120,8 +128,23 @@ export class SqliteContextVectorEngine implements ContextVectorIndex, ContextVec
   private rankedWarm: Promise<void> | null = null;
   /** Statements from the current call. Tests read them; production leaves this off. */
   private sqlTrace: { prepare: string[]; exec: string[] } | undefined;
+  /** Search connection. It queries the last committed index and never migrates or publishes. */
+  private readonly readOnly: boolean;
 
-  constructor(path: string, options?: { traceSql?: boolean }) {
+  constructor(path: string, options?: { traceSql?: boolean; readonly?: boolean }) {
+    this.readOnly = options?.readonly === true;
+    if (this.readOnly) {
+      this.db = new Database(path, { readonly: true, fileMustExist: true });
+      try {
+        this.nativeVectors = this.loadNativeVectors();
+        this.db.pragma("busy_timeout = 5000");
+      } catch (error) {
+        this.db.close();
+        throw error;
+      }
+      if (options?.traceSql) this.installSqlTrace();
+      return;
+    }
     mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
     try {
@@ -1885,7 +1908,8 @@ export class SqliteContextVectorEngine implements ContextVectorIndex, ContextVec
     if (input.query_vector.length !== generation.model.dimensions) {
       throw new ContextVectorUnavailableError("unavailable");
     }
-    await this.prepareRanked(input);
+    if (this.readOnly) this.assertRankedReadable(input, generation.model.dimensions);
+    else await this.prepareRanked(input);
     if (hasRankedHeadQueryFilters(input.filters)) {
       return this.matchRankedScoped(input);
     }
@@ -2066,6 +2090,35 @@ export class SqliteContextVectorEngine implements ContextVectorIndex, ContextVec
       });
       return { matched, ...counts };
     });
+  }
+
+  /**
+   * The reader serves a search only when the last commit already has a ranked
+   * index for this corpus. A stamp change or an in-flight publish does not
+   * force a rebuild: the reader keeps the previous snapshot. A missing index
+   * or a different corpus filter goes back to the writer.
+   */
+  private assertRankedReadable(
+    input: RankedHeadQuery & { generation: string },
+    dimensions: number,
+  ): void {
+    const persisted = this.rankedScope();
+    const filterKey = authorizedHeadFilterKey(
+      input.org_id,
+      rankedHeadCorpusFilters(input.filters),
+      input.generation,
+    );
+    const ready = Boolean(
+      persisted
+      && persisted.org_id === input.org_id
+      && persisted.generation === input.generation
+      && persisted.filter_key === filterKey
+      && persisted.dimensions === dimensions
+      && this.nativeVectors
+      && this.nativeKnnPartitionsReady()
+      && this.nativeAuthorizedChunkCount() > 0,
+    );
+    if (!ready) throw new VectorIndexWriteRequiredError();
   }
 
   /**

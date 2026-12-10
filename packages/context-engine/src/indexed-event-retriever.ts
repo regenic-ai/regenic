@@ -1,6 +1,7 @@
 import {
   CONTEXT_LEXICAL_ALGORITHM_VERSION,
   canonicalContextJson,
+  isChronologicalSearchSort,
   timeSearchStage,
   contextLexicalAuthorizationHash,
   type AuthorizedContextRetrievalPlan,
@@ -12,6 +13,7 @@ import {
   type ContextRetrievalResult,
   type ContextRetriever,
   type MatchAuthorizedContextLexicalResult,
+  type RetrievedContextCandidate,
 } from "@regenic/domain";
 import {
   eligibleEventSources,
@@ -22,6 +24,10 @@ import { ContextEngineError } from "./deterministic-context-engine";
 
 export const INDEXED_EVENT_RETRIEVER_ID = "event-lexical-indexed";
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
+/** Page size while walking past the other kind. The caller limit is how many of this kind to keep. */
+const KIND_SCAN_PAGE = 50;
+/** Stop a messages/files time scan after this many keyword hits, even if the page is still short. */
+const KIND_SCAN_CAP = 2_000;
 
 export class IndexedEventRetriever implements ContextRetriever {
   readonly id = INDEXED_EVENT_RETRIEVER_ID;
@@ -105,12 +111,23 @@ export class IndexedEventRetriever implements ContextRetriever {
     materialize?: ContextEventMaterializer,
   ): Promise<ContextRetrievalResult> {
     const scope = plan.index_scope!;
+    const kind = plan.request.search_kind;
+    if (
+      isChronologicalSearchSort(plan.request.search_sort)
+      && (kind === "messages" || kind === "files")
+    ) {
+      return this.retrieveRankedForKind(plan, materialize);
+    }
     const result = await this.index.matchRanked!({
       org_id: plan.request.org_id,
       query: plan.request.query ?? "",
       limit: scope.limit,
       authority_path: scope.authority_path,
       ...(plan.request.filters ? { filters: plan.request.filters } : {}),
+      ...(plan.request.search_sort && plan.request.search_sort !== "relevance"
+        ? { sort: plan.request.search_sort }
+        : {}),
+      ...(plan.request.search_after ? { search_after: plan.request.search_after } : {}),
       stamp: scope.stamp,
     });
     const flags = rankedDegradation(result);
@@ -134,6 +151,67 @@ export class IndexedEventRetriever implements ContextRetriever {
         mode: "lexical",
         authorized_count: result.authorized_count,
         covered_count: result.covered_count,
+        routes: candidates.map((candidate, rank) => ({
+          event_id: candidate.candidate.resource_id,
+          lexical_rank: rank + 1,
+        })),
+      },
+    };
+  }
+
+  /**
+   * Messages and files share one keyword index. A time window taken before the
+   * kind filter can be filled by the other kind, so walk in time order until
+   * this kind fills the caller limit.
+   */
+  private async retrieveRankedForKind(
+    plan: AuthorizedContextRetrievalPlan,
+    materialize?: ContextEventMaterializer,
+  ): Promise<ContextRetrievalResult> {
+    const scope = plan.index_scope!;
+    const kept: RetrievedContextCandidate[] = [];
+    let offset = 0;
+    let flags: string[] = [];
+    let authorizedCount = 0;
+    let coveredCount = 0;
+    while (kept.length < scope.limit && offset < KIND_SCAN_CAP) {
+      const pageLimit = Math.min(KIND_SCAN_PAGE, KIND_SCAN_CAP - offset);
+      const result = await this.index.matchRanked!({
+        org_id: plan.request.org_id,
+        query: plan.request.query ?? "",
+        limit: pageLimit,
+        offset,
+        authority_path: scope.authority_path,
+        ...(plan.request.filters ? { filters: plan.request.filters } : {}),
+        ...(plan.request.search_sort ? { sort: plan.request.search_sort } : {}),
+        ...(plan.request.search_after ? { search_after: plan.request.search_after } : {}),
+        stamp: scope.stamp,
+      });
+      flags = rankedDegradation(result);
+      authorizedCount = result.authorized_count;
+      coveredCount = result.covered_count;
+      if (!result.available || !result.generation || !materialize || result.matched.length === 0) break;
+      const loaded = await materialize(result.matched.map((key) => key.event_id));
+      const hashes = new Map(result.matched.map((key) => [key.event_id, key.content_hash]));
+      const sources = loaded.filter((source) => source.event.content_hash === hashes.get(source.event.event_id));
+      if (sources.length !== result.matched.length) {
+        throw new ContextEngineError("source_boundary", "Ranked lexical hit is not the current head");
+      }
+      const eligible = eligibleEventSources({ ...plan, events: sources });
+      kept.push(...await eventCandidatesFor(eligible, plan.request, retrievalTimeFor(plan)));
+      offset += result.matched.length;
+      if (result.matched.length < pageLimit) break;
+    }
+    const candidates = kept.slice(0, scope.limit);
+    return {
+      candidates,
+      degradation_flags: flags,
+      trace: {
+        retriever_id: this.id,
+        profile: "indexed-head-v1",
+        mode: "lexical",
+        authorized_count: authorizedCount,
+        covered_count: coveredCount,
         routes: candidates.map((candidate, rank) => ({
           event_id: candidate.candidate.resource_id,
           lexical_rank: rank + 1,

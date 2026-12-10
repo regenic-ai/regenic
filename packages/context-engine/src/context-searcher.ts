@@ -5,6 +5,7 @@ import {
   timeSearchStageSync,
   type ContextEngine,
   type ContextRequest,
+  type ContextSearchAfter,
   type EvidenceReference,
   type ContextSearchMatch,
   type SearchTiming,
@@ -38,6 +39,7 @@ export interface ContextSearchResult {
 export function contextSearchRequest(
   input: unknown,
   authority: Pick<ContextRequest, "id" | "org_id" | "principal">,
+  searchAfter?: ContextSearchAfter,
 ): ContextRequest {
   const parsed = ContextSearchInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -53,9 +55,19 @@ export function contextSearchRequest(
     allowed_uses: ["display"],
     query: body.query.trim(),
     search_kind: body.kind ?? "all",
+    ...(body.sort && body.sort !== "relevance" ? { search_sort: body.sort } : {}),
+    ...(searchAfter ? { search_after: searchAfter } : {}),
     ...(body.filters ? { filters: body.filters } : {}),
     temporal: { mode: "current" },
-    budget: { profile: "personal-search-v1", max_tokens: 8_000, max_items: limit, max_raw_evidence: limit },
+    // Interactive pages keep the established 8k budget. A continuation seed asks
+    // for a larger ordered hit pool, where max_items rather than text length must
+    // decide whether a later page exists.
+    budget: {
+      profile: "personal-search-v1",
+      max_tokens: limit <= 20 ? 8_000 : limit * 2_000,
+      max_items: limit,
+      max_raw_evidence: limit,
+    },
     requested_kinds: ["event"],
   };
 }

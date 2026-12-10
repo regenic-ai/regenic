@@ -479,10 +479,21 @@
 
 .workspace > .columns,
 .workspace > .page,
+.workspace > .search-page-host,
 .workspace > .extension-slot {
   flex: 1 1 auto;
   min-height: 0;
   height: auto;
+}
+
+.workspace > .search-page-host {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.workspace > .search-page-host[hidden] {
+  display: none;
 }
 
 .chip {

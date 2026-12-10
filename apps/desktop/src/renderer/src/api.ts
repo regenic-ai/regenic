@@ -1906,10 +1906,19 @@ export async function searchPersonalContext(
   input: {
     query: string;
     kind?: "all" | "messages" | "files";
+    sort?: "relevance" | "newest" | "oldest";
     app_class?: "app" | "agent" | "all";
     limit?: number;
-    filters?: { sources?: string[]; thread_ids?: string[]; app_class?: "app" | "agent" | "all" };
+    filters?: {
+      sources?: string[];
+      thread_ids?: string[];
+      occurred_after?: string;
+      occurred_before?: string;
+      app_class?: "app" | "agent" | "all";
+    };
     context?: { before?: number; after?: number; reply_depth?: number; max_messages?: number };
+    cursor?: string;
+    hits_only?: boolean;
   },
   signal?: AbortSignal,
 ): Promise<PersonalExpandedSearchResult> {

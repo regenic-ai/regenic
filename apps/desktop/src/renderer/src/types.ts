@@ -618,6 +618,11 @@ export interface PersonalContextSearchResult {
   }>;
   degradation_flags: string[];
   truncated: boolean;
+  has_more: boolean;
+  next_cursor?: string;
+  exhausted: boolean;
+  result_limit?: number;
+  search_session?: string;
   timing?: {
     total_ms: number;
     stages: Array<{
@@ -672,6 +677,7 @@ export interface PersonalSearchConversation {
     before: PersonalSearchBoundary | null;
     after: PersonalSearchBoundary | null;
     gaps: Array<{ after: PersonalSearchBoundary; before: PersonalSearchBoundary }>;
+    gaps_authoritative?: boolean;
   };
   truncated: boolean;
 }

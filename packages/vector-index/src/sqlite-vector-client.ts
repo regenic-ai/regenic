@@ -34,11 +34,17 @@ const OPEN_FAILURE_NAMES = new Set(["SqliteError", "VectorIndexSchemaError"]);
 const OPEN_FAILURE_CODES = new Set(["EACCES", "EPERM", "ENOSPC", "EROFS", "ENOENT"]);
 
 /**
- * One vector file, one worker, one connection.
- * sqlite-vec state and the staged knn tables belong to that connection,
- * so search stays on it instead of opening a second reader.
- * The API thread only waits for the reply.
+ * One vector file. The writer owns migrations and embedding publish.
+ * Search reads the last committed index on a second worker, so a publish
+ * transaction does not sit in front of a query. The API thread only waits
+ * for the reply.
  */
+const READ_METHODS = new Set([
+  "activeGeneration",
+  "listGenerations",
+  "matchRanked",
+]);
+
 export interface SqliteContextVectorIndex extends ContextVectorIndex, ContextVectorGenerationStore, EmbeddingJobStore {
   setVisualEnabled(orgId: string, enabled: boolean): Promise<void>;
   ready(): Promise<void>;
@@ -46,13 +52,16 @@ export interface SqliteContextVectorIndex extends ContextVectorIndex, ContextVec
 
 export class SqliteContextVectorIndex {
   private readonly worker: Worker;
+  private reader: Worker | undefined;
   private readonly opened: Promise<void>;
   private readonly pending = new Map<number, {
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
+    reader: boolean;
   }>();
   private nextId = 1;
   private failed: Error | undefined;
+  private readerFailed = false;
   private closing: Promise<void> | undefined;
   private lastTrace: SqlTrace = { prepare: [], exec: [] };
 
@@ -60,32 +69,8 @@ export class SqliteContextVectorIndex {
     this.worker = new Worker(workerPath(), {
       workerData: { path, options, traceSql: options?.traceSql === true },
     });
-    this.worker.on("message", (message: WorkerResponse) => {
-      if (!message || typeof message.id !== "number") {
-        return;
-      }
-      const pending = this.pending.get(message.id);
-      if (!pending) {
-        return;
-      }
-      this.pending.delete(message.id);
-      if (message.ok) {
-        if (message.trace) this.lastTrace = message.trace;
-        pending.resolve(message.result);
-        return;
-      }
-      pending.reject(revive(message.error));
-    });
-    this.worker.on("error", (error) => {
-      this.failAll(error);
-    });
-    this.worker.on("exit", (code) => {
-      if (this.pending.size === 0) {
-        return;
-      }
-      this.failAll(new Error(`Vector index worker exited (${code})`));
-    });
-    this.opened = waitForReady(this.worker).catch((error: Error) => {
+    this.bind(this.worker, false);
+    this.opened = waitForReady(this.worker).then(() => this.openReader(path, options)).catch((error: Error) => {
       this.failed = error;
       throw error;
     });
@@ -106,35 +91,125 @@ export class SqliteContextVectorIndex {
     }
     const finish = () => {
       void this.worker.terminate();
+      if (this.reader) void this.reader.terminate();
     };
     if (this.failed) {
       finish();
       this.closing = Promise.resolve();
       return this.closing;
     }
-    this.closing = this.invoke("close").then(() => undefined, () => undefined).finally(finish);
+    this.closing = this.opened.then(() => Promise.all([
+      this.post(this.worker, "close", [], false).then(() => undefined, () => undefined),
+      this.reader && !this.readerFailed
+        ? this.post(this.reader, "close", [], true).then(() => undefined, () => undefined)
+        : Promise.resolve(),
+    ]), () => undefined).then(() => undefined).finally(finish);
     return this.closing;
   }
 
   invoke(method: string, args: unknown[] = []): Promise<unknown> {
-    return this.opened.then(() => new Promise((resolve, reject) => {
-      if (this.failed) {
+    return this.opened.then(() => {
+      if (this.failed) return Promise.reject(this.failed);
+      if (READ_METHODS.has(method) && this.reader && !this.readerFailed) {
+        return this.post(this.reader, method, args, true).catch((error: Error) => {
+          if (error?.name === "VectorIndexWriteRequiredError" || this.readerFailed) {
+            return this.post(this.worker, method, args, false);
+          }
+          throw error;
+        });
+      }
+      return this.post(this.worker, method, args, false);
+    });
+  }
+
+  private async openReader(path: string, options?: { traceSql?: boolean }): Promise<void> {
+    let reader: Worker | undefined;
+    try {
+      reader = new Worker(workerPath(), {
+        workerData: {
+          path,
+          options,
+          readonly: true,
+          traceSql: options?.traceSql === true,
+        },
+      });
+      this.bind(reader, true);
+      await waitForReady(reader);
+      this.reader = reader;
+    } catch (error) {
+      this.readerFailed = true;
+      if (reader) void reader.terminate();
+      const detail = error instanceof Error ? error.message : String(error);
+      process.emitWarning(
+        `Vector search reader failed to open; search will share the writer: ${detail}`,
+        { code: "REGENIC_VECTOR_READER_UNAVAILABLE" },
+      );
+    }
+  }
+
+  private bind(worker: Worker, reader: boolean): void {
+    worker.on("message", (message: WorkerResponse) => {
+      if (!message || typeof message.id !== "number") return;
+      const pending = this.pending.get(message.id);
+      if (!pending || pending.reader !== reader) return;
+      this.pending.delete(message.id);
+      if (message.ok) {
+        if (message.trace) this.lastTrace = message.trace;
+        pending.resolve(message.result);
+        return;
+      }
+      pending.reject(revive(message.error));
+    });
+    worker.on("error", (error) => {
+      if (reader) this.failReader(error);
+      else this.failAll(error);
+    });
+    worker.on("exit", (code) => {
+      if (reader) {
+        this.failReader(new Error(`Vector index reader exited (${code})`));
+        return;
+      }
+      if ([...this.pending.values()].some((pending) => !pending.reader)) {
+        this.failAll(new Error(`Vector index worker exited (${code})`));
+      }
+    });
+  }
+
+  private post(worker: Worker, method: string, args: unknown[], reader: boolean): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      if (!reader && this.failed) {
         reject(this.failed);
+        return;
+      }
+      if (reader && this.readerFailed) {
+        reject(new Error("Vector index reader is unavailable"));
         return;
       }
       const id = this.nextId;
       this.nextId += 1;
-      this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ id, method, args });
-    }));
+      this.pending.set(id, { resolve, reject, reader });
+      try {
+        worker.postMessage({ id, method, args });
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
   }
 
   private failAll(error: Error): void {
     this.failed = error;
-    for (const pending of this.pending.values()) {
-      pending.reject(error);
-    }
+    for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
+  }
+
+  private failReader(error: Error): void {
+    this.readerFailed = true;
+    for (const [id, pending] of this.pending) {
+      if (!pending.reader) continue;
+      pending.reject(error);
+      this.pending.delete(id);
+    }
   }
 }
 

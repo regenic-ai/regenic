@@ -693,6 +693,16 @@
 }
 .search-mode.is-hybrid { background: var(--blue-soft); color: var(--blue-text); }
 .search-footnote { margin: 4px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
+.search-results-more {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.search-results-more .ghost { min-height: 32px; }
 
 .semantic-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .semantic-result {

@@ -142,6 +142,11 @@ describe("composeWorkspaceInstructionFiles", () => {
     assert.equal(agents.includes("secret background"), false);
     assert.match(agents, /WeCom · Alice \(thread_id: wecom:t1, current event_id: e9, run_id: run-now\)/);
     assert.match(agents, new RegExp(`${WORK_CONTEXT_MCP_SERVER} read_task_conversation`));
+    assert.match(agents, /newest or oldest/);
+    assert.match(agents, /miss a paraphrase/);
+    assert.match(agents, /time window/);
+    assert.match(agents, /has_more/);
+    assert.match(agents, /next_cursor/);
     assert.match(agents, /Pass run_id "run-now"/);
     assert.match(agents, /## Unattended/);
     assert.match(agents, /history\.md/);

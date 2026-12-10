@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SearchIcon, SettingsIcon, SparkleIcon } from "./Icons";
 import { PreciseSearch } from "./PreciseSearch";
 import { SearchAsk } from "./SearchAsk";
@@ -13,7 +13,8 @@ export interface SearchAskRequest {
   nonce: number;
 }
 
-export function SearchPage({ onSettings, onOpenConversation, ask, onAskConsumed }: {
+export function SearchPage({ active = true, onSettings, onOpenConversation, ask, onAskConsumed }: {
+  active?: boolean;
   onSettings: () => void;
   onOpenConversation: (item: InboxViewItem) => void;
   ask?: SearchAskRequest | null;
@@ -29,6 +30,16 @@ export function SearchPage({ onSettings, onOpenConversation, ask, onAskConsumed 
   });
   const [scope, setScope] = useState<{ threadId: string; title: string } | null>(null);
   const [scopeNonce, setScopeNonce] = useState(0);
+  const precisePane = useRef<HTMLDivElement>(null);
+  const askPane = useRef<HTMLDivElement>(null);
+  const preciseScroll = useRef(0);
+  const askScroll = useRef(0);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    if (precisePane.current) precisePane.current.scrollTop = preciseScroll.current;
+    if (askPane.current) askPane.current.scrollTop = askScroll.current;
+  }, [active]);
 
   useEffect(() => {
     if (!ask) return;
@@ -75,10 +86,20 @@ export function SearchPage({ onSettings, onOpenConversation, ask, onAskConsumed 
           </button>
         ) : null}
       </header>
-      <div className="search-pane search-pane-precise" hidden={segment !== "precise"}>
+      <div
+        ref={precisePane}
+        className="search-pane search-pane-precise"
+        hidden={segment !== "precise"}
+        onScroll={(event) => { preciseScroll.current = event.currentTarget.scrollTop; }}
+      >
         <PreciseSearch heading={false} onOpenConversation={onOpenConversation} autoFocus={segment === "precise"} />
       </div>
-      <div className="search-pane search-pane-ask" hidden={segment !== "ask"}>
+      <div
+        ref={askPane}
+        className="search-pane search-pane-ask"
+        hidden={segment !== "ask"}
+        onScroll={(event) => { askScroll.current = event.currentTarget.scrollTop; }}
+      >
         <SearchAsk scope={scope} scopeNonce={scopeNonce} onClearScope={() => setScope(null)} />
       </div>
     </div>

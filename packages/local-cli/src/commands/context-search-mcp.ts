@@ -29,18 +29,32 @@ const boundaryProperty = {
 const TOOLS = [
   tool(
     "search_conversations",
-    "Search ordinary app chats and files. Agent and executor sessions are left out unless app_class is \"agent\" or \"all\". Returns bounded conversation windows plus exact file matches in items[].matches; file-only hits have no message anchor. Unlocated semantic hits remain Event-level evidence.",
+    "Search ordinary app chats and files. Agent and executor sessions are left out unless app_class is \"agent\" or \"all\". Returns bounded conversation windows plus exact file matches in items[].matches; file-only hits have no message anchor. Unlocated semantic hits remain Event-level evidence. newest and oldest return only messages that share the query words, ordered by time, so a paraphrase is missing. relevance (the default) also matches by meaning, and the list is not in time order. Each call returns one page (limit, max 20). If has_more is true, call again with the same query, sort, filters, kind, app_class, and context, and pass next_cursor as cursor. newest and oldest can continue until exhausted is true. relevance stops after the top 100; result_limit then names that bound. Treat cursor as an opaque string. If the cursor is rejected because results changed, search again without a cursor. When the question names a source, conversation, sender, or time window, pass that in filters instead of leaving it only in the query. Times are ISO-8601.",
     {
       query: stringProperty(),
       app_class: { type: "string", enum: ["app", "agent", "all"] },
       kind: { type: "string", enum: ["all", "messages", "files"] },
+      sort: {
+        type: "string",
+        enum: ["relevance", "newest", "oldest"],
+        description: "relevance (default) also matches by meaning, so a paraphrase can appear, and the list is not in time order. newest and oldest return only messages that share the query words, at that end of time.",
+      },
+      cursor: {
+        ...stringProperty(),
+        maxLength: 512,
+        description: "Opaque next_cursor from the previous page. Reuse the same query, sort, filters, kind, app_class, and context.",
+      },
       limit: integerProperty(1, 20),
       filters: {
         type: "object",
         additionalProperties: false,
+        description: "Bounds applied before ranking.",
         properties: {
-          sources: arrayProperty(stringProperty()),
-          thread_ids: arrayProperty(stringProperty()),
+          sources: { ...arrayProperty(stringProperty()), description: "Connector sources." },
+          thread_ids: { ...arrayProperty(stringProperty()), description: "Limit to these conversations." },
+          actor_ids: { ...arrayProperty(stringProperty()), description: "Limit to these senders." },
+          occurred_after: { ...stringProperty(), description: "Inclusive start, ISO-8601." },
+          occurred_before: { ...stringProperty(), description: "Inclusive end, ISO-8601." },
         },
       },
       context: {

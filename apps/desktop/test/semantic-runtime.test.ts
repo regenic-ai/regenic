@@ -19,11 +19,17 @@ import {
   applySearchWindow,
   contextSearchInput,
   findMarkRanges,
+  mergeSearchConversations,
   mergeSearchMessages,
+  mergeSearchResults,
   orderedFindHits,
+  collectFindHits,
+  threadFindSearchInput,
+  THREAD_FIND_PAGE,
   planContextSearchQuery,
   searchAnswerConversations,
   searchAnswerSegments,
+  searchBoundaryOf,
   searchElapsedSeconds,
   searchTimingRows,
   searchFileType,
@@ -137,7 +143,7 @@ test("semantic actions and search input are bounded and literal", () => {
   assert.ok(contextSearchInput("x", "", "", 20).limit <= SEARCH_CONTEXT.max_messages);
 });
 
-test("in-thread find walks hits in time order from the viewport", () => {
+test("in-thread find walks hits in time order from the viewport", async () => {
   const items = [
     { event_id: "later", occurred_at: "2026-11-19T09:24:00.000Z" },
     { event_id: "early", occurred_at: "2026-11-17T12:08:00.000Z" },
@@ -154,6 +160,34 @@ test("in-thread find walks hits in time order from the viewport", () => {
   });
   assert.equal(orderedFindHits(items, Date.parse("2026-11-20T00:00:00.000Z")).index, 2);
   assert.equal(orderedFindHits(items, null).index, 2);
+  const findInput = threadFindSearchInput("发票", "feishu:chat-1");
+  assert.equal(findInput.sort, "oldest");
+  assert.equal(findInput.hits_only, true);
+  assert.equal(findInput.limit, THREAD_FIND_PAGE);
+  assert.deepEqual(findInput.filters, { thread_ids: ["feishu:chat-1"] });
+  const pages = [
+    {
+      items: [
+        { event_id: "a", occurred_at: "2026-11-17T00:00:00.000Z" },
+        { event_id: "b", occurred_at: "2026-11-18T00:00:00.000Z" },
+      ],
+      has_more: true,
+      next_cursor: "page-2",
+    },
+    {
+      items: [{ event_id: "c", occurred_at: "2026-11-19T00:00:00.000Z" }],
+      has_more: false,
+    },
+  ];
+  const collected = await collectFindHits(async (input) => {
+    const page = input.cursor === "page-2" ? pages[1] : pages[0];
+    return page;
+  }, "发票", "feishu:chat-1");
+  assert.deepEqual(collected.items.map((item) => item.event_id), ["a", "b", "c"]);
+  assert.equal(collected.capped, false);
+  const capped = await collectFindHits(async () => pages[0], "发票", "feishu:chat-1", undefined, 2);
+  assert.deepEqual(capped.items.map((item) => item.event_id), ["a", "b"]);
+  assert.equal(capped.capped, true);
   assert.deepEqual(findMarkRanges("发一下发票，发票回单", "发票"), [[3, 5], [6, 8]]);
   assert.deepEqual(findMarkRanges("Invoice", "invoice"), [[0, 7]]);
   assert.deepEqual(findMarkRanges("没有这个词", "发票"), []);
@@ -219,6 +253,29 @@ test("search turns explicit rolling periods into filters and removes them from s
   );
   assert.equal(planContextSearchQuery("列出近一个月发布的视频", now).intent, "list");
   assert.equal(planContextSearchQuery("hollyland 最近在跟谁对接", now).intent, "lookup");
+  assert.equal("sort" in contextSearchInput("x", "", "", 1), false);
+  assert.deepEqual(
+    contextSearchInput("budget", "", "", 10, "all", now, "app", false, "newest", "day"),
+    {
+      query: "budget",
+      limit: 10,
+      kind: "all",
+      app_class: "app",
+      sort: "newest",
+      filters: {
+        occurred_after: "2026-11-07T03:04:05.000Z",
+        occurred_before: "2026-11-08T03:04:05.000Z",
+      },
+      context: SEARCH_CONTEXT,
+    },
+  );
+  const overridden = contextSearchInput(
+    "最近一个月预算", "", "", 10, "all", now, "app", false, "oldest", "week",
+  );
+  assert.equal(overridden.sort, "oldest");
+  assert.equal(overridden.query, "预算");
+  assert.equal(overridden.filters?.occurred_after, "2026-11-01T03:04:05.000Z");
+  assert.equal(overridden.filters?.occurred_before, now.toISOString());
   assert.equal(
     planContextSearchQuery("最近一个月", new Date("2026-03-31T12:00:00.000Z"))
       .time_range?.occurred_after,
@@ -371,6 +428,74 @@ test("search cards load windows from their boundaries and close them when exhaus
   assert.equal(end.continuation.after, null);
   assert.equal(searchWindowRequest(end, { kind: "after" }), undefined);
   assert.deepEqual(mergeSearchMessages([message("b", 2)], [message("b", 2), message("a", 1)]).map((entry) => entry.event_id), ["a", "b"]);
+});
+
+test("search result pages merge by event and conversation without changing rank order", () => {
+  const result = (items: Array<{ event_id: string; rank: number }>, hasMore: boolean) => ({
+    request_id: "r", snapshot_id: "s", read_epoch: "e", retrieval_profile: "p",
+    generation: null, coverage: null, degradation_flags: [], truncated: hasMore,
+    has_more: hasMore, exhausted: !hasMore, ...(hasMore ? { next_cursor: "next" } : {}),
+    items: items.map((item) => ({
+      ...item, content_hash: item.event_id, source: "chat", occurred_at: "2026-01-01T00:00:00.000Z",
+      snippet: item.event_id, snippet_start: 0, snippet_end: item.event_id.length, evidence: [],
+    })),
+  });
+  const merged = mergeSearchResults(
+    result([{ event_id: "a", rank: 1 }], true),
+    result([{ event_id: "a", rank: 1 }, { event_id: "b", rank: 2 }], false),
+  );
+  assert.deepEqual(merged.items.map((item) => item.event_id), ["a", "b"]);
+  assert.equal(merged.has_more, false);
+  assert.equal(merged.next_cursor, undefined);
+  const acrossSnapshots = mergeSearchResults(
+    { ...result([{ event_id: "a", rank: 1 }], true), search_session: "session" },
+    {
+      ...result([{ event_id: "b", rank: 2 }], false),
+      snapshot_id: "s2",
+      read_epoch: "e2",
+      search_session: "session",
+    },
+  );
+  assert.deepEqual(acrossSnapshots.items.map((item) => item.event_id), ["a", "b"]);
+
+  const message = (id: string, minute: number) => ({
+    event_id: id,
+    occurred_at: `2026-10-20T00:0${minute}:00.000Z`,
+    external_id: id, content_hash: id, source: "chat", thread_id: "thread",
+    actor_label: null, text: id, selection_reason: "hit" as const,
+  });
+  const card = (anchor: string, messages: ReturnType<typeof message>[]) => ({
+    thread_id: "thread", title: null, channel_label: null, read_epoch: "e",
+    anchor_event_ids: [anchor], messages,
+    continuation: { before: null, after: null, gaps: [] },
+    truncated: false,
+  });
+  const conversations = mergeSearchConversations(
+    [card("a", [message("a", 1)])],
+    [card("b", [message("b", 2)])],
+    new Map([["a", 1], ["b", 2]]),
+  );
+  assert.equal(conversations.length, 1);
+  assert.deepEqual(conversations[0].anchor_event_ids, ["a", "b"]);
+  assert.deepEqual(conversations[0].messages.map((entry) => entry.event_id), ["a", "b"]);
+  assert.deepEqual(conversations[0].continuation.gaps, []);
+
+  const authoritative = mergeSearchConversations(
+    [{
+      ...card("a", [message("a", 1)]),
+      continuation: {
+        before: null,
+        after: null,
+        gaps: [{ after: searchBoundaryOf(message("a", 1)), before: searchBoundaryOf(message("b", 2)) }],
+      },
+    }],
+    [{
+      ...card("b", [message("b", 2)]),
+      continuation: { before: null, after: null, gaps: [], gaps_authoritative: true },
+    }],
+    new Map([["a", 1], ["b", 2]]),
+  );
+  assert.deepEqual(authoritative[0].continuation.gaps, []);
 });
 
 test("search answers send visible cards and turn resolved [n] markers into citations", () => {

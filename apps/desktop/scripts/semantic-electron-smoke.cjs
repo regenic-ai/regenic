@@ -432,8 +432,15 @@ async function main() {
     await click(".semantic-generation button");
     await waitFor(() => evaluate('document.querySelector(".semantic-settings").textContent.includes("Requeued 1 jobs.")'), "bounded retry confirmation");
     assert.equal(confirmed, 1);
-    const indexed = await api("/v1/me/context/embedding/index", {});
-    assert.ok(indexed.processed === 1 || (await api("/v1/me/context/embedding/status")).generations[0].jobs.succeeded === 1);
+    await waitFor(async () => {
+      const status = await api("/v1/me/context/embedding/status");
+      const generation = status.generations?.[0];
+      if (generation?.jobs.succeeded === 1) return generation;
+      const pass = await api("/v1/me/context/embedding/index", {});
+      if (pass.processed === 1) return pass;
+      if (pass.failed) throw new Error(`requeued embedding job failed: ${JSON.stringify(pass)}`);
+      return null;
+    }, "requeued embedding job", 60_000);
 
     await search();
     await ingest("revise", "Updated RG-SMOKE source.");

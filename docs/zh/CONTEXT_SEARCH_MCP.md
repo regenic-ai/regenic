@@ -64,7 +64,10 @@ pnpm --filter @regenic/local-cli... build
 - `parent_external_id` 和已解析的 `reply_to_event_id`；
 - `selection_reason`：`hit`、`neighbor` 或 `reply_target`；
 - `truncated` 以及 `continuation.before`、`continuation.after` 和 `continuation.gaps`；
+- 后续命中页的 `has_more`、`next_cursor`、`exhausted`，以及可选的 `result_limit`；
 - 检索降级状态和有界完整性元数据。
+
+每次调用只返回一页（`limit`，最多 20）。`has_more` 为真时，用同一组 query、sort、filters、kind、`app_class` 和 context，并把 `next_cursor` 作为 `cursor` 再调一次。newest / oldest 可以一直翻到 `exhausted`。relevance 在前 100 条停，`result_limit` 标明这个上限。`cursor` 当作不透明字符串。游标因结果变化被拒绝时，去掉 cursor 重新搜索。
 
 ### `read_conversation_window`
 
@@ -112,7 +115,7 @@ Authorization: Bearer <凭据>
 |---|---|
 | `read_task_conversation` | 读取本次任务所在会话、任务消息前后的记录（`before`、`after`，可选 `event_id`）。先调这个。 |
 | `read_conversation_window` | 用返回的边界继续往前、往后或在缺口之间读，同上文。 |
-| `search_conversations` | 检索全部会话。命中可能是别人的事，使用前先确认。 |
+| `search_conversations` | 检索全部会话。每次一页（`limit` 最大 20），`has_more` 时用 `next_cursor` 续页。命中可能是别人的事，使用前先确认。 |
 
 每次调用都记在本次运行上，桌面端会话里显示为“Agent 查阅了 N 次会话记录”。
 
@@ -120,8 +123,9 @@ Authorization: Bearer <凭据>
 
 1. 搜索命中只是上下文锚点，不是完整答案。
 2. 每条事实引用都应保留 `event_id` 和 `content_hash`。
-3. 当 `truncated=true` 且省略部分可能影响答案时，继续读取 continuation。
-4. 不能把“对话中没有搜索到”解释成业务事实不存在。
-5. 面向客户输出当前状态前，仍须查询已授权业务系统。
+3. 当 `has_more=true` 时，用 `next_cursor` 继续翻命中页，再下结论。
+4. 当 `truncated=true` 且省略部分可能影响答案时，继续读取 continuation。
+5. 不能把“对话中没有搜索到”解释成业务事实不存在。
+6. 面向客户输出当前状态前，仍须查询已授权业务系统。
 
 该 MCP 只提供只读上下文工具，不会授予新权限、执行业务查询、批准草稿或发送消息。

@@ -485,11 +485,16 @@ export function readCurrentHeadsByIds(
       e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
       e.occurred_at, e.ingested_at,
       b.media_type AS content_media_type
-    FROM source_heads h
-    JOIN events e ON e.id = h.current_event_id AND e.org_id = h.org_id
+    FROM json_each(?) requested
+    CROSS JOIN events e ON e.id = requested.value
     LEFT JOIN blobs b ON b.content_hash = e.content_hash
-    WHERE e.org_id = ? AND e.id IN (SELECT value FROM json_each(?))
-  `).all(orgId, JSON.stringify(ids)) as ContextEventRow[];
+    WHERE e.org_id = ?
+      AND EXISTS (
+        SELECT 1
+        FROM source_heads h
+        WHERE h.org_id = e.org_id AND h.current_event_id = e.id
+      )
+  `).all(JSON.stringify(ids), orgId) as ContextEventRow[];
   return rows.map((row) => ({
     ...toEvent(db, row),
     ...(row.content_media_type ? { content_media_type: row.content_media_type } : {}),
