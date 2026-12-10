@@ -149,21 +149,6 @@ export function catalogLaneOpen(input: {
 }
 
 /**
- * Coverage the UI can stop calling "still scanning".
- * A page token means the walk is mid-directory. Known chats and no token
- * means the durable set is the directory we have, usually from push.
- */
-export function catalogCoverageKnown(input: {
-  memberCount: number;
-  catalog?: { complete: boolean; cursor?: string | null } | null;
-}): boolean {
-  if (input.catalog?.complete === true) {
-    return true;
-  }
-  return input.memberCount > 0 && !catalogCursorOutstanding(input.catalog);
-}
-
-/**
  * Sync state that belongs in the same write as this catalog note.
  * A different installation or stream is ignored so the two rows cannot split.
  */

@@ -7,7 +7,7 @@ import {
   runInSyncLane,
   SyncEngine,
   buildSyncProgressSnapshot,
-  catalogCoverageKnown,
+  catalogCursorOutstanding,
   streamIdleTiersFromEnv,
   syncOutcomeForPoll,
   withDeadline,
@@ -1072,10 +1072,8 @@ async function refreshSyncSnapshot(
       members: catalog.members,
       hiddenThreadIds: hidden,
       states,
-      catalog_complete: catalogCoverageKnown({
-        memberCount: catalog.members.length,
-        catalog: catalog.catalog,
-      }),
+      catalog_complete: catalog.catalog?.complete === true,
+      catalog_scanning: catalogCursorOutstanding(catalog.catalog),
     });
     if (snapshot) {
       state.kernelRuntime.publishSyncSnapshot(snapshot);

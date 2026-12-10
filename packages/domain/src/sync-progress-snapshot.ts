@@ -11,6 +11,7 @@ import {
 export interface SyncProgressCounts {
   catalog_members: number;
   catalog_complete: boolean;
+  catalog_scanning: boolean;
   unseeded: number;
   seeded: number;
   backfilling: number;
@@ -30,6 +31,7 @@ export function emptySyncProgressCounts(): SyncProgressCounts {
   return {
     catalog_members: 0,
     catalog_complete: false,
+    catalog_scanning: false,
     unseeded: 0,
     seeded: 0,
     backfilling: 0,
@@ -49,6 +51,7 @@ export function syncProgressViewFromCounts(
     backfilling: counts.backfilling,
     media_pending: counts.media_pending,
     catalog_complete: counts.catalog_complete,
+    catalog_scanning: counts.catalog_scanning,
     bootstrap_pending: counts.bootstrap_pending,
     steady: counts.steady,
   };
@@ -58,6 +61,7 @@ export function countSyncProgress(
   members: readonly SyncCatalogMember[],
   states: readonly SyncPhaseHead[],
   catalogComplete: boolean,
+  catalogScanning = false,
 ): SyncProgressCounts {
   const progress = summarizeSyncProgress(
     {
@@ -77,6 +81,7 @@ export function countSyncProgress(
   return {
     catalog_members: progress.discovered,
     catalog_complete: catalogComplete,
+    catalog_scanning: catalogScanning,
     unseeded: progress.unseeded,
     seeded: progress.seeded,
     backfilling: progress.backfilling,
@@ -91,6 +96,7 @@ export function buildSyncProgressSnapshot(input: {
   members: readonly SyncCatalogMember[];
   states: readonly SyncPhaseHead[];
   catalog_complete: boolean;
+  catalog_scanning?: boolean;
   mountedStreamKeys?: ReadonlySet<string>;
   fallbackMembers?: readonly SyncCatalogMember[];
   hiddenThreadIds?: ReadonlySet<string>;
@@ -111,6 +117,7 @@ export function buildSyncProgressSnapshot(input: {
     members,
     input.states,
     input.catalog_complete,
+    input.catalog_scanning === true,
   );
   return {
     installation_id: input.installation_id,

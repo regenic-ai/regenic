@@ -904,6 +904,8 @@ export interface SyncProgressView {
   backfilling: number;
   media_pending: number;
   catalog_complete: boolean;
+  /** A directory page is in hand. Absent means the walk is not running. */
+  catalog_scanning?: boolean;
   bootstrap_pending: number;
   steady: number;
 }

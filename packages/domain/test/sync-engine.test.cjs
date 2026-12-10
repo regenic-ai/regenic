@@ -861,7 +861,8 @@ describe("sync progress", () => {
       unseeded: 1,
       backfilling: 1,
       media_pending: 1,
-      catalog_complete: true,
+      catalog_complete: false,
+      catalog_scanning: false,
       bootstrap_pending: 2,
       steady: 1,
     });
@@ -879,6 +880,21 @@ describe("sync progress", () => {
       [],
     );
     assert.equal(walking.catalog_complete, false);
+    assert.equal(walking.catalog_scanning, true);
+    const finished = summarizeSyncProgress(
+      {
+        members: [member("chat:1", "feishu:1")],
+        catalog: {
+          installation_id: "feishu-1",
+          complete: true,
+          generation: 1,
+          updated_at: "2026-08-31T00:00:00.000Z",
+        },
+      },
+      [],
+    );
+    assert.equal(finished.catalog_complete, true);
+    assert.equal(finished.catalog_scanning, false);
   });
 
   it("hides coverage until a catalog page has been stored", () => {
