@@ -8,6 +8,7 @@ export function recipeConversationOptions(threads: InboxThread[]): RecipeConvers
     id: thread.id,
     label: threadTitle(thread),
     source: thread.source || thread.channel,
+    ...(thread.channel_label?.trim() ? { channel_label: thread.channel_label.trim() } : {}),
     can_send: thread.can_send,
     record_class: thread.record_class,
     thread_facet: thread.thread_facet,
@@ -52,13 +53,15 @@ export function mergeRecipeConversationOptions(
   const byId = new Map(current.map((item) => [item.id, item]));
   for (const item of next) {
     const previous = byId.get(item.id);
+    const channelLabel = item.channel_label?.trim() || previous?.channel_label;
+    const withChannel = channelLabel ? { ...item, channel_label: channelLabel } : item;
     if (
       previous &&
-      opaqueConversationLabel(item.label, item.id) &&
+      opaqueConversationLabel(withChannel.label, withChannel.id) &&
       !opaqueConversationLabel(previous.label, previous.id)
     ) {
-      byId.set(item.id, {
-        ...item,
+      byId.set(withChannel.id, {
+        ...withChannel,
         label: previous.label,
         ...(previous.conversation_name
           ? { conversation_name: previous.conversation_name }
@@ -66,7 +69,7 @@ export function mergeRecipeConversationOptions(
       });
       continue;
     }
-    byId.set(item.id, item);
+    byId.set(withChannel.id, withChannel);
   }
   return [...byId.values()];
 }

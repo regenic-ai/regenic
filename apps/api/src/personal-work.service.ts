@@ -889,7 +889,13 @@ export class PersonalWorkService implements OnModuleDestroy {
   async previewConversationAttributeMatch(input: {
     match?: unknown;
     trigger_kind?: unknown;
-  }): Promise<{ count: number; sample_ids: string[] }> {
+  }): Promise<{
+    count: number;
+    sample_ids: string[];
+    /** Matching chats for the try picker. Capped; `thread_ids_complete` is false past the cap. */
+    thread_ids: string[];
+    thread_ids_complete: boolean;
+  }> {
     if (!input.match || typeof input.match !== "object" || Array.isArray(input.match)) {
       throw new PersonalConnectorError("invalid_config", "match is required", 400);
     }
@@ -927,23 +933,42 @@ export class PersonalWorkService implements OnModuleDestroy {
       match.title_contains ||
       match.title_excludes
     );
+    const matchIdLimit = 2000;
     if (!needsContentMatch) {
-      const [count, samples] = await Promise.all([
-        authority.countInboxSweep(orgId, sweepQuery),
-        authority.listInboxSweep(orgId, { ...sweepQuery, limit: 3 }),
-      ]);
+      const count = await authority.countInboxSweep(orgId, sweepQuery);
+      const threadIds: string[] = [];
+      let before: string | undefined;
+      let before_id: string | undefined;
+      while (threadIds.length < matchIdLimit) {
+        const page = await authority.listInboxSweep(orgId, {
+          ...sweepQuery,
+          limit: 200,
+          ...(before ? { before, before_id } : {}),
+        });
+        for (const item of page) {
+          const id = item.event.thread_id?.trim();
+          if (!id || threadIds.includes(id)) continue;
+          threadIds.push(id);
+          if (threadIds.length >= matchIdLimit) break;
+        }
+        if (threadIds.length >= matchIdLimit || page.length < 200) break;
+        const oldest = page.at(-1)?.event;
+        if (!oldest) break;
+        before = oldest.occurred_at;
+        before_id = oldest.id;
+      }
       return {
         count,
-        sample_ids: samples.flatMap((item) =>
-          item.event.thread_id ? [item.event.thread_id] : []
-        ),
+        sample_ids: threadIds.slice(0, 3),
+        thread_ids: threadIds,
+        thread_ids_complete: threadIds.length === count,
       };
     }
     const prefs = new Map(
       (await authority.listConversationPrefs(orgId)).map((pref) => [pref.thread_id, pref]),
     );
     const matchWithoutAttributes = { ...match, attribute_filter: undefined };
-    const sampleIds: string[] = [];
+    const threadIds: string[] = [];
     let count = 0;
     let before: string | undefined;
     let before_id: string | undefined;
@@ -991,7 +1016,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         };
         if (!recipeMatches(matchWithoutAttributes, subject, triggerKind)) continue;
         count += 1;
-        if (sampleIds.length < 3) sampleIds.push(id);
+        if (threadIds.length < matchIdLimit) threadIds.push(id);
       }
       if (page.length < 200) break;
       const oldest = page.at(-1)?.event;
@@ -999,7 +1024,12 @@ export class PersonalWorkService implements OnModuleDestroy {
       before = oldest.occurred_at;
       before_id = oldest.id;
     }
-    return { count, sample_ids: sampleIds };
+    return {
+      count,
+      sample_ids: threadIds.slice(0, 3),
+      thread_ids: threadIds,
+      thread_ids_complete: threadIds.length === count,
+    };
   }
 
   async listRecipes(): Promise<RecipeView[]> {
@@ -1624,10 +1654,14 @@ export class PersonalWorkService implements OnModuleDestroy {
         );
       }
     }
-    const heads = await authority.listInbox(orgId, {
-      heads: true,
-      thread_ids: [threadId],
-    });
+    const [heads, pref, conversationAttributes] = await Promise.all([
+      authority.listInbox(orgId, {
+        heads: true,
+        thread_ids: [threadId],
+      }),
+      authority.getConversationPref(orgId, threadId),
+      authority.getConversationAttributes(orgId, [threadId]),
+    ]);
     const head = heads[0];
     const body = head?.event.content_hash
       ? (
@@ -1654,7 +1688,6 @@ export class PersonalWorkService implements OnModuleDestroy {
         hint: surface?.thread_facet,
       });
     const unit_kind = normalizeUnitKind(surface?.unit_kind);
-    const pref = await authority.getConversationPref(orgId, threadId);
     const subject = {
       record_class,
       thread_facet,
@@ -1665,6 +1698,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         customTitle: pref?.title,
         conversationLabel: surface?.conversation_label,
       }),
+      attributes: conversationAttributes.get(threadId),
       ...(unit_kind ? { unit_kind } : {}),
     };
     if (!recipeMatches(recipe.match, subject, recipe.trigger.kind)) {

@@ -485,6 +485,8 @@ export interface RecipeConversationOption {
   id: string;
   label: string;
   source?: string;
+  /** Connector display name already resolved for this chat, when the inbox has one. */
+  channel_label?: string;
   can_send?: boolean;
   record_class?: RecordClass;
   thread_facet?: ThreadFacet;

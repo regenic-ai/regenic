@@ -580,6 +580,50 @@ export function formTitle(
   return t("recipes.formNew");
 }
 
+/** Source id stored in front of a conversation id (`feishu:oc_…`). */
+export function sourceIdFromThread(threadId: string | undefined): string | undefined {
+  const id = threadId?.trim() ?? "";
+  const cut = id.indexOf(":");
+  if (cut <= 0) return undefined;
+  const source = id.slice(0, cut).trim();
+  return source || undefined;
+}
+
+/**
+ * Connector shown beside a contact name.
+ * The catalog display name wins, then the name already on the inbox row, then the source id.
+ * The contact name itself stays unchanged so it can be stored as the conversation title.
+ */
+export function connectorChoiceDetail(
+  source: string | undefined,
+  labels: ReadonlyMap<string, string>,
+  channelLabel?: string,
+  threadId?: string,
+): string | undefined {
+  const id = source?.replace(/\s+/g, " ").trim() || sourceIdFromThread(threadId);
+  const catalog = id ? labels.get(id)?.replace(/\s+/g, " ").trim() : undefined;
+  if (catalog) return catalog;
+  const named = channelLabel?.replace(/\s+/g, " ").trim();
+  if (named) return named;
+  return id || undefined;
+}
+
+export function annotateConnector<T extends {
+  id?: string;
+  source?: string;
+  channel_label?: string;
+}>(item: T, labels: ReadonlyMap<string, string>): T & { detail?: string } {
+  const detail = connectorChoiceDetail(item.source, labels, item.channel_label, item.id);
+  return detail ? { ...item, detail } : item;
+}
+
+export function conversationChoiceLabel(
+  name: string,
+  detail: string | undefined,
+): string {
+  return detail ? `${name} · ${detail}` : name;
+}
+
 export function conversationChoices(
   conversations: RecipeConversationOption[],
   draft: Pick<RecipeDraft, "thread_id" | "thread_title">,
@@ -639,12 +683,13 @@ export function recipeChain(
     { stage: "trigger", label: trigger },
     { stage: "source", label: source },
     { stage: "handler", label: handler },
-    { stage: "destination", label: destinationLabel(recipe, conversations, t) },
+    { stage: "destination", label: destinationLabel(recipe, sources, conversations, t) },
   ];
 }
 
 function destinationLabel(
   recipe: RecipeView,
+  sources: readonly RecipeSourceOption[],
   conversations: RecipeConversationOption[],
   t: Translate,
 ): string {
@@ -655,9 +700,21 @@ function destinationLabel(
   if (!target) {
     return t("recipes.outcomeBack");
   }
-  const name =
-    conversations.find((item) => item.id === target)?.label ?? shortThread(target);
+  const conversation = conversations.find((item) => item.id === target);
+  const name = conversationChoiceLabel(
+    conversation?.label ?? shortThread(target),
+    connectorChoiceDetail(
+      conversation?.source,
+      sourceLabelMap(sources),
+      conversation?.channel_label,
+      target,
+    ),
+  );
   return t("recipes.outcomeBackTo", { name });
+}
+
+function sourceLabelMap(sources: readonly RecipeSourceOption[]): ReadonlyMap<string, string> {
+  return new Map(sources.map((item) => [item.id, item.label]));
 }
 
 /** List on/off must resend the saved destination. Omitting it encodes as origin and clears it. */
@@ -695,13 +752,26 @@ export function writeBackChoices(
   draft: RecipeDraft,
   conversations: RecipeConversationOption[],
   t: Translate,
-): Array<{ value: string; label: string }> {
+  sourceLabels: ReadonlyMap<string, string> = new Map(),
+): Array<{ value: string; label: string; detail?: string }> {
   return [
     ...(writeBackAvailable({ ...draft, write_back_thread_id: "" }, conversations)
       ? [{ value: "", label: t("recipes.writeBackOriginal") }]
       : []),
     ...conversations.filter((item) => item.can_send === true)
-      .map((item) => ({ value: item.id, label: item.label })),
+      .map((item) => {
+        const detail = connectorChoiceDetail(
+          item.source,
+          sourceLabels,
+          item.channel_label,
+          item.id,
+        );
+        return {
+          value: item.id,
+          label: item.label,
+          ...(detail ? { detail } : {}),
+        };
+      }),
   ];
 }
 
@@ -863,9 +933,16 @@ function matchWhenCopy(
 ): string {
   const shown = visibleScopeMatch(recipe.match);
   if (shown.thread_id) {
-    const title =
-      conversations.find((item) => item.id === recipe.match.thread_id)?.label ??
-      shortThread(shown.thread_id);
+    const conversation = conversations.find((item) => item.id === shown.thread_id);
+    const title = conversationChoiceLabel(
+      conversation?.label ?? shortThread(shown.thread_id),
+      connectorChoiceDetail(
+        conversation?.source,
+        sourceLabelMap(sources),
+        conversation?.channel_label,
+        shown.thread_id,
+      ),
+    );
     return t("recipes.whenOnly", { thread: title });
   }
   const sourceLabel = shown.source

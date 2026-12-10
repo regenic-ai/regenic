@@ -31,11 +31,29 @@
   color: var(--placeholder);
 }
 
-.menu-select-btn span {
+.menu-select-btn > .menu-select-choice {
+  min-width: 0;
+}
+
+.menu-select-choice {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.menu-select-choice-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.menu-select-choice-detail {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .menu-select-btn svg {

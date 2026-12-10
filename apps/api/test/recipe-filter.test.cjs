@@ -1077,6 +1077,78 @@ describe("conversation attribute change recipes", () => {
     });
     assert.equal(preview.count, 1);
     assert.deepEqual(preview.sample_ids, ["test-chat:design"]);
+    assert.equal(preview.thread_ids_complete, true);
+    assert.deepEqual(preview.thread_ids, ["test-chat:design"]);
+  });
+
+  it("tries a chat whose columns match and refuses one whose columns do not", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "delivery_status",
+        field_type: "enum",
+        operator: "in",
+        values: ["FOLLOWING", "NEGOTIATING", "BARGAINING"],
+      },
+    };
+    const f = await fixture(t, {
+      match: { source: "test-chat", attribute_filter: filter },
+      trigger: { kind: "pull", interval_ms: 60_000 },
+    });
+    await f.ingest("following", { conversationAttributes: { delivery_status: "FOLLOWING" } });
+    await f.ingest("closed", {
+      scopeId: "closed",
+      conversationAttributes: { delivery_status: "DONE" },
+    });
+    await assert.rejects(
+      f.service.tryRecipe(f.recipe.id, { thread_id: "test-chat:closed" }),
+      (error) => error instanceof PersonalConnectorError && error.code === "invalid_config",
+    );
+    const result = await f.service.tryRecipe(f.recipe.id, { thread_id: "test-chat:room" });
+    assert.equal(result.thread_id, "test-chat:room");
+    assert.equal(result.work_item.recipe_id, f.recipe.id);
+    assert.equal(f.starts(), 1);
+  });
+
+  it("keeps column conditions when a scheduled chat already has finished work", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "delivery_status",
+        field_type: "enum",
+        operator: "eq",
+        value: "FOLLOWING",
+      },
+    };
+    const f = await fixture(t, {
+      match: { source: "test-chat", attribute_filter: filter },
+      trigger: { kind: "pull", interval_ms: 60_000 },
+    });
+    await f.ingest("following", { conversationAttributes: { delivery_status: "FOLLOWING" } });
+    const created = await f.authority.createWorkItem({
+      item: {
+        id: "work-finished",
+        org_id: ORG,
+        thread_id: "test-chat:room",
+        unit_key: "previous",
+        record_class: "task",
+        thread_facet: "ticket",
+        recipe_id: f.recipe.id,
+        status: "open",
+        created_at: f.now,
+        updated_at: f.now,
+      },
+      recipe: f.recipe,
+      expected_recipe: f.recipe,
+    });
+    assert.equal(created.outcome, "applied");
+    f.authority.database.prepare(
+      "UPDATE work_items SET status = 'done' WHERE org_id = ? AND id = ?",
+    ).run(ORG, created.item.id);
+    await f.dispatch.dispatchPullRecipes();
+    assert.equal(f.starts(), 1);
   });
 
   it("triggers on every relevant matching change and carries a monotonic ordinal", async (t) => {
