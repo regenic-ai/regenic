@@ -598,4 +598,82 @@ describe("SQLite Context lexical index", () => {
       authority.close();
     }
   });
+
+  it("updates a replaced head from the log tail and keeps an event another head still uses", async () => {
+    const Database = require("better-sqlite3");
+    const dir = await root();
+    const authorityPath = join(dir, "authority.db");
+    const authority = new Database(authorityPath);
+    authority.exec(`
+      CREATE TABLE events (
+        id TEXT PRIMARY KEY, org_id TEXT NOT NULL, source TEXT NOT NULL, external_id TEXT NOT NULL,
+        operation TEXT NOT NULL, content_hash TEXT, parent_event_id TEXT, thread_id TEXT, actor_id TEXT,
+        required_scope_ids_json TEXT, occurred_at TEXT NOT NULL, ingested_at TEXT NOT NULL,
+        sequence INTEGER NOT NULL
+      );
+      CREATE INDEX events_source_identity_idx ON events (org_id, source, external_id, sequence);
+      CREATE TABLE source_heads (
+        org_id TEXT NOT NULL, source TEXT NOT NULL, external_id TEXT NOT NULL,
+        current_event_id TEXT NOT NULL, PRIMARY KEY (org_id, source, external_id)
+      );
+      CREATE INDEX source_heads_current_event_idx ON source_heads (current_event_id);
+      CREATE TABLE blobs (content_hash TEXT PRIMARY KEY, media_type TEXT NOT NULL);
+    `);
+    const scope = JSON.stringify(["scope"]);
+    const insertEvent = authority.prepare(`
+      INSERT INTO events (
+        id, org_id, source, external_id, operation, content_hash, thread_id, actor_id,
+        required_scope_ids_json, occurred_at, ingested_at, sequence
+      ) VALUES (?, 'example-org', 'synthetic', ?, 'create', ?, 'thread-1', 'actor-1', ?, ?, ?, ?)
+    `);
+    const insertHead = authority.prepare(`
+      INSERT INTO source_heads (org_id, source, external_id, current_event_id)
+      VALUES ('example-org', 'synthetic', ?, ?)
+    `);
+    insertEvent.run("event-keep", "message-keep", HASH_A, scope, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", 1);
+    insertEvent.run("event-shared", "message-mover", HASH_B, scope, "2026-02-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z", 1);
+    insertHead.run("message-keep", "event-keep");
+    insertHead.run("message-mover", "event-shared");
+    insertHead.run("message-alias", "event-shared");
+    authority.prepare("INSERT INTO blobs (content_hash, media_type) VALUES (?, 'text/plain')").run(HASH_A);
+    authority.prepare("INSERT INTO blobs (content_hash, media_type) VALUES (?, 'text/plain')").run(HASH_B);
+    authority.prepare("INSERT INTO blobs (content_hash, media_type) VALUES (?, 'text/plain')").run(HASH_C);
+    const index = new SqliteContextLexicalIndex(join(dir, "lexical.db"));
+    try {
+      await index.replaceOrganization(replacement([
+        { event_id: "event-keep", content_hash: HASH_A, text: "alpha report" },
+        { event_id: "event-shared", content_hash: HASH_B, text: "alpha report" },
+      ]));
+      const query = {
+        org_id: "example-org", query: "alpha", limit: 10,
+        authority_path: authorityPath, stamp: "1:0",
+      };
+      const built = await index.matchRanked(query);
+      assert.equal(built.authorized_count, 2);
+      insertEvent.run("event-moved", "message-mover", HASH_C, scope, "2026-03-01T00:00:00.000Z", "2026-03-01T00:00:00.000Z", 2);
+      authority.prepare(
+        "UPDATE source_heads SET current_event_id = ? WHERE external_id = ?",
+      ).run("event-moved", "message-mover");
+      const lexical = new Database(join(dir, "lexical.db"));
+      const inserted = lexical.prepare(`
+        INSERT INTO context_lexical_documents (org_id, generation, event_id, content_hash)
+        VALUES ('example-org', 'continuous-v1', 'event-moved', ?)
+      `).run(HASH_C);
+      lexical.prepare(
+        "INSERT INTO context_lexical_documents_fts (rowid, terms) VALUES (?, ?)",
+      ).run(inserted.lastInsertRowid, "alpha report");
+      lexical.close();
+      const refreshed = await index.matchRanked({ ...query, stamp: "1:1", sort: "newest" });
+      assert.deepEqual(refreshed.matched.map((key) => key.event_id), ["event-moved", "event-shared", "event-keep"]);
+      assert.equal(refreshed.authorized_count, 3);
+      assert.equal(refreshed.covered_count, 3);
+      authority.prepare("DELETE FROM source_heads WHERE external_id = 'message-alias'").run();
+      const swept = await index.matchRanked({ ...query, stamp: "1:2", sort: "newest" });
+      assert.deepEqual(swept.matched.map((key) => key.event_id), ["event-moved", "event-keep"]);
+      assert.equal(swept.authorized_count, 2);
+    } finally {
+      index.close();
+      authority.close();
+    }
+  });
 });

@@ -324,22 +324,63 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     const where = rankedHeadQueryWhere(input.org_id, input.filters);
     const order = rankedMatchOrderSql(sort);
     return withAttachedAuthority(this.database, input.authority_path, () => {
-      const counts = this.database.prepare(`
-        SELECT COUNT(*) AS authorized_count,
-          COUNT(d.event_id) AS covered_count
-        FROM regenic_auth.events e
-        CROSS JOIN context_lexical_ranked_authorized a
-          ON a.event_id = e.id AND a.content_hash = e.content_hash
-        LEFT JOIN context_lexical_documents d
-          ON d.org_id = ? AND d.generation = ?
-          AND d.event_id = a.event_id AND d.content_hash = a.content_hash
-        WHERE ${where.sql}
-      `).get(input.org_id, generation, ...where.params) as {
-        authorized_count: number;
-        covered_count: number;
-      };
-      const matched = expression && limit > 0
+      // A request filter narrows the corpus, so its count still reads the authority
+      // rows that pass it. With no such filter the ranked table is already that
+      // corpus, and counting it locally matches the authority join.
+      const counts = hasRankedHeadQueryFilters(input.filters)
         ? this.database.prepare(`
+            SELECT COUNT(*) AS authorized_count,
+              COUNT(d.event_id) AS covered_count
+            FROM regenic_auth.events e
+            CROSS JOIN context_lexical_ranked_authorized a
+              ON a.event_id = e.id AND a.content_hash = e.content_hash
+            LEFT JOIN context_lexical_documents d
+              ON d.org_id = ? AND d.generation = ?
+              AND d.event_id = a.event_id AND d.content_hash = a.content_hash
+            WHERE ${where.sql}
+          `).get(input.org_id, generation, ...where.params) as {
+            authorized_count: number;
+            covered_count: number;
+          }
+        : this.database.prepare(`
+            SELECT
+              (SELECT COUNT(*) FROM context_lexical_ranked_authorized) AS authorized_count,
+              (SELECT COUNT(*)
+                FROM context_lexical_ranked_authorized a
+                JOIN context_lexical_documents d
+                  ON d.event_id = a.event_id AND d.content_hash = a.content_hash
+                WHERE d.org_id = ? AND d.generation = ?) AS covered_count
+          `).get(input.org_id, generation) as {
+            authorized_count: number;
+            covered_count: number;
+          };
+      let matched: LexicalKeyRow[] = [];
+      if (expression && limit > 0 && (sort === "newest" || sort === "oldest")) {
+        // Materialize the small FTS hit set before joining event metadata. Without
+        // this boundary SQLite can choose the occurred_at index first and test
+        // every event against FTS, turning a selective lookup into an org scan.
+        const direction = sort === "newest" ? "DESC" : "ASC";
+        matched = this.database.prepare(`
+            WITH lexical_hits AS MATERIALIZED (
+              SELECT d.event_id, d.content_hash
+              FROM context_lexical_documents_fts f
+              JOIN context_lexical_documents d ON d.rowid = f.rowid
+              JOIN context_lexical_ranked_authorized a
+                ON a.event_id = d.event_id AND a.content_hash = d.content_hash
+              WHERE context_lexical_documents_fts MATCH ?
+                AND d.org_id = ? AND d.generation = ?
+            )
+            SELECT hits.event_id, hits.content_hash
+            FROM lexical_hits hits
+            JOIN regenic_auth.events e
+              ON e.id = hits.event_id AND e.content_hash = hits.content_hash
+            WHERE ${where.sql}
+            ORDER BY julianday(e.occurred_at) ${direction}, hits.event_id
+            LIMIT ?
+            OFFSET ?
+          `).all(expression, input.org_id, generation, ...where.params, limit, offset) as LexicalKeyRow[];
+      } else if (expression && limit > 0) {
+        matched = this.database.prepare(`
             SELECT d.event_id, d.content_hash
             FROM regenic_auth.events e
             CROSS JOIN context_lexical_ranked_authorized a
@@ -353,8 +394,8 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
             ORDER BY ${order}
             LIMIT ?
             OFFSET ?
-          `).all(input.org_id, generation, ...where.params, expression, limit, offset) as LexicalKeyRow[]
-        : [];
+          `).all(input.org_id, generation, ...where.params, expression, limit, offset) as LexicalKeyRow[];
+      }
       return {
         available: true,
         generation,
@@ -716,7 +757,13 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     } else if (persisted!.scope_key !== scopeKey) {
       const marker = this.readHeadMarker(input.authority_path, input.org_id);
       if (!this.headMarkerMatches(persisted!, marker)) {
-        this.syncRankedAuthorized(where, input.authority_path, input.org_id, persisted!.head_sequence);
+        this.syncRankedAuthorized(
+          where,
+          input.authority_path,
+          input.org_id,
+          persisted!.head_sequence,
+          persisted!.head_count,
+        );
       }
       this.saveRankedScope(input.org_id, status.generation, filterKey, scopeKey, marker);
     }
@@ -789,18 +836,63 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     authorityPath: string,
     orgId: string,
     previousSequence: number | null,
+    previousHeadCount: number | null,
   ): void {
     withAttachedAuthority(this.database, authorityPath, () => {
-      this.database.prepare(`
-        DELETE FROM context_lexical_ranked_authorized
-        WHERE event_id IN (
-          SELECT a.event_id FROM context_lexical_ranked_authorized a
-          WHERE NOT EXISTS (
-            SELECT 1 FROM regenic_auth.source_heads h
-            WHERE h.org_id = ? AND h.current_event_id = a.event_id
+      const liveHeadCount = this.database.prepare(
+        "SELECT COUNT(*) FROM regenic_auth.source_heads WHERE org_id = ?",
+      ).pluck().get(orgId) as number;
+      // A fallen head count means a head disappeared without a newer event.
+      // The log tail cannot name it, so this case still checks every ranked row.
+      // Appending and replacing heads only touches identities in the tail.
+      const fullSweep = previousSequence == null
+        || (previousHeadCount != null && liveHeadCount < previousHeadCount);
+      if (fullSweep) {
+        this.database.prepare(`
+          DELETE FROM context_lexical_ranked_authorized
+          WHERE event_id IN (
+            SELECT a.event_id FROM context_lexical_ranked_authorized a
+            WHERE NOT EXISTS (
+              SELECT 1 FROM regenic_auth.source_heads h
+              WHERE h.org_id = ? AND h.current_event_id = a.event_id
+            )
           )
-        )
-      `).run(orgId);
+        `).run(orgId);
+      } else {
+        this.database.exec(`
+          CREATE TEMP TABLE IF NOT EXISTS context_lexical_touched_identity (
+            source TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            PRIMARY KEY (source, external_id)
+          ) WITHOUT ROWID
+        `);
+        this.database.prepare("DELETE FROM context_lexical_touched_identity").run();
+        this.database.prepare(`
+          INSERT INTO context_lexical_touched_identity (source, external_id)
+          SELECT DISTINCT source, external_id
+          FROM regenic_auth.events
+          WHERE org_id = ? AND sequence > ?
+        `).run(orgId, previousSequence);
+        this.database.prepare(`
+          DELETE FROM context_lexical_ranked_authorized
+          WHERE event_id IN (
+            SELECT old.id
+            FROM context_lexical_touched_identity AS touched
+            CROSS JOIN regenic_auth.events AS old
+              ON old.org_id = ?
+              AND old.source = touched.source
+              AND old.external_id = touched.external_id
+            WHERE EXISTS (
+                SELECT 1 FROM context_lexical_ranked_authorized a
+                WHERE a.event_id = old.id
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM regenic_auth.source_heads h
+                WHERE h.org_id = old.org_id AND h.current_event_id = old.id
+              )
+          )
+        `).run(orgId);
+      }
       this.database.prepare("DELETE FROM context_lexical_head_tail").run();
       if (previousSequence == null) {
         this.database.prepare(`
