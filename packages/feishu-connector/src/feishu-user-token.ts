@@ -6,7 +6,8 @@ import { spawn } from "node:child_process";
 import type { FeishuSpawn } from "./feishu-cli-client";
 
 export const LARK_CLI_KEYCHAIN_SERVICE = "lark-cli";
-const REFRESH_AHEAD_MS = 2 * 60 * 1000;
+/** CLI verify budget. Callers may stop waiting sooner; they must not shorten this. */
+export const LARK_CLI_REFRESH_TIMEOUT_MS = 15_000;
 
 export interface LarkCliIdentity {
   app_id: string;
@@ -31,26 +32,33 @@ export interface LarkUserTokenSourceOptions {
   env?: NodeJS.ProcessEnv;
   command?: string;
   spawn?: FeishuSpawn;
-  /** Bound a CLI refresh so an interactive caller is not stuck behind the sync timeout. */
-  refreshTimeoutMs?: number;
+  /**
+   * How long this caller waits for a shared refresh. Does not change the CLI
+   * verify timeout, and does not cancel the in-flight work.
+   */
+  refreshWaitMs?: number;
   readIdentity?: (env?: NodeJS.ProcessEnv) => Promise<LarkCliIdentity | undefined>;
   readSecret?: (service: string, account: string) => Promise<string | undefined>;
   now?: () => number;
 }
 
-let cached:
-  | {
-      token: string;
-      expires_at?: number;
-      brand?: string;
-      identity?: LarkCliIdentity;
-    }
-  | undefined;
-let refreshing: Promise<void> | undefined;
+interface CachedUserToken {
+  token: string;
+  expires_at?: number;
+  brand?: string;
+  identity: LarkCliIdentity;
+}
+
+const tokens = new Map<string, CachedUserToken>();
+const refreshing = new Map<string, Promise<void>>();
 
 export function resetLarkUserTokenCache(): void {
-  cached = undefined;
-  refreshing = undefined;
+  tokens.clear();
+  refreshing.clear();
+}
+
+export function larkUserTokenCacheKey(identity: Pick<LarkCliIdentity, "app_id" | "user_open_id">): string {
+  return `${identity.app_id}:${identity.user_open_id}`;
 }
 
 export function larkCliConfigPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -405,21 +413,12 @@ export function createLarkUserTokenSource(
   const readSecret = options.readSecret ?? readPlatformKeychainSecret;
 
   async function identity(): Promise<LarkCliIdentity | undefined> {
-    if (cached?.identity) {
-      return cached.identity;
-    }
-    const found = await readIdentity(env);
-    if (found && cached) {
-      cached.identity = found;
-    }
-    return found;
+    return readIdentity(env);
   }
 
-  async function loadStored(): Promise<StoredLarkUserToken | undefined> {
-    const found = await identity();
-    if (!found) {
-      return undefined;
-    }
+  async function loadStored(
+    found: LarkCliIdentity,
+  ): Promise<StoredLarkUserToken | undefined> {
     const secret = await readSecret(
       LARK_CLI_KEYCHAIN_SERVICE,
       larkCliTokenAccount(found.app_id, found.user_open_id),
@@ -427,16 +426,17 @@ export function createLarkUserTokenSource(
     return secret ? parseStoredLarkUserToken(secret) : undefined;
   }
 
-  async function refresh(): Promise<void> {
-    if (refreshing) {
-      await refreshing;
-      return;
+  function startRefresh(found: LarkCliIdentity): Promise<void> {
+    const key = larkUserTokenCacheKey(found);
+    const existing = refreshing.get(key);
+    if (existing) {
+      return existing;
     }
     const command =
       options.command?.trim() || env.REGENIC_LARK_CLI?.trim() || "lark-cli";
     const spawnFn = options.spawn;
-    refreshing = (async () => {
-      cached = undefined;
+    const job = (async () => {
+      tokens.delete(key);
       if (!spawnFn) {
         return;
       }
@@ -444,41 +444,55 @@ export function createLarkUserTokenSource(
         await spawnFn({
           command: [command, "auth", "status", "--verify", "--json"],
           env,
-          timeout_ms: options.refreshTimeoutMs ?? 15_000,
+          timeout_ms: LARK_CLI_REFRESH_TIMEOUT_MS,
         });
       } catch {
         // CLI still owns login. A failed verify just forces the next HTTP
         // call to fall back to lark-cli.
       }
     })().finally(() => {
-      refreshing = undefined;
+      if (refreshing.get(key) === job) {
+        refreshing.delete(key);
+      }
     });
-    await refreshing;
+    refreshing.set(key, job);
+    return job;
+  }
+
+  async function refresh(): Promise<void> {
+    const found = await identity();
+    if (!found) {
+      return;
+    }
+    const job = startRefresh(found);
+    if (options.refreshWaitMs !== undefined) {
+      await settleWithin(job, options.refreshWaitMs);
+      return;
+    }
+    await job;
   }
 
   async function token(): Promise<string | undefined> {
+    const found = await identity();
+    if (!found) {
+      return undefined;
+    }
+    const key = larkUserTokenCacheKey(found);
     const at = now();
-    if (cached && isFresh(cached.expires_at, at)) {
+    const cached = tokens.get(key);
+    if (cached && tokenStillUsable(cached.expires_at, at)) {
       return cached.token;
     }
-    let stored = await loadStored();
+    const stored = await loadStored(found);
     if (!stored) {
       return undefined;
     }
-    if (!isFresh(stored.expires_at, at) && options.spawn) {
-      await settleWithin(refresh(), options.refreshTimeoutMs ?? 15_000);
-      stored = await loadStored();
-    }
-    if (!stored) {
-      return undefined;
-    }
-    const found = await identity();
-    cached = {
+    tokens.set(key, {
       token: stored.access_token,
       expires_at: stored.expires_at,
-      brand: found?.brand,
+      brand: found.brand,
       identity: found,
-    };
+    });
     return stored.access_token;
   }
 
@@ -487,7 +501,11 @@ export function createLarkUserTokenSource(
     refresh,
     identity,
     async brand() {
-      return (await identity())?.brand ?? cached?.brand;
+      const found = await identity();
+      if (found?.brand) {
+        return found.brand;
+      }
+      return found ? tokens.get(larkUserTokenCacheKey(found))?.brand : undefined;
     },
   };
 }
@@ -509,11 +527,11 @@ function settleWithin(work: Promise<unknown>, timeoutMs: number): Promise<void> 
   });
 }
 
-function isFresh(expiresAt: number | undefined, now: number): boolean {
+function tokenStillUsable(expiresAt: number | undefined, now: number): boolean {
   if (expiresAt === undefined) {
     return true;
   }
-  return now < expiresAt - REFRESH_AHEAD_MS;
+  return now < expiresAt;
 }
 
 function currentAppConfig(

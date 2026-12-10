@@ -11,6 +11,7 @@ const {
   parseChatMembers,
   parseChatPage,
   parseHistoryPage,
+  parseP2pSearchChats,
   parseUserNamePage,
   listFeishuCatalogChatPage,
   listFeishuCatalogChats,
@@ -42,6 +43,35 @@ afterEach(() => {
   resetFeishuChatMemberCache();
   resetFeishuChatInfoCache();
 });
+
+function jsonOk(body) {
+  const text = JSON.stringify(body);
+  return {
+    ok: true,
+    status: 200,
+    async text() {
+      return text;
+    },
+    async json() {
+      return JSON.parse(text);
+    },
+  };
+}
+
+function signedInToken() {
+  return {
+    async token() {
+      return "u-test";
+    },
+    async refresh() {},
+    async identity() {
+      return { app_id: "cli_1", user_open_id: "ou_1", brand: "feishu" };
+    },
+    async brand() {
+      return "feishu";
+    },
+  };
+}
 
 describe("LarkCliClient", () => {
   it("lists messages as the user and unwraps the CLI envelope", async () => {
@@ -702,44 +732,32 @@ describe("LarkCliClient", () => {
       },
       async fetch(url, init) {
         fetched.push({ url, init });
-        const types = new URL(url).searchParams.get("types");
-        const item =
-          types === "p2p"
-            ? {
-                chat_id: "oc_p2p",
-                name: "Ada",
-                chat_mode: "p2p",
-                chat_status: "normal",
-              }
-            : {
+        return jsonOk({
+          code: 0,
+          data: {
+            items: [
+              {
                 chat_id: "oc_group",
                 name: "Eng",
                 chat_mode: "group",
                 chat_status: "normal",
-              };
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return JSON.stringify({
-              code: 0,
-              data: { items: [item], has_more: false },
-            });
+              },
+              {
+                chat_id: "oc_p2p",
+                name: "Ada",
+                chat_mode: "p2p",
+                chat_status: "normal",
+              },
+            ],
+            has_more: false,
           },
-          async json() {
-            return JSON.parse(await this.text());
-          },
-        };
+        });
       },
     });
     const chats = await client.listRecentChats(["group", "p2p"], { names: false });
     assert.equal(spawned.length, 0);
-    assert.deepEqual(
-      fetched
-        .map((item) => new URL(item.url).searchParams.get("types"))
-        .sort(),
-      ["group", "p2p"],
-    );
+    assert.equal(fetched.length, 1);
+    assert.equal(new URL(fetched[0].url).searchParams.get("types"), "group,p2p");
     assert.match(fetched[0].url, /open\.feishu\.cn\/open-apis\/im\/v1\/chats/);
     assert.deepEqual(chats, [
       { chat_id: "oc_group", name: "Eng", chat_mode: "group" },
@@ -863,6 +881,12 @@ describe("LarkCliClient", () => {
           chat_status: "normal",
         },
         { chat_id: "oc_dead", name: "Gone", chat_status: "dissolved" },
+        {
+          chat_id: "oc_search",
+          name: "研发",
+          chat_mode: "DEFAULT",
+          chat_status: "normal",
+        },
       ],
     });
     assert.deepEqual(page.items, [
@@ -875,9 +899,45 @@ describe("LarkCliClient", () => {
         chat_mode: "p2p",
         p2p_target_id: "ou_9",
       },
+      { chat_id: "oc_search", name: "研发", chat_mode: "group" },
     ]);
     assert.equal(feishuChatOptionLabel(page.items[0]), "Group · Live");
     assert.equal(feishuChatOptionLabel(page.items[1]), "Direct · Ada");
+  });
+
+  it("reads v2 chat search hits from id and meta_data", () => {
+    const page = parseChatPage({
+      items: [
+        {
+          id: "oc_hit",
+          display_info: "研发群",
+          meta_data: {
+            chat_id: "oc_hit",
+            chat_mode: "DEFAULT",
+            chat_status: "normal",
+            name: "研发",
+            external: false,
+          },
+        },
+        {
+          id: "oc_dead",
+          meta_data: {
+            chat_id: "oc_dead",
+            chat_mode: "DEFAULT",
+            chat_status: "dissolved",
+            name: "已解散",
+          },
+        },
+      ],
+    });
+    assert.deepEqual(page.items, [
+      {
+        chat_id: "oc_hit",
+        name: "研发",
+        chat_mode: "group",
+        external: false,
+      },
+    ]);
   });
 
   it("keeps conversation columns from a chat read and leaves topic in the group sync", () => {
@@ -1492,198 +1552,121 @@ describe("LarkCliClient", () => {
     assert.equal(resolveLarkCommand("lark-cli"), "lark-cli");
   });
 
-  it("loads every conversation page for the install picker, not just the latest 50", async () => {
-    resetLarkCliProbeCache();
+  it("loads the first conversation page for the install picker GET", async () => {
     resetFeishuChatListCache();
-    const calls = [];
+    const urls = [];
+    const spawned = [];
     const chats = await listFeishuCatalogChats({
-      now: () => 1,
+      userToken: signedInToken(),
       async spawn(input) {
-        calls.push(input.command.join(" "));
-        if (input.command.includes("auth")) {
-          return {
-            stdout: JSON.stringify({ ok: true, identity: "user" }),
-            stderr: "",
-            exit_code: 0,
-          };
+        spawned.push(input.command.join(" "));
+        throw new Error("catalog GET must not spawn CLI");
+      },
+      async fetch(url) {
+        urls.push(String(url));
+        const pageToken = new URL(url).searchParams.get("page_token");
+        if (pageToken) {
+          throw new Error("GET catalog must not walk later pages");
         }
-        const paramsIdx = input.command.indexOf("--params");
-        let pageToken;
-        if (paramsIdx >= 0) {
-          const params = JSON.parse(input.command[paramsIdx + 1]);
-          pageToken = params.page_token;
-        }
-        const cliPageTokenIdx = input.command.indexOf("--page-token");
-        if (cliPageTokenIdx >= 0) {
-          pageToken = input.command[cliPageTokenIdx + 1];
-        }
-        if (pageToken === "p2") {
-          return {
-            stdout: JSON.stringify({
-              ok: true,
-              data: {
-                items: [
-                  {
-                    chat_id: "oc_partnership",
-                    name: "合伙",
-                    chat_mode: "group",
-                    chat_status: "normal",
-                  },
-                ],
-                has_more: false,
+        return jsonOk({
+          code: 0,
+          data: {
+            items: [
+              {
+                chat_id: "oc_recent",
+                name: "最近的群",
+                chat_mode: "group",
+                chat_status: "normal",
               },
-            }),
-            stderr: "",
-            exit_code: 0,
-          };
-        }
-        return {
-          stdout: JSON.stringify({
-            ok: true,
-            data: {
-              items: [
-                {
-                  chat_id: "oc_recent",
-                  name: "最近的群",
-                  chat_mode: "group",
-                  chat_status: "normal",
-                },
-              ],
-              has_more: true,
-              page_token: "p2",
-            },
-          }),
-          stderr: "",
-          exit_code: 0,
-        };
+            ],
+            has_more: true,
+            page_token: "p2",
+          },
+        });
       },
     });
-    assert.equal(
-      calls.some((command) => command.includes("/open-apis/im/v1/chats")),
-      true,
-    );
-    assert.equal(
-      calls.some((command) => command.includes("+chat-list")),
-      false,
-    );
-    const listed = calls.find((command) => command.includes("/open-apis/im/v1/chats"));
-    assert.match(listed, /"types":"group,p2p"/);
+    assert.equal(spawned.length, 0);
+    assert.equal(urls.length, 1);
+    assert.match(urls[0], /open-apis\/im\/v1\/chats/);
     assert.deepEqual(
       chats.map((chat) => chat.name),
-      ["最近的群", "合伙"],
+      ["最近的群"],
     );
-    resetLarkCliProbeCache();
     resetFeishuChatListCache();
   });
 
-  it("returns the pages gathered before a catalog budget runs out", async () => {
-    resetLarkCliProbeCache();
+  it("fails catalog options without a token and does not spawn CLI", async () => {
     resetFeishuChatListCache();
-    const chats = await listFeishuCatalogChats({
-      now: () => 1,
-      budget_ms: 80,
-      async spawn(input) {
-        if (input.command.includes("auth")) {
-          return {
-            stdout: JSON.stringify({ ok: true, identity: "user" }),
-            stderr: "",
-            exit_code: 0,
-          };
-        }
-        const paramsIdx = input.command.indexOf("--params");
-        let pageToken;
-        if (paramsIdx >= 0) {
-          const params = JSON.parse(input.command[paramsIdx + 1]);
-          pageToken = params.page_token;
-        }
-        if (pageToken === "p2") {
-          await new Promise(() => {});
-        }
-        return {
-          stdout: JSON.stringify({
-            ok: true,
-            data: {
-              items: [
-                {
-                  chat_id: "oc_recent",
-                  name: "最近的群",
-                  chat_mode: "group",
-                  chat_status: "normal",
-                },
-              ],
-              has_more: true,
-              page_token: "p2",
+    const spawned = [];
+    await assert.rejects(
+      () =>
+        listFeishuCatalogChatPage({
+          strict: true,
+          userToken: {
+            async token() {
+              return undefined;
             },
-          }),
-          stderr: "",
-          exit_code: 0,
-        };
-      },
-    });
-    assert.deepEqual(
-      chats.map((chat) => chat.chat_id),
-      ["oc_recent"],
+            async refresh() {},
+            async identity() {
+              return undefined;
+            },
+            async brand() {
+              return undefined;
+            },
+          },
+          async spawn(input) {
+            spawned.push(input.command.join(" "));
+            throw new Error("missing token must not spawn CLI");
+          },
+        }),
+      (error) => error.code === "missing_credentials",
     );
-    resetLarkCliProbeCache();
+    assert.equal(spawned.length, 0);
     resetFeishuChatListCache();
   });
 
-  it("keeps the mixed page already fetched when the next page overruns the budget", async () => {
-    resetLarkCliProbeCache();
+  it("reuses the first list page for recent chats and the picker", async () => {
     resetFeishuChatListCache();
-    const chats = await listFeishuCatalogChats({
-      now: () => 1,
-      budget_ms: 400,
-      async spawn(input) {
-        if (input.command.includes("auth")) {
-          return {
-            stdout: JSON.stringify({ ok: true, identity: "user" }),
-            stderr: "",
-            exit_code: 0,
-          };
-        }
-        const paramsIdx = input.command.indexOf("--params");
-        let pageToken;
-        if (paramsIdx >= 0) {
-          const params = JSON.parse(input.command[paramsIdx + 1]);
-          pageToken = params.page_token;
-          assert.equal(params.types, "group,p2p");
-        }
-        if (pageToken === "p2") {
-          await new Promise(() => {});
-        }
-        return {
-          stdout: JSON.stringify({
-            ok: true,
-            data: {
-              items: [
-                {
-                  chat_id: "oc_group",
-                  name: "Eng",
-                  chat_mode: "group",
-                  chat_status: "normal",
-                },
-                {
-                  chat_id: "oc_p2p",
-                  name: "Ada",
-                  chat_mode: "p2p",
-                  chat_status: "normal",
-                },
-              ],
-              has_more: true,
-              page_token: "p2",
+    const urls = [];
+    const fetch = async (url) => {
+      urls.push(String(url));
+      return jsonOk({
+        code: 0,
+        data: {
+          items: [
+            {
+              chat_id: "oc_recent",
+              name: "Eng",
+              chat_mode: "group",
+              chat_status: "normal",
             },
-          }),
-          stderr: "",
-          exit_code: 0,
-        };
+          ],
+          has_more: true,
+          page_token: "p2",
+        },
+      });
+    };
+    const userToken = signedInToken();
+    const client = new LarkCliClient({
+      userToken,
+      fetch,
+      async spawn() {
+        throw new Error("HTTP list must not spawn CLI");
       },
     });
+    const recent = await client.listRecentChats(["group", "p2p"]);
+    const page = await listFeishuCatalogChatPage({
+      userToken,
+      fetch,
+      async spawn() {
+        throw new Error("cached picker must not spawn CLI");
+      },
+    });
+    assert.equal(urls.length, 1);
     assert.deepEqual(
-      chats.map((chat) => chat.chat_id).sort(),
-      ["oc_group", "oc_p2p"],
+      recent.map((chat) => chat.chat_id),
+      page.chats.map((chat) => chat.chat_id),
     );
-    resetLarkCliProbeCache();
     resetFeishuChatListCache();
   });
 
@@ -1759,119 +1742,31 @@ describe("LarkCliClient", () => {
       deadline: Date.now() + 80,
     });
     assert.deepEqual(partial.map((chat) => chat.chat_id), ["oc_1"]);
+    assert.equal(client.peekCachedChats(40), undefined);
+    const cachedPage = await client.listChats({ page_size: 100 });
+    assert.deepEqual(cachedPage.items.map((chat) => chat.chat_id), ["oc_1"]);
     const after = calls;
     const second = await client.listAllChats(40, undefined, {
       deadline: Date.now() + 80,
     });
-    assert.ok(calls > after);
+    assert.equal(calls, after);
     assert.deepEqual(second.map((chat) => chat.chat_id), ["oc_1"]);
+    assert.equal(client.peekCachedChats(40), undefined);
     resetFeishuChatListCache();
   });
 
   it("returns the first conversation page and continues from its cursor", async () => {
-    resetLarkCliProbeCache();
     resetFeishuChatListCache();
     const tokens = [];
-    const spawn = async (input) => {
-      if (input.command.includes("auth")) {
-        return {
-          stdout: JSON.stringify({ ok: true, identity: "user" }),
-          stderr: "",
-          exit_code: 0,
-        };
-      }
-      const paramsIdx = input.command.indexOf("--params");
-      const params = JSON.parse(input.command[paramsIdx + 1]);
-      tokens.push(params.page_token ?? "");
-      assert.equal(params.types, "group");
-      assert.equal(params.page_size, 50);
-      if (params.page_token === "p2") {
-        return {
-          stdout: JSON.stringify({
-            ok: true,
-            data: {
-              items: [
-                {
-                  chat_id: "oc_old",
-                  name: "合伙",
-                  chat_mode: "group",
-                  chat_status: "normal",
-                },
-              ],
-              has_more: false,
-            },
-          }),
-          stderr: "",
-          exit_code: 0,
-        };
-      }
-      return {
-        stdout: JSON.stringify({
-          ok: true,
+    const fetch = async (url) => {
+      const pageToken = new URL(url).searchParams.get("page_token") ?? "";
+      tokens.push(pageToken);
+      assert.equal(new URL(url).searchParams.get("types"), "group");
+      if (pageToken === "p2") {
+        return jsonOk({
+          code: 0,
           data: {
             items: [
-              {
-                chat_id: "oc_recent",
-                name: "最近的群",
-                chat_mode: "group",
-                chat_status: "normal",
-              },
-            ],
-            has_more: true,
-            page_token: "p2",
-          },
-        }),
-        stderr: "",
-        exit_code: 0,
-      };
-    };
-    const first = await listFeishuCatalogChatPage({
-      now: () => 1,
-      limit: 50,
-      kinds: ["group"],
-      spawn,
-    });
-    assert.deepEqual(first.chats.map((chat) => chat.chat_id), ["oc_recent"]);
-    assert.equal(first.next_cursor, "p:p2");
-    assert.deepEqual(tokens, [""]);
-    const second = await listFeishuCatalogChatPage({
-      now: () => 1,
-      limit: 50,
-      kinds: ["group"],
-      cursor: first.next_cursor,
-      spawn,
-    });
-    assert.deepEqual(second.chats.map((chat) => chat.chat_id), ["oc_old"]);
-    assert.equal(second.next_cursor, undefined);
-    assert.deepEqual(tokens, ["", "p2"]);
-    resetLarkCliProbeCache();
-    resetFeishuChatListCache();
-  });
-
-  it("searches a cached directory without listing conversations again", async () => {
-    resetLarkCliProbeCache();
-    resetFeishuChatListCache();
-    let chatCalls = 0;
-    const spawn = async (input) => {
-      if (input.command.includes("auth")) {
-        return {
-          stdout: JSON.stringify({ ok: true, identity: "user" }),
-          stderr: "",
-          exit_code: 0,
-        };
-      }
-      chatCalls += 1;
-      return {
-        stdout: JSON.stringify({
-          ok: true,
-          data: {
-            items: [
-              {
-                chat_id: "oc_recent",
-                name: "最近的群",
-                chat_mode: "group",
-                chat_status: "normal",
-              },
               {
                 chat_id: "oc_old",
                 name: "合伙",
@@ -1881,204 +1776,327 @@ describe("LarkCliClient", () => {
             ],
             has_more: false,
           },
-        }),
-        stderr: "",
-        exit_code: 0,
-      };
+        });
+      }
+      return jsonOk({
+        code: 0,
+        data: {
+          items: [
+            {
+              chat_id: "oc_recent",
+              name: "最近的群",
+              chat_mode: "group",
+              chat_status: "normal",
+            },
+          ],
+          has_more: true,
+          page_token: "p2",
+        },
+      });
     };
-    const listed = await listFeishuCatalogChats({ now: () => 1, spawn });
-    assert.equal(listed.length, 2);
-    const callsAfterCensus = chatCalls;
-    const page = await listFeishuCatalogChatPage({
-      now: () => 1,
-      query: "合伙",
+    const userToken = signedInToken();
+    const first = await listFeishuCatalogChatPage({
       limit: 50,
-      spawn,
+      kinds: ["group"],
+      userToken,
+      fetch,
+      async spawn() {
+        throw new Error("catalog browse must not spawn CLI");
+      },
     });
-    assert.equal(chatCalls, callsAfterCensus);
-    assert.deepEqual(page.chats.map((chat) => chat.chat_id), ["oc_old"]);
-    assert.equal(page.next_cursor, undefined);
-    resetLarkCliProbeCache();
+    assert.deepEqual(first.chats.map((chat) => chat.chat_id), ["oc_recent"]);
+    assert.equal(first.next_cursor, "p:p2");
+    assert.deepEqual(tokens, [""]);
+    const second = await listFeishuCatalogChatPage({
+      limit: 50,
+      kinds: ["group"],
+      cursor: first.next_cursor,
+      userToken,
+      fetch,
+      async spawn() {
+        throw new Error("catalog browse must not spawn CLI");
+      },
+    });
+    assert.deepEqual(second.chats.map((chat) => chat.chat_id), ["oc_old"]);
+    assert.equal(second.next_cursor, undefined);
+    assert.deepEqual(tokens, ["", "p2"]);
+    const again = await listFeishuCatalogChatPage({
+      limit: 50,
+      kinds: ["group"],
+      userToken,
+      fetch,
+      async spawn() {
+        throw new Error("cached first page must not spawn CLI");
+      },
+    });
+    assert.deepEqual(again.chats.map((chat) => chat.chat_id), ["oc_recent"]);
+    assert.deepEqual(tokens, ["", "p2"]);
     resetFeishuChatListCache();
   });
 
-  it("does not treat a capped chat list as a finished name search", async () => {
-    resetLarkCliProbeCache();
+  it("searches joined groups and chatted people in parallel", async () => {
     resetFeishuChatListCache();
-    let calls = 0;
-    const spawn = async (input) => {
-      if (input.command.includes("auth")) {
-        return {
-          stdout: JSON.stringify({ ok: true, identity: "user" }),
-          stderr: "",
-          exit_code: 0,
-        };
-      }
-      calls += 1;
-      return {
-        stdout: JSON.stringify({
-          ok: true,
+    const paths = [];
+    const fetch = async (url, init) => {
+      const parsed = new URL(url);
+      paths.push(`${init?.method ?? "GET"} ${parsed.pathname}`);
+      if (parsed.pathname.endsWith("/im/v2/chats/search")) {
+        const body = JSON.parse(init.body);
+        assert.equal(body.query, "合伙");
+        assert.deepEqual(body.filter.search_types, [
+          "private",
+          "public_joined",
+          "external",
+        ]);
+        return jsonOk({
+          code: 0,
           data: {
             items: [
               {
-                chat_id: `oc_${calls}`,
-                name: "其他",
-                chat_mode: "group",
+                chat_id: "oc_group",
+                name: "合伙",
+                chat_mode: "DEFAULT",
                 chat_status: "normal",
               },
             ],
             has_more: true,
-            page_token: `p${calls}`,
+            page_token: "g2",
           },
-        }),
-        stderr: "",
-        exit_code: 0,
-      };
-    };
-    const client = new LarkCliClient({ spawn });
-    await client.listAllChats(40);
-    const afterCap = calls;
-    const page = await listFeishuCatalogChatPage({
-      now: () => 1,
-      query: "合伙",
-      limit: 1,
-      spawn,
-    });
-    assert.ok(calls > afterCap);
-    assert.equal(page.chats.length, 0);
-    assert.ok(page.next_cursor);
-    resetLarkCliProbeCache();
-    resetFeishuChatListCache();
-  });
-
-  it("stops a cold conversation search once the page is full", async () => {
-    resetLarkCliProbeCache();
-    resetFeishuChatListCache();
-    const tokens = [];
-    const spawn = async (input) => {
-      if (input.command.includes("auth")) {
-        return {
-          stdout: JSON.stringify({ ok: true, identity: "user" }),
-          stderr: "",
-          exit_code: 0,
-        };
+        });
       }
-      const paramsIdx = input.command.indexOf("--params");
-      const params = JSON.parse(input.command[paramsIdx + 1]);
-      tokens.push(params.page_token ?? "");
-      if (params.page_token === "p2") {
-        return {
-          stdout: JSON.stringify({
-            ok: true,
-            data: {
-              items: [
-                { chat_id: "oc_hit", name: "合伙", chat_mode: "group", chat_status: "normal" },
-                { chat_id: "oc_next", name: "合伙二", chat_mode: "group", chat_status: "normal" },
-              ],
-              has_more: true,
-              page_token: "p3",
-            },
-          }),
-          stderr: "",
-          exit_code: 0,
-        };
-      }
-      return {
-        stdout: JSON.stringify({
-          ok: true,
+      if (parsed.pathname.endsWith("/contact/v3/users/search")) {
+        const body = JSON.parse(init.body);
+        assert.equal(body.query, "合伙");
+        assert.equal(body.filter.has_contact, true);
+        return jsonOk({
+          code: 0,
           data: {
             items: [
-              { chat_id: "oc_other", name: "其他", chat_mode: "group", chat_status: "normal" },
+              {
+                id: "ou_ada",
+                name: "Ada",
+                meta_data: { chat_id: "oc_ada" },
+              },
+              {
+                id: "ou_none",
+                name: "No chat",
+              },
             ],
-            has_more: true,
-            page_token: "p2",
           },
-        }),
-        stderr: "",
-        exit_code: 0,
-      };
+        });
+      }
+      throw new Error(`unexpected ${parsed.pathname}`);
     };
     const page = await listFeishuCatalogChatPage({
-      now: () => 1,
-      query: "合伙",
-      limit: 1,
-      spawn,
-    });
-    assert.deepEqual(page.chats.map((chat) => chat.chat_id), ["oc_hit"]);
-    assert.equal(page.next_cursor, `s:1:${encodeURIComponent("p2")}`);
-    assert.deepEqual(tokens, ["", "p2"]);
-    const more = await listFeishuCatalogChatPage({
-      now: () => 1,
-      query: "合伙",
-      limit: 1,
-      cursor: page.next_cursor,
-      spawn,
-    });
-    assert.deepEqual(more.chats.map((chat) => chat.chat_id), ["oc_next"]);
-    assert.deepEqual(tokens, ["", "p2", "p2"]);
-    resetLarkCliProbeCache();
-    resetFeishuChatListCache();
-  });
-
-  it("returns a cold name search once a page has a match", async () => {
-    resetLarkCliProbeCache();
-    resetFeishuChatListCache();
-    const tokens = [];
-    const spawn = async (input) => {
-      if (input.command.includes("auth")) {
-        return {
-          stdout: JSON.stringify({ ok: true, identity: "user" }),
-          stderr: "",
-          exit_code: 0,
-        };
-      }
-      const paramsIdx = input.command.indexOf("--params");
-      const params = JSON.parse(input.command[paramsIdx + 1]);
-      tokens.push(params.page_token ?? "");
-      if (params.page_token === "p2") {
-        return {
-          stdout: JSON.stringify({
-            ok: true,
-            data: {
-              items: [
-                { chat_id: "oc_later", name: "合伙后期", chat_mode: "group", chat_status: "normal" },
-              ],
-              has_more: true,
-              page_token: "p3",
-            },
-          }),
-          stderr: "",
-          exit_code: 0,
-        };
-      }
-      return {
-        stdout: JSON.stringify({
-          ok: true,
-          data: {
-            items: [
-              { chat_id: "oc_hit", name: "合伙", chat_mode: "group", chat_status: "normal" },
-              { chat_id: "oc_other", name: "其他", chat_mode: "group", chat_status: "normal" },
-            ],
-            has_more: true,
-            page_token: "p2",
-          },
-        }),
-        stderr: "",
-        exit_code: 0,
-      };
-    };
-    const page = await listFeishuCatalogChatPage({
-      now: () => 1,
       query: "合伙",
       limit: 50,
-      spawn,
+      userToken: signedInToken(),
+      fetch,
+      async spawn() {
+        throw new Error("catalog search must not spawn CLI");
+      },
     });
-    assert.deepEqual(page.chats.map((chat) => chat.chat_id), ["oc_hit"]);
-    assert.equal(page.next_cursor, `s:0:${encodeURIComponent("p2")}`);
-    assert.deepEqual(tokens, [""]);
-    resetLarkCliProbeCache();
+    assert.deepEqual(paths.sort(), [
+      "POST /open-apis/contact/v3/users/search",
+      "POST /open-apis/im/v2/chats/search",
+    ]);
+    assert.deepEqual(
+      page.chats.map((chat) => chat.chat_id),
+      ["oc_ada", "oc_group"],
+    );
+    assert.equal(page.chats[0].chat_mode, "p2p");
+    assert.equal(page.chats[1].chat_mode, "group");
+    assert.equal(page.next_cursor, `f:g:${encodeURIComponent("g2")}`);
+    const more = await listFeishuCatalogChatPage({
+      query: "合伙",
+      limit: 50,
+      cursor: page.next_cursor,
+      userToken: signedInToken(),
+      fetch,
+      async spawn() {
+        throw new Error("catalog search must not spawn CLI");
+      },
+    });
+    assert.equal(
+      paths.filter((path) => path.includes("chats/search")).length,
+      2,
+    );
+    assert.equal(
+      paths.filter((path) => path.includes("users/search")).length,
+      1,
+    );
+    assert.deepEqual(
+      more.chats.map((chat) => chat.chat_id),
+      ["oc_group"],
+    );
     resetFeishuChatListCache();
   });
+
+  it("keeps a mixed search page within the kernel option limit", async () => {
+    resetFeishuChatListCache();
+    const sizes = [];
+    const fetch = async (url, init) => {
+      const parsed = new URL(url);
+      const pageSize = Number(parsed.searchParams.get("page_size"));
+      sizes.push({ path: parsed.pathname, pageSize });
+      const items = Array.from({ length: pageSize }, (_, index) => {
+        if (parsed.pathname.endsWith("/im/v2/chats/search")) {
+          return {
+            chat_id: `oc_group_${index}`,
+            name: `群${index}`,
+            chat_mode: "DEFAULT",
+            chat_status: "normal",
+          };
+        }
+        return {
+          id: `ou_${index}`,
+          name: `人${index}`,
+          meta_data: { chat_id: `oc_p2p_${index}` },
+        };
+      });
+      return jsonOk({
+        code: 0,
+        data: { items, has_more: parsed.pathname.endsWith("/im/v2/chats/search") },
+      });
+    };
+    const page = await listFeishuCatalogChatPage({
+      query: "李",
+      limit: 50,
+      userToken: signedInToken(),
+      fetch,
+      async spawn() {
+        throw new Error("catalog search must not spawn CLI");
+      },
+    });
+    assert.equal(sizes.length, 2);
+    assert.ok(page.chats.length <= 50);
+    assert.equal(page.chats.length, 50);
+    assert.equal(page.chats[0].chat_mode, "p2p");
+    assert.ok(page.chats.some((chat) => chat.chat_mode === "group"));
+    assert.ok(
+      page.chats.filter((chat) => chat.chat_mode === "p2p").length <= 30,
+    );
+    assert.equal(page.chats[page.chats.length - 1].chat_id, "oc_group_19");
+    assert.equal(page.next_cursor, "f:g:|s:20");
+    const more = await listFeishuCatalogChatPage({
+      query: "李",
+      limit: 50,
+      cursor: page.next_cursor,
+      userToken: signedInToken(),
+      fetch,
+      async spawn() {
+        throw new Error("catalog search must not spawn CLI");
+      },
+    });
+    assert.equal(
+      sizes.filter((item) => item.path.endsWith("/contact/v3/users/search")).length,
+      1,
+    );
+    assert.deepEqual(
+      more.chats.map((chat) => chat.chat_id),
+      Array.from({ length: 30 }, (_, index) => `oc_group_${index + 20}`),
+    );
+    resetFeishuChatListCache();
+  });
+
+  it("keeps p2p hits when group search fails", async () => {
+    resetFeishuChatListCache();
+    const page = await listFeishuCatalogChatPage({
+      query: "Ada",
+      userToken: signedInToken(),
+      async spawn() {
+        throw new Error("catalog search must not spawn CLI");
+      },
+      async fetch(url) {
+        const parsed = new URL(url);
+        if (parsed.pathname.endsWith("/im/v2/chats/search")) {
+          return {
+            ok: false,
+            status: 500,
+            async text() {
+              return JSON.stringify({ code: 99992351, msg: "busy" });
+            },
+            async json() {
+              return JSON.parse(await this.text());
+            },
+          };
+        }
+        return jsonOk({
+          code: 0,
+          data: {
+            items: [
+              {
+                id: "ou_ada",
+                localized_name: { zh_cn: "Ada" },
+                meta_data: { chat_id: "oc_ada" },
+              },
+            ],
+          },
+        });
+      },
+    });
+    assert.deepEqual(
+      page.chats.map((chat) => chat.chat_id),
+      ["oc_ada"],
+    );
+    assert.equal(page.next_cursor, "f:g:");
+    resetFeishuChatListCache();
+  });
+
+  it("does not treat a capped chat list as proof a name is missing", async () => {
+    resetFeishuChatListCache();
+    const paths = [];
+    const page = await listFeishuCatalogChatPage({
+      query: "合伙",
+      limit: 1,
+      userToken: signedInToken(),
+      async spawn() {
+        throw new Error("catalog search must not spawn CLI");
+      },
+      async fetch(url) {
+        paths.push(new URL(url).pathname);
+        if (String(url).includes("/im/v1/chats?")) {
+          throw new Error("name search must not scan GET /chats");
+        }
+        if (String(url).includes("/im/v2/chats/search")) {
+          return jsonOk({
+            code: 0,
+            data: { items: [], has_more: true, page_token: "g2" },
+          });
+        }
+        return jsonOk({ code: 0, data: { items: [] } });
+      },
+    });
+    assert.equal(page.chats.length, 0);
+    assert.equal(page.next_cursor, `f:g:${encodeURIComponent("g2")}`);
+    assert.equal(paths.some((path) => path.includes("/im/v1/chats")), false);
+    resetFeishuChatListCache();
+  });
+
+  it("reads p2p chat ids from contact search payloads", () => {
+    const chats = parseP2pSearchChats({
+      data: {
+        items: [
+          {
+            id: "ou_1",
+            name: "Ada",
+            meta_data: { chat_id: "oc_1" },
+          },
+          {
+            id: "ou_2",
+            name: "Ben",
+            p2p_chat_id: "oc_2",
+          },
+          { id: "ou_3", name: "No chat" },
+        ],
+      },
+    });
+    assert.deepEqual(chats, [
+      { chat_id: "oc_1", name: "Ada", chat_mode: "p2p", p2p_target_id: "ou_1" },
+      { chat_id: "oc_2", name: "Ben", chat_mode: "p2p", p2p_target_id: "ou_2" },
+    ]);
+  });
+
 
   it("distinguishes a missing CLI from a signed-out CLI", async () => {
     resetLarkCliProbeCache();

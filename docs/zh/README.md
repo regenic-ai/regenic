@@ -7,6 +7,7 @@
 - [开发连接器](CONNECTOR.md)
 - [自动化测试](TESTING.md)
 - [内置连接器](CONNECTOR_DRIVERS.md)
+- [飞书安装选择器：目录页与登录态](FEISHU_CATALOG_DIRECTORY.md)
 - [扩展协议](EXTENSION.md)
 - [技术栈](TECH_STACK.md)
 - [桌面端](DESKTOP.md)

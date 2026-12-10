@@ -6,15 +6,18 @@ import {
 import {
   FeishuApiError,
   LarkCliClient,
-  feishuChatOptionLabel,
   resetFeishuChatListCache,
   resetFeishuUserNameCache,
   spawnLarkProcess,
   type FeishuChat,
   type FeishuChatMode,
+  type FeishuChatPage,
   type FeishuSpawn,
 } from "./feishu-cli-client";
-import { createLarkUserTokenSource } from "./feishu-user-token";
+import {
+  createLarkUserTokenSource,
+  type FeishuUserTokenSource,
+} from "./feishu-user-token";
 
 const PROBE_TTL_MS = 20_000;
 
@@ -78,58 +81,52 @@ export function isLarkCliMissing(error: unknown): boolean {
 export const CATALOG_CHAT_PAGES = 40;
 /** Leave headroom under the kernel deadline so this call resolves with a page. */
 const CATALOG_PAGE_BUDGET_MS = DEFAULT_CATALOG_OPTIONS_TIMEOUT_MS - 1_500;
-const CATALOG_PAGE_TIMEOUT_MS = 2_500;
-/** Interactive install must not wait out a sync-length token refresh. */
+/** Interactive callers stop waiting for a shared verify; they do not shorten it. */
 const CATALOG_TOKEN_REFRESH_MS = 2_000;
 const OPTION_CURSOR_LIMIT = 500;
 
-export async function listFeishuCatalogChats(options: {
+type CatalogClientOptions = {
   command?: string;
   env?: NodeJS.ProcessEnv;
   spawn?: FeishuSpawn;
   now?: () => number;
+  userToken?: FeishuUserTokenSource;
+  fetch?: typeof fetch;
+};
+
+export async function listFeishuCatalogChats(options: CatalogClientOptions & {
   budget_ms?: number;
   strict?: boolean;
 } = {}): Promise<FeishuChat[]> {
-  const budget =
-    options.budget_ms ?? DEFAULT_CATALOG_OPTIONS_TIMEOUT_MS - 250;
-  // The API deadline starts with this call, including the login probe.
-  // Finish inside that window so a late page is not thrown away.
-  const deadline = budget > 0 ? Date.now() + budget : undefined;
-  const probe = await probeLarkCli(options);
-  if (!larkCliReady(probe)) {
-    if (options.strict) throw new ChannelDriverError("missing_credentials", "Sign in with lark-cli to load conversations");
-    return [];
-  }
-  if (deadline !== undefined && Date.now() >= deadline) {
-    if (options.strict) throw new ChannelDriverError("sync_failed", "Conversation options timed out");
-    return [];
-  }
   try {
-    const remaining = deadline
-      ? Math.max(500, deadline - Date.now())
-      : 30_000;
-    const client = catalogLarkClient(options, Math.min(30_000, remaining));
-    return await client.listAllChats(CATALOG_CHAT_PAGES, undefined, {
-      deadline,
+    const source = catalogTokenSource(options);
+    if (!(await catalogSignedIn(source))) {
+      if (options.strict) throw catalogAuthError();
+      return [];
+    }
+    const timeoutMs = Math.min(
+      30_000,
+      Math.max(500, options.budget_ms ?? CATALOG_PAGE_BUDGET_MS),
+    );
+    const page = await catalogLarkClient(options, source, timeoutMs).listChats({
+      page_size: 50,
     });
+    return page.items;
   } catch (error) {
+    if (isCatalogUnauthenticated(error)) {
+      if (options.strict) throw catalogAuthError();
+      return [];
+    }
     if (options.strict) throw error;
     return [];
   }
 }
 
 /**
- * One install-picker request. A fresh complete directory is sliced in memory.
- * Browsing fetches one source page. A name search keeps walking only while
- * this pass still has no match, and stops when a page has something to show,
- * the source ends, or the budget runs out. The 40-page census stays off this path.
+ * One install-picker request. Browse is a list page. A name is a native
+ * group search plus a p2p contact search, not a walk of GET /chats.
  */
-export async function listFeishuCatalogChatPage(options: {
-  command?: string;
-  env?: NodeJS.ProcessEnv;
-  spawn?: FeishuSpawn;
-  now?: () => number;
+export async function listFeishuCatalogChatPage(options: CatalogClientOptions & {
   query?: string;
   cursor?: string;
   limit?: number;
@@ -138,44 +135,45 @@ export async function listFeishuCatalogChatPage(options: {
 } = {}): Promise<{ chats: FeishuChat[]; next_cursor?: string }> {
   const limit = clampPageLimit(options.limit);
   const kinds = options.kinds?.length ? options.kinds : undefined;
-  const query = options.query?.trim().toLowerCase() ?? "";
-  const deadline = Date.now() + CATALOG_PAGE_BUDGET_MS;
-  const probe = await probeLarkCli(options);
-  if (!larkCliReady(probe)) {
-    if (options.strict) {
-      throw new ChannelDriverError("missing_credentials", "Sign in with lark-cli to load conversations");
-    }
+  const query = options.query?.trim() ?? "";
+  const source = catalogTokenSource(options);
+  if (!(await catalogSignedIn(source))) {
+    if (options.strict) throw catalogAuthError();
     return { chats: [] };
   }
   const client = catalogLarkClient(
     options,
-    Math.min(30_000, Math.max(500, deadline - Date.now())),
+    source,
+    Math.min(30_000, Math.max(500, CATALOG_PAGE_BUDGET_MS)),
   );
-  const cached = client.peekCachedChats(CATALOG_CHAT_PAGES, kinds);
-  if (cached && (options.cursor === undefined || options.cursor.startsWith("c:"))) {
-    return pageCachedChats(cached, query, options.cursor, limit);
-  }
-  if (options.cursor?.startsWith("c:")) {
-    return { chats: [] };
-  }
-  if (!query) {
-    const token = options.cursor?.startsWith("p:") ? options.cursor.slice(2) : undefined;
+  try {
+    if (query) {
+      return await searchCatalogChats(client, {
+        query,
+        cursor: catalogSearchCursor(options.cursor),
+        limit,
+        kinds,
+      });
+    }
+    const token = browsePageToken(options.cursor);
     const page = await client.listChats({
       page_size: limit,
       page_token: token,
       types: kinds,
-      names: !kinds || kinds.includes("p2p"),
     });
-    const next = page.has_more && page.page_token ? `p:${page.page_token}` : undefined;
+    const next =
+      page.has_more && page.page_token ? `p:${page.page_token}` : undefined;
     return {
-      chats: page.items,
+      chats: page.items.slice(0, limit),
       next_cursor: next && next !== options.cursor ? fitCursor(next) : undefined,
     };
+  } catch (error) {
+    if (isCatalogUnauthenticated(error)) {
+      if (options.strict) throw catalogAuthError();
+      return { chats: [] };
+    }
+    throw error;
   }
-  return scanCatalogChats(
-    catalogLarkClient(options, Math.min(Math.max(500, deadline - Date.now()), CATALOG_PAGE_TIMEOUT_MS)),
-    { query, cursor: options.cursor, limit, kinds, deadline },
-  );
 }
 
 export function resetLarkCliProbeCache(): void {
@@ -206,167 +204,220 @@ async function runLarkCliProbe(options: {
   }
 }
 
-function catalogLarkClient(
-  options: {
-    command?: string;
-    env?: NodeJS.ProcessEnv;
-    spawn?: FeishuSpawn;
-  },
-  timeoutMs: number,
-): LarkCliClient {
+function catalogTokenSource(options: CatalogClientOptions): FeishuUserTokenSource {
+  if (options.userToken) {
+    return options.userToken;
+  }
   const command = options.command ?? options.env?.REGENIC_LARK_CLI;
-  return new LarkCliClient({
+  return createLarkUserTokenSource({
     command,
     env: options.env,
-    spawn: options.spawn,
-    timeout_ms: timeoutMs,
-    // Tests inject spawn and stay on the CLI. The install picker uses the
-    // same user-token HTTP path as message sync, without a long token refresh.
-    userToken: options.spawn
-      ? undefined
-      : createLarkUserTokenSource({
-          command,
-          env: options.env,
-          spawn: spawnLarkProcess,
-          refreshTimeoutMs: CATALOG_TOKEN_REFRESH_MS,
-        }),
+    spawn: options.spawn ?? spawnLarkProcess,
+    refreshWaitMs: CATALOG_TOKEN_REFRESH_MS,
+    now: options.now,
   });
 }
 
-function pageCachedChats(
-  chats: FeishuChat[],
-  query: string,
-  cursor: string | undefined,
-  limit: number,
-): { chats: FeishuChat[]; next_cursor?: string } {
-  const matched = query ? chats.filter((chat) => chatMatchesQuery(chat, query)) : chats;
-  const offset = cacheOffset(cursor);
-  const page = matched.slice(offset, offset + limit);
-  const next = offset + limit;
-  return {
-    chats: page,
-    next_cursor: next < matched.length ? fitCursor(`c:${next}`) : undefined,
-  };
+async function catalogSignedIn(source: FeishuUserTokenSource): Promise<boolean> {
+  const identity = await source.identity();
+  if (!identity) {
+    return false;
+  }
+  return Boolean(await source.token());
 }
 
-async function scanCatalogChats(
+function catalogAuthError(): ChannelDriverError {
+  return new ChannelDriverError(
+    "missing_credentials",
+    "Sign in with lark-cli to load conversations",
+  );
+}
+
+function isCatalogUnauthenticated(error: unknown): boolean {
+  return (
+    error instanceof FeishuApiError &&
+    error.message.includes("user token is unavailable")
+  );
+}
+
+function catalogLarkClient(
+  options: CatalogClientOptions,
+  userToken: FeishuUserTokenSource,
+  timeoutMs: number,
+): LarkCliClient {
+  return new LarkCliClient({
+    command: options.command ?? options.env?.REGENIC_LARK_CLI,
+    env: options.env,
+    spawn: options.spawn,
+    timeout_ms: timeoutMs,
+    userToken,
+    fetch: options.fetch,
+    httpOnly: true,
+  });
+}
+
+async function searchCatalogChats(
   client: LarkCliClient,
   input: {
     query: string;
     cursor?: string;
     limit: number;
     kinds?: FeishuChatMode[];
-    deadline: number;
   },
 ): Promise<{ chats: FeishuChat[]; next_cursor?: string }> {
-  const position = searchPosition(input.cursor);
-  let token = position.token;
-  let skip = position.skip;
-  const matches: FeishuChat[] = [];
+  const wantsGroup = !input.kinds || input.kinds.includes("group");
+  const wantsP2p = !input.kinds || input.kinds.includes("p2p");
+  const position = parseFindCursor(input.cursor);
+  const needGroup = wantsGroup && (input.cursor ? position.group : true);
+  const needP2p = wantsP2p && (input.cursor ? position.p2p : true);
+  const groupWork: Promise<FeishuChatPage> = needGroup
+    ? client.searchJoinedChats({
+        query: input.query,
+        page_size: input.limit,
+        page_token: position.group_token,
+      })
+    : Promise.resolve({ items: [], has_more: false });
+  const p2pWork: Promise<FeishuChat[]> = needP2p
+    ? client.searchP2pChats({
+        query: input.query,
+        page_size: Math.min(input.limit, 30),
+      })
+    : Promise.resolve([]);
+  const [groupResult, p2pResult] = await Promise.allSettled([groupWork, p2pWork]);
+  const people: FeishuChat[] = [];
+  const groups: FeishuChat[] = [];
   const seen = new Set<string>();
-  for (let page = 0; page < CATALOG_CHAT_PAGES && matches.length < input.limit; page += 1) {
-    if (page > 0 && Date.now() >= input.deadline) {
-      break;
-    }
-    let listed;
-    try {
-      listed = await client.listChats({
-        page_size: 100,
-        page_token: token,
-        types: input.kinds,
-        names: !input.kinds || input.kinds.includes("p2p"),
-      });
-    } catch (error) {
-      if (matches.length > 0) {
-        break;
-      }
-      throw error;
-    }
-    const found = listed.items.filter((chat) => chatMatchesQuery(chat, input.query));
-    let index = skip;
-    while (index < found.length && matches.length < input.limit) {
-      const chat = found[index];
-      index += 1;
+  let groupMore = false;
+  let groupToken: string | undefined;
+  let retryGroup = false;
+  let retryP2p = false;
+  let groupError: unknown;
+  let p2pError: unknown;
+  if (p2pResult.status === "fulfilled") {
+    for (const chat of p2pResult.value) {
       if (seen.has(chat.chat_id)) {
         continue;
       }
       seen.add(chat.chat_id);
-      matches.push(chat);
+      people.push(chat);
     }
-    if (index < found.length) {
-      return {
-        chats: matches,
-        next_cursor: cursorAfter(input.cursor, encodeSearch(token, index)),
-      };
-    }
-    if (!listed.has_more || !listed.page_token) {
-      return { chats: matches };
-    }
-    // A match is enough to answer this pause. Later pages wait for another request.
-    if (matches.length > 0) {
-      return {
-        chats: matches,
-        next_cursor: cursorAfter(input.cursor, encodeSearch(listed.page_token, 0)),
-      };
-    }
-    token = listed.page_token;
-    skip = 0;
+  } else {
+    p2pError = p2pResult.reason;
+    retryP2p = needP2p;
   }
-  return {
-    chats: matches,
-    next_cursor: cursorAfter(input.cursor, token ? encodeSearch(token, skip) : undefined),
-  };
-}
-
-function chatMatchesQuery(chat: FeishuChat, query: string): boolean {
-  if (!query) {
-    return true;
+  if (groupResult.status === "fulfilled") {
+    for (const chat of groupResult.value.items) {
+      if (seen.has(chat.chat_id)) {
+        continue;
+      }
+      seen.add(chat.chat_id);
+      groups.push(chat);
+    }
+    groupMore = Boolean(
+      groupResult.value.has_more && groupResult.value.page_token,
+    );
+    groupToken = groupResult.value.page_token;
+  } else {
+    groupError = groupResult.reason;
+    retryGroup = needGroup;
   }
-  return (
-    chat.chat_id.toLowerCase().includes(query) ||
-    (chat.name ?? "").toLowerCase().includes(query) ||
-    feishuChatOptionLabel(chat).toLowerCase().includes(query)
+  if (people.length === 0 && groups.length === 0 && (groupError || p2pError)) {
+    throw groupError ?? p2pError;
+  }
+  const skip = position.group_skip;
+  const remainingGroups = groups.slice(skip);
+  const shownGroups = remainingGroups.slice(
+    0,
+    Math.max(0, input.limit - people.length),
   );
-}
-
-function cacheOffset(cursor: string | undefined): number {
-  if (!cursor?.startsWith("c:")) {
-    return 0;
-  }
-  const offset = Number(cursor.slice(2));
-  return Number.isInteger(offset) && offset >= 0 ? offset : 0;
-}
-
-function searchPosition(cursor: string | undefined): { token?: string; skip: number } {
-  if (!cursor?.startsWith("s:")) {
-    const token = cursor?.startsWith("p:") ? cursor.slice(2) : undefined;
-    return { token, skip: 0 };
-  }
-  const rest = cursor.slice(2);
-  const split = rest.indexOf(":");
-  if (split < 0) {
-    return { skip: 0 };
-  }
-  const skip = Number(rest.slice(0, split));
-  let token = "";
-  try {
-    token = decodeURIComponent(rest.slice(split + 1));
-  } catch {
-    token = "";
-  }
+  const leftover = remainingGroups.length > shownGroups.length;
   return {
-    token: token || undefined,
-    skip: Number.isInteger(skip) && skip >= 0 ? skip : 0,
+    chats: [...people, ...shownGroups],
+    next_cursor: encodeFindCursor({
+      group: leftover || groupMore || retryGroup,
+      group_token: leftover
+        ? position.group_token
+        : groupMore
+          ? groupToken
+          : retryGroup
+            ? position.group_token
+            : undefined,
+      group_skip: leftover ? skip + shownGroups.length : undefined,
+      p2p: retryP2p,
+    }),
   };
 }
 
-function encodeSearch(token: string | undefined, skip: number): string {
-  return `s:${skip}:${encodeURIComponent(token ?? "")}`;
+function catalogSearchCursor(cursor: string | undefined): string | undefined {
+  if (!cursor || cursor.startsWith("f:")) {
+    return cursor;
+  }
+  return undefined;
 }
 
-function cursorAfter(current: string | undefined, next: string | undefined): string | undefined {
-  const fitted = fitCursor(next);
-  return fitted && fitted !== current ? fitted : undefined;
+function browsePageToken(cursor: string | undefined): string | undefined {
+  if (cursor?.startsWith("p:")) {
+    return cursor.slice(2) || undefined;
+  }
+  return undefined;
+}
+
+function parseFindCursor(cursor: string | undefined): {
+  group: boolean;
+  p2p: boolean;
+  group_token?: string;
+  group_skip: number;
+} {
+  if (!cursor?.startsWith("f:")) {
+    return { group: true, p2p: true, group_skip: 0 };
+  }
+  let group = false;
+  let p2p = false;
+  let group_token: string | undefined;
+  let group_skip = 0;
+  for (const part of cursor.slice(2).split("|")) {
+    if (part === "u") {
+      p2p = true;
+      continue;
+    }
+    if (part.startsWith("s:")) {
+      const skip = Number(part.slice(2));
+      if (Number.isInteger(skip) && skip > 0) {
+        group_skip = skip;
+      }
+      continue;
+    }
+    if (part === "g" || part.startsWith("g:")) {
+      group = true;
+      if (part.startsWith("g:")) {
+        try {
+          group_token = decodeURIComponent(part.slice(2)) || undefined;
+        } catch {
+          group_token = undefined;
+        }
+      }
+    }
+  }
+  return { group, p2p, group_token, group_skip };
+}
+
+function encodeFindCursor(input: {
+  group?: boolean;
+  p2p?: boolean;
+  group_token?: string;
+  group_skip?: number;
+}): string | undefined {
+  const parts: string[] = [];
+  if (input.group) {
+    parts.push(`g:${encodeURIComponent(input.group_token ?? "")}`);
+    if (input.group_skip && input.group_skip > 0) {
+      parts.push(`s:${input.group_skip}`);
+    }
+  }
+  if (input.p2p) {
+    parts.push("u");
+  }
+  return fitCursor(parts.length > 0 ? `f:${parts.join("|")}` : undefined);
 }
 
 function fitCursor(cursor: string | undefined): string | undefined {
