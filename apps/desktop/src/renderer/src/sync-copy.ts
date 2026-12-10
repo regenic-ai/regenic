@@ -152,9 +152,9 @@ export function syncProgressSummary(
       : t("sync.coverageSoFar", { count: sync.discovered });
   }
   return t("sync.coverage", {
-    discovered: sync.catalog_complete
-      ? sync.discovered
-      : `${sync.discovered}+`,
+    discovered: sync.catalog_scanning
+      ? `${sync.discovered}+`
+      : sync.discovered,
     bootstrap_pending: sync.bootstrap_pending,
     steady: sync.steady,
   });
@@ -170,7 +170,7 @@ export function syncProgressTone(
     return "ok";
   }
   if (
-    !sync.catalog_complete ||
+    sync.catalog_scanning ||
     sync.bootstrap_pending > 0 ||
     sync.media_pending > 0
   ) {
@@ -196,6 +196,7 @@ export function aggregateInstallationSync(
     backfilling: items.reduce((sum, item) => sum + item.backfilling, 0),
     media_pending: items.reduce((sum, item) => sum + item.media_pending, 0),
     catalog_complete: items.every((item) => item.catalog_complete),
+    catalog_scanning: items.some((item) => item.catalog_scanning),
     bootstrap_pending: items.reduce((sum, item) => sum + item.bootstrap_pending, 0),
     steady: items.reduce((sum, item) => sum + item.steady, 0),
   };

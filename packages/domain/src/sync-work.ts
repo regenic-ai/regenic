@@ -113,6 +113,12 @@ export interface ClaimSyncWork {
   lanes?: SyncLane[];
   /** Background planner rows only; never steal a user-visible sync run. */
   unassigned?: boolean;
+  /**
+   * History claims only. Keep about half the slots for streams that have
+   * not imported a page. The rest stay with chats already paging backward.
+   * An empty side takes the whole claim. Other lanes ignore this.
+   */
+  reserve_first_page?: boolean;
 }
 
 export interface RenewSyncWork {

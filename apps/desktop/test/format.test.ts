@@ -275,6 +275,7 @@ describe("sync coverage copy", () => {
       backfilling: 8,
       media_pending: 0,
       catalog_complete: false,
+      catalog_scanning: true,
       bootstrap_pending: 94,
       steady: 26,
     };
@@ -312,7 +313,7 @@ describe("sync coverage copy", () => {
     assert.equal(syncProgressTone({ ...sync, media_pending: 3 }), "warn");
     assert.equal(
       syncProgressSummary({ ...sync, media_pending: 3 }),
-      "889+ found · 0 loading older messages · 889 current",
+      "889 found · 0 loading older messages · 889 current",
     );
     assert.equal(
       syncProgressSummary(sync),
@@ -321,6 +322,48 @@ describe("sync coverage copy", () => {
     setActiveLocale("zh");
     try {
       assert.equal(syncProgressSummary(sync), "目前发现的 889 个都已跟上");
+    } finally {
+      setActiveLocale("en");
+    }
+  });
+
+  it("says found-so-far until a census finishes, and adds a plus only while a page is in hand", () => {
+    const sync: SyncProgressView = {
+      discovered: 12,
+      seeded: 8,
+      unseeded: 0,
+      backfilling: 4,
+      media_pending: 0,
+      catalog_complete: false,
+      catalog_scanning: false,
+      bootstrap_pending: 4,
+      steady: 8,
+    };
+    assert.equal(
+      syncProgressSummary(sync),
+      "12 found · 4 loading older messages · 8 current",
+    );
+    assert.equal(syncProgressTone(sync), "warn");
+    const settled = {
+      ...sync,
+      seeded: 12,
+      backfilling: 0,
+      bootstrap_pending: 0,
+      steady: 12,
+    };
+    assert.equal(syncProgressSummary(settled), "Up to date with all 12 found so far");
+    assert.equal(syncProgressTone(settled), "ok");
+    assert.equal(
+      syncProgressSummary({ ...settled, catalog_complete: true }),
+      "12 up to date",
+    );
+    setActiveLocale("zh");
+    try {
+      assert.equal(syncProgressSummary(settled), "目前发现的 12 个都已跟上");
+      assert.equal(
+        syncProgressSummary({ ...settled, catalog_complete: true }),
+        "12 个已跟上",
+      );
     } finally {
       setActiveLocale("en");
     }

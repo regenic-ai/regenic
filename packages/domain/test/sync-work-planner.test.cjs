@@ -10,6 +10,8 @@ const {
   membersMissingLatestWork,
   needsCatalogDueWork,
   fairSelectSyncWork,
+  historyClaimIsFirstPage,
+  selectHistoryClaim,
   owedSyncLanes,
   mediaPendingAfterPush,
   phaseAfterPush,
@@ -204,7 +206,21 @@ describe("due-work planner", () => {
         members: [member("hot")],
         catalog: { complete: false },
       }),
+      false,
+    );
+    assert.equal(
+      needsCatalogDueWork({
+        members: [member("hot")],
+        catalog: { complete: false, cursor: "p2" },
+      }),
       true,
+    );
+    assert.equal(
+      needsCatalogDueWork({
+        member_count: 4,
+        catalog: null,
+      }),
+      false,
     );
     assert.equal(
       needsCatalogDueWork({
@@ -590,6 +606,43 @@ describe("owed sync lanes", () => {
     assert.equal(mediaPendingAfterPush({ reported: false, polls: true }), false);
     assert.equal(mediaPendingAfterPush({ polls: true }), null);
     assert.equal(mediaPendingAfterPush({ reported: true, polls: false }), null);
+  });
+
+  it("keeps half a history claim for chats that have not imported a page", () => {
+    const firstPage = [
+      { id: "new-1" },
+      { id: "new-2" },
+      { id: "new-3" },
+      { id: "new-4" },
+    ];
+    const backfill = [
+      { id: "old-1" },
+      { id: "old-2" },
+      { id: "old-3" },
+      { id: "old-4" },
+    ];
+    assert.deepEqual(
+      selectHistoryClaim({ firstPage, backfill }, 4).map((item) => item.id),
+      ["new-1", "new-2", "old-1", "old-2"],
+    );
+    assert.deepEqual(
+      selectHistoryClaim({ firstPage: [], backfill }, 4).map((item) => item.id),
+      ["old-1", "old-2", "old-3", "old-4"],
+    );
+    assert.deepEqual(
+      selectHistoryClaim({ firstPage, backfill: [] }, 4).map((item) => item.id),
+      ["new-1", "new-2", "new-3", "new-4"],
+    );
+    assert.equal(historyClaimIsFirstPage(null), true);
+    assert.equal(historyClaimIsFirstPage({ phase: "unseeded" }), true);
+    assert.equal(
+      historyClaimIsFirstPage({ phase: "history", history_cursor: "older" }),
+      false,
+    );
+    assert.equal(
+      historyClaimIsFirstPage({ phase: "history" }),
+      true,
+    );
   });
 
   it("fairly rotates claimed history across installations", () => {

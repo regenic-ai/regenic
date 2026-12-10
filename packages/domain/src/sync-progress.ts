@@ -1,3 +1,4 @@
+import { catalogCursorOutstanding } from "./sync-catalog";
 import type {
   SyncCatalogMember,
   SyncCatalogView,
@@ -12,7 +13,10 @@ export interface SyncProgressView {
   unseeded: number;
   backfilling: number;
   media_pending: number;
+  /** A directory census finished. This is the full set, not "no page is in flight". */
   catalog_complete: boolean;
+  /** A directory page token is stored, so the walk is still finding conversations. */
+  catalog_scanning: boolean;
   /** Streams still in one-time seed or history backfill. */
   bootstrap_pending: number;
   /** Streams on ongoing live/steady tail only. */
@@ -27,6 +31,7 @@ export function emptySyncProgress(): SyncProgressView {
     backfilling: 0,
     media_pending: 0,
     catalog_complete: false,
+    catalog_scanning: false,
     bootstrap_pending: 0,
     steady: 0,
   };
@@ -90,6 +95,7 @@ export function summarizeSyncProgress(
     backfilling,
     media_pending: mediaPending,
     catalog_complete: catalog.catalog?.complete === true,
+    catalog_scanning: catalogCursorOutstanding(catalog.catalog),
     bootstrap_pending: lifecycle.bootstrap_pending,
     steady: lifecycle.steady,
   };
@@ -121,6 +127,7 @@ export function aggregateSyncProgress(
     backfilling: active.reduce((sum, item) => sum + item.backfilling, 0),
     media_pending: active.reduce((sum, item) => sum + item.media_pending, 0),
     catalog_complete: active.every((item) => item.catalog_complete),
+    catalog_scanning: active.some((item) => item.catalog_scanning),
     bootstrap_pending: active.reduce((sum, item) => sum + item.bootstrap_pending, 0),
     steady: active.reduce((sum, item) => sum + item.steady, 0),
   };

@@ -1,3 +1,4 @@
+import { catalogScanDue } from "./sync-catalog";
 import {
   SYNC_CATALOG_STREAM,
   UNSEEN_SEED_PER_TICK,
@@ -254,14 +255,14 @@ export function catalogDueWork(input: {
 export function needsCatalogDueWork(view: {
   members?: readonly Pick<SyncCatalogMember, "stream_key">[];
   member_count?: number;
-  catalog?: { complete: boolean } | null;
+  catalog?: { complete: boolean; cursor?: string | null } | null;
 }): boolean {
   const count =
     view.member_count ??
     (view.members ?? []).filter(
       (member) => member.stream_key && member.stream_key !== SYNC_CATALOG_STREAM,
     ).length;
-  return count === 0 || view.catalog == null || view.catalog.complete !== true;
+  return catalogScanDue({ memberCount: count, catalog: view.catalog });
 }
 
 /** Lanes that mean this plane already has durable work and must not re-plan. */
@@ -287,6 +288,70 @@ export function seedLaneForGap(input: {
     return input.gap.missing_lane;
   }
   return (input.policy ?? DEFAULT_HISTORY_POLICY) === "backfill" ? "history" : null;
+}
+
+/**
+ * A history row whose stream has not stored a page yet.
+ * Directory members still in `unseeded` are the common case. A push can also
+ * open history before any cursor exists, and that first page shares this pool.
+ * A stored live or history cursor means a page is already imported.
+ */
+export function historyClaimIsFirstPage(
+  state?: {
+    phase?: string | null;
+    live_cursor?: string | null;
+    history_cursor?: string | null;
+  } | null,
+): boolean {
+  if (!state || state.phase === "unseeded") {
+    return true;
+  }
+  return !state.live_cursor?.trim() && !state.history_cursor?.trim();
+}
+
+/**
+ * Work-conserving split of one history claim.
+ * Chats that still need a first page keep about half the slots when backfill
+ * is also waiting. An empty side gives its slots to the other, so a quiet
+ * directory still spends the whole claim on older pages. One slot stays with
+ * backfill when both sides are waiting; the first page takes it only when
+ * nothing else is due.
+ */
+export function selectHistoryClaim<T>(
+  pools: { firstPage: readonly T[]; backfill: readonly T[] },
+  limit: number,
+): T[] {
+  const slots = Math.max(0, Math.floor(limit));
+  if (slots === 0) {
+    return [];
+  }
+  const reserve = Math.min(pools.firstPage.length, Math.floor(slots / 2));
+  const backfill = pools.backfill.slice(0, slots - reserve);
+  const firstPage = pools.firstPage.slice(0, slots - backfill.length);
+  return [...firstPage, ...backfill];
+}
+
+/** How many ordered rows to read from each history side before the split. */
+export function historyClaimSampleLimit(limit: number): number {
+  const slots = Math.max(0, Math.floor(limit));
+  return Math.min(Math.max(slots * 2, slots), 128);
+}
+
+/**
+ * Fair across installations inside each side, then reserve first-page slots.
+ * Callers pass each side already ordered by priority, due time, and age.
+ */
+export function takeHistoryClaim<T extends { installation_id: string }>(
+  rows: { firstPage: readonly T[]; backfill: readonly T[] },
+  limit: number,
+): T[] {
+  return selectHistoryClaim(
+    {
+      firstPage: fairSelectSyncWork(rows.firstPage, limit),
+      backfill: fairSelectSyncWork(rows.backfill, limit),
+    },
+    limit,
+  );
 }
 
 /**

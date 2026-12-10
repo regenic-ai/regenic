@@ -54,6 +54,8 @@ import {
   releaseHistoryPhase,
   syncWorkEnsurePlan,
   dueSyncWorkId,
+  historyClaimSampleLimit,
+  takeHistoryClaim,
   assertAttemptSettlementBinding,
   assertAttemptInstallationBinding,
   assertSyncPageAttemptBinding,
@@ -1173,51 +1175,106 @@ function enqueueSyncWorkUnlocked(db: Database.Database, input: EnqueueSyncWork):
     return findSyncWork(db, input.id)!;
   }
 
+const HISTORY_FIRST_PAGE_SQL = `(
+  s.installation_id IS NULL
+  OR s.phase = 'unseeded'
+  OR (
+    COALESCE(TRIM(s.live_cursor), '') = ''
+    AND COALESCE(TRIM(s.history_cursor), '') = ''
+  )
+)`;
+
+function reservesHistoryFirstPage(input: ClaimSyncWork): boolean {
+  return (
+    input.reserve_first_page === true &&
+    (input.lanes?.length ?? 0) > 0 &&
+    input.lanes!.every((lane) => lane === "history")
+  );
+}
+
+function listSqliteClaimCandidates(
+  db: Database.Database,
+  input: ClaimSyncWork,
+  limit: number,
+  phaseSql?: string,
+): Array<{ id: string; installation_id: string }> {
+  if (!Number.isInteger(limit) || limit < 1) {
+    return [];
+  }
+  const clauses = [
+    `(
+      (w.status = 'pending' AND w.next_due_at <= ?)
+      OR
+      (w.status = 'running' AND w.lease_expires_at <= ?)
+    )`,
+    `(w.run_id IS NULL OR r.status IN ('queued', 'running'))`,
+  ];
+  const params: unknown[] = [input.now, input.now];
+  if (input.work_id) {
+    clauses.push(`w.id = ?`);
+    params.push(input.work_id);
+  }
+  if (input.installation_id) {
+    clauses.push(`w.installation_id = ?`);
+    params.push(input.installation_id);
+  }
+  if (input.lanes?.length) {
+    clauses.push(`w.lane IN (${input.lanes.map(() => "?").join(", ")})`);
+    params.push(...input.lanes);
+  }
+  if (input.unassigned) {
+    clauses.push(`w.run_id IS NULL`);
+  }
+  if (phaseSql) {
+    clauses.push(phaseSql);
+  }
+  params.push(Math.min(limit, 1_000));
+  const stateJoin = phaseSql
+    ? `LEFT JOIN connector_sync_state s
+         ON s.installation_id = w.installation_id
+        AND s.stream_key = w.stream_key`
+    : "";
+  return db
+    .prepare(
+      `
+        SELECT w.id, w.installation_id
+        FROM connector_sync_work w
+        LEFT JOIN sync_runs r ON r.id = w.run_id
+        ${stateJoin}
+        WHERE ${clauses.join(" AND ")}
+        ORDER BY w.priority DESC, w.next_due_at, w.created_at, w.id
+        LIMIT ?
+      `,
+    )
+    .all(...params) as Array<{ id: string; installation_id: string }>;
+}
+
+function selectSqliteClaimIds(db: Database.Database, input: ClaimSyncWork): string[] {
+  if (!reservesHistoryFirstPage(input)) {
+    return listSqliteClaimCandidates(db, input, input.limit).map((row) => row.id);
+  }
+  const sample = historyClaimSampleLimit(input.limit);
+  return takeHistoryClaim(
+    {
+      firstPage: listSqliteClaimCandidates(db, input, sample, HISTORY_FIRST_PAGE_SQL),
+      backfill: listSqliteClaimCandidates(
+        db,
+        input,
+        sample,
+        `NOT ${HISTORY_FIRST_PAGE_SQL}`,
+      ),
+    },
+    input.limit,
+  ).map((row) => row.id);
+}
+
 export async function claimSyncWork(db: Database.Database, input: ClaimSyncWork): Promise<SyncWorkRecord[]> {
     
     if (!Number.isInteger(input.limit) || input.limit < 1) {
       return [];
     }
     const claim = db.transaction(() => {
-      const clauses = [
-        `(
-          (w.status = 'pending' AND w.next_due_at <= ?)
-          OR
-          (w.status = 'running' AND w.lease_expires_at <= ?)
-        )`,
-        `(w.run_id IS NULL OR r.status IN ('queued', 'running'))`,
-      ];
-      const params: unknown[] = [input.now, input.now];
-      if (input.work_id) {
-        clauses.push(`w.id = ?`);
-        params.push(input.work_id);
-      }
-      if (input.installation_id) {
-        clauses.push(`w.installation_id = ?`);
-        params.push(input.installation_id);
-      }
-      if (input.lanes?.length) {
-        clauses.push(
-          `w.lane IN (${input.lanes.map(() => "?").join(", ")})`,
-        );
-        params.push(...input.lanes);
-      }
-      if (input.unassigned) {
-        clauses.push(`w.run_id IS NULL`);
-      }
-      params.push(Math.min(input.limit, 1_000));
-      const ids = db
-        .prepare(
-          `
-            SELECT w.id
-            FROM connector_sync_work w
-            LEFT JOIN sync_runs r ON r.id = w.run_id
-            WHERE ${clauses.join(" AND ")}
-            ORDER BY w.priority DESC, w.next_due_at, w.created_at, w.id
-            LIMIT ?
-          `,
-        )
-        .all(...params) as Array<{ id: string }>;
+      const ids = selectSqliteClaimIds(db, input);
       if (ids.length === 0) {
         return [];
       }
@@ -1232,7 +1289,7 @@ export async function claimSyncWork(db: Database.Database, input: ClaimSyncWork)
           WHERE id = ?
         `,
       );
-      for (const { id } of ids) {
+      for (const id of ids) {
         update.run(input.owner, leaseExpiresAt, input.now, id);
       }
       db
@@ -1250,8 +1307,8 @@ export async function claimSyncWork(db: Database.Database, input: ClaimSyncWork)
               )
           `,
         )
-        .run(input.now, input.now, ...ids.map((item) => item.id));
-      return ids.map(({ id }) => findSyncWork(db, id)!);
+        .run(input.now, input.now, ...ids);
+      return ids.map((id) => findSyncWork(db, id)!);
     });
     return claim.immediate();
   }
@@ -1486,17 +1543,23 @@ export async function getSyncCatalogHead(db: Database.Database, installationId: 
     const cursor = db
       .prepare(
         `
-          SELECT complete, generation, updated_at
+          SELECT complete, generation, updated_at, cursor_value
           FROM connector_catalog_cursors
           WHERE installation_id = ?
         `,
       )
       .get(installationId) as
-      | { complete: number; generation: number; updated_at: string }
+      | {
+          complete: number;
+          generation: number;
+          updated_at: string;
+          cursor_value: string | null;
+        }
       | undefined;
     return {
       member_count: Number(count.n),
       has_cursor: cursor != null,
+      page_cursor: Boolean(cursor?.cursor_value?.trim()),
       complete: cursor?.complete === 1,
       generation: cursor?.generation ?? 1,
       ...(cursor ? { updated_at: cursor.updated_at } : {}),
@@ -1575,17 +1638,10 @@ export async function noteSyncCatalogStream(db: Database.Database, input: NoteSy
       return;
     }
     const write = db.transaction(() => {
-      db.prepare(
-        `
-          INSERT INTO connector_catalog_cursors (
-            installation_id, cursor_value, complete, generation, updated_at
-          ) VALUES (?, NULL, 0, 1, ?)
-          ON CONFLICT(installation_id) DO NOTHING
-        `,
-      ).run(input.installation_id, input.now);
       const cursor = db.prepare(
         `SELECT generation FROM connector_catalog_cursors WHERE installation_id = ?`,
-      ).get(input.installation_id) as { generation: number };
+      ).get(input.installation_id) as { generation: number } | undefined;
+      const generation = cursor?.generation ?? 0;
       db.prepare(
         `
           INSERT INTO connector_stream_members (
@@ -1602,7 +1658,7 @@ export async function noteSyncCatalogStream(db: Database.Database, input: NoteSy
         streamKey,
         input.thread_id ?? null,
         input.label ?? null,
-        cursor.generation,
+        generation,
         input.now,
         input.now,
       );
