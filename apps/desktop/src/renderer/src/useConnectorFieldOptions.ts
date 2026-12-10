@@ -66,7 +66,7 @@ export function useConnectorFieldOptions(
     query,
     setQuery,
     page: scoped.page,
-    pending: field.dynamic_options && enabled && (state.requestKey !== requestKey || state.pending),
+    pending: Boolean(field.dynamic_options && enabled && (state.requestKey !== requestKey || state.pending)),
     error: state.requestKey === requestKey && state.error,
     retry: () => setState((current) => ({
       ...current, requestKey, cursor: undefined,
