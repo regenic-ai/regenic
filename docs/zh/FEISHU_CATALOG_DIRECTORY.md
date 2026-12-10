@@ -142,7 +142,7 @@ lark-cli  登录、DPoP、把轮换后的 token 写回钥匙串
 | 点「加载更多」 | 同一浏览的下一页 | 同一接口 + 上次的 `page_token` |
 | 输入群名 | 一次查找 | `POST /im/v2/chats/search`，`search_types` 仅已加入的群 |
 | 输入单聊对方名 | 一次搜人 | `POST /contact/v3/users/search`，`has_contact=true`，只用带 `p2p_chat_id` 的行 |
-| 群和单聊都勾了，再搜 | 群搜与人搜**并行**，按 `chat_id` 去重 | 两条语义，一次响应。任一侧失败而另一侧有结果时仍返回结果，并保留失败侧 cursor 或错误，不要整页 502 |
+| 群和单聊都勾了，再搜 | 群搜与人搜**并行**，按 `chat_id` 去重 | 两条语义，一次响应。两侧 `page_size` 之和 ≤ 内核 `limit`（默认对半，人搜最多 30）；合并后仍截到 `limit`。任一侧失败而另一侧有结果时仍返回结果，并保留失败侧 cursor 或错误，不要整页 502 |
 | 搜完仍有下一页 | 返回 `next_cursor`，文案是「继续查找」 | 群搜用飞书 `page_token`；人搜的 `has_more` 在 CLI 语义里是「收窄关键词」，不要伪装成目录下一页 |
 | 未登录 | `missing_credentials` | 不发飞书请求 |
 

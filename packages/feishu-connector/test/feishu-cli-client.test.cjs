@@ -1932,6 +1932,51 @@ describe("LarkCliClient", () => {
     resetFeishuChatListCache();
   });
 
+  it("keeps a mixed search page within the kernel option limit", async () => {
+    resetFeishuChatListCache();
+    const sizes = [];
+    const fetch = async (url, init) => {
+      const parsed = new URL(url);
+      const pageSize = Number(parsed.searchParams.get("page_size"));
+      sizes.push({ path: parsed.pathname, pageSize });
+      const items = Array.from({ length: pageSize }, (_, index) => {
+        if (parsed.pathname.endsWith("/im/v2/chats/search")) {
+          return {
+            chat_id: `oc_group_${index}`,
+            name: `群${index}`,
+            chat_mode: "DEFAULT",
+            chat_status: "normal",
+          };
+        }
+        return {
+          id: `ou_${index}`,
+          name: `人${index}`,
+          meta_data: { chat_id: `oc_p2p_${index}` },
+        };
+      });
+      return jsonOk({
+        code: 0,
+        data: { items, has_more: parsed.pathname.endsWith("/im/v2/chats/search") },
+      });
+    };
+    const page = await listFeishuCatalogChatPage({
+      query: "李",
+      limit: 50,
+      userToken: signedInToken(),
+      fetch,
+      async spawn() {
+        throw new Error("catalog search must not spawn CLI");
+      },
+    });
+    const requested = sizes.reduce((sum, item) => sum + item.pageSize, 0);
+    assert.equal(sizes.length, 2);
+    assert.ok(requested <= 50);
+    assert.ok(page.chats.length <= 50);
+    assert.ok(page.chats.some((chat) => chat.chat_mode === "group"));
+    assert.ok(page.chats.some((chat) => chat.chat_mode === "p2p"));
+    resetFeishuChatListCache();
+  });
+
   it("keeps p2p hits when group search fails", async () => {
     resetFeishuChatListCache();
     const page = await listFeishuCatalogChatPage({

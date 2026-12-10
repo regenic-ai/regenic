@@ -164,7 +164,7 @@ export async function listFeishuCatalogChatPage(options: CatalogClientOptions & 
     const next =
       page.has_more && page.page_token ? `p:${page.page_token}` : undefined;
     return {
-      chats: page.items,
+      chats: page.items.slice(0, limit),
       next_cursor: next && next !== options.cursor ? fitCursor(next) : undefined,
     };
   } catch (error) {
@@ -270,17 +270,22 @@ async function searchCatalogChats(
   const position = parseFindCursor(input.cursor);
   const needGroup = wantsGroup && (input.cursor ? position.group : true);
   const needP2p = wantsP2p && (input.cursor ? position.p2p : true);
-  const groupWork: Promise<FeishuChatPage> = needGroup
+  const sizes = searchPageSizes({
+    limit: input.limit,
+    group: needGroup,
+    p2p: needP2p,
+  });
+  const groupWork: Promise<FeishuChatPage> = sizes.group > 0
     ? client.searchJoinedChats({
         query: input.query,
-        page_size: input.limit,
+        page_size: sizes.group,
         page_token: position.group_token,
       })
     : Promise.resolve({ items: [], has_more: false });
-  const p2pWork: Promise<FeishuChat[]> = needP2p
+  const p2pWork: Promise<FeishuChat[]> = sizes.p2p > 0
     ? client.searchP2pChats({
         query: input.query,
-        page_size: Math.min(input.limit, 30),
+        page_size: sizes.p2p,
       })
     : Promise.resolve([]);
   const [groupResult, p2pResult] = await Promise.allSettled([groupWork, p2pWork]);
@@ -324,7 +329,7 @@ async function searchCatalogChats(
     throw groupError ?? p2pError;
   }
   return {
-    chats,
+    chats: chats.slice(0, input.limit),
     next_cursor: encodeFindCursor({
       group: groupMore || retryGroup,
       group_token: groupMore
@@ -334,6 +339,25 @@ async function searchCatalogChats(
           : undefined,
       p2p: retryP2p,
     }),
+  };
+}
+
+function searchPageSizes(input: {
+  limit: number;
+  group: boolean;
+  p2p: boolean;
+}): { group: number; p2p: number } {
+  if (input.group && input.p2p) {
+    const p2p = Math.min(30, Math.max(1, Math.floor(input.limit / 2)));
+    const group = input.limit - p2p;
+    if (group < 1) {
+      return { group: input.limit, p2p: 0 };
+    }
+    return { group, p2p };
+  }
+  return {
+    group: input.group ? input.limit : 0,
+    p2p: input.p2p ? Math.min(input.limit, 30) : 0,
   };
 }
 
