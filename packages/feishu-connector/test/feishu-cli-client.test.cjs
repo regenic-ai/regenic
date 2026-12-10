@@ -1976,6 +1976,26 @@ describe("LarkCliClient", () => {
     assert.ok(
       page.chats.filter((chat) => chat.chat_mode === "p2p").length <= 30,
     );
+    assert.equal(page.chats[page.chats.length - 1].chat_id, "oc_group_19");
+    assert.equal(page.next_cursor, "f:g:|s:20");
+    const more = await listFeishuCatalogChatPage({
+      query: "李",
+      limit: 50,
+      cursor: page.next_cursor,
+      userToken: signedInToken(),
+      fetch,
+      async spawn() {
+        throw new Error("catalog search must not spawn CLI");
+      },
+    });
+    assert.equal(
+      sizes.filter((item) => item.path.endsWith("/contact/v3/users/search")).length,
+      1,
+    );
+    assert.deepEqual(
+      more.chats.map((chat) => chat.chat_id),
+      Array.from({ length: 30 }, (_, index) => `oc_group_${index + 20}`),
+    );
     resetFeishuChatListCache();
   });
 

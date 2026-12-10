@@ -324,17 +324,25 @@ async function searchCatalogChats(
   if (people.length === 0 && groups.length === 0 && (groupError || p2pError)) {
     throw groupError ?? p2pError;
   }
-  // People are the precise hit (at most 30). Groups fill the rest so a
-  // common character never 502s the picker, and a name is not buried.
+  const skip = position.group_skip;
+  const remainingGroups = groups.slice(skip);
+  const shownGroups = remainingGroups.slice(
+    0,
+    Math.max(0, input.limit - people.length),
+  );
+  const leftover = remainingGroups.length > shownGroups.length;
   return {
-    chats: [...people, ...groups].slice(0, input.limit),
+    chats: [...people, ...shownGroups],
     next_cursor: encodeFindCursor({
-      group: groupMore || retryGroup,
-      group_token: groupMore
-        ? groupToken
-        : retryGroup
-          ? position.group_token
-          : undefined,
+      group: leftover || groupMore || retryGroup,
+      group_token: leftover
+        ? position.group_token
+        : groupMore
+          ? groupToken
+          : retryGroup
+            ? position.group_token
+            : undefined,
+      group_skip: leftover ? skip + shownGroups.length : undefined,
       p2p: retryP2p,
     }),
   };
@@ -358,16 +366,25 @@ function parseFindCursor(cursor: string | undefined): {
   group: boolean;
   p2p: boolean;
   group_token?: string;
+  group_skip: number;
 } {
   if (!cursor?.startsWith("f:")) {
-    return { group: true, p2p: true };
+    return { group: true, p2p: true, group_skip: 0 };
   }
   let group = false;
   let p2p = false;
   let group_token: string | undefined;
+  let group_skip = 0;
   for (const part of cursor.slice(2).split("|")) {
     if (part === "u") {
       p2p = true;
+      continue;
+    }
+    if (part.startsWith("s:")) {
+      const skip = Number(part.slice(2));
+      if (Number.isInteger(skip) && skip > 0) {
+        group_skip = skip;
+      }
       continue;
     }
     if (part === "g" || part.startsWith("g:")) {
@@ -381,17 +398,21 @@ function parseFindCursor(cursor: string | undefined): {
       }
     }
   }
-  return { group, p2p, group_token };
+  return { group, p2p, group_token, group_skip };
 }
 
 function encodeFindCursor(input: {
   group?: boolean;
   p2p?: boolean;
   group_token?: string;
+  group_skip?: number;
 }): string | undefined {
   const parts: string[] = [];
   if (input.group) {
     parts.push(`g:${encodeURIComponent(input.group_token ?? "")}`);
+    if (input.group_skip && input.group_skip > 0) {
+      parts.push(`s:${input.group_skip}`);
+    }
   }
   if (input.p2p) {
     parts.push("u");

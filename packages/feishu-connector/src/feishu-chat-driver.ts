@@ -18,7 +18,6 @@ import {
 } from "@regenic/connector-contract";
 import {
   LarkCliClient,
-  feishuChatOptionLabel,
   runInLarkSlot,
   spawnLarkProcess,
   type FeishuChat,
@@ -647,9 +646,13 @@ export const feishuChatDriver: ChannelDriver = {
 };
 
 function catalogChatOption(chat: FeishuChat) {
+  const name = chat.name?.trim() || chat.chat_id;
   return {
     value: chat.chat_id,
-    label: feishuChatOptionLabel(chat),
+    label: {
+      key: chat.chat_mode === "p2p" ? "option.chat.p2p" : "option.chat.group",
+      params: { name },
+    },
     kind: chat.chat_mode === "p2p" ? "p2p" : "group",
     title: chat.name?.trim() || undefined,
   };
