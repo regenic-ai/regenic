@@ -24,6 +24,7 @@ import {
   rankedHeadCorpusFilters,
   rankedHeadQueryWhere,
   rankedMatchOrderSql,
+  type ContextSearchAfter,
   type ContextSearchSort,
   authorityEventsAfterSql,
   authorityHeadPageSql,
@@ -268,7 +269,13 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
   }
 
   async matchRanked(
-    input: RankedHeadQuery & { query: string; limit: number; offset?: number; sort?: ContextSearchSort },
+    input: RankedHeadQuery & {
+      query: string;
+      limit: number;
+      offset?: number;
+      sort?: ContextSearchSort;
+      search_after?: ContextSearchAfter;
+    },
   ): Promise<RankedLexicalMatchResult> {
     const status = await this.getStatus(input.org_id);
     if (!status.available || !status.generation) {
@@ -279,8 +286,16 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     const limit = Number.isSafeInteger(input.limit) && input.limit > 0 ? input.limit : 0;
     const sort = input.sort === "newest" || input.sort === "oldest" ? input.sort : "relevance";
     const offset = Number.isSafeInteger(input.offset) && (input.offset ?? 0) > 0 ? input.offset! : 0;
+    const searchAfter = input.search_after;
+    if (searchAfter && (
+      sort === "relevance"
+      || !searchAfter.event_id.trim()
+      || !Number.isFinite(Date.parse(searchAfter.occurred_at))
+    )) {
+      throw new Error("Invalid chronological search boundary");
+    }
     if (hasRankedHeadQueryFilters(input.filters) || sort !== "relevance" || offset > 0) {
-      return this.matchRankedScoped(input, status.generation, expression, limit, sort, offset);
+      return this.matchRankedScoped(input, status.generation, expression, limit, sort, offset, searchAfter);
     }
     const counts = this.database.prepare(`
       SELECT
@@ -320,6 +335,7 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     limit: number,
     sort: ContextSearchSort = "relevance",
     offset = 0,
+    searchAfter?: ContextSearchAfter,
   ): RankedLexicalMatchResult {
     const where = rankedHeadQueryWhere(input.org_id, input.filters);
     const order = rankedMatchOrderSql(sort);
@@ -360,6 +376,20 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
         // this boundary SQLite can choose the occurred_at index first and test
         // every event against FTS, turning a selective lookup into an org scan.
         const direction = sort === "newest" ? "DESC" : "ASC";
+        const after = searchAfter
+          ? {
+              sql: sort === "newest"
+                ? `AND (
+                    julianday(e.occurred_at) < julianday(?)
+                    OR (julianday(e.occurred_at) = julianday(?) AND hits.event_id > ?)
+                  )`
+                : `AND (
+                    julianday(e.occurred_at) > julianday(?)
+                    OR (julianday(e.occurred_at) = julianday(?) AND hits.event_id > ?)
+                  )`,
+              params: [searchAfter.occurred_at, searchAfter.occurred_at, searchAfter.event_id],
+            }
+          : { sql: "", params: [] };
         matched = this.database.prepare(`
             WITH lexical_hits AS MATERIALIZED (
               SELECT d.event_id, d.content_hash
@@ -375,10 +405,19 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
             JOIN regenic_auth.events e
               ON e.id = hits.event_id AND e.content_hash = hits.content_hash
             WHERE ${where.sql}
+            ${after.sql}
             ORDER BY julianday(e.occurred_at) ${direction}, hits.event_id
             LIMIT ?
             OFFSET ?
-          `).all(expression, input.org_id, generation, ...where.params, limit, offset) as LexicalKeyRow[];
+          `).all(
+            expression,
+            input.org_id,
+            generation,
+            ...where.params,
+            ...after.params,
+            limit,
+            offset,
+          ) as LexicalKeyRow[];
       } else if (expression && limit > 0) {
         matched = this.database.prepare(`
             SELECT d.event_id, d.content_hash

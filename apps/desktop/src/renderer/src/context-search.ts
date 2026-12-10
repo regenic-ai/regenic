@@ -230,7 +230,12 @@ export function mergeSearchMessages<T extends { occurred_at: string; event_id: s
 
 /** Appends one stable search page without duplicating an Event already displayed. */
 export function mergeSearchResults<T extends PersonalContextSearchResult>(current: T, incoming: T): T {
-  if (current.read_epoch !== incoming.read_epoch || current.snapshot_id !== incoming.snapshot_id) {
+  const sameSession = current.search_session !== undefined
+    && current.search_session === incoming.search_session;
+  if (!sameSession && (
+    current.read_epoch !== incoming.read_epoch
+    || current.snapshot_id !== incoming.snapshot_id
+  )) {
     return incoming;
   }
   const byId = new Map(current.items.map((item) => [item.event_id, item]));
@@ -244,6 +249,11 @@ export function mergeSearchResults<T extends PersonalContextSearchResult>(curren
     degradation_flags: [...new Set([...current.degradation_flags, ...incoming.degradation_flags])],
     truncated: incoming.truncated,
     has_more: incoming.has_more,
+    exhausted: incoming.exhausted,
+    ...(incoming.result_limit === undefined
+      ? { result_limit: undefined }
+      : { result_limit: incoming.result_limit }),
+    ...(incoming.search_session ? { search_session: incoming.search_session } : {}),
     ...(incoming.next_cursor ? { next_cursor: incoming.next_cursor } : { next_cursor: undefined }),
   };
 }
@@ -267,21 +277,9 @@ export function mergeSearchConversations(
       const rightAt = right.messages[0]?.occurred_at ?? "";
       return leftAt.localeCompare(rightAt);
     });
-    const gaps = [...previous.continuation.gaps, ...next.continuation.gaps];
-    const leftLast = windows[0]?.messages.at(-1);
-    const rightFirst = windows[1]?.messages[0];
-    if (
-      leftLast && rightFirst
-      && `${leftLast.occurred_at}\u0000${leftLast.event_id}` <
-        `${rightFirst.occurred_at}\u0000${rightFirst.event_id}`
-      && !messages.some((message) =>
-        message.event_id !== leftLast.event_id
-        && message.event_id !== rightFirst.event_id
-        && message.occurred_at >= leftLast.occurred_at
-        && message.occurred_at <= rightFirst.occurred_at)
-    ) {
-      gaps.push({ after: searchBoundaryOf(leftLast), before: searchBoundaryOf(rightFirst) });
-    }
+    const gaps = next.continuation.gaps_authoritative
+      ? [...next.continuation.gaps]
+      : [...previous.continuation.gaps, ...next.continuation.gaps];
     const anchors = [...new Set([...previous.anchor_event_ids, ...next.anchor_event_ids])]
       .sort((left, right) =>
         (rankByEventId.get(left) ?? Number.MAX_SAFE_INTEGER)
@@ -295,6 +293,7 @@ export function mergeSearchConversations(
         before: windows[0]?.continuation.before ?? null,
         after: windows.at(-1)?.continuation.after ?? null,
         gaps: dedupeSearchGaps(gaps),
+        ...(next.continuation.gaps_authoritative ? { gaps_authoritative: true } : {}),
       },
     });
   }

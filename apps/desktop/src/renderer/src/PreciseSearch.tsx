@@ -128,6 +128,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   const [loadingNextPage, setLoadingNextPage] = useState(false);
   const [nextPageError, setNextPageError] = useState<string | null>(null);
+  const [nextPageNeedsRefresh, setNextPageNeedsRefresh] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const openPending = useRef<AbortController | null>(null);
   const morePending = useRef<AbortController | null>(null);
@@ -149,6 +150,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
       nextPending.current?.abort(); nextPending.current = null;
       setBusy(false); setResult(null); setCards([]); setError(null);
       setOpening(null); setLoadingMore(null); setLoadingNextPage(false); setNextPageError(null);
+      setNextPageNeedsRefresh(false);
       setElapsed(null); setStartedAt(null);
       setSearchingQuery(""); setSubmittedFilters(null);
       submittedInput.current = null;
@@ -167,6 +169,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
 
   function cancel() {
     pending.current?.abort(); pending.current = null; setBusy(false);
+    nextPending.current?.abort(); nextPending.current = null; setLoadingNextPage(false);
   }
 
   function chooseSort(value: SearchSort) {
@@ -199,7 +202,8 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
     const controller = new AbortController();
     pending.current = controller;
     setResult(null); setCards([]); setError(null); setBusy(true);
-    setOpening(null); setLoadingMore(null); setLoadingNextPage(false); setNextPageError(null); setElapsed(null);
+    setOpening(null); setLoadingMore(null); setLoadingNextPage(false); setNextPageError(null);
+    setNextPageNeedsRefresh(false); setElapsed(null);
     setStartedAt(Date.now()); setSearchingQuery(text.trim());
     const started = performance.now();
     try {
@@ -250,12 +254,12 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
     const current = result;
     const input = submittedInput.current;
     const cursor = current?.next_cursor;
-    if (!current?.has_more || !cursor || !input || busy || loadingNextPage) return;
-    nextPending.current?.abort();
+    if (!current?.has_more || !cursor || !input || busy || nextPending.current) return;
     const controller = new AbortController();
     nextPending.current = controller;
     setLoadingNextPage(true);
     setNextPageError(null);
+    setNextPageNeedsRefresh(false);
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
       const next = await searchPersonalContext({ ...input, cursor }, signal);
@@ -266,7 +270,12 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
       setCards((existing) => mergeSearchConversations(existing, next.conversations, ranks));
     } catch (caught) {
       if (!controller.signal.aborted && nextPending.current === controller) {
-        setNextPageError(caught instanceof Error ? caught.message : t("search.failed"));
+        if (caught instanceof KernelRequestError && caught.code === "context_changed") {
+          setNextPageError(t("search.resultsChanged"));
+          setNextPageNeedsRefresh(true);
+        } else {
+          setNextPageError(caught instanceof Error ? caught.message : t("search.failed"));
+        }
       }
     } finally {
       if (nextPending.current === controller) {
@@ -742,16 +751,21 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
                 {loadingNextPage ? <span>{t("search.loadingMoreResults")}</span>
                   : nextPageError ? (
                     <>
-                      <span>{t("search.loadMoreFailed")}</span>
-                      <button type="button" className="ghost" onClick={() => void loadNextPage()}>
-                        {t("search.retryLoadMore")}
+                      <span>{nextPageNeedsRefresh ? nextPageError : t("search.loadMoreFailed")}</span>
+                      <button type="button" className="ghost" onClick={() =>
+                        nextPageNeedsRefresh ? void search() : void loadNextPage()}>
+                        {t(nextPageNeedsRefresh ? "search.refreshResults" : "search.retryLoadMore")}
                       </button>
                     </>
                   ) : result.has_more ? (
                     <button type="button" className="ghost" onClick={() => void loadNextPage()}>
                       {t("search.loadMoreResults")}
                     </button>
-                  ) : <span>{result.truncated ? t("search.truncated") : t("search.allResultsShown")}</span>}
+                  ) : <span>{result.exhausted
+                    ? t("search.allResultsShown")
+                    : result.result_limit
+                      ? format(t("search.rankedResultsShown"), { limit: result.result_limit })
+                      : t("search.truncated")}</span>}
               </div>
             ) : null}
           </>

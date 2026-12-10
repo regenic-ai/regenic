@@ -26,6 +26,7 @@ import {
   planContextSearchQuery,
   searchAnswerConversations,
   searchAnswerSegments,
+  searchBoundaryOf,
   searchElapsedSeconds,
   searchTimingRows,
   searchFileType,
@@ -402,7 +403,7 @@ test("search result pages merge by event and conversation without changing rank 
   const result = (items: Array<{ event_id: string; rank: number }>, hasMore: boolean) => ({
     request_id: "r", snapshot_id: "s", read_epoch: "e", retrieval_profile: "p",
     generation: null, coverage: null, degradation_flags: [], truncated: hasMore,
-    has_more: hasMore, ...(hasMore ? { next_cursor: "next" } : {}),
+    has_more: hasMore, exhausted: !hasMore, ...(hasMore ? { next_cursor: "next" } : {}),
     items: items.map((item) => ({
       ...item, content_hash: item.event_id, source: "chat", occurred_at: "2026-01-01T00:00:00.000Z",
       snippet: item.event_id, snippet_start: 0, snippet_end: item.event_id.length, evidence: [],
@@ -415,6 +416,16 @@ test("search result pages merge by event and conversation without changing rank 
   assert.deepEqual(merged.items.map((item) => item.event_id), ["a", "b"]);
   assert.equal(merged.has_more, false);
   assert.equal(merged.next_cursor, undefined);
+  const acrossSnapshots = mergeSearchResults(
+    { ...result([{ event_id: "a", rank: 1 }], true), search_session: "session" },
+    {
+      ...result([{ event_id: "b", rank: 2 }], false),
+      snapshot_id: "s2",
+      read_epoch: "e2",
+      search_session: "session",
+    },
+  );
+  assert.deepEqual(acrossSnapshots.items.map((item) => item.event_id), ["a", "b"]);
 
   const message = (id: string, minute: number) => ({
     event_id: id,
@@ -436,6 +447,24 @@ test("search result pages merge by event and conversation without changing rank 
   assert.equal(conversations.length, 1);
   assert.deepEqual(conversations[0].anchor_event_ids, ["a", "b"]);
   assert.deepEqual(conversations[0].messages.map((entry) => entry.event_id), ["a", "b"]);
+  assert.deepEqual(conversations[0].continuation.gaps, []);
+
+  const authoritative = mergeSearchConversations(
+    [{
+      ...card("a", [message("a", 1)]),
+      continuation: {
+        before: null,
+        after: null,
+        gaps: [{ after: searchBoundaryOf(message("a", 1)), before: searchBoundaryOf(message("b", 2)) }],
+      },
+    }],
+    [{
+      ...card("b", [message("b", 2)]),
+      continuation: { before: null, after: null, gaps: [], gaps_authoritative: true },
+    }],
+    new Map([["a", 1], ["b", 2]]),
+  );
+  assert.deepEqual(authoritative[0].continuation.gaps, []);
 });
 
 test("search answers send visible cards and turn resolved [n] markers into citations", () => {

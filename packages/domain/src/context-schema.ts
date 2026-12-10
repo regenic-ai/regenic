@@ -244,6 +244,10 @@ export const ContextRequestSchema: z.ZodType<ContextRequest> = z
     query: querySchema.optional(),
     search_kind: z.enum(["all", "messages", "files"]).optional(),
     search_sort: z.enum(CONTEXT_SEARCH_SORTS).optional(),
+    search_after: z.object({
+      occurred_at: timestampSchema,
+      event_id: nonEmptyStringSchema,
+    }).strict().optional(),
     anchors: z
       .array(z.object({ kind: z.enum(CONTEXT_ANCHOR_KINDS), id: nonEmptyStringSchema }).strict())
       .max(100)
@@ -272,6 +276,13 @@ export const ContextRequestSchema: z.ZodType<ContextRequest> = z
     }
     if (request.requested_kinds && hasDuplicates(request.requested_kinds)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["requested_kinds"], message: "Requested kinds must be unique" });
+    }
+    if (request.search_after && request.search_sort !== "newest" && request.search_sort !== "oldest") {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["search_after"],
+        message: "Search after requires chronological search",
+      });
     }
   });
 

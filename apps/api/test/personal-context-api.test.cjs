@@ -929,6 +929,7 @@ describe("personal context API", () => {
     assert.equal(second.conversations.length, 1);
     assert.deepEqual(second.conversations[0].anchor_event_ids, [second.items[0].event_id]);
     assert.equal(second.has_more, false);
+    assert.equal(second.exhausted, true);
     assert.equal(second.next_cursor, undefined);
 
     const mismatched = await postJson(`${origin}/v1/me/context/search/expand`, {
@@ -942,6 +943,56 @@ describe("personal context API", () => {
       cursor: "not-a-cursor",
     });
     assert.equal(malformed.response.status, 400, malformed.text);
+  });
+  it("uses chronological search-after pages and reports cross-page gaps from the thread store", async () => {
+    const root = await createRoot();
+    const { origin } = await startApi(
+      root,
+      { driver: "none" },
+      undefined,
+      ingestConversationEvidence,
+    );
+    const request = {
+      query: "selected",
+      sort: "newest",
+      limit: 1,
+      context: { before: 0, after: 0, reply_depth: 0, max_messages: 1 },
+    };
+    const first = JSON.parse((await postJson(
+      `${origin}/v1/me/context/search/expand`,
+      request,
+    )).text);
+    assert.equal(first.has_more, true);
+    assert.equal(first.exhausted, false);
+    assert.equal(typeof first.search_session, "string");
+    assert.equal(first.conversations[0].continuation.gaps_authoritative, true);
+
+    const secondResponse = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      cursor: first.next_cursor,
+    });
+    assert.equal(secondResponse.response.status, 200, secondResponse.text);
+    const second = JSON.parse(secondResponse.text);
+    assert.equal(second.items[0].rank, 2);
+    assert.notEqual(second.items[0].event_id, first.items[0].event_id);
+    assert.equal(second.search_session, first.search_session);
+    assert.equal(second.has_more, false);
+    assert.equal(second.exhausted, true);
+    assert.equal(second.result_limit, undefined);
+    assert.equal(second.conversations[0].continuation.gaps_authoritative, true);
+    assert.deepEqual(second.conversations[0].continuation.gaps, []);
+
+    const separatedRequest = { ...request, query: "Alice" };
+    const separatedFirst = JSON.parse((await postJson(
+      `${origin}/v1/me/context/search/expand`,
+      separatedRequest,
+    )).text);
+    const separatedSecond = JSON.parse((await postJson(
+      `${origin}/v1/me/context/search/expand`,
+      { ...separatedRequest, cursor: separatedFirst.next_cursor },
+    )).text);
+    assert.equal(separatedSecond.conversations[0].continuation.gaps_authoritative, true);
+    assert.equal(separatedSecond.conversations[0].continuation.gaps.length, 1);
   });
   it("expands around attachment-only neighbors instead of failing the search", async () => {
     const root = await createRoot();

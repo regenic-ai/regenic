@@ -127,6 +127,7 @@ export class IndexedEventRetriever implements ContextRetriever {
       ...(plan.request.search_sort && plan.request.search_sort !== "relevance"
         ? { sort: plan.request.search_sort }
         : {}),
+      ...(plan.request.search_after ? { search_after: plan.request.search_after } : {}),
       stamp: scope.stamp,
     });
     const flags = rankedDegradation(result);
@@ -183,6 +184,7 @@ export class IndexedEventRetriever implements ContextRetriever {
         authority_path: scope.authority_path,
         ...(plan.request.filters ? { filters: plan.request.filters } : {}),
         ...(plan.request.search_sort ? { sort: plan.request.search_sort } : {}),
+        ...(plan.request.search_after ? { search_after: plan.request.search_after } : {}),
         stamp: scope.stamp,
       });
       flags = rankedDegradation(result);

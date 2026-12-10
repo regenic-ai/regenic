@@ -86,6 +86,7 @@ export interface ContextLexicalIndex {
       limit: number;
       offset?: number;
       sort?: import("./context-request").ContextSearchSort;
+      search_after?: import("./context-request").ContextSearchAfter;
     },
   ): Promise<RankedLexicalMatchResult>;
   /**

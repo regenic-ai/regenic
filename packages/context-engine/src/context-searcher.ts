@@ -5,6 +5,7 @@ import {
   timeSearchStageSync,
   type ContextEngine,
   type ContextRequest,
+  type ContextSearchAfter,
   type EvidenceReference,
   type ContextSearchMatch,
   type SearchTiming,
@@ -38,6 +39,7 @@ export interface ContextSearchResult {
 export function contextSearchRequest(
   input: unknown,
   authority: Pick<ContextRequest, "id" | "org_id" | "principal">,
+  searchAfter?: ContextSearchAfter,
 ): ContextRequest {
   const parsed = ContextSearchInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -54,6 +56,7 @@ export function contextSearchRequest(
     query: body.query.trim(),
     search_kind: body.kind ?? "all",
     ...(body.sort && body.sort !== "relevance" ? { search_sort: body.sort } : {}),
+    ...(searchAfter ? { search_after: searchAfter } : {}),
     ...(body.filters ? { filters: body.filters } : {}),
     temporal: { mode: "current" },
     // Interactive pages keep the established 8k budget. A continuation seed asks

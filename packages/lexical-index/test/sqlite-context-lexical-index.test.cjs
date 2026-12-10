@@ -14,6 +14,7 @@ const {
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const HASH_C = "c".repeat(64);
+const HASH_D = "d".repeat(64);
 const roots = [];
 
 afterEach(async () => {
@@ -530,6 +531,7 @@ describe("SQLite Context lexical index", () => {
     `);
     const scope = JSON.stringify(["scope"]);
     insertEvent.run("event-a", "message-a", HASH_A, scope, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    insertEvent.run("event-aa", "message-aa", HASH_D, scope, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
     insertEvent.run("event-b", "message-b", HASH_B, scope, "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
     authority.prepare(`
       INSERT INTO source_heads (org_id, source, external_id, current_event_id)
@@ -538,14 +540,20 @@ describe("SQLite Context lexical index", () => {
     authority.prepare(`
       INSERT INTO source_heads (org_id, source, external_id, current_event_id)
       VALUES ('example-org', 'synthetic', ?, ?)
+    `).run("message-aa", "event-aa");
+    authority.prepare(`
+      INSERT INTO source_heads (org_id, source, external_id, current_event_id)
+      VALUES ('example-org', 'synthetic', ?, ?)
     `).run("message-b", "event-b");
     const insertBlob = authority.prepare("INSERT INTO blobs (content_hash, media_type) VALUES (?, 'text/plain')");
     insertBlob.run(HASH_A);
+    insertBlob.run(HASH_D);
     insertBlob.run(HASH_B);
     const index = new SqliteContextLexicalIndex(join(dir, "lexical.db"));
     try {
       await index.replaceOrganization(replacement([
         { event_id: "event-a", content_hash: HASH_A, text: "alpha report" },
+        { event_id: "event-aa", content_hash: HASH_D, text: "alpha report" },
         { event_id: "event-b", content_hash: HASH_B, text: "alpha report" },
       ]));
       const query = {
@@ -565,7 +573,31 @@ describe("SQLite Context lexical index", () => {
         (await index.matchRanked({ ...query, sort: "newest", offset: 1 })).matched.map((key) => key.event_id),
         ["event-a"],
       );
-      const offsetHash = "d".repeat(64);
+      assert.deepEqual(
+        (await index.matchRanked({
+          ...query,
+          sort: "newest",
+          search_after: { occurred_at: "2026-12-01T00:00:00.000Z", event_id: "event-b" },
+        })).matched.map((key) => key.event_id),
+        ["event-a"],
+      );
+      assert.deepEqual(
+        (await index.matchRanked({
+          ...query,
+          sort: "oldest",
+          search_after: { occurred_at: "2026-01-01T00:00:00.000Z", event_id: "event-a" },
+        })).matched.map((key) => key.event_id),
+        ["event-aa"],
+      );
+      assert.deepEqual(
+        (await index.matchRanked({
+          ...query,
+          sort: "oldest",
+          search_after: { occurred_at: "2026-01-01T00:00:00.000Z", event_id: "event-aa" },
+        })).matched.map((key) => key.event_id),
+        ["event-b"],
+      );
+      const offsetHash = "e".repeat(64);
       insertEvent.run("event-offset", "message-offset", HASH_C, scope, "2026-01-01T08:00:00.000+08:00", "2026-01-01T00:00:00.000Z");
       insertEvent.run("event-later", "message-later", offsetHash, scope, "2026-01-01T01:00:00.000Z", "2026-01-01T01:00:00.000Z");
       authority.prepare(`
@@ -580,6 +612,7 @@ describe("SQLite Context lexical index", () => {
       insertBlob.run(offsetHash);
       await index.replaceOrganization(replacement([
         { event_id: "event-a", content_hash: HASH_A, text: "alpha report" },
+        { event_id: "event-aa", content_hash: HASH_D, text: "alpha report" },
         { event_id: "event-b", content_hash: HASH_B, text: "alpha report" },
         { event_id: "event-offset", content_hash: HASH_C, text: "beta report" },
         { event_id: "event-later", content_hash: offsetHash, text: "beta report" },

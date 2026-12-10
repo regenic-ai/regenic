@@ -57,6 +57,12 @@ export const CONTEXT_SEARCH_SORTS = ["relevance", "newest", "oldest"] as const;
 
 export type ContextSearchSort = (typeof CONTEXT_SEARCH_SORTS)[number];
 
+/** Exclusive search-after boundary for chronological search. */
+export interface ContextSearchAfter {
+  occurred_at: string;
+  event_id: string;
+}
+
 export interface ContextRequest {
   schema_version: typeof CONTEXT_REQUEST_SCHEMA_VERSION;
   id: string;
@@ -69,6 +75,8 @@ export interface ContextRequest {
   search_kind?: import("./context-search").ContextSearchKind;
   /** Present only for newest or oldest. Relevance stays omitted so existing request hashes hold. */
   search_sort?: ContextSearchSort;
+  /** Internal chronological page boundary. Public search input uses an opaque cursor instead. */
+  search_after?: ContextSearchAfter;
   anchors?: ContextAnchor[];
   filters?: ContextRequestFilters;
   temporal: ContextTemporalSelection;

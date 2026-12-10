@@ -274,7 +274,12 @@ export class DeterministicContextEngine implements ContextEngine {
     });
     const readEpoch = `authorized-stamp:${stamp}:${policyHash}`;
     const requested = Math.max(stableRequest.budget.max_items, stableRequest.budget.max_raw_evidence);
-    const limit = Math.min(200, Math.max(50, requested * 10));
+    // Relevance needs an oversized pool for lexical/vector fusion. A chronological
+    // page is already totally ordered by the index, so retrieving beyond the
+    // requested lookahead only rematerializes later pages and delays the first one.
+    const limit = isChronologicalSearchSort(stableRequest.search_sort)
+      ? requested
+      : Math.min(200, Math.max(50, requested * 10));
     const loaded = new Map<string, AuthorizedContextSourceEvent>();
     const materialize: ContextEventMaterializer = async (eventIds) => {
       const unique = [...new Set(eventIds)];
