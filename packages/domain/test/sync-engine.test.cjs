@@ -54,6 +54,37 @@ function stateMap(entries) {
 }
 
 describe("push catalog notes", () => {
+  it("drops a push-only chat when the first census leaves it out", () => {
+    const noted = noteSyncCatalogStream(emptySyncCatalog("feishu-1"), {
+      installation_id: "feishu-1",
+      stream_key: "room-9",
+      thread_id: "feishu:room-9",
+      now: "2026-11-16T00:00:00.000Z",
+    });
+    assert.equal(noted.members[0].generation, 0);
+    const page = applySyncCatalogMembers(noted, {
+      installation_id: "feishu-1",
+      members: [{ stream_key: "chat:kept", thread_id: "feishu:kept" }],
+      now: "2026-11-16T00:01:00.000Z",
+      next_cursor: "p2",
+      complete: false,
+    });
+    assert.equal(
+      page.members.find((item) => item.stream_key === "room-9").generation,
+      0,
+    );
+    const done = applySyncCatalogMembers(page, {
+      installation_id: "feishu-1",
+      members: [{ stream_key: "chat:kept", thread_id: "feishu:kept" }],
+      now: "2026-11-16T00:02:00.000Z",
+      complete: true,
+    });
+    assert.deepEqual(
+      done.members.map((item) => item.stream_key),
+      ["chat:kept"],
+    );
+  });
+
   it("does not open an incomplete census for the first push", () => {
     const noted = noteSyncCatalogStream(emptySyncCatalog("feishu-1"), {
       installation_id: "feishu-1",

@@ -1550,7 +1550,7 @@ export async function noteSyncCatalogStream(db: PgSql, input: NoteSyncCatalogStr
         `SELECT generation FROM connector_catalog_cursors WHERE installation_id = $1`,
         [input.installation_id],
       );
-      const generation = cursor.rows[0]?.generation ?? 1;
+      const generation = cursor.rows[0]?.generation ?? 0;
       await db.execute(
         `
           INSERT INTO connector_stream_members (

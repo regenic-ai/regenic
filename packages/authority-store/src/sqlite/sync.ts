@@ -1641,7 +1641,7 @@ export async function noteSyncCatalogStream(db: Database.Database, input: NoteSy
       const cursor = db.prepare(
         `SELECT generation FROM connector_catalog_cursors WHERE installation_id = ?`,
       ).get(input.installation_id) as { generation: number } | undefined;
-      const generation = cursor?.generation ?? 1;
+      const generation = cursor?.generation ?? 0;
       db.prepare(
         `
           INSERT INTO connector_stream_members (

@@ -81,7 +81,10 @@ export function noteSyncCatalogStream(
   if (!streamKey || streamKey === SYNC_CATALOG_STREAM) {
     return current;
   }
-  const generation = current.catalog?.generation ?? 1;
+  // No snapshot yet sits at generation 0. The first census starts at 1 and
+  // drops chats the directory never listed. Sharing generation 1 with that
+  // walk would keep a push-only chat after the census finished.
+  const generation = current.catalog?.generation ?? 0;
   const prev = current.members.find((member) => member.stream_key === streamKey);
   const nextMember: SyncCatalogMember = {
     installation_id: input.installation_id,

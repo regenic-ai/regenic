@@ -78,6 +78,38 @@ describe("SQLite durable sync work", () => {
     assert.equal(head.member_count, 1);
     const catalog = await store.getSyncCatalog(installation.id);
     assert.equal(catalog.catalog, null);
+    assert.equal(catalog.members[0]?.generation, 0);
+    store.close();
+  });
+
+  it("drops a push-only member when the first census leaves it out", async () => {
+    const root = await createRoot();
+    const store = new SqliteAuthorityStore(join(root, "authority.db"));
+    await seedInstallation(store);
+    await store.noteSyncCatalogStream({
+      installation_id: installation.id,
+      stream_key: "room-9",
+      thread_id: "fake-poll:room-9",
+      now: "2026-11-16T00:01:00.000Z",
+    });
+    await store.applySyncCatalogPage({
+      installation_id: installation.id,
+      members: [{ stream_key: "chat:kept", thread_id: "fake-poll:kept" }],
+      now: "2026-11-16T00:02:00.000Z",
+      next_cursor: "p2",
+      complete: false,
+    });
+    await store.applySyncCatalogPage({
+      installation_id: installation.id,
+      members: [{ stream_key: "chat:kept", thread_id: "fake-poll:kept" }],
+      now: "2026-11-16T00:03:00.000Z",
+      complete: true,
+    });
+    const catalog = await store.getSyncCatalog(installation.id);
+    assert.deepEqual(
+      catalog.members.map((item) => item.stream_key),
+      ["chat:kept"],
+    );
     store.close();
   });
 
