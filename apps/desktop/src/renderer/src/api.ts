@@ -1907,6 +1907,7 @@ export async function searchPersonalContext(
       app_class?: "app" | "agent" | "all";
     };
     context?: { before?: number; after?: number; reply_depth?: number; max_messages?: number };
+    cursor?: string;
   },
   signal?: AbortSignal,
 ): Promise<PersonalExpandedSearchResult> {

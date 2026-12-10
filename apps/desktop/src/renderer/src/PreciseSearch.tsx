@@ -4,6 +4,8 @@ import { MenuSelect } from "./MenuSelect";
 import {
   applySearchWindow,
   contextSearchInput,
+  mergeSearchConversations,
+  mergeSearchResults,
   SEARCH_CARD_MAX_MESSAGES,
   searchElapsedSeconds,
   searchFileType,
@@ -124,9 +126,14 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
   const [opening, setOpening] = useState<string | null>(null);
   const [cards, setCards] = useState<PersonalSearchConversation[]>([]);
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
+  const [loadingNextPage, setLoadingNextPage] = useState(false);
+  const [nextPageError, setNextPageError] = useState<string | null>(null);
   const pending = useRef<AbortController | null>(null);
   const openPending = useRef<AbortController | null>(null);
   const morePending = useRef<AbortController | null>(null);
+  const nextPending = useRef<AbortController | null>(null);
+  const nextSentinel = useRef<HTMLDivElement | null>(null);
+  const submittedInput = useRef<Parameters<typeof searchPersonalContext>[0] | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -139,15 +146,19 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
       pending.current?.abort(); pending.current = null;
       openPending.current?.abort(); openPending.current = null;
       morePending.current?.abort(); morePending.current = null;
+      nextPending.current?.abort(); nextPending.current = null;
       setBusy(false); setResult(null); setCards([]); setError(null);
-      setOpening(null); setLoadingMore(null); setElapsed(null); setStartedAt(null);
+      setOpening(null); setLoadingMore(null); setLoadingNextPage(false); setNextPageError(null);
+      setElapsed(null); setStartedAt(null);
       setSearchingQuery(""); setSubmittedFilters(null);
+      submittedInput.current = null;
       setSubmittedSort("newest");
       setSubmittedAppClass("app");
     };
     const unsubscribe = window.regenic?.onApiOriginChanged(reset);
     return () => {
-      pending.current?.abort(); openPending.current?.abort(); morePending.current?.abort(); unsubscribe?.();
+      pending.current?.abort(); openPending.current?.abort(); morePending.current?.abort();
+      nextPending.current?.abort(); unsubscribe?.();
     };
   }, []);
 
@@ -184,10 +195,11 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
     pending.current?.abort();
     openPending.current?.abort();
     morePending.current?.abort();
+    nextPending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
     setResult(null); setCards([]); setError(null); setBusy(true);
-    setOpening(null); setLoadingMore(null); setElapsed(null);
+    setOpening(null); setLoadingMore(null); setLoadingNextPage(false); setNextPageError(null); setElapsed(null);
     setStartedAt(Date.now()); setSearchingQuery(text.trim());
     const started = performance.now();
     try {
@@ -196,6 +208,7 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
         text, filters.source, scopedThread, filters.limit, searchKind, now, searchAppClass,
         false, searchSort, filters.period ?? period,
       );
+      submittedInput.current = searchInput;
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
       const next = await searchPersonalContext(searchInput, signal).catch((caught: unknown) => {
         if (caught instanceof KernelRequestError && caught.code === "context_changed" && !signal.aborted) {
@@ -232,6 +245,47 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
       if (pending.current === controller) { pending.current = null; setBusy(false); }
     }
   }
+
+  async function loadNextPage() {
+    const current = result;
+    const input = submittedInput.current;
+    const cursor = current?.next_cursor;
+    if (!current?.has_more || !cursor || !input || busy || loadingNextPage) return;
+    nextPending.current?.abort();
+    const controller = new AbortController();
+    nextPending.current = controller;
+    setLoadingNextPage(true);
+    setNextPageError(null);
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
+      const next = await searchPersonalContext({ ...input, cursor }, signal);
+      if (controller.signal.aborted || nextPending.current !== controller) return;
+      const combined = mergeSearchResults(current, next);
+      const ranks = new Map(combined.items.map((item) => [item.event_id, item.rank]));
+      setResult(combined);
+      setCards((existing) => mergeSearchConversations(existing, next.conversations, ranks));
+    } catch (caught) {
+      if (!controller.signal.aborted && nextPending.current === controller) {
+        setNextPageError(caught instanceof Error ? caught.message : t("search.failed"));
+      }
+    } finally {
+      if (nextPending.current === controller) {
+        nextPending.current = null;
+        setLoadingNextPage(false);
+      }
+    }
+  }
+
+  useEffect(() => {
+    const sentinel = nextSentinel.current;
+    if (!sentinel || !result?.has_more || !result.next_cursor || busy || loadingNextPage || nextPageError) return;
+    const root = sentinel.closest(".search-pane-precise");
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void loadNextPage();
+    }, { root, rootMargin: "160px 0px" });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [result?.has_more, result?.next_cursor, busy, loadingNextPage, nextPageError]);
 
   async function open(
     message: { event_id: string; content_hash: string },
@@ -677,7 +731,29 @@ export function PreciseSearch({ onSettings, onOpenConversation, onLocate, locked
               ))}
               </Fragment>)}
             </ol>
-            {result.truncated ? <p className="search-footnote">{t("search.truncated")}</p> : null}
+            {result.items.length ? (
+              <div
+                ref={nextSentinel}
+                className="search-results-more"
+                role="status"
+                aria-live="polite"
+                aria-busy={loadingNextPage}
+              >
+                {loadingNextPage ? <span>{t("search.loadingMoreResults")}</span>
+                  : nextPageError ? (
+                    <>
+                      <span>{t("search.loadMoreFailed")}</span>
+                      <button type="button" className="ghost" onClick={() => void loadNextPage()}>
+                        {t("search.retryLoadMore")}
+                      </button>
+                    </>
+                  ) : result.has_more ? (
+                    <button type="button" className="ghost" onClick={() => void loadNextPage()}>
+                      {t("search.loadMoreResults")}
+                    </button>
+                  ) : <span>{result.truncated ? t("search.truncated") : t("search.allResultsShown")}</span>}
+              </div>
+            ) : null}
           </>
         ) : null}
       </div>

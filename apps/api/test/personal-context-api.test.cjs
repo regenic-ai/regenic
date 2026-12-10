@@ -896,6 +896,53 @@ describe("personal context API", () => {
       assert.equal(invalid.response.status, 400, invalid.text);
     }
   });
+  it("continues expanded search pages without repeating hits or re-expanding prior pages", async () => {
+    const root = await createRoot();
+    const { origin } = await startApi(
+      root,
+      { driver: "none" },
+      undefined,
+      ingestConversationEvidence,
+    );
+    const request = {
+      query: "selected",
+      limit: 1,
+      context: { before: 0, after: 0, reply_depth: 0, max_messages: 1 },
+    };
+    const firstResponse = await postJson(`${origin}/v1/me/context/search/expand`, request);
+    assert.equal(firstResponse.response.status, 200, firstResponse.text);
+    const first = JSON.parse(firstResponse.text);
+    assert.equal(first.items.length, 1);
+    assert.equal(first.conversations.length, 1);
+    assert.equal(first.has_more, true);
+    assert.equal(typeof first.next_cursor, "string");
+
+    const secondResponse = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      cursor: first.next_cursor,
+    });
+    assert.equal(secondResponse.response.status, 200, secondResponse.text);
+    const second = JSON.parse(secondResponse.text);
+    assert.equal(second.items.length, 1);
+    assert.notEqual(second.items[0].event_id, first.items[0].event_id);
+    assert.equal(second.items[0].rank, 2);
+    assert.equal(second.conversations.length, 1);
+    assert.deepEqual(second.conversations[0].anchor_event_ids, [second.items[0].event_id]);
+    assert.equal(second.has_more, false);
+    assert.equal(second.next_cursor, undefined);
+
+    const mismatched = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      query: "creator",
+      cursor: first.next_cursor,
+    });
+    assert.equal(mismatched.response.status, 400, mismatched.text);
+    const malformed = await postJson(`${origin}/v1/me/context/search/expand`, {
+      ...request,
+      cursor: "not-a-cursor",
+    });
+    assert.equal(malformed.response.status, 400, malformed.text);
+  });
   it("expands around attachment-only neighbors instead of failing the search", async () => {
     const root = await createRoot();
     const { origin } = await startApi(

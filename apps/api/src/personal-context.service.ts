@@ -70,6 +70,7 @@ import {
   ContextQuestionAnswerer,
   ContextQuestionError,
   type ContextAnswerResult,
+  type ContextSearchResult,
 } from "@regenic/context-engine";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { openEventAttachment } from "./attachment-file";
@@ -110,9 +111,26 @@ const DIFF_KEYS = new Set([
 ]);
 const DESKTOP_CONTEXT_CONSUMER = "desktop-context-pilot";
 const DESKTOP_CONTEXT_PURPOSE = "display context for the open personal conversation";
+const SEARCH_CONTINUATION_HITS = 100;
+const SEARCH_CONTINUATION_TTL_MS = 10 * 60 * 1000;
+const SEARCH_CONTINUATION_MAX_SESSIONS = 32;
+const SEARCH_CURSOR_MAX_LENGTH = 512;
+
+interface SearchPageContinuation {
+  has_more: boolean;
+  next_cursor?: string;
+}
+
+interface SearchContinuation {
+  fingerprint: string;
+  expires_at: number;
+  result: ContextSearchResult;
+}
 
 @Injectable()
 export class PersonalContextService {
+  private readonly searchContinuations = new Map<string, SearchContinuation>();
+
   constructor(
     @Inject(PersonalRuntimeService)
     private readonly runtime: PersonalRuntimeService,
@@ -239,8 +257,86 @@ export class PersonalContextService {
     this.projections?.noteSearchFinished();
   }
 
+  private async startSearchContinuation(
+    input: Parameters<PersonalContextService["search"]>[0],
+    fingerprint: string,
+    pageSize: number,
+  ): Promise<ContextSearchResult & SearchPageContinuation> {
+    this.pruneSearchContinuations();
+    const result = await this.search(input);
+    if (result.items.length <= pageSize) {
+      return { ...result, has_more: false };
+    }
+    const id = randomUUID();
+    this.searchContinuations.set(id, {
+      fingerprint,
+      expires_at: Date.now() + SEARCH_CONTINUATION_TTL_MS,
+      result,
+    });
+    this.pruneSearchContinuations();
+    return this.searchContinuationPage(id, 0, pageSize);
+  }
+
+  private continueSearch(
+    cursor: string,
+    fingerprint: string,
+    pageSize: number,
+  ): ContextSearchResult & SearchPageContinuation {
+    this.pruneSearchContinuations();
+    const decoded = decodeSearchCursor(cursor);
+    const continuation = this.searchContinuations.get(decoded.id);
+    if (!continuation || continuation.expires_at <= Date.now()) {
+      throw contextChanged();
+    }
+    if (continuation.fingerprint !== fingerprint) {
+      throw new PersonalContextError(
+        "invalid_request",
+        HttpStatus.BAD_REQUEST,
+        "Search cursor does not match this query",
+      );
+    }
+    if (decoded.offset < 1 || decoded.offset >= continuation.result.items.length) {
+      throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, "Invalid search cursor");
+    }
+    continuation.expires_at = Date.now() + SEARCH_CONTINUATION_TTL_MS;
+    this.searchContinuations.delete(decoded.id);
+    this.searchContinuations.set(decoded.id, continuation);
+    return this.searchContinuationPage(decoded.id, decoded.offset, pageSize);
+  }
+
+  private searchContinuationPage(
+    id: string,
+    offset: number,
+    pageSize: number,
+  ): ContextSearchResult & SearchPageContinuation {
+    const continuation = this.searchContinuations.get(id);
+    if (!continuation) throw contextChanged();
+    const end = Math.min(offset + pageSize, continuation.result.items.length);
+    const hasMore = end < continuation.result.items.length;
+    return {
+      ...continuation.result,
+      items: continuation.result.items.slice(offset, end),
+      has_more: hasMore,
+      ...(hasMore ? { next_cursor: encodeSearchCursor(id, end) } : {}),
+    };
+  }
+
+  private pruneSearchContinuations(): void {
+    const now = Date.now();
+    for (const [id, continuation] of this.searchContinuations) {
+      if (continuation.expires_at <= now) this.searchContinuations.delete(id);
+    }
+    while (this.searchContinuations.size > SEARCH_CONTINUATION_MAX_SESSIONS) {
+      const oldest = this.searchContinuations.keys().next().value as string | undefined;
+      if (!oldest) break;
+      this.searchContinuations.delete(oldest);
+    }
+  }
+
   private async searchExpandedObserved(input: unknown) {
-    const body = strictBody(input, new Set(["query", "kind", "sort", "limit", "filters", "context", "app_class"]));
+    const body = strictBody(input, new Set([
+      "query", "kind", "sort", "limit", "filters", "context", "app_class", "cursor",
+    ]));
     const appClass = requireSearchAppClass(body.app_class);
     const context = body.context === undefined
       ? {}
@@ -261,14 +357,28 @@ export class PersonalContextService {
       );
     }
     const requestedFilters = stripAppScope(body.filters);
-    const search = await this.search({
+    const cursor = optionalString(body.cursor);
+    if (cursor && cursor.length > SEARCH_CURSOR_MAX_LENGTH) {
+      throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, "Invalid search cursor");
+    }
+    const fingerprint = searchContinuationFingerprint({
       query: body.query,
-      ...(body.kind === undefined ? {} : { kind: body.kind }),
-      ...(body.sort === undefined ? {} : { sort: body.sort }),
-      limit,
+      kind: body.kind,
+      sort: body.sort,
+      filters: requestedFilters,
       app_class: appClass,
-      ...(requestedFilters === undefined ? {} : { filters: requestedFilters }),
+      context: { before, after, reply_depth: replyDepth, max_messages: maxMessages },
     });
+    const search = cursor
+      ? this.continueSearch(cursor, fingerprint, limit)
+      : await this.startSearchContinuation({
+          query: body.query,
+          ...(body.kind === undefined ? {} : { kind: body.kind }),
+          ...(body.sort === undefined ? {} : { sort: body.sort }),
+          limit: SEARCH_CONTINUATION_HITS,
+          app_class: appClass,
+          ...(requestedFilters === undefined ? {} : { filters: requestedFilters }),
+        }, fingerprint, limit);
     const messageHits = search.items.filter((hit) => !hit.matches ||
       hit.matches.some((match) => match.kind !== "file"));
     if (!messageHits.length) {
@@ -1772,6 +1882,35 @@ function contextChanged(): PersonalContextError {
     HttpStatus.CONFLICT,
     "Search results changed while expanding context; search again",
   );
+}
+
+function searchContinuationFingerprint(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function encodeSearchCursor(id: string, offset: number): string {
+  return Buffer.from(JSON.stringify({ v: 1, id, offset }), "utf8").toString("base64url");
+}
+
+function decodeSearchCursor(cursor: string): { id: string; offset: number } {
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
+      v?: unknown;
+      id?: unknown;
+      offset?: unknown;
+    };
+    if (
+      parsed.v !== 1
+      || typeof parsed.id !== "string"
+      || !parsed.id
+      || !Number.isSafeInteger(parsed.offset)
+    ) {
+      throw new Error("invalid");
+    }
+    return { id: parsed.id, offset: parsed.offset as number };
+  } catch {
+    throw new PersonalContextError("invalid_request", HttpStatus.BAD_REQUEST, "Invalid search cursor");
+  }
 }
 
 function modelError(error: unknown): PersonalContextError {

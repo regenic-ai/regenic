@@ -19,7 +19,9 @@ import {
   applySearchWindow,
   contextSearchInput,
   findMarkRanges,
+  mergeSearchConversations,
   mergeSearchMessages,
+  mergeSearchResults,
   orderedFindHits,
   planContextSearchQuery,
   searchAnswerConversations,
@@ -394,6 +396,46 @@ test("search cards load windows from their boundaries and close them when exhaus
   assert.equal(end.continuation.after, null);
   assert.equal(searchWindowRequest(end, { kind: "after" }), undefined);
   assert.deepEqual(mergeSearchMessages([message("b", 2)], [message("b", 2), message("a", 1)]).map((entry) => entry.event_id), ["a", "b"]);
+});
+
+test("search result pages merge by event and conversation without changing rank order", () => {
+  const result = (items: Array<{ event_id: string; rank: number }>, hasMore: boolean) => ({
+    request_id: "r", snapshot_id: "s", read_epoch: "e", retrieval_profile: "p",
+    generation: null, coverage: null, degradation_flags: [], truncated: hasMore,
+    has_more: hasMore, ...(hasMore ? { next_cursor: "next" } : {}),
+    items: items.map((item) => ({
+      ...item, content_hash: item.event_id, source: "chat", occurred_at: "2026-01-01T00:00:00.000Z",
+      snippet: item.event_id, snippet_start: 0, snippet_end: item.event_id.length, evidence: [],
+    })),
+  });
+  const merged = mergeSearchResults(
+    result([{ event_id: "a", rank: 1 }], true),
+    result([{ event_id: "a", rank: 1 }, { event_id: "b", rank: 2 }], false),
+  );
+  assert.deepEqual(merged.items.map((item) => item.event_id), ["a", "b"]);
+  assert.equal(merged.has_more, false);
+  assert.equal(merged.next_cursor, undefined);
+
+  const message = (id: string, minute: number) => ({
+    event_id: id,
+    occurred_at: `2026-10-20T00:0${minute}:00.000Z`,
+    external_id: id, content_hash: id, source: "chat", thread_id: "thread",
+    actor_label: null, text: id, selection_reason: "hit" as const,
+  });
+  const card = (anchor: string, messages: ReturnType<typeof message>[]) => ({
+    thread_id: "thread", title: null, channel_label: null, read_epoch: "e",
+    anchor_event_ids: [anchor], messages,
+    continuation: { before: null, after: null, gaps: [] },
+    truncated: false,
+  });
+  const conversations = mergeSearchConversations(
+    [card("a", [message("a", 1)])],
+    [card("b", [message("b", 2)])],
+    new Map([["a", 1], ["b", 2]]),
+  );
+  assert.equal(conversations.length, 1);
+  assert.deepEqual(conversations[0].anchor_event_ids, ["a", "b"]);
+  assert.deepEqual(conversations[0].messages.map((entry) => entry.event_id), ["a", "b"]);
 });
 
 test("search answers send visible cards and turn resolved [n] markers into citations", () => {

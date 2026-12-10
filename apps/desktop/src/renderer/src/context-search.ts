@@ -1,3 +1,8 @@
+import type {
+  PersonalContextSearchResult,
+  PersonalSearchConversation,
+} from "./types";
+
 export const SEARCH_CONTEXT = { before: 2, after: 2, reply_depth: 8, max_messages: 40 } as const;
 
 export interface SearchTimeRange {
@@ -221,6 +226,94 @@ export function mergeSearchMessages<T extends { occurred_at: string; event_id: s
   for (const message of incoming) byId.set(message.event_id, message);
   const key = (message: T) => `${message.occurred_at}\u0000${message.event_id}`;
   return [...byId.values()].sort((left, right) => key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0);
+}
+
+/** Appends one stable search page without duplicating an Event already displayed. */
+export function mergeSearchResults<T extends PersonalContextSearchResult>(current: T, incoming: T): T {
+  if (current.read_epoch !== incoming.read_epoch || current.snapshot_id !== incoming.snapshot_id) {
+    return incoming;
+  }
+  const byId = new Map(current.items.map((item) => [item.event_id, item]));
+  for (const item of incoming.items) {
+    const previous = byId.get(item.event_id);
+    if (!previous || item.rank < previous.rank) byId.set(item.event_id, item);
+  }
+  return {
+    ...current,
+    items: [...byId.values()].sort((left, right) => left.rank - right.rank),
+    degradation_flags: [...new Set([...current.degradation_flags, ...incoming.degradation_flags])],
+    truncated: incoming.truncated,
+    has_more: incoming.has_more,
+    ...(incoming.next_cursor ? { next_cursor: incoming.next_cursor } : { next_cursor: undefined }),
+  };
+}
+
+/** Unions page-local conversation windows into one card per thread. */
+export function mergeSearchConversations(
+  current: readonly PersonalSearchConversation[],
+  incoming: readonly PersonalSearchConversation[],
+  rankByEventId: ReadonlyMap<string, number>,
+): PersonalSearchConversation[] {
+  const byThread = new Map(current.map((card) => [card.thread_id, card]));
+  for (const next of incoming) {
+    const previous = byThread.get(next.thread_id);
+    if (!previous) {
+      byThread.set(next.thread_id, next);
+      continue;
+    }
+    const messages = mergeSearchMessages(previous.messages, next.messages);
+    const windows = [previous, next].sort((left, right) => {
+      const leftAt = left.messages[0]?.occurred_at ?? "";
+      const rightAt = right.messages[0]?.occurred_at ?? "";
+      return leftAt.localeCompare(rightAt);
+    });
+    const gaps = [...previous.continuation.gaps, ...next.continuation.gaps];
+    const leftLast = windows[0]?.messages.at(-1);
+    const rightFirst = windows[1]?.messages[0];
+    if (
+      leftLast && rightFirst
+      && `${leftLast.occurred_at}\u0000${leftLast.event_id}` <
+        `${rightFirst.occurred_at}\u0000${rightFirst.event_id}`
+      && !messages.some((message) =>
+        message.event_id !== leftLast.event_id
+        && message.event_id !== rightFirst.event_id
+        && message.occurred_at >= leftLast.occurred_at
+        && message.occurred_at <= rightFirst.occurred_at)
+    ) {
+      gaps.push({ after: searchBoundaryOf(leftLast), before: searchBoundaryOf(rightFirst) });
+    }
+    const anchors = [...new Set([...previous.anchor_event_ids, ...next.anchor_event_ids])]
+      .sort((left, right) =>
+        (rankByEventId.get(left) ?? Number.MAX_SAFE_INTEGER)
+        - (rankByEventId.get(right) ?? Number.MAX_SAFE_INTEGER));
+    byThread.set(next.thread_id, {
+      ...previous,
+      anchor_event_ids: anchors,
+      messages,
+      truncated: previous.truncated || next.truncated,
+      continuation: {
+        before: windows[0]?.continuation.before ?? null,
+        after: windows.at(-1)?.continuation.after ?? null,
+        gaps: dedupeSearchGaps(gaps),
+      },
+    });
+  }
+  return [...byThread.values()].sort((left, right) =>
+    (rankByEventId.get(left.anchor_event_ids[0] ?? "") ?? Number.MAX_SAFE_INTEGER)
+    - (rankByEventId.get(right.anchor_event_ids[0] ?? "") ?? Number.MAX_SAFE_INTEGER));
+}
+
+function dedupeSearchGaps(
+  gaps: PersonalSearchConversation["continuation"]["gaps"],
+): PersonalSearchConversation["continuation"]["gaps"] {
+  const byKey = new Map(gaps.map((gap) => [
+    `${gap.after.occurred_at}\u0000${gap.after.event_id}\u0000${gap.before.occurred_at}\u0000${gap.before.event_id}`,
+    gap,
+  ]));
+  return [...byKey.values()].sort((left, right) =>
+    `${left.after.occurred_at}\u0000${left.after.event_id}`.localeCompare(
+      `${right.after.occurred_at}\u0000${right.after.event_id}`,
+    ));
 }
 
 export type SearchWindowTarget = { kind: "before" } | { kind: "after" } | { kind: "gap"; index: number };

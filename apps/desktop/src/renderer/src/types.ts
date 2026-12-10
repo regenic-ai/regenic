@@ -616,6 +616,8 @@ export interface PersonalContextSearchResult {
   }>;
   degradation_flags: string[];
   truncated: boolean;
+  has_more: boolean;
+  next_cursor?: string;
   timing?: {
     total_ms: number;
     stages: Array<{

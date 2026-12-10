@@ -56,7 +56,15 @@ export function contextSearchRequest(
     ...(body.sort && body.sort !== "relevance" ? { search_sort: body.sort } : {}),
     ...(body.filters ? { filters: body.filters } : {}),
     temporal: { mode: "current" },
-    budget: { profile: "personal-search-v1", max_tokens: 8_000, max_items: limit, max_raw_evidence: limit },
+    // Interactive pages keep the established 8k budget. A continuation seed asks
+    // for a larger ordered hit pool, where max_items rather than text length must
+    // decide whether a later page exists.
+    budget: {
+      profile: "personal-search-v1",
+      max_tokens: limit <= 20 ? 8_000 : limit * 2_000,
+      max_items: limit,
+      max_raw_evidence: limit,
+    },
     requested_kinds: ["event"],
   };
 }
