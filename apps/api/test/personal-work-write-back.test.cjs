@@ -26,6 +26,7 @@ function recipeServiceFixture() {
     listInstallations: async () => [],
     getWorkItemByThread: async () => null,
     getConversationPref: async () => null,
+    getConversationAttributes: async () => new Map(),
     listInbox: async () => [],
     createWorkItem: async ({ item }) => {
       items.push(item);
