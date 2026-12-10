@@ -1,3 +1,4 @@
+import { catalogCoverageKnown } from "./sync-catalog";
 import type {
   SyncCatalogMember,
   SyncCatalogView,
@@ -89,7 +90,10 @@ export function summarizeSyncProgress(
     unseeded,
     backfilling,
     media_pending: mediaPending,
-    catalog_complete: catalog.catalog?.complete === true,
+    catalog_complete: catalogCoverageKnown({
+      memberCount: catalog.members.length,
+      catalog: catalog.catalog,
+    }),
     bootstrap_pending: lifecycle.bootstrap_pending,
     steady: lifecycle.steady,
   };

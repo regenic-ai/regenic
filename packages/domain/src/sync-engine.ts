@@ -1,5 +1,6 @@
 import {
   applySyncCatalogMembers,
+  catalogLaneOpen,
   emptySyncCatalog,
   noteSyncCatalogStream,
   syncStateNotedWith,
@@ -167,7 +168,10 @@ export class SyncEngine {
         }),
       );
     }
-    const catalogIncomplete = view.catalog ? !view.catalog.complete : true;
+    const catalogIncomplete = catalogLaneOpen({
+      memberCount: view.members.length,
+      catalog: view.catalog,
+    });
     return planSyncWork({
       members,
       states,
@@ -236,7 +240,10 @@ export class SyncEngine {
         }),
       );
     }
-    const catalogIncomplete = view.catalog ? !view.catalog.complete : true;
+    const catalogIncomplete = catalogLaneOpen({
+      memberCount: view.members.length,
+      catalog: view.catalog,
+    });
     return planSyncTick({
       members,
       states,
@@ -329,6 +336,7 @@ export class MemorySyncStore implements SyncStore {
           member.stream_key && member.stream_key !== SYNC_CATALOG_STREAM,
       ).length,
       has_cursor: view.catalog != null,
+      page_cursor: Boolean(view.catalog?.cursor?.trim()),
       complete: view.catalog?.complete === true,
       generation: view.catalog?.generation ?? 1,
       ...(view.catalog?.updated_at

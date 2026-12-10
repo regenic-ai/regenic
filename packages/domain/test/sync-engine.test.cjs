@@ -54,6 +54,20 @@ function stateMap(entries) {
 }
 
 describe("push catalog notes", () => {
+  it("does not open an incomplete census for the first push", () => {
+    const noted = noteSyncCatalogStream(emptySyncCatalog("feishu-1"), {
+      installation_id: "feishu-1",
+      stream_key: "room-9",
+      thread_id: "feishu:room-9",
+      now: "2026-11-16T00:00:00.000Z",
+    });
+    assert.equal(noted.catalog, null);
+    assert.deepEqual(
+      noted.members.map((item) => item.stream_key),
+      ["room-9"],
+    );
+  });
+
   it("adds a stream without opening a new census or dropping members", () => {
     const finished = applySyncCatalogMembers(emptySyncCatalog("feishu-1"), {
       installation_id: "feishu-1",
@@ -610,6 +624,43 @@ describe("sync slot pool", () => {
 });
 
 describe("sync engine", () => {
+  it("does not keep a catalog lane when known chats have no page cursor", async () => {
+    const store = new MemorySyncStore();
+    await store.noteSyncCatalogStream({
+      installation_id: "feishu-1",
+      stream_key: "room-9",
+      thread_id: "feishu:room-9",
+      now: "2026-11-16T00:00:00.000Z",
+    });
+    const engine = new SyncEngine(store, {
+      now: () => "2026-11-16T00:00:00.000Z",
+    });
+    const planned = await engine.plan({
+      installation_id: "feishu-1",
+      humanIdle: true,
+    });
+    assert.equal(planned.some((item) => item.lane === "catalog"), false);
+  });
+
+  it("keeps a catalog lane while a directory page cursor is outstanding", async () => {
+    const store = new MemorySyncStore();
+    await store.applySyncCatalogPage({
+      installation_id: "feishu-1",
+      members: [{ stream_key: "room-9", thread_id: "feishu:room-9" }],
+      now: "2026-11-16T00:00:00.000Z",
+      next_cursor: "p2",
+      complete: false,
+    });
+    const engine = new SyncEngine(store, {
+      now: () => "2026-11-16T00:00:00.000Z",
+    });
+    const planned = await engine.plan({
+      installation_id: "feishu-1",
+      humanIdle: true,
+    });
+    assert.equal(planned.some((item) => item.lane === "catalog"), true);
+  });
+
   it("pages a directory without dropping known members mid-census", async () => {
     const store = new MemorySyncStore();
     const engine = new SyncEngine(store, {
@@ -779,10 +830,24 @@ describe("sync progress", () => {
       unseeded: 1,
       backfilling: 1,
       media_pending: 1,
-      catalog_complete: false,
+      catalog_complete: true,
       bootstrap_pending: 2,
       steady: 1,
     });
+    const walking = summarizeSyncProgress(
+      {
+        members: [member("chat:1", "feishu:1")],
+        catalog: {
+          installation_id: "feishu-1",
+          complete: false,
+          cursor: "p2",
+          generation: 1,
+          updated_at: "2026-08-31T00:00:00.000Z",
+        },
+      },
+      [],
+    );
+    assert.equal(walking.catalog_complete, false);
   });
 
   it("hides coverage until a catalog page has been stored", () => {

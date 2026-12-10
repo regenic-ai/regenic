@@ -61,6 +61,82 @@ async function seedWork(store, extras = {}) {
 }
 
 describe("SQLite durable sync work", () => {
+  it("does not open an incomplete census when the first stream is a push", async () => {
+    const root = await createRoot();
+    const store = new SqliteAuthorityStore(join(root, "authority.db"));
+    await seedInstallation(store);
+    await store.noteSyncCatalogStream({
+      installation_id: installation.id,
+      stream_key: "room-9",
+      thread_id: "fake-poll:room-9",
+      now: "2026-11-16T00:01:00.000Z",
+    });
+    const head = await store.getSyncCatalogHead(installation.id);
+    assert.equal(head.has_cursor, false);
+    assert.equal(head.page_cursor, false);
+    assert.equal(head.complete, false);
+    assert.equal(head.member_count, 1);
+    const catalog = await store.getSyncCatalog(installation.id);
+    assert.equal(catalog.catalog, null);
+    store.close();
+  });
+
+  it("reserves half a history claim for chats that have not imported a page", async () => {
+    const root = await createRoot();
+    const store = new SqliteAuthorityStore(join(root, "authority.db"));
+    await seedInstallation(store);
+    const early = "2026-09-21T00:00:00.000Z";
+    const later = "2026-09-21T00:01:00.000Z";
+    for (let index = 0; index < 4; index += 1) {
+      const streamKey = `old-${index}`;
+      await store.enqueueSyncWork({
+        id: `old-work-${index}`,
+        installation_id: installation.id,
+        stream_key: streamKey,
+        lane: "history",
+        next_due_at: early,
+        generation: 1,
+        now: early,
+      });
+      await store.putSyncState({
+        installation_id: installation.id,
+        stream_key: streamKey,
+        phase: "history",
+        history_cursor: "page",
+        media_pending: false,
+        generation: 1,
+        updated_at: early,
+      });
+    }
+    for (let index = 0; index < 2; index += 1) {
+      await store.enqueueSyncWork({
+        id: `new-work-${index}`,
+        installation_id: installation.id,
+        stream_key: `new-${index}`,
+        lane: "history",
+        next_due_at: early,
+        generation: 1,
+        now: later,
+      });
+    }
+    const claimed = await store.claimSyncWork({
+      owner: "history",
+      now: later,
+      lease_ms: 30_000,
+      limit: 4,
+      lanes: ["history"],
+      unassigned: true,
+      reserve_first_page: true,
+    });
+    const ids = claimed.map((item) => item.id);
+    assert.deepEqual(ids.filter((id) => id.startsWith("new-")).sort(), [
+      "new-work-0",
+      "new-work-1",
+    ]);
+    assert.equal(ids.filter((id) => id.startsWith("old-")).length, 2);
+    store.close();
+  });
+
   it("keeps a pushed stream that arrives after the directory is complete", async () => {
     const root = await createRoot();
     const store = new SqliteAuthorityStore(join(root, "authority.db"));

@@ -511,4 +511,75 @@ describe("durable sync work", () => {
     assert.equal(claimed.some((item) => item.stream_key === "session:gone"), false);
     assert.equal(claimed.some((item) => item.stream_key === "session:keep"), true);
   });
+
+  it("reserves half a history claim for chats that have not imported a page", async () => {
+    const store = await createStore();
+    const early = "2026-09-21T00:00:00.000Z";
+    const later = "2026-09-21T00:01:00.000Z";
+    for (let index = 0; index < 4; index += 1) {
+      const streamKey = `old-${index}`;
+      await store.enqueueSyncWork({
+        id: `old-work-${index}`,
+        installation_id: "install-1",
+        stream_key: streamKey,
+        lane: "history",
+        next_due_at: early,
+        generation: 1,
+        now: early,
+      });
+      await store.putSyncState({
+        installation_id: "install-1",
+        stream_key: streamKey,
+        phase: "history",
+        history_cursor: "page",
+        media_pending: false,
+        generation: 1,
+        updated_at: early,
+      });
+    }
+    for (let index = 0; index < 4; index += 1) {
+      await store.enqueueSyncWork({
+        id: `new-work-${index}`,
+        installation_id: "install-1",
+        stream_key: `new-${index}`,
+        lane: "history",
+        next_due_at: early,
+        generation: 1,
+        now: later,
+      });
+    }
+    await store.enqueueSyncWork({
+      id: "pushed-work",
+      installation_id: "install-1",
+      stream_key: "pushed",
+      lane: "history",
+      next_due_at: early,
+      generation: 1,
+      now: later,
+    });
+    await store.putSyncState({
+      installation_id: "install-1",
+      stream_key: "pushed",
+      phase: "history",
+      media_pending: false,
+      generation: 1,
+      updated_at: later,
+    });
+    const claimed = await store.claimSyncWork({
+      owner: "history",
+      now: later,
+      lease_ms: 30_000,
+      limit: 4,
+      lanes: ["history"],
+      unassigned: true,
+      reserve_first_page: true,
+    });
+    const ids = claimed.map((item) => item.id);
+    assert.equal(ids.length, 4);
+    assert.equal(ids.filter((id) => id.startsWith("old-")).length, 2);
+    assert.equal(
+      ids.filter((id) => id.startsWith("new-") || id === "pushed-work").length,
+      2,
+    );
+  });
 });

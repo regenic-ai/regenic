@@ -39,7 +39,10 @@ import type {
 import { SYNC_CATALOG_STREAM } from "./sync-contracts";
 import {
   dueSyncWorkId,
+  historyClaimIsFirstPage,
+  historyClaimSampleLimit,
   syncWorkEnsurePlan,
+  takeHistoryClaim,
 } from "./sync-work-planner";
 import { historyPolicyFromConfig, releaseHistoryPhase } from "./sync-history";
 import {
@@ -637,7 +640,7 @@ export class MemoryConnectorRuntimeStore implements ConnectorRuntimeStore {
     const leaseExpiresAt = new Date(
       Date.parse(input.now) + input.lease_ms,
     ).toISOString();
-    const claimed = [...this.syncWork.values()]
+    const due = [...this.syncWork.values()]
       .filter((work) => {
         if (input.work_id && work.id !== input.work_id) {
           return false;
@@ -674,9 +677,35 @@ export class MemoryConnectorRuntimeStore implements ConnectorRuntimeStore {
           left.next_due_at.localeCompare(right.next_due_at) ||
           left.created_at.localeCompare(right.created_at) ||
           left.id.localeCompare(right.id),
-      )
-      .slice(0, Math.max(0, input.limit));
-    for (const work of claimed) {
+      );
+    const reserveFirstPage =
+      input.reserve_first_page === true &&
+      (input.lanes?.length ?? 0) > 0 &&
+      input.lanes!.every((lane) => lane === "history");
+    let chosen = due.slice(0, Math.max(0, input.limit));
+    if (reserveFirstPage) {
+      const sample = historyClaimSampleLimit(input.limit);
+      const firstPage = [];
+      const backfill = [];
+      for (const work of due) {
+        if (firstPage.length >= sample && backfill.length >= sample) {
+          break;
+        }
+        const state = await this.sync.getSyncState(
+          work.installation_id,
+          work.stream_key,
+        );
+        if (historyClaimIsFirstPage(state)) {
+          if (firstPage.length < sample) {
+            firstPage.push(work);
+          }
+        } else if (backfill.length < sample) {
+          backfill.push(work);
+        }
+      }
+      chosen = takeHistoryClaim({ firstPage, backfill }, input.limit);
+    }
+    for (const work of chosen) {
       work.status = "running";
       work.attempts += 1;
       work.lease_owner = input.owner;
@@ -691,7 +720,7 @@ export class MemoryConnectorRuntimeStore implements ConnectorRuntimeStore {
         }
       }
     }
-    return claimed.map(copySyncWork);
+    return chosen.map(copySyncWork);
   }
 
   async renewSyncWork(input: RenewSyncWork): Promise<boolean> {

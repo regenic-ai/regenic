@@ -4,10 +4,10 @@ import {
   asConnectorHost,
   connectorSyncTimeoutMs,
   driverPolls,
-  fairSelectSyncWork,
   runInSyncLane,
   SyncEngine,
   buildSyncProgressSnapshot,
+  catalogCoverageKnown,
   streamIdleTiersFromEnv,
   syncOutcomeForPoll,
   withDeadline,
@@ -99,8 +99,7 @@ export async function runDueWorkPlane(
     return false;
   }
   const historyClaim = input.plane === "bootstrap" || input.lanes.includes("history");
-  const claimLimit = historyClaim ? Math.min(limit * 2, 128) : limit;
-  const claim = (at: string, size = claimLimit) =>
+  const claim = (at: string, size = limit) =>
     store.claimSyncWork({
       owner: state.dueWorkOwner,
       now: at,
@@ -108,6 +107,9 @@ export async function runDueWorkPlane(
       limit: size,
       lanes: input.lanes,
       unassigned: true,
+      // The store keeps about half of a history claim for chats that have
+      // not imported a page, and lets backfill use every slot when none are waiting.
+      reserve_first_page: historyClaim,
       ...(input.installationId
         ? { installation_id: input.installationId }
         : {}),
@@ -126,19 +128,6 @@ export async function runDueWorkPlane(
     if (claimed.length === 0) {
       return true;
     }
-  }
-  if (historyClaim && claimed.length > limit) {
-    const fair = fairSelectSyncWork(claimed, limit);
-    const keepIds = new Set(fair.map((item) => item.id));
-    const releasedAt = new Date().toISOString();
-    for (const item of claimed) {
-      if (keepIds.has(item.id)) continue;
-      await settleDueWork(state, store, item, {
-        now: releasedAt,
-        nextDueAt: releasedAt,
-      });
-    }
-    claimed = fair;
   }
   recordClaimedWorkLag(claimed);
   let pressure = (await executeClaimedDueWork(state, store, claimed, { ...input, execution: { settings } }))
@@ -185,7 +174,12 @@ async function planDueWorkForInstallations(
       !queueHasWork &&
       needsCatalogDueWork({
         member_count: head.member_count,
-        catalog: head.has_cursor ? { complete: head.complete } : null,
+        catalog: head.has_cursor
+          ? {
+              complete: head.complete,
+              ...(head.page_cursor ? { cursor: "page" } : {}),
+            }
+          : null,
       })
     ) {
       if (
@@ -1078,7 +1072,10 @@ async function refreshSyncSnapshot(
       members: catalog.members,
       hiddenThreadIds: hidden,
       states,
-      catalog_complete: catalog.catalog?.complete === true,
+      catalog_complete: catalogCoverageKnown({
+        memberCount: catalog.members.length,
+        catalog: catalog.catalog,
+      }),
     });
     if (snapshot) {
       state.kernelRuntime.publishSyncSnapshot(snapshot);

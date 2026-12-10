@@ -70,6 +70,8 @@ export function applySyncCatalogMembers(
 /**
  * Remember one push stream on the current generation.
  * A finished directory stays finished, and other members stay put.
+ * A missing snapshot stays missing. Creating `{ complete: false }` here
+ * would open a census with no page token, and that walk can never resume.
  */
 export function noteSyncCatalogStream(
   current: SyncCatalogView,
@@ -94,13 +96,68 @@ export function noteSyncCatalogStream(
   const members = prev
     ? current.members.map((member) => member.stream_key === streamKey ? nextMember : member)
     : [...current.members, nextMember];
-  const catalog: SyncCatalogSnapshot = current.catalog ?? {
-    installation_id: input.installation_id,
-    complete: false,
-    generation,
-    updated_at: input.now,
-  };
-  return { members, catalog };
+  return { members, catalog: current.catalog };
+}
+
+/**
+ * A directory walk left a page token, so the next census page can resume.
+ * Push registration and a snapshot with an empty cursor cannot.
+ */
+export function catalogCursorOutstanding(
+  catalog?: { complete: boolean; cursor?: string | null } | null,
+): boolean {
+  if (!catalog || catalog.complete === true) {
+    return false;
+  }
+  return Boolean(catalog.cursor?.trim());
+}
+
+/**
+ * Whether another catalog claim should be queued.
+ * An empty directory still needs a walk, including a finished census that
+ * found nothing. Known conversations with no page token do not: that row
+ * cannot resume, and leaving it due keeps the installation "scanning".
+ */
+export function catalogScanDue(input: {
+  memberCount: number;
+  catalog?: { complete: boolean; cursor?: string | null } | null;
+}): boolean {
+  if (input.memberCount === 0) {
+    return true;
+  }
+  return catalogCursorOutstanding(input.catalog);
+}
+
+/**
+ * Reserve a catalog lane only while a walk can still make progress.
+ * A finished census does not, even when it found no conversations.
+ */
+export function catalogLaneOpen(input: {
+  memberCount: number;
+  catalog?: { complete: boolean; cursor?: string | null } | null;
+}): boolean {
+  if (input.catalog?.complete === true) {
+    return false;
+  }
+  if (input.memberCount === 0) {
+    return true;
+  }
+  return catalogCursorOutstanding(input.catalog);
+}
+
+/**
+ * Coverage the UI can stop calling "still scanning".
+ * A page token means the walk is mid-directory. Known chats and no token
+ * means the durable set is the directory we have, usually from push.
+ */
+export function catalogCoverageKnown(input: {
+  memberCount: number;
+  catalog?: { complete: boolean; cursor?: string | null } | null;
+}): boolean {
+  if (input.catalog?.complete === true) {
+    return true;
+  }
+  return input.memberCount > 0 && !catalogCursorOutstanding(input.catalog);
 }
 
 /**

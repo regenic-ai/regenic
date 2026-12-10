@@ -134,7 +134,10 @@ export interface SyncPhaseHead {
 /** Catalog size and cursor freshness. No member rows and no cursor payload. */
 export interface SyncCatalogHead {
   member_count: number;
+  /** A catalog snapshot row exists. This is not the directory page token. */
   has_cursor: boolean;
+  /** The snapshot stored a page token, so a census can resume. */
+  page_cursor: boolean;
   complete: boolean;
   generation: number;
   updated_at?: string;
