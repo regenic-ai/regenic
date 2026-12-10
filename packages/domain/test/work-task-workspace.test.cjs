@@ -145,6 +145,8 @@ describe("composeWorkspaceInstructionFiles", () => {
     assert.match(agents, /newest or oldest/);
     assert.match(agents, /miss a paraphrase/);
     assert.match(agents, /time window/);
+    assert.match(agents, /has_more/);
+    assert.match(agents, /next_cursor/);
     assert.match(agents, /Pass run_id "run-now"/);
     assert.match(agents, /## Unattended/);
     assert.match(agents, /history\.md/);

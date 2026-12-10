@@ -72,7 +72,7 @@ const TOOLS = [
   {
     name: "search_conversations",
     description:
-      "Search ordinary app chats and files. Agent and executor sessions are left out, so earlier AI transcripts are not treated as source evidence. Pass app_class \"agent\" to search only those sessions, or \"all\" to search both. Use only when the task needs other chats. Hits may concern someone else; check before relying on them. newest and oldest return only messages that share the query words, ordered by time, so a paraphrase is missing. relevance (the default) also matches by meaning, and the list is not in time order. When the task names a source, conversation, sender, or time window, pass that in filters instead of leaving it only in the query. Times are ISO-8601.",
+      "Search ordinary app chats and files. Agent and executor sessions are left out, so earlier AI transcripts are not treated as source evidence. Pass app_class \"agent\" to search only those sessions, or \"all\" to search both. Use only when the task needs other chats. Hits may concern someone else; check before relying on them. newest and oldest return only messages that share the query words, ordered by time, so a paraphrase is missing. relevance (the default) also matches by meaning, and the list is not in time order. Each call returns one page (limit, max 20). If has_more is true, call again with the same query, sort, filters, kind, app_class, and context, and pass next_cursor as cursor. newest and oldest can continue until exhausted is true. relevance stops after the top 100; result_limit then names that bound. Treat cursor as an opaque string. If the cursor is rejected because results changed, search again without a cursor. When the task names a source, conversation, sender, or time window, pass that in filters instead of leaving it only in the query. Times are ISO-8601.",
     properties: {
       query: str,
       app_class: { type: "string", enum: ["app", "agent", "all"] },
@@ -81,6 +81,11 @@ const TOOLS = [
         type: "string",
         enum: ["relevance", "newest", "oldest"],
         description: "relevance (default) also matches by meaning, so a paraphrase can appear, and the list is not in time order. newest and oldest return only messages that share the query words, at that end of time.",
+      },
+      cursor: {
+        ...str,
+        maxLength: 512,
+        description: "Opaque next_cursor from the previous page. Reuse the same query, sort, filters, kind, app_class, and context.",
       },
       limit: int(1, 20),
       filters: {

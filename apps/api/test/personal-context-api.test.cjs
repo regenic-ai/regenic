@@ -509,6 +509,9 @@ describe("agent context MCP", () => {
     assert.equal(typeof searchTool.inputSchema.properties.filters.properties.occurred_after.description, "string");
     assert.match(searchTool.description, /newest/);
     assert.match(searchTool.description, /paraphrase is missing/);
+    assert.match(searchTool.description, /has_more/);
+    assert.match(searchTool.description, /next_cursor/);
+    assert.equal(searchTool.inputSchema.properties.cursor.maxLength, 512);
     assert.match(searchTool.inputSchema.properties.sort.description, /share the query words/);
     assert.equal(listed.body.result.tools[0].inputSchema.properties.run_id, undefined);
 

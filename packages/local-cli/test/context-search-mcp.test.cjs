@@ -124,11 +124,26 @@ test("context search MCP exposes expanded search and continuation tools", async 
       jsonrpc: "2.0",
       id: 5,
       method: "tools/call",
-      params: { name: "unknown_tool", arguments: {} },
+      params: {
+        name: "search_conversations",
+        arguments: {
+          query: "customer question",
+          kind: "messages",
+          limit: 5,
+          cursor: "page-2",
+          locale: "zh-CN",
+        },
+      },
     },
     {
       jsonrpc: "2.0",
       id: 6,
+      method: "tools/call",
+      params: { name: "unknown_tool", arguments: {} },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 7,
       method: "tools/call",
       params: {
         name: "search_conversations",
@@ -154,6 +169,8 @@ test("context search MCP exposes expanded search and continuation tools", async 
   );
   assert.deepEqual(responses[1].result.tools[0].inputSchema.properties.kind.enum, ["all", "messages", "files"]);
   assert.match(responses[1].result.tools[0].description, /paraphrase is missing/);
+  assert.match(responses[1].result.tools[0].description, /has_more/);
+  assert.equal(responses[1].result.tools[0].inputSchema.properties.cursor.maxLength, 512);
   assert.match(responses[1].result.tools[0].inputSchema.properties.sort.description, /share the query words/);
   assert.equal(
     responses[2].result.structuredContent.conversations[0].messages[1].external_id,
@@ -163,12 +180,12 @@ test("context search MCP exposes expanded search and continuation tools", async 
     responses[3].result.structuredContent.messages[0].event_id,
     "event-0",
   );
-  assert.equal(responses[4].result.isError, true);
-  assert.match(responses[4].result.content[0].text, /Unknown tool/);
   assert.equal(responses[5].result.isError, true);
-  assert.match(responses[5].result.content[0].text, /locale/);
+  assert.match(responses[5].result.content[0].text, /Unknown tool/);
+  assert.equal(responses[6].result.isError, true);
+  assert.match(responses[6].result.content[0].text, /locale/);
 
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.equal(requests[0].url, "/v1/me/context/search/expand?locale=zh-CN");
   assert.equal(requests[0].apiKey, "personal-key");
   assert.deepEqual(requests[0].body, {
@@ -182,4 +199,10 @@ test("context search MCP exposes expanded search and continuation tools", async 
   assert.equal(requests[1].body.locale, undefined);
   assert.equal(requests[1].body.thread_id, "fixture:customer-a");
   assert.equal(requests[1].body.read_epoch, "epoch-1");
+  assert.deepEqual(requests[2].body, {
+    query: "customer question",
+    kind: "messages",
+    limit: 5,
+    cursor: "page-2",
+  });
 });

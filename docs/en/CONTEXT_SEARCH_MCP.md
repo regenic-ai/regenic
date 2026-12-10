@@ -71,7 +71,10 @@ The structured result includes:
 - `parent_external_id` and resolved `reply_to_event_id`;
 - `selection_reason`: `hit`, `neighbor`, or `reply_target`;
 - `truncated` plus `continuation.before`, `continuation.after`, and `continuation.gaps`;
+- `has_more`, `next_cursor`, `exhausted`, and optional `result_limit` for later hit pages;
 - retrieval degradation and bounded-completeness metadata.
+
+Each call returns one page (`limit`, max 20). If `has_more` is true, call again with the same query, sort, filters, kind, `app_class`, and context, and pass `next_cursor` as `cursor`. newest and oldest can continue until `exhausted` is true. relevance stops after the top 100; `result_limit` then names that bound. Treat `cursor` as an opaque string. If the cursor is rejected because results changed, search again without a cursor.
 
 ### `read_conversation_window`
 
@@ -119,7 +122,7 @@ Tools:
 |---|---|
 | `read_task_conversation` | Read the run's own conversation around the task message (`before`, `after`, optional `event_id`). Call this first. |
 | `read_conversation_window` | Continue reading before, after or between returned boundaries, as above. |
-| `search_conversations` | Search all conversations. Hits may be about someone else; confirm before relying on them. |
+| `search_conversations` | Search all conversations. One page per call (`limit` max 20). If `has_more`, continue with `next_cursor`. Hits may be about someone else; confirm before relying on them. |
 
 Each call is recorded on the run and shown in the desktop thread as "Agent looked up chat history".
 
@@ -127,8 +130,9 @@ Each call is recorded on the run and shown in the desktop thread as "Agent looke
 
 1. Treat search hits as anchors, not as complete answers.
 2. Keep `event_id` and `content_hash` with every factual citation.
-3. Read continuations when `truncated` is true and the omitted area can affect the answer.
-4. Do not interpret absence from conversation context as a negative business fact.
-5. Query the authorized business system for current status before making customer-facing claims.
+3. When `has_more` is true, continue with `next_cursor` before concluding.
+4. Read window continuations when `truncated` is true and the omitted area can affect the answer.
+5. Do not interpret absence from conversation context as a negative business fact.
+6. Query the authorized business system for current status before making customer-facing claims.
 
 The server exposes read-only context tools. It does not grant new authorization, execute business queries, approve drafts, or send messages.

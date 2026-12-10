@@ -64,13 +64,14 @@
 执行器读取个人上下文时只走精准搜索 MCP：
 
 1. 自己决定查询词、范围和应用类型，调用 `search_conversations`。范围已被锁住时，沿用锁住的 `thread_id`。
-2. `truncated` 为真、且省略部分会影响结论时，用同一 `read_epoch` 调用 `read_conversation_window`。
-3. `read_epoch` 过期则重新搜索，不把新旧窗口写进同一次结论。
-4. 回答用会话名和时间说明事实。`event_id` 留在工具结果里，不写进正文。
+2. `has_more` 为真时，用返回的 `next_cursor` 继续翻命中页，再下结论。newest / oldest 可以翻到 `exhausted`；relevance 在前 100 条停。
+3. `truncated` 为真、且省略部分会影响结论时，用同一 `read_epoch` 调用 `read_conversation_window`。
+4. `read_epoch` 或搜索游标过期则重新搜索，不把新旧窗口写进同一次结论。
+5. 回答用会话名和时间说明事实。`event_id` 留在工具结果里，不写进正文。
 
 每一次查阅是线程里的一行活动，默认收成一句：查询词和命中数。展开后看到续读了哪一段。点引用在工作台打开原会话；问题列表仍留在问答侧。证据只来自该会话里实际返回的窗口。
 
-取证默认 `app_class=app`。先前的问答会话不作为业务原文。一次 `search_conversations` 最多 20 条有界命中。截断时先续读再回答；仍然读不完时，用一句话说明缺了什么。对话里不展示 “Still working” 和渠道的系统提示，只留问题和回答。查阅次数收在回答上方。
+取证默认 `app_class=app`。先前的问答会话不作为业务原文。`search_conversations` 每页最多 20 条有界命中；`has_more` 时用 `next_cursor` 续页。截断时先续读再回答；仍然读不完时，用一句话说明缺了什么。对话里不展示 “Still working” 和渠道的系统提示，只留问题和回答。查阅次数收在回答上方。
 
 没有可挂 MCP 的执行器时，问答侧说明当前不能提问。精准侧保持可用。
 
@@ -88,10 +89,10 @@ MCP 是精准搜索组件的工具形式。搜索页的精准侧、会话内的�
 
 | 工具 | 行为 |
 | --- | --- |
-| `search_conversations` | 检索已授权文本，把命中扩展为有界对话窗口，并返回文件命中。`limit` 最大 20。可带 `thread_ids` 把范围锁在会话内 |
+| `search_conversations` | 检索已授权文本，把命中扩展为有界对话窗口，并返回文件命中。每页 `limit` 最大 20，`has_more` 时用 `next_cursor` 续页。可带 `thread_ids` 把范围锁在会话内 |
 | `read_conversation_window` | 用同一次结果的 `read_epoch` 续读前文、后文或缺口 |
 
-返回保留 `event_id`、`content_hash`、`read_epoch`、`truncated` 和 `continuation`。`read_epoch` 过期时拒绝续读，调用方重新搜索，不把新旧窗口拼在一起。默认 `app_class` 为 `app`，Agent 和执行器会话不进入结果。
+返回保留 `event_id`、`content_hash`、`read_epoch`、`truncated`、`continuation`，以及命中翻页的 `has_more` / `next_cursor`。`read_epoch` 或搜索游标过期时拒绝续读，调用方重新搜索，不把新旧窗口拼在一起。默认 `app_class` 为 `app`，Agent 和执行器会话不进入结果。
 
 这些工具只返回定位和窗口。它们不写摘要，不做统计，也不发起对话。
 
