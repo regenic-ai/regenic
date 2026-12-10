@@ -8,9 +8,12 @@ const {
   PluginSystem,
   acquireLock,
   authorizePluginWrite,
+  cliCredential,
   deploymentMode,
+  isLoopbackAddress,
   lockKey,
   pluginAccessError,
+  pluginWriteIsRemote,
   runRequirements,
 } = require("../dist/index.js");
 
@@ -204,7 +207,23 @@ describe("plugin cases", () => {
   });
 
   it("M1-3.07 .cli-token 从非回环地址发来", () => {
+    const token = "ab".repeat(32);
     assert.equal(authorizePluginWrite("server", "cli", true), false);
+    assert.equal(isLoopbackAddress("127.0.0.1"), true);
+    assert.equal(isLoopbackAddress("::ffff:127.0.0.1"), true);
+    assert.equal(isLoopbackAddress("::1"), true);
+    assert.equal(isLoopbackAddress("10.1.2.3"), false);
+    assert.equal(isLoopbackAddress(undefined), false);
+    assert.equal(cliCredential("", token), "personal");
+    assert.equal(cliCredential("x", token), "none");
+    assert.equal(cliCredential(token, null), "none");
+    assert.equal(cliCredential(token, token), "cli");
+    assert.equal(pluginWriteIsRemote("127.0.0.1", {}), false);
+    assert.equal(pluginWriteIsRemote("127.0.0.1", { "x-forwarded-for": "10.1.2.3" }), true);
+    assert.equal(pluginWriteIsRemote("10.1.2.3", {}), true);
+    assert.equal(authorizePluginWrite("server", cliCredential("x", token), pluginWriteIsRemote("127.0.0.1", {})), false);
+    assert.equal(authorizePluginWrite("server", cliCredential(token, token), pluginWriteIsRemote("127.0.0.1", {})), true);
+    assert.equal(authorizePluginWrite("server", cliCredential(token, token), pluginWriteIsRemote("10.1.2.3", {})), false);
   });
 
   it("M1-3.08 内核退出", async () => {
@@ -216,12 +235,69 @@ describe("plugin cases", () => {
     system.close();
   });
 
+  it("M1-3.11a 启用和停用等待提交锁", async () => {
+    const { root, pluginDir, system } = await open();
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.0"), "copy");
+    const held = await acquireLock(lockKey(pluginDir, "commit"), "commit");
+    const pending = system.setEnabled("@acme/demo", false);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal((await system.list())["@acme/demo"].enabled, true);
+    await held.release();
+    await pending;
+    assert.equal((await system.list())["@acme/demo"].enabled, false);
+    system.close();
+  });
+
   it("M1-3.11 持有提交锁的进程已经不存在", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-commit-"));
     const held = await acquireLock(lockKey(root, "commit"), "commit");
     await held.drop();
     const next = await acquireLock(lockKey(root, "commit"), "commit");
     await next.release();
+  });
+
+  it("M1-3.13a 撤销对当前版本的重新安装仍留下可加载的文件", async () => {
+    const { root, pluginDir, system } = await open();
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.0"), "copy");
+    const again = await tree(root, "@acme/demo", "1.0.0");
+    await writeFile(join(again, "index.js"), "module.exports = { version: 'replaced' };\n");
+    await system.installFromDirectory(again, "copy");
+    await system.cancel("@acme/demo");
+    const entry = (await system.list())["@acme/demo"];
+    assert.equal(entry.version, "1.0.0");
+    assert.equal(entry.pending, undefined);
+    const restored = await readFile(join(pluginDir, "@acme__demo", "1.0.0", "index.js"), "utf8");
+    assert.match(restored, /1\.0\.0/);
+    assert.doesNotMatch(restored, /replaced/);
+    system.close();
+  });
+
+  it("M1-3.13b 撤销把目录链接换成复制的安装后回到原来的目录", async () => {
+    const { root, system } = await open();
+    const link = await tree(root, "@acme/demo", "1.0.0");
+    await system.installFromDirectory(link, "link");
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.1.0"), "copy");
+    assert.equal((await system.list())["@acme/demo"].source.mode, "copy");
+    await system.cancel("@acme/demo");
+    const entry = (await system.list())["@acme/demo"];
+    assert.equal(entry.pending, undefined);
+    assert.equal(entry.source.mode, "link");
+    assert.equal(entry.source.path, link);
+    assert.deepEqual(await system.loadPaths(), [link]);
+    system.close();
+  });
+
+  it("M1-3.13c 回滚尚未生效的目录迁移回到链接目录", async () => {
+    const { root, system } = await open();
+    const link = await tree(root, "@acme/demo", "1.0.0");
+    await system.installFromDirectory(link, "link");
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.1.0"), "copy");
+    await system.rollback("@acme/demo");
+    const entry = (await system.list())["@acme/demo"];
+    assert.equal(entry.source.mode, "link");
+    assert.equal(entry.source.path, link);
+    assert.deepEqual(await system.loadPaths(), [link]);
+    system.close();
   });
 
   it("M1-3.13 撤销一个待生效的连接器更新", async () => {

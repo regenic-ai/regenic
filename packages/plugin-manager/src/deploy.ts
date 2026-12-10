@@ -1,3 +1,5 @@
+import { timingSafeEqual } from "node:crypto";
+
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 const PROXY_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"];
 
@@ -49,6 +51,57 @@ export function authorizePluginWrite(
   return mode === "local" && credential === "personal";
 }
 
+/** A presented token is the CLI credential only when it matches `.cli-token`. */
+export function cliCredential(
+  presented: string,
+  expected: string | null,
+): "personal" | "cli" | "none" {
+  const token = presented.trim();
+  if (!token) {
+    return "personal";
+  }
+  if (!expected) {
+    return "none";
+  }
+  const left = Buffer.from(token);
+  const right = Buffer.from(expected);
+  if (left.length === 0 || left.length !== right.length) {
+    return "none";
+  }
+  return timingSafeEqual(left, right) ? "cli" : "none";
+}
+
+export function hasProxyHeaders(
+  headers: Record<string, string | string[] | undefined>,
+): boolean {
+  for (const name of PROXY_HEADERS) {
+    const value = headers[name] ?? headers[name.toLowerCase()];
+    if (value !== undefined && String(value).trim() !== "") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Socket peer, not the Host header. Proxy headers make a loopback peer remote. */
+export function pluginWriteIsRemote(
+  peerAddress: string | undefined,
+  headers: Record<string, string | string[] | undefined>,
+): boolean {
+  return !isLoopbackAddress(peerAddress) || hasProxyHeaders(headers);
+}
+
+export function isLoopbackAddress(address: string | undefined): boolean {
+  if (!address) {
+    return false;
+  }
+  let value = address.trim().toLowerCase();
+  if (value.startsWith("::ffff:")) {
+    value = value.slice("::ffff:".length);
+  }
+  return value === "127.0.0.1" || value === "::1";
+}
+
 export function localRequestRejection(
   mode: DeploymentMode,
   headers: Record<string, string | string[] | undefined>,
@@ -57,11 +110,8 @@ export function localRequestRejection(
   if (mode !== "local") {
     return null;
   }
-  for (const name of PROXY_HEADERS) {
-    const value = headers[name] ?? headers[name.toLowerCase()];
-    if (value !== undefined && String(value).trim() !== "") {
-      return "这台内核经过了代理，请设置 REGENIC_KERNEL_MODE=server";
-    }
+  if (hasProxyHeaders(headers)) {
+    return "这台内核经过了代理，请设置 REGENIC_KERNEL_MODE=server";
   }
   if (hostHeader && !isLoopbackHost(hostHeader)) {
     return "这台内核经过了代理，请设置 REGENIC_KERNEL_MODE=server";

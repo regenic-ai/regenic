@@ -65,6 +65,10 @@ export class PersonalPluginService implements OnModuleDestroy {
     void this.startManaged(env);
   }
 
+  cliToken(): Promise<string | null> {
+    return this.managed?.cliToken() ?? Promise.resolve(null);
+  }
+
   deployment(env: NodeJS.ProcessEnv = process.env): DeploymentMode {
     return deploymentMode(env, loadEnv().LISTEN_HOST);
   }

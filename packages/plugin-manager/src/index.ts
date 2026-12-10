@@ -2,10 +2,14 @@ export { DataVersions } from "./data-version";
 export {
   DeploymentError,
   authorizePluginWrite,
+  cliCredential,
   deploymentMode,
+  hasProxyHeaders,
+  isLoopbackAddress,
   isLoopbackHost,
   localRequestRejection,
   pluginAccessError,
+  pluginWriteIsRemote,
   type DeploymentMode,
 } from "./deploy";
 export { LockHeldError, acquireLock, lockKey, readLockHolder, type HeldLock } from "./lock";

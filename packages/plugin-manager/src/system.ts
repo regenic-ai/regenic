@@ -7,6 +7,7 @@ import {
   readdir,
   readFile,
   readlink,
+  rename,
   rm,
   symlink,
   unlink,
@@ -41,7 +42,13 @@ export interface PluginEntry {
   installed_at: string;
   data_version: number;
   rollback?: "safe" | "backup_required" | "blocked";
-  pending?: { action: "update" | "uninstall"; to?: string; restart: string };
+  pending?: {
+    action: "update" | "uninstall";
+    to?: string;
+    restart: string;
+    /** Link install replaced by a copy, restored if the copy is canceled or rolled back. */
+    previous_source?: PluginSource;
+  };
   status?: string;
   uninstalled?: boolean;
   connector_types?: string[];
@@ -275,6 +282,10 @@ export class PluginSystem {
   }
 
   async noteStable(): Promise<void> {
+    await this.withCommit(() => this.noteStableLocked());
+  }
+
+  private async noteStableLocked(): Promise<void> {
     const state = await this.readState();
     for (const [id, entry] of Object.entries(state.plugins)) {
       const journal = await this.readJournal(id);
@@ -283,6 +294,7 @@ export class PluginSystem {
       }
       entry.version = journal.to_version;
       entry.data_version = journal.to_data_version;
+      await rm(`${this.versionDir(id, journal.to_version)}.previous`, { recursive: true, force: true });
       delete entry.pending;
       await this.pointCurrent(id, journal.to_version);
       await this.removeJournal(id);
@@ -326,10 +338,17 @@ export class PluginSystem {
       const current = state.plugins[manifest.id];
       const installedAt = this.now().toISOString();
       if (mode === "copy") {
-        const versionDir = this.versionDir(manifest.id, manifest.version);
-        await mkdir(dirname(versionDir), { recursive: true });
-        await rm(versionDir, { recursive: true, force: true });
-        await cp(source, versionDir, { recursive: true });
+        const replacingLiveCopy = Boolean(
+          current
+          && !current.uninstalled
+          && current.version === manifest.version
+          && current.source.mode !== "link",
+        );
+        await this.stageCopy(
+          source,
+          this.versionDir(manifest.id, manifest.version),
+          replacingLiveCopy,
+        );
       }
       const fingerprint = mode === "link" ? await directoryFingerprint(source) : undefined;
       const sourceRecord: PluginSource = origin
@@ -384,12 +403,17 @@ export class PluginSystem {
         return current;
       }
       if (current.pending?.to && current.pending.to !== manifest.version) {
-        await rm(this.versionDir(manifest.id, current.pending.to), { recursive: true, force: true });
+        await this.discardPendingCopy(manifest.id, current);
+        delete current.pending;
       }
+      const previousSource = current.source.mode === "link"
+        ? { ...current.source }
+        : current.pending?.previous_source;
       current.pending = {
         action: "update",
         to: manifest.version,
         restart: effectiveRestart(manifest.kind, manifest.restart),
+        ...(previousSource ? { previous_source: previousSource } : {}),
       };
       current.rollback = manifest.rollback;
       current.source = sourceRecord;
@@ -421,11 +445,10 @@ export class PluginSystem {
     await this.withCommit(async () => {
       const state = await this.readState();
       const entry = this.require(state, id);
-      const pending = entry.pending;
-      if (!pending?.to) {
+      if (!entry.pending?.to) {
         return;
       }
-      await rm(this.versionDir(id, pending.to), { recursive: true, force: true });
+      await this.discardPendingCopy(id, entry);
       delete entry.pending;
       await this.removeJournal(id);
       await this.writeState(state);
@@ -465,6 +488,10 @@ export class PluginSystem {
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<PluginEntry> {
+    return this.withCommit(() => this.setEnabledLocked(id, enabled));
+  }
+
+  private async setEnabledLocked(id: string, enabled: boolean): Promise<PluginEntry> {
     const state = await this.readState();
     const entry = this.require(state, id);
     entry.enabled = enabled;
@@ -579,6 +606,10 @@ export class PluginSystem {
   }
 
   async reload(id: string): Promise<void> {
+    await this.withCommit(() => this.reloadLocked(id));
+  }
+
+  private async reloadLocked(id: string): Promise<void> {
     const state = await this.readState();
     const entry = this.require(state, id);
     if (entry.source.mode !== "link" || !entry.source.path) {
@@ -661,6 +692,10 @@ export class PluginSystem {
   }
 
   async rollback(id: string, confirmed = false): Promise<void> {
+    await this.withCommit(() => this.rollbackLocked(id, confirmed));
+  }
+
+  private async rollbackLocked(id: string, confirmed = false): Promise<void> {
     const state = await this.readState();
     const entry = this.require(state, id);
     if (entry.rollback === "blocked") {
@@ -669,7 +704,20 @@ export class PluginSystem {
     if (entry.rollback === "backup_required" && !confirmed) {
       return;
     }
-    const versions = (await readdir(this.pluginCodeDir(id)).catch(() => [] as string[])).filter((name) => name !== "current" && name !== "current.json");
+    const versionDir = entry.pending?.to ? this.versionDir(id, entry.pending.to) : "";
+    const stagedOverLive = Boolean(
+      entry.pending?.previous_source?.mode === "link"
+      || (entry.pending?.to === entry.version && versionDir && await this.pathExists(`${versionDir}.previous`)),
+    );
+    if (stagedOverLive) {
+      await this.discardPendingCopy(id, entry);
+      delete entry.pending;
+      await this.removeJournal(id);
+      await this.writeState(state);
+      return;
+    }
+    const versions = (await readdir(this.pluginCodeDir(id)).catch(() => [] as string[])).filter((name) =>
+      name !== "current" && name !== "current.json" && !name.endsWith(".previous") && !name.endsWith(".incoming"));
     const previous = versions.filter((version) => version !== entry.version).sort(compareVersion).at(-1);
     if (!previous) {
       throw new PluginError("no_previous", "没有可回滚的版本");
@@ -829,9 +877,18 @@ export class PluginSystem {
             entry.data_version = journal.from_data_version;
             this.versions.set(id, journal.from_data_version, this.now().toISOString());
           }
+          const restoredLink = entry.pending?.previous_source?.mode === "link";
+          if (entry.pending?.previous_source) {
+            entry.source = entry.pending.previous_source;
+          }
+          if (restoredLink && entry.pending?.to) {
+            await rm(this.versionDir(id, entry.pending.to), { recursive: true, force: true });
+          }
           delete entry.pending;
           entry.status = "已退回上一版本";
-          await this.pointCurrent(id, journal.from_version);
+          if (!restoredLink) {
+            await this.pointCurrent(id, journal.from_version);
+          }
           await this.removeJournal(id);
           await this.writeState(state);
           await this.invokeLoad(id, entry, journal.from_version).catch(() => undefined);
@@ -1047,8 +1104,17 @@ export class PluginSystem {
         entry.data_version = journal.from_data_version;
         this.versions.set(id, journal.from_data_version, this.now().toISOString());
       }
+      const restoredLink = entry.pending?.previous_source?.mode === "link";
+      if (entry.pending?.previous_source) {
+        entry.source = entry.pending.previous_source;
+      }
+      if (restoredLink && entry.pending?.to) {
+        await rm(this.versionDir(id, entry.pending.to), { recursive: true, force: true });
+      }
       entry.status = "已退回上一版本";
-      await this.pointCurrent(id, journal.from_version);
+      if (!restoredLink) {
+        await this.pointCurrent(id, journal.from_version);
+      }
     }
     delete entry.pending;
     await this.removeJournal(id);
@@ -1190,6 +1256,50 @@ export class PluginSystem {
         }
         throw new PluginError("current_link", `cannot point current at ${version}`);
       });
+    }
+  }
+
+  private async pathExists(file: string): Promise<boolean> {
+    return lstat(file).then(() => true).catch(() => false);
+  }
+
+  /** Copy into place without deleting the only copy of the running version first. */
+  private async stageCopy(source: string, versionDir: string, keepPrevious: boolean): Promise<void> {
+    const incoming = `${versionDir}.incoming`;
+    const previous = `${versionDir}.previous`;
+    await rm(incoming, { recursive: true, force: true });
+    await mkdir(dirname(versionDir), { recursive: true });
+    await cp(source, incoming, { recursive: true });
+    if (await this.pathExists(versionDir)) {
+      if (keepPrevious && !(await this.pathExists(previous))) {
+        await rename(versionDir, previous);
+      } else {
+        await rm(versionDir, { recursive: true, force: true });
+      }
+    }
+    await rename(incoming, versionDir);
+  }
+
+  /** Drop a staged copy. A same-version reinstall restores the files it moved aside. */
+  private async discardPendingCopy(id: string, entry: PluginEntry): Promise<void> {
+    const pending = entry.pending;
+    if (!pending?.to) {
+      return;
+    }
+    const versionDir = this.versionDir(id, pending.to);
+    const previous = `${versionDir}.previous`;
+    if (pending.previous_source?.mode === "link") {
+      await rm(versionDir, { recursive: true, force: true });
+      await rm(previous, { recursive: true, force: true });
+    } else if (pending.to === entry.version && await this.pathExists(previous)) {
+      await rm(versionDir, { recursive: true, force: true });
+      await rename(previous, versionDir);
+    } else if (pending.to !== entry.version) {
+      await rm(versionDir, { recursive: true, force: true });
+      await rm(previous, { recursive: true, force: true });
+    }
+    if (pending.previous_source) {
+      entry.source = pending.previous_source;
     }
   }
 
