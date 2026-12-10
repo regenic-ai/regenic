@@ -10,6 +10,7 @@ import {
   validateEmbeddingVector,
   contextLexicalQueryTerms,
   contextLexicalTerms,
+  isChronologicalSearchSort,
   noteSearchStageCache,
   timeSearchStage,
   timeSearchStageSync,
@@ -780,7 +781,7 @@ function validateVectorCoverageProof(
 
 /** Newest and oldest scan lexical matches by time. A vector neighbor list cannot supply that end of the corpus. */
 function chronologicalSearch(plan: AuthorizedContextRetrievalPlan): boolean {
-  return plan.request.search_sort === "newest" || plan.request.search_sort === "oldest";
+  return isChronologicalSearchSort(plan.request.search_sort);
 }
 
 function vectorCandidateLimit(plan: AuthorizedContextRetrievalPlan): number {

@@ -268,7 +268,7 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
   }
 
   async matchRanked(
-    input: RankedHeadQuery & { query: string; limit: number; sort?: ContextSearchSort },
+    input: RankedHeadQuery & { query: string; limit: number; offset?: number; sort?: ContextSearchSort },
   ): Promise<RankedLexicalMatchResult> {
     const status = await this.getStatus(input.org_id);
     if (!status.available || !status.generation) {
@@ -278,8 +278,9 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     const expression = matchExpression(input.query ?? "");
     const limit = Number.isSafeInteger(input.limit) && input.limit > 0 ? input.limit : 0;
     const sort = input.sort === "newest" || input.sort === "oldest" ? input.sort : "relevance";
-    if (hasRankedHeadQueryFilters(input.filters) || sort !== "relevance") {
-      return this.matchRankedScoped(input, status.generation, expression, limit, sort);
+    const offset = Number.isSafeInteger(input.offset) && (input.offset ?? 0) > 0 ? input.offset! : 0;
+    if (hasRankedHeadQueryFilters(input.filters) || sort !== "relevance" || offset > 0) {
+      return this.matchRankedScoped(input, status.generation, expression, limit, sort, offset);
     }
     const counts = this.database.prepare(`
       SELECT
@@ -318,6 +319,7 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
     expression: string | null,
     limit: number,
     sort: ContextSearchSort = "relevance",
+    offset = 0,
   ): RankedLexicalMatchResult {
     const where = rankedHeadQueryWhere(input.org_id, input.filters);
     const order = rankedMatchOrderSql(sort);
@@ -350,7 +352,8 @@ export class SqliteContextLexicalEngine implements ContextLexicalIndex {
               AND context_lexical_documents_fts MATCH ?
             ORDER BY ${order}
             LIMIT ?
-          `).all(input.org_id, generation, ...where.params, expression, limit) as LexicalKeyRow[]
+            OFFSET ?
+          `).all(input.org_id, generation, ...where.params, expression, limit, offset) as LexicalKeyRow[]
         : [];
       return {
         available: true,

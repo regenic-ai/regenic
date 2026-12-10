@@ -12,6 +12,7 @@ import {
   hashContextRequest,
   hashContextSnapshot,
   compareSearchCandidateOrder,
+  isChronologicalSearchSort,
   validateContextBundle,
   validateContextCandidate,
   validateContextRequest,
@@ -357,8 +358,13 @@ export class DeterministicContextEngine implements ContextEngine {
     ));
     const assembled = timeSearchStageSync("publish", () => {
       assertProtectedCandidates(protectedEventIds, ranked);
-      const dominated = suppressSupersededEvidence(stableRequest.query, ranked, protectedEventIds);
-      const candidates = preferEvidenceNearQueryDate(stableRequest.query, dominated, protectedEventIds);
+      const timeOrdered = isChronologicalSearchSort(stableRequest.search_sort);
+      const dominated = timeOrdered
+        ? ranked
+        : suppressSupersededEvidence(stableRequest.query, ranked, protectedEventIds);
+      const candidates = timeOrdered
+        ? dominated
+        : preferEvidenceNearQueryDate(stableRequest.query, dominated, protectedEventIds);
       return this.assembleBudget(stableRequest, candidates, protectedEventIds);
     });
     const { snapshot, bundle } = timeSearchStageSync("publish", () => {

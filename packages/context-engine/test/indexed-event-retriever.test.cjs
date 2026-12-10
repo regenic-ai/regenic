@@ -415,6 +415,53 @@ describe("indexed Event retrieval", () => {
     assert.deepEqual(result.candidates.map((value) => value.candidate.resource_id), ["event-visible"]);
   });
 
+  it("walks past newer messages to the newest matching file", async () => {
+    const message = event("event-message", "message", HASH_A, "scope-visible");
+    message.event.occurred_at = "2026-12-01T00:00:00.000Z";
+    const file = event("event-file", "file", HASH_B, "scope-visible");
+    file.event.occurred_at = "2026-01-01T00:00:00.000Z";
+    const sources = {
+      "event-message": {
+        ...message, status: "current", text: "budget update", search_body: "budget update",
+      },
+      "event-file": {
+        ...file,
+        status: "current",
+        text: "see attachment",
+        search_body: "see attachment",
+        search_parts: [{ part_index: 0, media_type: "application/pdf", filename: "budget.pdf" }],
+      },
+    };
+    const limits = [];
+    const result = await new IndexedEventRetriever({
+      async matchRanked(input) {
+        limits.push(input.limit);
+        const rows = [
+          { event_id: "event-message", content_hash: HASH_A },
+          { event_id: "event-file", content_hash: HASH_B },
+        ];
+        const offset = input.offset ?? 0;
+        return {
+          available: true,
+          generation: "continuous-v1",
+          matched: rows.slice(offset, offset + input.limit),
+          authorized_count: 2,
+          covered_count: 2,
+        };
+      },
+    }).retrieve({
+      request: { ...request(), query: "budget", search_kind: "files", search_sort: "newest" },
+      read_epoch: "authority:1",
+      recorded_at: "2026-12-02T00:00:00.000Z",
+      principal_policy_hash: POLICY_HASH,
+      events: [],
+      index_scope: { authority_path: "/tmp/authority.db", limit: 1, stamp: "1" },
+    }, async (ids) => ids.map((id) => sources[id]));
+
+    assert.ok(limits[0] > 1);
+    assert.deepEqual(result.candidates.map((value) => value.candidate.resource_id), ["event-file"]);
+  });
+
   it("rejects a materializer that mutates authorized metadata", async () => {
     const { engine } = engineFixture({}, {
       async materialize(events) {

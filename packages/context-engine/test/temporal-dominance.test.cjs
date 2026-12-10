@@ -87,6 +87,15 @@ describe("Temporal dominance", () => {
     assert.deepEqual(await selected("一开始南坡门方案是什么"), ["plan-old"]);
   });
 
+  it("keeps both ends when newest or oldest already chose the order", async () => {
+    const result = await engine([older, newer]).assemble({
+      ...request("一开始南坡门方案是什么"),
+      search_sort: "newest",
+    });
+    const ids = result.bundle.sections.flatMap((section) => section.items).map((item) => item.resource_id);
+    assert.deepEqual(ids, ["plan-new", "plan-old"]);
+  });
+
   it("keeps both statements when the query does not ask for one time", async () => {
     const ids = await selected("南坡门方案");
     assert.deepEqual(ids.slice().sort(), ["plan-new", "plan-old"]);

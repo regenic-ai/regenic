@@ -561,6 +561,10 @@ describe("SQLite Context lexical index", () => {
         (await index.matchRanked({ ...query, sort: "oldest" })).matched.map((key) => key.event_id),
         ["event-a"],
       );
+      assert.deepEqual(
+        (await index.matchRanked({ ...query, sort: "newest", offset: 1 })).matched.map((key) => key.event_id),
+        ["event-a"],
+      );
       const offsetHash = "d".repeat(64);
       insertEvent.run("event-offset", "message-offset", HASH_C, scope, "2026-01-01T08:00:00.000+08:00", "2026-01-01T00:00:00.000Z");
       insertEvent.run("event-later", "message-later", offsetHash, scope, "2026-01-01T01:00:00.000Z", "2026-01-01T01:00:00.000Z");

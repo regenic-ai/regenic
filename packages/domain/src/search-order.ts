@@ -1,5 +1,10 @@
 import type { ContextSearchSort } from "./context-request";
 
+/** Newest and oldest are a time scan. Relevance ranking does not apply. */
+export function isChronologicalSearchSort(sort: ContextSearchSort | undefined): boolean {
+  return sort === "newest" || sort === "oldest";
+}
+
 export interface SearchCandidateOrderKey {
   rank_score: number;
   occurred_at: string;
