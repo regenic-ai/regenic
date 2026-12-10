@@ -3,7 +3,10 @@ import { describe, it } from "node:test";
 import {
   appendConnectorOptionsPage,
   connectorChoicesLocked,
-  connectorSearchContinuation,
+  connectorListedOptions,
+  connectorOptionsChrome,
+  connectorOptionsLoadMore,
+  connectorOptionsRetry,
   connectorOptionPagesForRequest,
   type ConnectorOptionPages,
 } from "../src/renderer/src/connector-option-pages.ts";
@@ -37,12 +40,60 @@ describe("connector options request boundaries", () => {
     });
   });
 
-  it("keeps searching a name until the directory answers, then lets the person pick", () => {
-    assert.equal(connectorSearchContinuation("合伙", 0, undefined, "s:0:p2", 0), "s:0:p2");
-    assert.equal(connectorSearchContinuation("合伙", 1, "s:0:p2", "s:0:p3", 1), undefined);
-    assert.equal(connectorSearchContinuation("  ", 0, undefined, "p:next", 0), undefined);
-    assert.equal(connectorSearchContinuation("合伙", 0, "s:0:p2", "s:0:p2", 0), undefined);
-    assert.equal(connectorSearchContinuation("合伙", 0, undefined, "s:0:p9", 4), undefined);
+  it("shows saved choices while browsing and only name matches while searching", () => {
+    const matches = [{ value: "new", label: "合伙周会" }];
+    const saved = [
+      { value: "design", label: "设计组" },
+      { value: "partner", label: "合伙群" },
+    ];
+    assert.deepEqual(connectorListedOptions("", matches, saved), [...saved, ...matches]);
+    assert.deepEqual(connectorListedOptions("合伙", matches, saved), [
+      { value: "partner", label: "合伙群" },
+      ...matches,
+    ]);
+    assert.deepEqual(connectorListedOptions("不存在", [], saved), []);
+  });
+
+  it("ends one search pause before offering another", () => {
+    assert.deepEqual(connectorOptionsChrome({
+      query: "合伙", listedCount: 0, nextCursor: "s:0:p2", pending: true, loading: false, error: false,
+    }), { status: "searching" });
+    assert.deepEqual(connectorOptionsChrome({
+      query: "合伙", listedCount: 0, nextCursor: "s:0:p2", pending: false, loading: false, error: false,
+    }), { notice: "unfinished", continueLabel: "keepSearching" });
+    assert.deepEqual(connectorOptionsChrome({
+      query: "合伙", listedCount: 0, pending: false, loading: false, error: false,
+    }), { notice: "noMatches" });
+    assert.deepEqual(connectorOptionsChrome({
+      query: "合伙", listedCount: 1, nextCursor: "s:0:p2", pending: false, loading: false, error: false,
+    }), { continueLabel: "keepSearching" });
+    assert.deepEqual(connectorOptionsChrome({
+      query: "", listedCount: 2, nextCursor: "p:next", pending: true, loading: false, error: false,
+    }), { status: "loading", continueLabel: "moreOptions" });
+    assert.deepEqual(connectorOptionsChrome({
+      query: "合伙", listedCount: 0, nextCursor: "s:0:p2", pending: false, loading: false, error: true,
+    }), {});
+  });
+
+  it("retries the slice that failed without dropping rows already shown", () => {
+    const failed = {
+      ...initial,
+      pending: false,
+      error: true,
+      attempt: 2,
+    };
+    const again = connectorOptionsLoadMore(failed, true);
+    assert.equal(again.cursor, "50");
+    assert.equal(again.attempt, 3);
+    assert.equal(again.pending, true);
+    assert.equal(again.error, false);
+    assert.deepEqual(again.page.options, failed.page.options);
+    const retried = connectorOptionsRetry(failed);
+    assert.equal(retried.cursor, failed.cursor);
+    assert.equal(retried.attempt, 3);
+    assert.deepEqual(retried.page.options, failed.page.options);
+    assert.equal(connectorOptionsLoadMore({ ...failed, pending: true }, true).attempt, 2);
+    assert.equal(connectorOptionsLoadMore(failed, false), failed);
   });
 
   it("leaves choices usable once a page is on screen", () => {

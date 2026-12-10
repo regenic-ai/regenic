@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { fetchCatalogOptionsPage } from "./api";
-import { appendConnectorOptionsPage, connectorOptionPagesForRequest, connectorSearchContinuation, type ConnectorOptionPages } from "./connector-option-pages";
+import {
+  appendConnectorOptionsPage,
+  connectorOptionPagesForRequest,
+  connectorOptionsLoadMore,
+  connectorOptionsRetry,
+  type ConnectorOptionPages,
+} from "./connector-option-pages";
 import type { ConnectorFormValues } from "./connector-form";
 import type { ConnectorField, ConnectorFieldOption } from "./types";
 
@@ -27,10 +33,8 @@ export function useConnectorFieldOptions(
   }));
   const scoped = connectorOptionPagesForRequest(state, requestKey);
   const cursor = scoped.cursor;
-  const followed = useRef({ key: requestKey, count: 0 });
   useEffect(() => {
     if (!field.dynamic_options || !enabled) return;
-    if (followed.current.key !== requestKey) followed.current = { key: requestKey, count: 0 };
     const abort = new AbortController();
     setState((current) => ({
       ...connectorOptionPagesForRequest(current, requestKey),
@@ -42,20 +46,12 @@ export function useConnectorFieldOptions(
       }, AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]))
         .then((page) => {
           if (abort.signal.aborted) return;
-          setState((current) => {
-            const appended = appendConnectorOptionsPage(current, requestKey, cursor, page);
-            const follow = connectorSearchContinuation(
-              query, appended.page.options.length, cursor, appended.page.next_cursor, followed.current.count,
-            );
-            if (follow) followed.current.count += 1;
-            return {
-              ...current,
-              ...appended,
-              pending: Boolean(follow),
-              error: false,
-              ...(follow ? { cursor: follow } : {}),
-            };
-          });
+          setState((current) => ({
+            ...current,
+            ...appendConnectorOptionsPage(current, requestKey, cursor, page),
+            pending: false,
+            error: false,
+          }));
           onOptions(field.key, page.options);
         })
         .catch(() => { if (!abort.signal.aborted) setState((current) => ({ ...current, error: true, pending: false })); });
@@ -68,14 +64,9 @@ export function useConnectorFieldOptions(
     page: scoped.page,
     pending: Boolean(field.dynamic_options && enabled && (state.requestKey !== requestKey || state.pending)),
     error: state.requestKey === requestKey && state.error,
-    retry: () => setState((current) => ({
-      ...current, requestKey, cursor: undefined,
-      error: false, pending: true, attempt: current.attempt + 1,
-    })),
-    loadMore: () => {
-      if (!scoped.page.next_cursor || state.pending || !enabled) return;
-      followed.current = { key: requestKey, count: 0 };
-      setState((current) => ({ ...current, cursor: scoped.page.next_cursor, pending: true }));
-    },
+    retry: () => setState((current) => connectorOptionsRetry(current)),
+    loadMore: () => setState((current) => (
+      current.requestKey === requestKey ? connectorOptionsLoadMore(current, enabled) : current
+    )),
   };
 }

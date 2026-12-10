@@ -2020,6 +2020,66 @@ describe("LarkCliClient", () => {
     resetFeishuChatListCache();
   });
 
+  it("returns a cold name search once a page has a match", async () => {
+    resetLarkCliProbeCache();
+    resetFeishuChatListCache();
+    const tokens = [];
+    const spawn = async (input) => {
+      if (input.command.includes("auth")) {
+        return {
+          stdout: JSON.stringify({ ok: true, identity: "user" }),
+          stderr: "",
+          exit_code: 0,
+        };
+      }
+      const paramsIdx = input.command.indexOf("--params");
+      const params = JSON.parse(input.command[paramsIdx + 1]);
+      tokens.push(params.page_token ?? "");
+      if (params.page_token === "p2") {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            data: {
+              items: [
+                { chat_id: "oc_later", name: "合伙后期", chat_mode: "group", chat_status: "normal" },
+              ],
+              has_more: true,
+              page_token: "p3",
+            },
+          }),
+          stderr: "",
+          exit_code: 0,
+        };
+      }
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          data: {
+            items: [
+              { chat_id: "oc_hit", name: "合伙", chat_mode: "group", chat_status: "normal" },
+              { chat_id: "oc_other", name: "其他", chat_mode: "group", chat_status: "normal" },
+            ],
+            has_more: true,
+            page_token: "p2",
+          },
+        }),
+        stderr: "",
+        exit_code: 0,
+      };
+    };
+    const page = await listFeishuCatalogChatPage({
+      now: () => 1,
+      query: "合伙",
+      limit: 50,
+      spawn,
+    });
+    assert.deepEqual(page.chats.map((chat) => chat.chat_id), ["oc_hit"]);
+    assert.equal(page.next_cursor, `s:0:${encodeURIComponent("p2")}`);
+    assert.deepEqual(tokens, [""]);
+    resetLarkCliProbeCache();
+    resetFeishuChatListCache();
+  });
+
   it("distinguishes a missing CLI from a signed-out CLI", async () => {
     resetLarkCliProbeCache();
     const missing = await probeLarkCli({

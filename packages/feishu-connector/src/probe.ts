@@ -120,9 +120,10 @@ export async function listFeishuCatalogChats(options: {
 }
 
 /**
- * One install-picker page. A fresh complete directory is sliced in memory.
- * Otherwise a single source page is fetched (search scans a few pages) and
- * the cursor continues the walk. The 40-page census stays off this path.
+ * One install-picker request. A fresh complete directory is sliced in memory.
+ * Browsing fetches one source page. A name search keeps walking only while
+ * this pass still has no match, and stops when a page has something to show,
+ * the source ends, or the budget runs out. The 40-page census stays off this path.
  */
 export async function listFeishuCatalogChatPage(options: {
   command?: string;
@@ -300,6 +301,13 @@ async function scanCatalogChats(
     }
     if (!listed.has_more || !listed.page_token) {
       return { chats: matches };
+    }
+    // A match is enough to answer this pause. Later pages wait for another request.
+    if (matches.length > 0) {
+      return {
+        chats: matches,
+        next_cursor: cursorAfter(input.cursor, encodeSearch(listed.page_token, 0)),
+      };
     }
     token = listed.page_token;
     skip = 0;

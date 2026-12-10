@@ -5,7 +5,7 @@ import { connectorFieldInvalid, type ConnectorFormValues } from "./connector-for
 import { useLocale } from "./LocaleContext";
 import { InfoTip } from "./InfoTip";
 import type { ConnectorField, ConnectorFieldOption } from "./types";
-import { connectorChoicesLocked } from "./connector-option-pages";
+import { connectorChoicesLocked, connectorListedOptions, connectorOptionsChrome } from "./connector-option-pages";
 import { useConnectorFieldOptions } from "./useConnectorFieldOptions";
 
 export function ConnectorFormFields({
@@ -148,14 +148,17 @@ function ConnectorOptionsField({
     `${item.label} ${item.value}`.toLowerCase().includes(query.trim().toLowerCase()));
   const missing = selected.filter((value) => !visible.some((item) => item.value === value))
     .map((value) => field.options?.find((item) => item.value === value) ?? { value, label: value });
-  const options = [...missing, ...visible];
+  const listed = connectorListedOptions(query, visible, missing);
   const nextCursor = page.next_cursor;
   const custom = customValue.trim();
   const choicesLocked = connectorChoicesLocked(
     field.dynamic_options ? pending : pending || loading,
-    options.length,
+    listed.length,
     enabled,
   );
+  const chrome = connectorOptionsChrome({
+    query, listedCount: listed.length, nextCursor, pending, loading, error,
+  });
   const customDisabled = field.dynamic_options && !enabled;
   const addCustom = () => {
     if (!custom || selected.includes(custom) || customDisabled) return;
@@ -186,15 +189,16 @@ function ConnectorOptionsField({
       placeholder={t("connector.search", { label: field.label })}
       onChange={(event) => setQuery(event.target.value)}
       onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} /> : null}
-    {(pending || loading) && !error ? <p className="field-empty" role="status">{t(query.trim() ? "connector.searching" : "connector.loadingOptions")}</p> : null}
+    {chrome.status ? <p className="field-empty" role="status">{t(chrome.status === "searching" ? "connector.searching" : "connector.loadingOptions")}</p> : null}
     {error ? <div className="action-error" role="alert">{t("connector.optionsFailed")}{" "}
       <button type="button" className="ghost" onClick={retry}>{t("connector.retryOptions")}</button>
     </div> : null}
-    {!options.length && !pending && !loading && !error && !(query.trim() && nextCursor) ? <p className="field-empty">
-      {t(query ? "connector.noMatches" : "connector.noOptions")}
+    {chrome.notice ? <p className="field-empty">
+      {t(chrome.notice === "unfinished" ? "connector.searchUnfinished"
+        : chrome.notice === "noMatches" ? "connector.noMatches" : "connector.noOptions")}
     </p> : null}
     <ul className="check-list" aria-label={field.label}>
-      {options.map((option) => <li key={option.value}>
+      {listed.map((option) => <li key={option.value}>
         <label className={`check-item${selected.includes(option.value) ? " active" : ""}`}>
           <input type={multiple ? "checkbox" : "radio"} name={field.key} disabled={choicesLocked}
             checked={selected.includes(option.value)} onChange={() => {
@@ -206,7 +210,7 @@ function ConnectorOptionsField({
         </label>
       </li>)}
     </ul>
-    {field.dynamic_options && nextCursor && (!query.trim() || visible.length > 0 || (!pending && !loading)) ? <button type="button" className="ghost" disabled={pending || !enabled}
-      onClick={loadMore}>{t(query.trim() ? "connector.keepSearching" : "connector.moreOptions")}</button> : null}
+    {field.dynamic_options && chrome.continueLabel ? <button type="button" className="ghost" disabled={pending || !enabled}
+      onClick={loadMore}>{t(chrome.continueLabel === "keepSearching" ? "connector.keepSearching" : "connector.moreOptions")}</button> : null}
   </div>;
 }
