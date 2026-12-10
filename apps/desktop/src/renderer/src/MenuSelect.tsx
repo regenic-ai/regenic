@@ -5,6 +5,17 @@ import { useLocale } from "./LocaleContext";
 export interface MenuSelectOption {
   value: string;
   label: string;
+  /** Secondary text kept beside the label, such as which connector a chat belongs to. */
+  detail?: string;
+}
+
+function ChoiceLabel({ label, detail }: { label: string; detail?: string }) {
+  return (
+    <span className="menu-select-choice">
+      <span className="menu-select-choice-name">{label}</span>
+      {detail ? <span className="menu-select-choice-detail">{detail}</span> : null}
+    </span>
+  );
 }
 
 export function MenuSelect({
@@ -12,6 +23,7 @@ export function MenuSelect({
   options,
   placeholder,
   valueLabel,
+  valueDetail,
   disabled,
   searchable,
   className,
@@ -26,6 +38,8 @@ export function MenuSelect({
   options: MenuSelectOption[];
   placeholder?: string;
   valueLabel?: string;
+  /** Shown beside `valueLabel` when the selected option is not in `options` yet. */
+  valueDetail?: string;
   disabled?: boolean;
   searchable?: boolean;
   className?: string;
@@ -53,6 +67,10 @@ export function MenuSelect({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const selected = options.find((item) => item.value === value);
+  const shownLabel = selected?.label || valueLabel || placeholder || "";
+  const shownDetail = selected || valueLabel
+    ? selected?.detail || valueDetail
+    : undefined;
   const filtered = useMemo(() => {
     if (onLoad && options.length === 0 && (loadError || !resultsReady || loading)) return [];
     const needle = query.trim().toLowerCase();
@@ -61,6 +79,7 @@ export function MenuSelect({
     }
     return options.filter((item) =>
       item.label.toLowerCase().includes(needle) ||
+      Boolean(item.detail?.toLowerCase().includes(needle)) ||
       Boolean(onLoad && item.value.toLowerCase().includes(needle)),
     );
   }, [options, query, onLoad, loading, loadError, resultsReady]);
@@ -253,7 +272,7 @@ export function MenuSelect({
           }
         }}
       >
-        <span>{selected?.label || valueLabel || placeholder}</span>
+        <ChoiceLabel label={shownLabel} detail={shownDetail} />
         <ChevronIcon />
       </button>
       {open ? (
@@ -344,7 +363,7 @@ export function MenuSelect({
                     pick(option.value);
                   }}
                 >
-                  {option.label}
+                  <ChoiceLabel label={option.label} detail={option.detail} />
                 </button>
               </li>
             ))}

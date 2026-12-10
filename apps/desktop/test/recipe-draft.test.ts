@@ -202,8 +202,12 @@ describe("recipe draft", () => {
     ];
     const draft = draftFromRecipe({ ...rule, can_write_back: true, write_back_thread_id: "missing:old" });
     assert.deepEqual(writeBackChoices(draft, conversations, t), [
-      { value: "other:results", label: "Writable" },
+      { value: "other:results", label: "Writable", detail: "other" },
     ]);
+    assert.deepEqual(
+      writeBackChoices(draft, conversations, t, new Map([["other", "钉钉"]])),
+      [{ value: "other:results", label: "Writable", detail: "钉钉" }],
+    );
     assert.equal(writeBackAvailable(draft, conversations), false);
     assert.equal(draft.can_write_back, true);
     assert.equal(draft.write_back_thread_id, "missing:old");
@@ -337,10 +341,26 @@ describe("recipe draft", () => {
       "DSH",
       t as never,
     ).find((step) => step.stage === "destination")?.label;
-    assert.equal(named, 'recipes.outcomeBackTo:{"name":"发回测试群"}');
+    assert.equal(named, 'recipes.outcomeBackTo:{"name":"发回测试群 · feishu"}');
     const fallback = recipeChain(saved, [], [], "DSH", t as never)
       .find((step) => step.stage === "destination")?.label;
-    assert.equal(fallback, 'recipes.outcomeBackTo:{"name":"results"}');
+    assert.equal(fallback, 'recipes.outcomeBackTo:{"name":"results · feishu"}');
+    const labeled = recipeChain(
+      saved,
+      [{ id: "feishu", label: "飞书" }],
+      [{ id: "feishu:results", label: "发回测试群", source: "feishu", can_send: true }],
+      "DSH",
+      t as never,
+    ).find((step) => step.stage === "destination")?.label;
+    assert.equal(labeled, 'recipes.outcomeBackTo:{"name":"发回测试群 · 飞书"}');
+    const watched = recipeChain(
+      rule,
+      [{ id: "feishu", label: "飞书" }],
+      [{ id: "feishu:chat-1", label: "Design review", source: "feishu" }],
+      "DSH",
+      t as never,
+    ).find((step) => step.stage === "source")?.label;
+    assert.equal(watched, 'recipes.whenOnly:{"thread":"Design review · 飞书"}');
   });
 
   it("keeps the saved write-back chat when the list flips enabled", () => {

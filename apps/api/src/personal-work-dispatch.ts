@@ -596,6 +596,8 @@ export class PersonalWorkDispatch {
         attributes: conversationAttributes.get(id),
         hint: surface?.thread_facet,
       });
+      // A previous run still names the class and facet. Columns live on the
+      // conversation, so a later schedule sees the same match a trial does.
       const subject = job
         ? {
             record_class: job.record_class,
@@ -604,6 +606,7 @@ export class PersonalWorkDispatch {
             thread_id: id,
             ...(projected?.unit_kind ? { unit_kind: projected.unit_kind } : {}),
             ...(projected?.title ? { title: projected.title } : {}),
+            attributes: conversationAttributes.get(id),
           }
         : projected;
       if (

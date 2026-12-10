@@ -347,6 +347,47 @@ function sweepWaitsForRecipe(
   return (conversation.sweep_active_recipe_ids ?? []).includes(id);
 }
 
+/**
+ * Chats the try control may offer.
+ * A column condition is decided by the kernel preview. Until that answer
+ * arrives, the control stays empty so a chat the columns reject is not offered.
+ * An incomplete id list falls back to the structural matches; the trial still
+ * checks the columns.
+ */
+export function trySampleConversations(input: {
+  match: RecipeMatch;
+  conversations: RecipeConversationOption[];
+  triggerKind?: TriggerKind;
+  boundLabel?: string;
+  /** `null` while the kernel has not answered. `"open"` when the id list is incomplete. */
+  columnMatch?: null | "open" | { ids: readonly string[] };
+}): RecipeConversationOption[] {
+  const bound = input.match.thread_id?.trim();
+  if (bound) {
+    const known = input.conversations.find((item) => item.id === bound);
+    if (known) {
+      return [{ ...known, label: input.boundLabel?.trim() || known.label }];
+    }
+    return [{ id: bound, label: input.boundLabel?.trim() || bound }];
+  }
+  const local = matchingConversations(
+    input.match,
+    input.conversations,
+    input.triggerKind,
+  ) ?? [];
+  if (!input.match.attribute_filter) {
+    return local;
+  }
+  if (input.columnMatch === "open") {
+    return local;
+  }
+  if (!input.columnMatch) {
+    return [];
+  }
+  const ids = new Set(input.columnMatch.ids);
+  return local.filter((item) => ids.has(item.id));
+}
+
 /** Every known chat the match covers; null when the match is not usable yet. */
 export function matchingConversations(
   match: RecipeMatch,

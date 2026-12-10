@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   matchingConversations,
   overlappingPriorityGroup,
+  trySampleConversations,
   previewRecipeMatch,
   recipeMatches,
   recipesCanShareSubject,
@@ -373,6 +374,50 @@ describe("recipe match preview", () => {
     );
     assert.equal(matchingConversations({}, [chat]), null);
     assert.equal(matchingConversations({ source: " " }, [chat]), null);
+  });
+
+  it("offers a try sample only after the kernel names the chats whose columns match", () => {
+    const following = { ...chat, id: "crm:following", label: "Following", source: "crm" };
+    const done = { ...chat, id: "crm:done", label: "Done", source: "crm" };
+    const match = {
+      source: "crm",
+      attribute_filter: {
+        version: 1 as const,
+        root: {
+          kind: "predicate" as const,
+          key: "delivery_status",
+          field_type: "enum" as const,
+          operator: "in" as const,
+          values: ["FOLLOWING"],
+        },
+      },
+    };
+    assert.deepEqual(trySampleConversations({ match, conversations: [following, done], columnMatch: null }), []);
+    assert.deepEqual(
+      trySampleConversations({
+        match,
+        conversations: [following, done],
+        columnMatch: { ids: ["crm:following"] },
+      }).map((item) => item.id),
+      ["crm:following"],
+    );
+    assert.deepEqual(
+      trySampleConversations({
+        match,
+        conversations: [following, done],
+        columnMatch: "open",
+      }).map((item) => item.id),
+      ["crm:following", "crm:done"],
+    );
+    assert.deepEqual(
+      trySampleConversations({
+        match: { thread_id: "crm:following", attribute_filter: match.attribute_filter },
+        conversations: [following],
+        boundLabel: "Following",
+        columnMatch: null,
+      }).map((item) => item.id),
+      ["crm:following"],
+    );
   });
 
   it("ranks like dispatch: scheduled rules never compete", () => {

@@ -1454,7 +1454,12 @@ export async function fetchThreadAttributes(
 export async function previewConversationAttributeMatch(input: {
   match: RecipeView["match"];
   trigger_kind: RecipeView["trigger"]["kind"];
-}): Promise<{ count: number; sample_ids: string[] }> {
+}): Promise<{
+  count: number;
+  sample_ids: string[];
+  thread_ids: string[];
+  thread_ids_complete: boolean;
+}> {
   const response = await fetch(`${origin()}/v1/me/flows/preview`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -1464,7 +1469,12 @@ export async function previewConversationAttributeMatch(input: {
     const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
     throw new Error(body.error?.message ?? `flow preview ${response.status}`);
   }
-  return response.json() as Promise<{ count: number; sample_ids: string[] }>;
+  return response.json() as Promise<{
+    count: number;
+    sample_ids: string[];
+    thread_ids: string[];
+    thread_ids_complete: boolean;
+  }>;
 }
 
 export async function fetchRecipeActivity(id: string): Promise<{

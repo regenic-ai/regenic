@@ -41,10 +41,12 @@ import { formatNextRunWhen } from "./format";
 import { groupInboxThreads } from "./inbox";
 import { ScheduleField } from "./ScheduleField";
 import {
+  annotateConnector,
   applySeed,
   applyTriggerKind,
   canAutoStart,
   conflictCopy,
+  connectorChoiceDetail,
   conversationChoices,
   draftFromRecipe,
   draftMatch,
@@ -81,10 +83,10 @@ import {
   taskInstructionValue,
 } from "./recipe-params";
 import {
-  matchingConversations,
   overlappingPriorityGroup,
   previewRecipeMatch,
   shouldConfirmRecipeSave,
+  trySampleConversations,
 } from "./recipe-preview";
 import {
   buildRecipeBundle,
@@ -512,12 +514,12 @@ export function RecipesPage({
   const awaitingStart = recipesReady && recipes.length === 0 && !editing;
   const showListSkeleton = !editing && !error && recipes.length === 0 && !recipesReady;
   const conversationOptions = useMemo(
-    () => conversationChoices(conversations, draft),
-    [conversations, draft.thread_id, draft.thread_title],
+    () => conversationChoices(conversations, draft).map((item) => annotateConnector(item, sourceLabels)),
+    [conversations, draft.thread_id, draft.thread_title, sourceLabels],
   );
   const writeBackOptions = useMemo(
-    () => writeBackChoices(draft, conversations, t),
-    [conversations, draft, t],
+    () => writeBackChoices(draft, conversations, t, sourceLabels),
+    [conversations, draft, sourceLabels, t],
   );
   const canWriteBack = writeBackAvailable(draft, conversations);
   const writeBackUnchanged = savedRecipe?.can_write_back &&
@@ -550,6 +552,9 @@ export function RecipesPage({
     key: string;
     count: number;
     sample_ids: string[];
+    thread_ids: string[];
+    thread_ids_complete: boolean;
+    failed?: boolean;
   } | null>(null);
   useEffect(() => {
     const match = draftMatch(draft);
@@ -568,7 +573,14 @@ export function RecipesPage({
         }
       }).catch(() => {
         if (active) {
-          setAttributePreview(null);
+          setAttributePreview({
+            key: attributePreviewKey,
+            count: 0,
+            sample_ids: [],
+            thread_ids: [],
+            thread_ids_complete: false,
+            failed: true,
+          });
         }
       });
     }, 250);
@@ -578,7 +590,8 @@ export function RecipesPage({
     };
   }, [attributePreviewKey]);
   const matchPreview = draftMatch(draft).attribute_filter &&
-    attributePreview?.key === attributePreviewKey
+    attributePreview?.key === attributePreviewKey &&
+    !attributePreview.failed
     ? {
         ready: true,
         count: attributePreview.count,
@@ -607,12 +620,21 @@ export function RecipesPage({
   }, [draft, recipes, suggestedName, t]);
   const tryChoices = useMemo(() => {
     const match = draftMatch(draft);
-    const bound = match.thread_id?.trim();
-    if (bound) {
-      return [{ id: bound, label: draft.thread_title || bound }];
-    }
-    return matchingConversations(match, previewConversations, draft.trigger_kind) ?? [];
-  }, [draft, previewConversations]);
+    const columnMatch = !match.attribute_filter
+      ? undefined
+      : attributePreview?.key !== attributePreviewKey
+        ? null
+        : attributePreview.failed || !attributePreview.thread_ids_complete
+          ? "open" as const
+          : { ids: attributePreview.thread_ids };
+    return trySampleConversations({
+      match,
+      conversations: previewConversations,
+      triggerKind: draft.trigger_kind,
+      boundLabel: draft.thread_title,
+      columnMatch,
+    });
+  }, [attributePreview, attributePreviewKey, draft, previewConversations]);
   const unsendableCount = draft.trigger_kind === "pull" &&
     draft.can_write_back &&
     !draft.write_back_thread_id &&
@@ -1306,6 +1328,12 @@ export function RecipesPage({
                     <MenuSelect
                       value={draft.thread_id}
                       valueLabel={draft.thread_title || draft.thread_id || undefined}
+                      valueDetail={connectorChoiceDetail(
+                        draft.source,
+                        sourceLabels,
+                        undefined,
+                        draft.thread_id,
+                      )}
                       placeholder={t("recipes.chooseConversation")}
                       ariaLabel={t("recipes.conversation")}
                       searchable
@@ -1619,10 +1647,14 @@ export function RecipesPage({
                   <span>{t("recipes.trySample")}</span>
                   <MenuSelect
                     value={tryThreadId ?? ""}
-                    options={tryChoices.map((item) => ({
-                      value: item.id,
-                      label: item.label,
-                    }))}
+                    options={tryChoices.map((item) => {
+                      const row = annotateConnector(item, sourceLabels);
+                      return {
+                        value: row.id,
+                        label: row.label,
+                        ...(row.detail ? { detail: row.detail } : {}),
+                      };
+                    })}
                     onChange={setTrySample}
                   />
                 </label>
