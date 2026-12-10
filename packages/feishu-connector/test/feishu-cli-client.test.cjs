@@ -905,6 +905,41 @@ describe("LarkCliClient", () => {
     assert.equal(feishuChatOptionLabel(page.items[1]), "Direct · Ada");
   });
 
+  it("reads v2 chat search hits from id and meta_data", () => {
+    const page = parseChatPage({
+      items: [
+        {
+          id: "oc_hit",
+          display_info: "研发群",
+          meta_data: {
+            chat_id: "oc_hit",
+            chat_mode: "DEFAULT",
+            chat_status: "normal",
+            name: "研发",
+            external: false,
+          },
+        },
+        {
+          id: "oc_dead",
+          meta_data: {
+            chat_id: "oc_dead",
+            chat_mode: "DEFAULT",
+            chat_status: "dissolved",
+            name: "已解散",
+          },
+        },
+      ],
+    });
+    assert.deepEqual(page.items, [
+      {
+        chat_id: "oc_hit",
+        name: "研发",
+        chat_mode: "group",
+        external: false,
+      },
+    ]);
+  });
+
   it("keeps conversation columns from a chat read and leaves topic in the group sync", () => {
     const page = parseChatPage({
       chats: [

@@ -1818,22 +1818,45 @@ function singleChatPayload(value: unknown, chatId: string): unknown {
 }
 
 function parseChat(value: unknown): FeishuChat[] {
-  if (!isObject(value) || typeof value.chat_id !== "string") {
+  if (!isObject(value)) {
     return [];
   }
-  const status = stringValue(value.chat_status);
+  const meta = isObject(value.meta_data) ? value.meta_data : undefined;
+  const chatId =
+    stringValue(value.chat_id) ??
+    stringValue(meta?.chat_id) ??
+    ocId(value.id);
+  if (!chatId) {
+    return [];
+  }
+  const status = stringValue(value.chat_status) ?? stringValue(meta?.chat_status);
   if (status && status !== "normal") {
     return [];
   }
-  const chatMode = stringValue(value.chat_mode);
-  const p2pTargetId = stringValue(value.p2p_target_id);
-  const description = stringValue(value.description)?.trim();
-  const chatTag = stringValue(value.chat_tag)?.trim();
-  const userCount = memberCount(value.user_count);
+  const chatMode = stringValue(value.chat_mode) ?? stringValue(meta?.chat_mode);
+  const p2pTargetId =
+    stringValue(value.p2p_target_id) ?? stringValue(meta?.p2p_target_id);
+  const description = (
+    stringValue(value.description) ?? stringValue(meta?.description)
+  )?.trim();
+  const chatTag = (stringValue(value.chat_tag) ?? stringValue(meta?.chat_tag))?.trim();
+  const userCount = memberCount(value.user_count ?? meta?.user_count);
+  const external =
+    typeof value.external === "boolean"
+      ? value.external
+      : typeof meta?.external === "boolean"
+        ? meta.external
+        : undefined;
   return [
     {
-      chat_id: value.chat_id,
-      name: stringValue(value.name) ?? localizedName(value.localized_name),
+      chat_id: chatId,
+      name:
+        stringValue(value.name) ??
+        localizedName(value.localized_name) ??
+        stringValue(meta?.name) ??
+        localizedName(meta?.localized_name) ??
+        localizedName(meta?.i18n_names) ??
+        stringValue(value.display_info),
       chat_mode:
         chatMode === "p2p"
           ? "p2p"
@@ -1845,11 +1868,16 @@ function parseChat(value: unknown): FeishuChat[] {
       ...(p2pTargetId ? { p2p_target_id: p2pTargetId } : {}),
       ...(chatMode === "topic" ? { conversation_mode: "topic" as const } : {}),
       ...(description ? { description } : {}),
-      ...(typeof value.external === "boolean" ? { external: value.external } : {}),
+      ...(external !== undefined ? { external } : {}),
       ...(chatTag ? { chat_tag: chatTag } : {}),
       ...(userCount ? { user_count: userCount } : {}),
     },
   ];
+}
+
+function ocId(value: unknown): string | undefined {
+  const id = stringValue(value);
+  return id?.startsWith("oc_") ? id : undefined;
 }
 
 const MEMBER_COUNT = /^(?:0|[1-9]\d*)$/;
