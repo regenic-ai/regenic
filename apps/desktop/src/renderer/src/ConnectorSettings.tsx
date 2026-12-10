@@ -61,6 +61,7 @@ export function ConnectorKind({
   onPairingCode,
   releases = [],
   onRelease,
+  onConfigure,
 }: {
   kind: ConnectorCatalogItem;
   installations: EngineInstallationView[];
@@ -87,6 +88,8 @@ export function ConnectorKind({
     detail: string | null;
   }>;
   onRelease?: (installationId: string, streamKey: string) => void;
+  /** Opens setup in the plugin page instead of the dialog. */
+  onConfigure?: (installationId?: string) => void;
 }) {
   const { t } = useLocale();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -127,7 +130,7 @@ export function ConnectorKind({
               type="button"
               className={kind.installed ? "ghost" : "primary"}
               disabled={busyId !== null || installing}
-              onClick={onOpenInstall}
+              onClick={() => (onConfigure ? onConfigure() : onOpenInstall())}
             >
               {busyId === kind.connector_type
                 ? t(serverApp ? "serverApp.connecting" : "connector.installing")
@@ -164,7 +167,7 @@ export function ConnectorKind({
       {pendingUninstall && installations.length === 0 ? (
         <p className="muted">{t("connector.uninstalling")}</p>
       ) : null}
-      {installing ? (
+      {installing && !onConfigure ? (
         <ConnectorSettingsDialog
           title={addingAnother
             ? t("connector.addAnotherTitle", { title: kind.title })
@@ -195,9 +198,11 @@ export function ConnectorKind({
           pairingCode={pairingCode?.[installation.id]}
           error={error}
           onEdit={() =>
-            setEditingId((current) =>
-              current === installation.id ? null : installation.id,
-            )
+            onConfigure
+              ? onConfigure(installation.id)
+              : setEditingId((current) =>
+                  current === installation.id ? null : installation.id,
+                )
           }
           onRetryQuarantines={() => onRetryQuarantines(installation.id)}
           onEnable={() => onEnable(installation)}
@@ -366,7 +371,7 @@ function ConnectorSettingsDialog({
   );
 }
 
-function ConnectorSettingsForm({
+export function ConnectorSettingsForm({
   kind,
   busy,
   error,

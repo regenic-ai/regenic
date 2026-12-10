@@ -657,6 +657,49 @@ function isActivePhase(phase: ConnectorInstallPhase): boolean {
   return phase !== "completed" && phase !== "failed";
 }
 
+export const NPM_REGISTRY_ORIGIN = REGISTRY_ORIGIN;
+
+/** Downloads, verifies, and extracts one market release with its runtime dependencies. */
+export async function stageNpmRelease(
+  packageName: string,
+  release: ConnectorMarketRelease,
+  stagingRoot: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  if (!PACKAGE_NAME.test(packageName) || !SEMVER.test(release.version)) {
+    throw new Error("Invalid package name or version");
+  }
+  const staging = await mkdtemp(path.join(stagingRoot, ".regenic-npm-"));
+  try {
+    const packument = await fetchPackageVersion(packageName, release.version, fetchImpl);
+    if (
+      packument.name !== packageName ||
+      packument.version !== release.version ||
+      !containsIntegrity(packument.dist?.integrity, release.integrity)
+    ) {
+      throw new Error("npm metadata does not match the selected market release");
+    }
+    const archive = await fetchBytes(safeTarballUrl(packument.dist?.tarball), fetchImpl, MAX_TARBALL_BYTES);
+    if (integrityOf(archive) !== release.integrity) {
+      throw new Error("Downloaded package integrity does not match the market index");
+    }
+    const archivePath = path.join(staging, "package.tgz");
+    await writeFile(archivePath, archive, { flag: "wx" });
+    await extractPackage(archivePath, staging);
+    await rm(archivePath, { force: true });
+    const manifest = JSON.parse(await readFile(path.join(staging, "package.json"), "utf8")) as NpmPackageVersion;
+    assertPackageManifest(manifest, packageName, release.version, release);
+    validateDependencySpecs(manifest.dependencies);
+    if (Object.keys(manifest.dependencies ?? {}).length > 0) {
+      await installDependencies(staging);
+    }
+    return staging;
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 function marketInstallPath(pluginDirectory: string, packageName: string): string {
   return path.join(
     pluginDirectory,

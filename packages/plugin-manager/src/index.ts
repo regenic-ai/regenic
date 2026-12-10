@@ -1,0 +1,51 @@
+export { DataVersions } from "./data-version";
+export {
+  DeploymentError,
+  authorizePluginWrite,
+  deploymentMode,
+  isLoopbackHost,
+  localRequestRejection,
+  pluginAccessError,
+  type DeploymentMode,
+} from "./deploy";
+export { LockHeldError, acquireLock, lockKey, readLockHolder, type HeldLock } from "./lock";
+export {
+  runRequirements,
+  validateRequirements,
+  type CommandExecutor,
+  type RegisteredCheck,
+  type RequirementResult,
+} from "./requirements";
+export {
+  PluginError,
+  PluginSystem,
+  directoryFingerprint,
+  encodePluginId,
+  managedLoadPaths,
+  managedLoadPathsSync,
+  readManifest,
+  resolvePluginDataRoot,
+  type Manifest,
+  type OpenOptions,
+  type PluginEntry,
+  type PluginSource,
+} from "./system";
+export { startWatchdog, type WatchdogOptions } from "./watchdog";
+export { listenBootProbe, protectBoot, type ProtectBootOptions } from "./boot";
+export {
+  CatalogError,
+  NO_CHANGELOG,
+  compareSemver,
+  mergeCatalogs,
+  parseCatalog,
+  parseSearchText,
+  searchCatalog,
+  type Catalog,
+  type CatalogPage,
+  type CatalogPlugin,
+  type CatalogQuery,
+  type CatalogSource,
+  type CatalogVersion,
+  type SourceRank,
+} from "./catalog";
+export { MarketBuildError, buildMarket, extractChangelog, type MarketBuildConfig } from "./market-build";

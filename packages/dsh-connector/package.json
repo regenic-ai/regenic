@@ -1,11 +1,18 @@
 {
-  "name": "@regenic/dsh-connector",
-  "version": "0.0.0",
+  "name": "@regenicapi/dsh-connector",
+  "version": "0.1.0",
+  "description": "Regenic connector for DSH: sync every DSH session into the inbox and hand work to DSH as an Agent.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/regenic-ai/regenic.git",
+    "directory": "packages/dsh-connector"
+  },
   "private": true,
   "regenic": {
     "plugin": true,
     "catalogOrder": 20,
-    "id": "@regenic/dsh-connector",
+    "id": "@regenicapi/dsh-connector",
     "displayName": "DSH",
     "engines": {
       "regenic": "1.0"

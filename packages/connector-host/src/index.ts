@@ -1,5 +1,5 @@
 import type { ChannelDriver, TaskExecutor } from "@regenic/domain";
-import { cursorAgentDriver } from "@regenic/cursor-connector";
+import { cursorAgentDriver } from "@regenicapi/cursor-connector";
 import {
   dshPromptStoreFor,
   dshSessionDriver,
@@ -8,9 +8,9 @@ import {
   handleDshPublicRpc,
   questionPromptId,
   type DshRpcHttpResult,
-} from "@regenic/dsh-connector";
-import { feishuChatDriver } from "@regenic/feishu-connector";
-import { serverAppDriver } from "@regenic/server-app-connector";
+} from "@regenicapi/dsh-connector";
+import { feishuChatDriver } from "@regenicapi/feishu-connector";
+import { serverAppDriver } from "@regenicapi/server-app-connector";
 import { createDshHostRpcServices } from "./dsh-host-services";
 
 export { createDshHostRpcServices };
@@ -20,10 +20,10 @@ export { createDshHostRpcServices };
  * never on individual connector implementation packages.
  */
 export const BUILTIN_CONNECTOR_SPECS = [
-  "@regenic/dsh-connector",
-  "@regenic/feishu-connector",
-  "@regenic/cursor-connector",
-  "@regenic/server-app-connector",
+  "@regenicapi/dsh-connector",
+  "@regenicapi/feishu-connector",
+  "@regenicapi/cursor-connector",
+  "@regenicapi/server-app-connector",
 ] as const;
 
 export function builtinChannelDrivers(): ChannelDriver[] {

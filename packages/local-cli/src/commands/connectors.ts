@@ -12,7 +12,7 @@ import {
   type DshFetch,
   type DshMuxOpen,
   type DshSpawn,
-} from "@regenic/dsh-connector";
+} from "@regenicapi/dsh-connector";
 import {
   optionPath,
   optionString,

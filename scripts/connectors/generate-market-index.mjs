@@ -17,6 +17,8 @@ const SHA512_INTEGRITY = /^sha512-[A-Za-z0-9+/]+={0,2}$/u;
 const NPM_PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
 const MAX_PACKUMENT_BYTES = 5 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 15_000;
+/** This index lists only Regenic's own packages; the kernel honors the flag from the official source only. */
+const OFFICIAL_PUBLISHER = { id: "regenic", name: "Regenic", official: true };
 
 export function parsePackageList(text) {
   const packages = [];
@@ -117,6 +119,7 @@ export async function generateMarketIndex({
       name,
       title: displayName || name,
       description,
+      publisher: OFFICIAL_PUBLISHER,
       ...(authorName(latest.author) ? { author: authorName(latest.author) } : {}),
       ...(safeWebUrl(latest.homepage) ? { homepage: safeWebUrl(latest.homepage) } : {}),
       ...(repositoryUrl(latest.repository) ? { repository: repositoryUrl(latest.repository) } : {}),

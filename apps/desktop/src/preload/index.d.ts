@@ -99,6 +99,8 @@ export interface RegenicDesktop {
     origin?: string;
   }) => Promise<KernelSettingsView>;
   pickDirectory: () => Promise<string | null>;
+  restartKernel?: () => Promise<void>;
+  openPath?: (target: string) => Promise<string>;
   pickDataDirectory: () => Promise<DataDirectoryPlan | null>;
   setDataDirectory: (input: {
     path: string;

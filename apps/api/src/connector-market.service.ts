@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
 
@@ -27,6 +30,7 @@ export interface ConnectorMarketItem {
   name: string;
   title: string;
   description: string;
+  publisher?: { id: string; name: string; official: boolean };
   author?: string;
   homepage?: string;
   repository?: string;
@@ -58,6 +62,11 @@ export class ConnectorMarketService {
     const configuredUrl = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim();
     if (configuredUrl?.toLowerCase() === "off") {
       return { configured: false, title: null, connectors: [] };
+    }
+    const repoIndex = configuredUrl ? null : repoMarketIndex(env);
+    if (repoIndex) {
+      const index = parseMarketIndex(JSON.parse(await readFile(repoIndex, "utf8")));
+      return { configured: true, title: index.title, connectors: index.connectors };
     }
 
     const url = parseIndexUrl(configuredUrl || OFFICIAL_CONNECTOR_MARKET_INDEX_URL);
@@ -100,6 +109,13 @@ export class ConnectorMarketService {
       });
     }
   }
+}
+
+/** A source checkout reads the official index it ships with, not the copy on GitHub main. */
+function repoMarketIndex(env: NodeJS.ProcessEnv): string | null {
+  const root = env.REGENIC_REPO_ROOT?.trim();
+  const file = root ? path.join(root, "market", "connectors.json") : null;
+  return file && existsSync(file) ? file : null;
 }
 
 function parseIndexUrl(value: string): URL {
@@ -190,10 +206,21 @@ function parseMarketIndex(value: unknown): {
     const author = boundedText(item.author, 200);
     const homepage = safeWebUrl(item.homepage);
     const repository = safeWebUrl(item.repository);
+    const publisher = isRecord(item.publisher) ? item.publisher : null;
+    const publisherId = publisher ? boundedText(publisher.id, 100) : undefined;
     return {
       name: item.name,
       title,
       description,
+      ...(publisher && publisherId
+        ? {
+            publisher: {
+              id: publisherId,
+              name: boundedText(publisher.name, 200) ?? publisherId,
+              official: publisher.official === true,
+            },
+          }
+        : {}),
       ...(author ? { author } : {}),
       ...(homepage ? { homepage } : {}),
       ...(repository ? { repository } : {}),

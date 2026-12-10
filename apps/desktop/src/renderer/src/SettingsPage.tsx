@@ -70,10 +70,12 @@ export function SettingsPage({
   onChanged,
   onStoreCleared,
   onKernelChanged,
+  onOpenPlugins,
 }: {
   onChanged: () => Promise<void>;
   onStoreCleared: () => Promise<void>;
   onKernelChanged: () => Promise<void>;
+  onOpenPlugins: () => void;
 }) {
   const { locale, setLocale, t } = useLocale();
   const [mode, setMode] = useState<KernelMode>("local");
@@ -448,6 +450,10 @@ export function SettingsPage({
               ))}
             </div>
           ))}
+          <div className="settings-nav-group">
+            <span className="settings-nav-label">{t("plugins.nav")}</span>
+            <button type="button" onClick={onOpenPlugins}>{t("plugins.nav")}</button>
+          </div>
         </nav>
 
         <div className="settings-sections">

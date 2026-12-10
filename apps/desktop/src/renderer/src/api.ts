@@ -626,6 +626,141 @@ export async function fetchEngine(
   };
 }
 
+export interface ManagedPluginEntry {
+  version: string;
+  enabled: boolean;
+  kind: string;
+  source: { type: "directory" | "npm" | "env" | "builtin"; path?: string; mode?: "link" | "copy"; registry?: string };
+  installed_at: string;
+  data_version: number;
+  pending?: { action: "update" | "uninstall"; to?: string; restart: string };
+  status?: string;
+  uninstalled?: boolean;
+  runtime: {
+    status: string;
+    error: string | null;
+    connector_types: string[];
+    executors: string[];
+  } | null;
+}
+
+export interface ManagedPluginState {
+  available: boolean;
+  error?: string;
+  plugins: Record<string, ManagedPluginEntry>;
+  plugin_dir: string | null;
+  restart_required: string[];
+}
+
+export interface CatalogPlugin {
+  id: string;
+  name: string;
+  description: string;
+  publisher: string;
+  official: boolean;
+  kind: string;
+  keywords: string[];
+  version: string;
+  source: { type: "official" | "directory" | "npm"; label: string; path?: string };
+  releases: Array<{ version: string; published_at: string | null; compatible: boolean; note: string | null }>;
+  changes: Array<{ commit: string; date: string; subject: string }>;
+  behind: number;
+  homepage: string | null;
+}
+
+export interface PluginCatalog {
+  plugins: CatalogPlugin[];
+  sources: Array<{ type: string; label: string; path?: string; error?: string }>;
+}
+
+export interface PluginInstallResult {
+  id: string;
+  version: string;
+  restart_required: boolean;
+  notes: string[];
+}
+
+async function pluginRequest<T>(path: string, body?: unknown): Promise<T> {
+  const response = await kernelFetch(path, body === undefined
+    ? undefined
+    : {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+    throw new Error(payload?.error?.message || `plugins ${response.status}`);
+  }
+  return response.json().catch(() => undefined) as Promise<T>;
+}
+
+export async function fetchPluginState(): Promise<ManagedPluginState> {
+  const body = await pluginRequest<Partial<ManagedPluginState>>("/v1/me/plugins/state");
+  return {
+    available: body.available === true,
+    error: typeof body.error === "string" ? body.error : undefined,
+    plugins: body.plugins && typeof body.plugins === "object" ? body.plugins : {},
+    plugin_dir: typeof body.plugin_dir === "string" ? body.plugin_dir : null,
+    restart_required: Array.isArray(body.restart_required) ? body.restart_required : [],
+  };
+}
+
+export async function fetchPluginCatalog(refresh = false): Promise<PluginCatalog> {
+  const body = await pluginRequest<Partial<PluginCatalog>>(`/v1/me/plugins/catalog${refresh ? "?refresh=1" : ""}`);
+  return {
+    plugins: Array.isArray(body.plugins) ? body.plugins : [],
+    sources: Array.isArray(body.sources) ? body.sources : [],
+  };
+}
+
+export function installPlugin(id: string, version?: string): Promise<PluginInstallResult> {
+  return pluginRequest("/v1/admin/plugins/install", { id, version });
+}
+
+export function installPluginDirectory(path: string): Promise<unknown> {
+  return pluginRequest("/v1/admin/plugins/install-directory", { path, mode: "link" });
+}
+
+export function setPluginEnabled(id: string, enabled: boolean): Promise<unknown> {
+  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/enabled`, { enabled });
+}
+
+export function uninstallPlugin(id: string, purgeData: boolean): Promise<unknown> {
+  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/uninstall`, { purge_data: purgeData });
+}
+
+export function cancelPluginChange(id: string): Promise<unknown> {
+  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/cancel`, {});
+}
+
+export function checkPluginUpdates(): Promise<PluginCatalog> {
+  return pluginRequest("/v1/admin/plugins/check-updates", {});
+}
+
+export function disableAllPlugins(): Promise<unknown> {
+  return pluginRequest("/v1/admin/plugins/disable-all", {});
+}
+
+export function addPluginSource(path: string): Promise<PluginCatalog> {
+  return pluginRequest("/v1/admin/plugins/sources", { path });
+}
+
+export function removePluginSource(path: string): Promise<PluginCatalog> {
+  return pluginRequest("/v1/admin/plugins/sources/remove", { path });
+}
+
+export async function restartKernel(): Promise<void> {
+  if (!window.regenic?.restartKernel) {
+    throw new Error("restart unavailable");
+  }
+  await window.regenic.restartKernel();
+}
+
+export async function openLocalPath(target: string): Promise<void> {
+  await window.regenic?.openPath?.(target);
+}
+
 export async function fetchConnectorMarket(
   refresh = false,
 ): Promise<ConnectorMarketView> {

@@ -1,18 +1,20 @@
 import http from "node:http";
 import https from "node:https";
 import type { IncomingMessage } from "node:http";
-import type { KernelProbe } from "../shared/kernel-ready";
+import { bootingProgress, type KernelBooting, type KernelProbe } from "../shared/kernel-ready.ts";
 
 const DEFAULT_PROBE_TIMEOUT_MS = 1_500;
 
 export async function probeKernelAuthority(
   origin: string,
   driver: "sqlite" | "postgres",
-): Promise<KernelProbe> {
+): Promise<KernelProbe | KernelBooting> {
   try {
-    const body = await getJson<{ mode?: string; authority?: string; sqlite?: string; postgres?: string }>(
+    const body = await getJson<{ mode?: string; status?: string; authority?: string; sqlite?: string; postgres?: string }>(
       origin, "/health", DEFAULT_PROBE_TIMEOUT_MS,
     );
+    const booting = bootingProgress(body);
+    if (booting) return booting;
     return body.mode === "personal" && body.authority === `authority-${driver}` && body[driver] === "up"
       ? "personal" : "other";
   } catch {
@@ -22,10 +24,10 @@ export async function probeKernelAuthority(
 export async function probeKernelMode(
   origin: string,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
-): Promise<KernelProbe> {
+): Promise<KernelProbe | KernelBooting> {
   try {
     const body = await getHealth(origin, timeoutMs);
-    return body.mode === "personal" ? "personal" : "other";
+    return bootingProgress(body) ?? (body.mode === "personal" ? "personal" : "other");
   } catch {
     return "none";
   }
@@ -52,7 +54,7 @@ export async function probeKernelDatabase(
 function getHealth(
   origin: string,
   timeoutMs: number,
-): Promise<{ mode?: string }> {
+): Promise<{ mode?: string; status?: string; phase?: unknown; plugin?: unknown; progress?: unknown }> {
   return getJson(origin, "/health", timeoutMs);
 }
 

@@ -10,6 +10,7 @@
 @import "./styles/page.css";
 @import "./styles/semantic.css";
 @import "./styles/settings.css";
+@import "./styles/plugins.css";
 @import "./styles/tray.css";
 
 :root {

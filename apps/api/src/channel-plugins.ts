@@ -15,6 +15,8 @@ import {
   builtinChannelDrivers,
   builtinTaskExecutors,
 } from "@regenic/connector-host";
+import { managedLoadPathsSync } from "@regenic/plugin-manager";
+import { shareHostModules } from "./plugin-host-modules";
 
 const nodeRequire = createRequire(__filename);
 const DEFAULT_CATALOG_ORDER = 1_000;
@@ -103,13 +105,19 @@ export interface PluginInventoryItem {
  * - REGENIC_CRM_CONNECTOR: same, kept for existing deploys
  * - REGENIC_PLUGIN_DIR: directory of packages (each child with package.json)
  */
+/** Off hides built-in connectors and the old env-plugin loader. Managed installs still load. */
+export function legacyPluginsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.REGENIC_LEGACY_PLUGINS?.trim().toLowerCase();
+  return value !== "off" && value !== "0" && value !== "false";
+}
+
 export function createChannelDriverRegistry(
   env: NodeJS.ProcessEnv = process.env,
 ): ChannelDriverRegistry {
   completePendingMarketRemovals(env);
   completePendingMarketVersionChanges(env);
   const registry = new ChannelDriverRegistry();
-  for (const driver of firstPartyChannelDrivers()) {
+  for (const driver of firstPartyChannelDrivers(env)) {
     registry.register(driver);
   }
   for (const driver of extraChannelDrivers(env)) {
@@ -132,7 +140,7 @@ export function createExecutorPluginRegistry(
   env: NodeJS.ProcessEnv = process.env,
 ): LocalExecutorPluginRegistry {
   const registry = new LocalExecutorPluginRegistry();
-  for (const plugin of firstPartyTaskExecutors()) {
+  for (const plugin of firstPartyTaskExecutors(env)) {
     registry.register(plugin);
   }
   for (const plugin of extraTaskExecutors(env)) {
@@ -154,11 +162,17 @@ export function createExecutorPluginRegistry(
   return registry;
 }
 
-export function firstPartyChannelDrivers(): ChannelDriver[] {
+export function firstPartyChannelDrivers(env: NodeJS.ProcessEnv = process.env): ChannelDriver[] {
+  if (!legacyPluginsEnabled(env)) {
+    return [];
+  }
   return firstPartyPlugins().drivers;
 }
 
-export function firstPartyTaskExecutors(): TaskExecutor[] {
+export function firstPartyTaskExecutors(env: NodeJS.ProcessEnv = process.env): TaskExecutor[] {
+  if (!legacyPluginsEnabled(env)) {
+    return [];
+  }
   return firstPartyPlugins().executors;
 }
 
@@ -340,7 +354,7 @@ export function firstPartyPlugins(
         status: "loaded",
         drivers: driver ? [driver.connector_type] : [],
         executors:
-          spec === "@regenic/dsh-connector"
+          spec === "@regenicapi/dsh-connector"
             ? executors.flatMap((executor) => {
                 const source = executor.catalog().source?.trim();
                 return source ? [source] : [];
@@ -710,6 +724,9 @@ function readPluginPackage(spec: string): PluginPackage | undefined {
 }
 
 function explicitPluginSpecs(env: NodeJS.ProcessEnv): string[] {
+  if (!legacyPluginsEnabled(env)) {
+    return [];
+  }
   const specs: string[] = [];
   for (const key of ["REGENIC_CHANNEL_PLUGIN", "REGENIC_CRM_CONNECTOR"]) {
     const spec = env[key]?.trim();
@@ -725,15 +742,23 @@ function pluginDirSpecs(env: NodeJS.ProcessEnv): string[] {
   if (!pluginDir || !existsSync(pluginDir)) {
     return [];
   }
+  shareHostModules(pluginDir);
   const specs: string[] = [];
-  for (const entry of readdirSync(pluginDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) {
-      continue;
+  if (legacyPluginsEnabled(env)) {
+    for (const entry of readdirSync(pluginDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) {
+        continue;
+      }
+      const child = path.join(pluginDir, entry.name);
+      if (existsSync(path.join(child, "package.json"))) {
+        specs.push(child);
+      }
     }
-    const child = path.join(pluginDir, entry.name);
-    if (existsSync(path.join(child, "package.json"))) {
-      specs.push(child);
-    }
+  }
+  try {
+    specs.push(...managedLoadPathsSync(pluginDir));
+  } catch (error) {
+    console.warn("regenic plugins: cannot read managed plugin state", error);
   }
   return specs;
 }

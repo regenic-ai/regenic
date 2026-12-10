@@ -3,7 +3,24 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
+
+function shieldLegacyPlugins(env: NodeJS.ProcessEnv): void {
+  const sources = [
+    ...(env.REGENIC_PLUGIN_SOURCE_DIRS ?? "").split(delimiter),
+    env.REGENIC_CHANNEL_PLUGIN,
+    env.REGENIC_CRM_CONNECTOR,
+  ].map((item) => item?.trim()).filter((item): item is string => Boolean(item) && isAbsolute(item!));
+  if (sources.length > 0) {
+    env.REGENIC_PLUGIN_SOURCE_DIRS = [...new Set(sources)].join(delimiter);
+  }
+  env.REGENIC_LEGACY_PLUGINS = "off";
+  delete env.REGENIC_CHANNEL_PLUGIN;
+  delete env.REGENIC_CRM_CONNECTOR;
+  delete env.REGENIC_EXTENSION_DIR;
+}
+
+shieldLegacyPlugins(process.env);
 import {
   app,
   BrowserWindow,
@@ -358,6 +375,9 @@ function sidecarEnv(
     env.REGENIC_CONNECTOR_PULL_MS = "10000";
   }
   delete env.REGENIC_PERSONAL_API;
+  shieldLegacyPlugins(env);
+  env.REGENIC_REPO_ROOT = repoRoot();
+  env.REGENIC_PLUGIN_DIR = join(currentDataPaths().dataRoot, "plugins");
   const noProxy = [
     env.NO_PROXY,
     env.no_proxy,
@@ -1566,6 +1586,21 @@ app.whenReady().then(async () => {
     const next = saveLocalePreference(settingsFile(), parseLocale(locale));
     broadcastLocale(next);
     return next;
+  });
+  ipcMain.handle("regenic:restart-kernel", async () => {
+    if (loadDesktopPreference(settingsFile()).mode !== "local") {
+      throw new Error("plugins.restartRemote");
+    }
+    await mutateKernel(async () => {
+      await stopOwnedSidecarAndWait();
+      releaseOwnedStoreLock();
+      await startLocalKernel({ forceSpawn: true });
+      broadcastOrigin();
+    });
+  });
+  ipcMain.handle("regenic:open-path", async (_event, target: unknown) => {
+    if (typeof target !== "string" || !isAbsolute(target)) return "invalid path";
+    return shell.openPath(target);
   });
   ipcMain.handle("regenic:pick-directory", async () => {
     const options = {

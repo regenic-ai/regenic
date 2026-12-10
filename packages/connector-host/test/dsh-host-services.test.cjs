@@ -8,7 +8,7 @@ const {
   setKeychainStoreForTests,
 } = require("@regenic/domain");
 const { createHost, definePlugin } = require("@regenic/plugin-host");
-const { DshApiError } = require("@regenic/dsh-connector");
+const { DshApiError } = require("@regenicapi/dsh-connector");
 const { createDshHostRpcServices } = require("../dist");
 
 const HISTORY_EVENTS = [

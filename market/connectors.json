@@ -6,6 +6,11 @@
       "name": "@regenic/connector-github-copilot",
       "title": "GitHub Copilot CLI",
       "description": "Regenic connector for GitHub Copilot CLI SDK task sessions",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
       "keywords": [],
       "versions": [
         {
@@ -31,6 +36,133 @@
           "executor_exports": [
             "githubCopilotTaskExecutor"
           ]
+        }
+      ]
+    },
+    {
+      "name": "@regenicapi/cursor-connector",
+      "title": "Cursor",
+      "description": "Regenic connector for Cursor: open a local Cursor agent session from the inbox.",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "repository": "https://github.com/regenic-ai/regenic",
+      "keywords": [],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:09:13.032Z",
+          "engines_regenic": "1.0",
+          "integrity": "sha512-y2dTrxkZmFwxhaCGDxh69mcc/psWmJWQZ+l1T72xrZvvE3pkT+MNTtmK0OmfEEJon7SBvaawSra3Ax5UZWftSQ==",
+          "driver_exports": [
+            "cursorAgentDriver"
+          ],
+          "executor_exports": []
+        }
+      ]
+    },
+    {
+      "name": "@regenicapi/dingtalk-connector",
+      "title": "DingTalk",
+      "description": "DingTalk chat connector for Regenic. User-level history and replies through dws.",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "homepage": "https://github.com/regenic-ai/dingtalk-connector#readme",
+      "repository": "https://github.com/regenic-ai/dingtalk-connector",
+      "keywords": [],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:07:15.689Z",
+          "engines_regenic": "1.0",
+          "integrity": "sha512-NyN00CkFA/ux4jojfMBKbbn6nqzkSVE31pBjhMtoRiC+N7chitdQ8lAtMUDPXHTClN1B0G47pxnU/iKTpwvkmg==",
+          "driver_exports": [
+            "dingtalkChatDriver"
+          ],
+          "executor_exports": []
+        }
+      ]
+    },
+    {
+      "name": "@regenicapi/dsh-connector",
+      "title": "DSH",
+      "description": "Regenic connector for DSH: sync every DSH session into the inbox and hand work to DSH as an Agent.",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "repository": "https://github.com/regenic-ai/regenic",
+      "keywords": [],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:06:32.161Z",
+          "engines_regenic": "1.0",
+          "integrity": "sha512-lEGDV+V6n++Og7Q1r238wDr6ZheVnq+GnZA0OZemMxgoO7fIGAzT+I1cE4QejYZ11Eyqd/22ZI8jPEx7CNcVAQ==",
+          "driver_exports": [
+            "dshSessionDriver"
+          ],
+          "executor_exports": [
+            "dshTaskExecutor"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@regenicapi/feishu-connector",
+      "title": "Feishu",
+      "description": "Regenic connector for Feishu (Lark): sync chats as the signed-in user through lark-cli and send replies back.",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "repository": "https://github.com/regenic-ai/regenic",
+      "keywords": [],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:10:07.458Z",
+          "engines_regenic": "1.0",
+          "integrity": "sha512-p4Ppihiez9znTJQe7ZMq5RhmMNh86ourMzVmQmIjedjCs28KRPSkJ5eBFfnK8rfCDaW3G07yJnZyTMmHJN371Q==",
+          "driver_exports": [
+            "feishuChatDriver"
+          ],
+          "executor_exports": []
+        }
+      ]
+    },
+    {
+      "name": "@regenicapi/server-app-connector",
+      "title": "Server app",
+      "description": "Regenic connector for team or self-hosted services that send messages to the inbox or work as an Agent.",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "repository": "https://github.com/regenic-ai/regenic",
+      "keywords": [],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:07:27.985Z",
+          "engines_regenic": "1.0",
+          "integrity": "sha512-+gJ6y6snCrqL276DANU3WrcljpSndsC9BsY+n01t6eMvEdfWIoX9IkuM5u8uWbLVqmhF5Fbh1x59jXEsh+x8zQ==",
+          "driver_exports": [
+            "serverAppDriver"
+          ],
+          "executor_exports": []
         }
       ]
     }

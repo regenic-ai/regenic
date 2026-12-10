@@ -42,6 +42,8 @@ import { ExtensionFeedService } from "./extension-feed.service";
 import { ExtensionFeedController } from "./extension-feed.controller";
 import { ExtensionSourcesController } from "./extension-sources.controller";
 import { ExtensionAdminController } from "./extension-admin.controller";
+import { PluginAdminController, PluginStateController } from "./plugin-admin.controller";
+import { PluginMarketService } from "./plugin-market.service";
 
 @Module({
   controllers: [
@@ -54,6 +56,8 @@ import { ExtensionAdminController } from "./extension-admin.controller";
     ExtensionFeedController,
     ExtensionSourcesController,
     ExtensionAdminController,
+    PluginStateController,
+    PluginAdminController,
   ],
   providers: [
     DshApiService,
@@ -80,6 +84,7 @@ import { ExtensionAdminController } from "./extension-admin.controller";
     PersonalPluginService,
     ConnectorMarketService,
     ConnectorMarketInstaller,
+    PluginMarketService,
     ExtensionRegistry,
     ExtensionFeedService,
     {

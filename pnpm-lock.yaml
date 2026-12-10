@@ -189,6 +189,9 @@ importers:
       '@regenic/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@regenic/connector-contract':
+        specifier: workspace:*
+        version: link:../../packages/connector-contract
       '@regenic/connector-host':
         specifier: workspace:*
         version: link:../../packages/connector-host
@@ -210,6 +213,9 @@ importers:
       '@regenic/plugin-host':
         specifier: workspace:*
         version: link:../../packages/plugin-host
+      '@regenic/plugin-manager':
+        specifier: workspace:*
+        version: link:../../packages/plugin-manager
       '@regenic/vector-index':
         specifier: workspace:*
         version: link:../../packages/vector-index
@@ -421,22 +427,22 @@ importers:
 
   packages/connector-host:
     dependencies:
-      '@regenic/cursor-connector':
-        specifier: workspace:*
-        version: link:../cursor-connector
       '@regenic/domain':
         specifier: workspace:*
         version: link:../domain
-      '@regenic/dsh-connector':
-        specifier: workspace:*
-        version: link:../dsh-connector
-      '@regenic/feishu-connector':
-        specifier: workspace:*
-        version: link:../feishu-connector
       '@regenic/plugin-host':
         specifier: workspace:*
         version: link:../plugin-host
-      '@regenic/server-app-connector':
+      '@regenicapi/cursor-connector':
+        specifier: workspace:*
+        version: link:../cursor-connector
+      '@regenicapi/dsh-connector':
+        specifier: workspace:*
+        version: link:../dsh-connector
+      '@regenicapi/feishu-connector':
+        specifier: workspace:*
+        version: link:../feishu-connector
+      '@regenicapi/server-app-connector':
         specifier: workspace:*
         version: link:../server-app-connector
     devDependencies:
@@ -637,9 +643,6 @@ importers:
       '@regenic/domain':
         specifier: workspace:*
         version: link:../domain
-      '@regenic/dsh-connector':
-        specifier: workspace:*
-        version: link:../dsh-connector
       '@regenic/embedding-provider':
         specifier: workspace:*
         version: link:../embedding-provider
@@ -652,9 +655,15 @@ importers:
       '@regenic/plugin-host':
         specifier: workspace:*
         version: link:../plugin-host
+      '@regenic/plugin-manager':
+        specifier: workspace:*
+        version: link:../plugin-manager
       '@regenic/vector-index':
         specifier: workspace:*
         version: link:../vector-index
+      '@regenicapi/dsh-connector':
+        specifier: workspace:*
+        version: link:../dsh-connector
     devDependencies:
       '@types/node':
         specifier: ^22.10.2
@@ -684,6 +693,15 @@ importers:
       cordis:
         specifier: 4.0.0-rc.8
         version: 4.0.0-rc.8
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.1
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
+  packages/plugin-manager:
     devDependencies:
       '@types/node':
         specifier: ^22.10.2

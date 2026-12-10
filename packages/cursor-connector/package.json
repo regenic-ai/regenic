@@ -1,11 +1,18 @@
 {
-  "name": "@regenic/cursor-connector",
-  "version": "0.0.0",
+  "name": "@regenicapi/cursor-connector",
+  "version": "0.1.0",
+  "description": "Regenic connector for Cursor: open a local Cursor agent session from the inbox.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/regenic-ai/regenic.git",
+    "directory": "packages/cursor-connector"
+  },
   "private": true,
   "regenic": {
     "plugin": true,
     "catalogOrder": 40,
-    "id": "@regenic/cursor-connector",
+    "id": "@regenicapi/cursor-connector",
     "displayName": "Cursor",
     "engines": {
       "regenic": "1.0"

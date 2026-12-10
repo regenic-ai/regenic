@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld("regenic", {
     personalApiKey?: string;
   }) => ipcRenderer.invoke("regenic:set-kernel-settings", input),
   pickDirectory: () => ipcRenderer.invoke("regenic:pick-directory"),
+  restartKernel: () => ipcRenderer.invoke("regenic:restart-kernel"),
+  openPath: (target: string) => ipcRenderer.invoke("regenic:open-path", target),
   pickDataDirectory: () => ipcRenderer.invoke("regenic:pick-data-directory"),
   setDataDirectory: (input: {
     path: string;

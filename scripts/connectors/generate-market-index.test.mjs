@@ -95,6 +95,7 @@ describe("connector market index generator", () => {
         name: "@regenic/connector-demo",
         title: "Demo",
         description: "Demo connector",
+        publisher: { id: "regenic", name: "Regenic", official: true },
         author: "Regenic",
         homepage: "https://example.com/demo",
         repository: "https://github.com/regenic-ai/demo",

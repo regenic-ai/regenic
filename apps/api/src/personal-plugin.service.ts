@@ -1,4 +1,5 @@
 import { watch, type FSWatcher } from "node:fs";
+import { bootedPluginSystem, pluginDataVersionsPath } from "./plugin-boot";
 import {
   Inject,
   Injectable,
@@ -18,17 +19,35 @@ import {
   marketVersionHistory,
   markMarketVersionChangePending,
   markMarketPluginRemovalPending,
+  resolvePluginDirectory,
   retryMarketPluginRegistration as retryPluginRegistration,
   type MarketVersionChange,
 } from "./channel-plugins";
+import { loadEnv } from "@regenic/config";
+import {
+  PluginSystem,
+  deploymentMode,
+  localRequestRejection,
+  resolvePluginDataRoot,
+  type DeploymentMode,
+} from "@regenic/plugin-manager";
 
 const WATCH_DEBOUNCE_MS = 400;
+
+export interface ManagedRuntime {
+  status: string;
+  error: string | null;
+  connector_types: string[];
+  executors: string[];
+}
 
 @Injectable()
 export class PersonalPluginService implements OnModuleDestroy {
   private watcher: FSWatcher | undefined;
   private debounce: ReturnType<typeof setTimeout> | undefined;
   private started = false;
+  private managed: PluginSystem | undefined;
+  private managedError: string | undefined;
 
   constructor(
     @Inject(ChannelDriverRegistry)
@@ -43,10 +62,121 @@ export class PersonalPluginService implements OnModuleDestroy {
     }
     this.started = true;
     this.watchPluginDir(env);
+    void this.startManaged(env);
+  }
+
+  deployment(env: NodeJS.ProcessEnv = process.env): DeploymentMode {
+    return deploymentMode(env, loadEnv().LISTEN_HOST);
+  }
+
+  rejectProxied(headers: Record<string, string | string[] | undefined>, host?: string): string | null {
+    return localRequestRejection(this.deployment(), headers, host);
+  }
+
+  managedState() {
+    if (!this.managed) {
+      return { available: false, error: this.managedError ?? "plugin manager is not running", plugins: {} };
+    }
+    return this.managed.list().then((plugins) => ({
+      available: true,
+      deployment: this.deployment(),
+      plugins,
+    }));
+  }
+
+  async installDirectory(
+    source: string,
+    mode: "copy" | "link",
+    origin?: { type: "npm"; registry: string },
+  ) {
+    const system = this.requireManaged();
+    const entry = await system.installFromDirectory(source, mode, origin);
+    this.reload();
+    return entry;
+  }
+
+  async cancelManaged(id: string) {
+    await this.requireManaged().cancel(id);
+    this.reload();
+  }
+
+  async uninstallManaged(id: string, purge: boolean) {
+    const runtime = this.runtime(id);
+    await this.requireManaged().uninstall(id, purge);
+    this.retireDrivers(runtime?.connector_types ?? []);
+  }
+
+  async setManagedEnabled(id: string, enabled: boolean) {
+    const runtime = this.runtime(id);
+    const entry = await this.requireManaged().setEnabled(id, enabled);
+    if (!enabled) {
+      this.retireDrivers(runtime?.connector_types ?? []);
+    } else {
+      this.reload();
+    }
+    return entry;
+  }
+
+  private requireManaged(): PluginSystem {
+    if (!this.managed) {
+      throw new ConflictException({
+        error: { code: "plugin_manager_unavailable", message: this.managedError ?? "plugin manager is not running" },
+      });
+    }
+    return this.managed;
+  }
+
+  private async startManaged(env: NodeJS.ProcessEnv): Promise<void> {
+    const pluginDir = resolvePluginDirectory(env);
+    if (!pluginDir) {
+      return;
+    }
+    const booted = bootedPluginSystem();
+    if (booted.system) {
+      this.managed = booted.system;
+      this.managedError = undefined;
+      return;
+    }
+    if (booted.error) {
+      this.managedError = booted.error;
+      return;
+    }
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot: resolvePluginDataRoot(env, pluginDir),
+      databasePath: pluginDataVersionsPath(env, pluginDir),
+    });
+    try {
+      await system.start("kernel");
+      this.managed = system;
+      this.managedError = undefined;
+    } catch (error) {
+      system.close();
+      this.managedError = error instanceof Error ? error.message : String(error);
+      console.warn("regenic plugins: manager did not start", this.managedError);
+    }
   }
 
   list() {
     return listPluginInventory();
+  }
+
+  /** What the old loader registered for this package in the running kernel. */
+  runtime(id: string): ManagedRuntime | null {
+    const item = this.list().find((candidate) => candidate.package_name === id);
+    if (!item) {
+      return null;
+    }
+    return {
+      status: item.status,
+      error: item.error,
+      connector_types: [...item.drivers],
+      executors: [...item.executors],
+    };
+  }
+
+  managedPluginDirectory(env: NodeJS.ProcessEnv = process.env): string | null {
+    return resolvePluginDirectory(env);
   }
 
   retryMarketRegistration(packageName: string, env: NodeJS.ProcessEnv = process.env) {
@@ -164,6 +294,11 @@ export class PersonalPluginService implements OnModuleDestroy {
 
   onModuleDestroy(): void {
     this.stopBackground();
+    const managed = this.managed;
+    this.managed = undefined;
+    if (managed) {
+      void managed.requestStop("ready").finally(() => managed.close());
+    }
   }
 
   private watchPluginDir(env: NodeJS.ProcessEnv): void {

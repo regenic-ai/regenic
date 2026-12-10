@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { DshFetch, DshMuxOpen, DshSpawn } from "@regenic/dsh-connector";
+import type { DshFetch, DshMuxOpen, DshSpawn } from "@regenicapi/dsh-connector";
 import { parseOptions, type CliOutput } from "./cli-runtime";
+import { pluginsCommand } from "./commands/plugins";
 import { embeddingCommand } from "./commands/embedding";
 import {
   cancelAgentRunCommand,
@@ -113,6 +114,10 @@ export async function runLocalCli(
   options: LocalCliOptions = {},
 ): Promise<void> {
   const [command, ...rest] = args;
+  if (command === "plugins") {
+    await pluginsCommand(rest, options.env ?? process.env, options.stdout ?? process.stdout);
+    return;
+  }
   const commandOptions = parseOptions(rest);
   const env = options.env ?? process.env;
   const stdout = options.stdout ?? process.stdout;
@@ -389,7 +394,7 @@ export async function runLocalCli(
       await listStandardHealthCommand(commandOptions, stdout, now);
       return;
     default:
-      throw new Error("Command must be one of: blob-gc-dry-run, blob-reference-backfill, context-artifact-reference-backfill, legacy-thread-summary-maintain, dsh-install, dsh-sync, dsh-send, status, quarantines, import-file, export-jsonl, render-digest, connector-enable, connector-disable, reset-cursor, publish-evidence-bundle, inbox, inbox-triage, inbox-triage-reset, context-assemble, context-search, context-snapshot, context-snapshot-history, context-snapshot-diff, context-replay, context-publish-evidence-bundle, context-ask, context-evaluate, context-proposal-new-decision, context-proposal-new-standard, context-proposal-revise-standard, context-proposals, context-proposal-get, context-proposal-submit, context-proposal-review, context-proposal-reject, context-proposal-withdraw, context-decision-commit, context-decisions, context-decision-get, context-review-new-decision, context-review-new-run, context-decision-reviews, context-run-reviews, context-review-get, context-handoff-create, context-handoffs, context-handoff-get, context-handoff-ack, context-handoff-resolve, context-handoff-cancel, context-standard-version-commit, context-standards, context-standard-get, context-standard-versions, context-standard-version-get, context-standard-version-publish-trial, context-standard-version-publish-active, context-standard-version-promote, context-standard-version-deprecate, context-standard-gap-new, context-standard-gap-from-review, context-standard-gaps, context-standard-gap-get, context-standard-gap-convert, context-standard-gap-dismiss, context-run-new, context-runs, context-run-get, context-run-start, context-run-complete, context-run-handoff, context-run-cancel, context-run-drift-scan, context-standard-usage-project, context-standard-usage, context-standard-health, context-embedding-index, context-embedding-status, context-embedding-retry, context-embedding-backfill, context-embedding-activate, context-embedding-rollback, context-embedding-gc");
+      throw new Error("Command must be one of: blob-gc-dry-run, blob-reference-backfill, context-artifact-reference-backfill, legacy-thread-summary-maintain, dsh-install, dsh-sync, dsh-send, status, quarantines, import-file, export-jsonl, render-digest, connector-enable, connector-disable, reset-cursor, publish-evidence-bundle, inbox, inbox-triage, inbox-triage-reset, context-assemble, context-search, context-snapshot, context-snapshot-history, context-snapshot-diff, context-replay, context-publish-evidence-bundle, context-ask, context-evaluate, context-proposal-new-decision, context-proposal-new-standard, context-proposal-revise-standard, context-proposals, context-proposal-get, context-proposal-submit, context-proposal-review, context-proposal-reject, context-proposal-withdraw, context-decision-commit, context-decisions, context-decision-get, context-review-new-decision, context-review-new-run, context-decision-reviews, context-run-reviews, context-review-get, context-handoff-create, context-handoffs, context-handoff-get, context-handoff-ack, context-handoff-resolve, context-handoff-cancel, context-standard-version-commit, context-standards, context-standard-get, context-standard-versions, context-standard-version-get, context-standard-version-publish-trial, context-standard-version-publish-active, context-standard-version-promote, context-standard-version-deprecate, context-standard-gap-new, context-standard-gap-from-review, context-standard-gaps, context-standard-gap-get, context-standard-gap-convert, context-standard-gap-dismiss, context-run-new, context-runs, context-run-get, context-run-start, context-run-complete, context-run-handoff, context-run-cancel, context-run-drift-scan, context-standard-usage-project, context-standard-usage, context-standard-health, context-embedding-index, context-embedding-status, context-embedding-retry, context-embedding-backfill, context-embedding-activate, context-embedding-rollback, context-embedding-gc, plugins");
   }
 }
 
