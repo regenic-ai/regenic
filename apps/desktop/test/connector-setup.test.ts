@@ -60,6 +60,79 @@ describe("connection setup", () => {
     assert.match(script ?? "", /Return to Regenic/);
   });
 
+  it("installs the default web connection without the CLI-only setup step", () => {
+    const plan = connectionSetupPlan(kind({
+      fields: [
+        { key: "transport", label: "Transport", required: true, default: "web" },
+      ],
+      prerequisites: [
+        {
+          kind: "local_service",
+          key: "dsh-cli",
+          label: "dsh",
+          required: true,
+          ready: false,
+          phase: "missing",
+          visible_when: { field: "transport", value: "cli" },
+        },
+        {
+          kind: "local_service",
+          key: "dsh-web",
+          label: "web",
+          required: false,
+          ready: false,
+          visible_when: { field: "transport", value: "web" },
+        },
+      ],
+      setup_steps: [
+        {
+          title: "Install dsh",
+          command: "npm install -g @deepseek-ai/dsh@0.2.2-rc.5",
+          when_service: "dsh-cli",
+          when_phase: "missing",
+        },
+        {
+          title: "Start web",
+          command: "dsh web --port 3080",
+          visible_when: { field: "transport", value: "web" },
+        },
+      ],
+    }));
+    assert.equal(plan.action, "install");
+    if (plan.action !== "install") return;
+    assert.equal(plan.config.transport, "web");
+  });
+
+  it("keeps the CLI install step when that transport is selected", () => {
+    const plan = connectionSetupPlan(kind({
+      fields: [
+        { key: "transport", label: "Transport", required: true, default: "cli" },
+      ],
+      prerequisites: [
+        {
+          kind: "local_service",
+          key: "dsh-cli",
+          label: "dsh",
+          required: true,
+          ready: false,
+          phase: "missing",
+          visible_when: { field: "transport", value: "cli" },
+        },
+      ],
+      setup_steps: [
+        {
+          title: "Install dsh",
+          command: "npm install -g @deepseek-ai/dsh@0.2.2-rc.5",
+          when_service: "dsh-cli",
+          when_phase: "missing",
+        },
+      ],
+    }));
+    assert.equal(plan.action, "guide");
+    if (plan.action !== "guide") return;
+    assert.deepEqual(plan.steps.map((step) => step.title), ["Install dsh"]);
+  });
+
   it("opens the form when DSH still needs a token", () => {
     const plan = connectionSetupPlan(kind({
       fields: [

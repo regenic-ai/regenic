@@ -47,7 +47,9 @@ export function visibleSetupSteps(
   values: Record<string, unknown>,
   phaseOrPrerequisites?: CliPhase | ConnectorPrerequisite[],
 ): ConnectorSetupStep[] {
-  const prerequisites = Array.isArray(phaseOrPrerequisites) ? phaseOrPrerequisites : [];
+  const prerequisites = Array.isArray(phaseOrPrerequisites)
+    ? phaseOrPrerequisites.filter((item) => matchesCatalogFieldWhen(item.visible_when, values))
+    : [];
   const fallback = Array.isArray(phaseOrPrerequisites) ? cliPhase(prerequisites) : phaseOrPrerequisites;
   return steps.filter((step) => {
     if (!matchesCatalogFieldWhen(step.visible_when, values)) return false;
