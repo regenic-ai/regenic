@@ -232,6 +232,9 @@ importers:
         specifier: ^7.4.3
         version: 7.5.22
     devDependencies:
+      '@regenicapi/feishu-connector':
+        specifier: workspace:*
+        version: link:../../packages/feishu-connector
       '@types/express':
         specifier: ^5.0.0
         version: 5.0.6
@@ -436,19 +439,19 @@ importers:
       '@regenic/plugin-host':
         specifier: workspace:*
         version: link:../plugin-host
-      '@regenicapi/cursor-connector':
-        specifier: workspace:*
-        version: link:../cursor-connector
       '@regenicapi/dsh-connector':
         specifier: workspace:*
         version: link:../dsh-connector
+    devDependencies:
+      '@regenicapi/cursor-connector':
+        specifier: workspace:*
+        version: link:../cursor-connector
       '@regenicapi/feishu-connector':
         specifier: workspace:*
         version: link:../feishu-connector
       '@regenicapi/server-app-connector':
         specifier: workspace:*
         version: link:../server-app-connector
-    devDependencies:
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.1

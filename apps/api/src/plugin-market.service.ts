@@ -12,13 +12,17 @@ import {
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
 import {
   DIVERGENCE_NOTICE,
+  appPluginInstallError,
+  exportPluginManifest,
   hashText,
   installedPackageDirectory,
   mergeCatalogs,
+  installRestartRequired,
   kernelRestartRequired,
   noteLocalDivergence,
   parseCatalog,
   recordInstalledRelease,
+  resolveIdentity,
   type Catalog,
   type CatalogPlugin,
   type CatalogSource,
@@ -72,6 +76,9 @@ export interface MarketPlugin {
   changes: MarketChange[];
   behind: number;
   homepage: string | null;
+  legacy_ids: string[];
+  local_only: boolean;
+  install_blocked: string | null;
 }
 
 export interface MarketInstallResult {
@@ -159,11 +166,12 @@ export class PluginMarketService {
       }
     }
     this.marketEntries.clear();
+    const mode = this.plugins.deployment(env);
     for (const entry of mergeCatalogs(catalogs)) {
-      this.marketEntries.set(entry.id, entry);
+      this.rememberMarketEntry(entry);
       if (!seen.has(entry.id)) {
         seen.add(entry.id);
-        plugins.push(catalogPlugin(entry));
+        plugins.push(catalogPlugin(entry, mode));
       }
     }
 
@@ -189,7 +197,7 @@ export class PluginMarketService {
       const shown = directory ? packageTitle(readPackage(directory)) : null;
       plugins[id] = {
         ...entry,
-        runtime: this.plugins.runtime(id),
+        runtime: this.plugins.runtime(id, (entry as PluginEntry).aliases),
         ...(shown?.name ? { name: shown.name } : {}),
         ...(shown?.names ? { names: shown.names } : {}),
       };
@@ -202,16 +210,28 @@ export class PluginMarketService {
     };
   }
 
+  async exportManifest(env: NodeJS.ProcessEnv = process.env) {
+    const state = await this.state(env);
+    return exportPluginManifest(state.plugins as Record<string, PluginEntry>);
+  }
+
   async install(id: string, version: string | undefined, env: NodeJS.ProcessEnv = process.env): Promise<MarketInstallResult> {
     const { plugins } = await this.catalog(false, env);
-    const item = plugins.find((candidate) => candidate.id === id);
+    const item = resolveIdentity(
+      id,
+      plugins.map((candidate) => ({ ...candidate, aliases: candidate.legacy_ids })),
+    );
     if (!item) {
       throw new NotFoundException({
         error: { code: "catalog_plugin_not_found", message: "这个插件不在应用市场里。" },
       });
     }
+    const blocked = appPluginInstallError(item.kind, this.plugins.deployment(env));
+    if (blocked) {
+      throw new ConflictException({ error: { code: blocked.code, message: blocked.message } });
+    }
     if (item.source.type === "npm") {
-      return this.installFromMarket(id, version, env);
+      return this.installFromMarket(item.id, version, env);
     }
 
     const directory = item.source.path;
@@ -224,7 +244,7 @@ export class PluginMarketService {
     this.history.delete(directory);
     const entry = await this.plugins.installDirectory(directory, "link");
     await this.markLocalDivergence(env);
-    return this.finish(id, entry.version, notes.filter(Boolean), entry);
+    return this.finish(item.id, entry.version, notes.filter(Boolean), entry);
   }
 
   /** Downloads, verifies and copy-installs one market release, the same way for every plugin. */
@@ -254,10 +274,11 @@ export class PluginMarketService {
       });
     }
     const sources = await this.readSources(env);
-    const locked = lockEntry(sources.lock, id);
-    const dependencyLock = await this.dependencyLock(id, env);
+    const aliases = entry.legacy_ids;
+    const locked = lockEntry(sources.lock, id, aliases);
+    const dependencyLock = await this.dependencyLock(id, env) ?? await this.dependencyLock(aliases[0] ?? "", env);
     const staged = await stagePluginPackage({
-      name: id,
+      name: entry.id,
       version: release.version,
       integrity: release.integrity,
       registries: sources.registries ?? parseRegistries(env.REGENIC_NPM_REGISTRIES),
@@ -279,16 +300,19 @@ export class PluginMarketService {
       const installed = await this.plugins.installDirectory(staged.directory, "copy", {
         type: "npm",
         registry,
+        integrity: release.integrity,
+        deps_integrity: dependencyLock ? hashText(dependencyLock) : null,
       });
       await this.markLocalDivergence(env);
       await this.recordMarketInstall(env, {
-        id,
+        id: entry.id,
+        aliases,
         version: installed.pending?.to ?? installed.version,
         integrity: release.integrity,
         registry,
         deps_integrity: dependencyLock ? hashText(dependencyLock) : null,
       });
-      return this.finish(id, installed.pending?.to ?? installed.version, [], installed);
+      return this.finish(entry.id, installed.pending?.to ?? installed.version, [], installed);
     } finally {
       await rm(path.dirname(staged.directory), { recursive: true, force: true });
     }
@@ -313,9 +337,12 @@ export class PluginMarketService {
 
   async uninstall(id: string, purge: boolean) {
     const state = await this.plugins.managedState();
-    const entry = (state.plugins as Record<string, { kind?: string; pending?: { restart?: string } | null }>)[id];
+    const plugins = state.plugins as Record<string, { kind?: string; pending?: { restart?: string } | null; aliases?: string[] }>;
+    const match = Object.entries(plugins).find(([key, entry]) =>
+      key === id || (entry.aliases ?? []).includes(id)
+    );
     await this.plugins.uninstallManaged(id, purge);
-    this.noteRestart(id, entry);
+    this.noteRestart(match?.[0] ?? id, match?.[1]);
   }
 
   async disableAllNonBuiltin() {
@@ -383,10 +410,11 @@ export class PluginMarketService {
     id: string,
     version: string,
     notes: string[],
-    entry: { kind?: string; pending?: { restart?: string } | null },
+    entry: { kind?: string; pending?: { to?: string; restart?: string } | null; aliases?: string[] },
   ): MarketInstallResult {
-    const restart = kernelRestartRequired(entry);
-    this.noteRestart(id, entry);
+    const restart = installRestartRequired(entry, this.plugins.runtime(id, entry.aliases));
+    if (restart) this.restartNeeded.add(id);
+    else this.restartNeeded.delete(id);
     return { id, version, restart_required: restart, notes };
   }
 
@@ -436,6 +464,9 @@ export class PluginMarketService {
       changes,
       behind,
       homepage: manifest.homepage ?? null,
+      legacy_ids: [],
+      local_only: kind === "app",
+      install_blocked: appPluginInstallError(kind, this.plugins.deployment())?.message ?? null,
     };
   }
 
@@ -485,9 +516,18 @@ export class PluginMarketService {
     }
   }
 
+  private rememberMarketEntry(entry: CatalogPlugin): void {
+    this.marketEntries.set(entry.id, entry);
+    for (const alias of entry.legacy_ids) {
+      if (!this.marketEntries.has(alias)) {
+        this.marketEntries.set(alias, entry);
+      }
+    }
+  }
+
   private async recordMarketInstall(
     env: NodeJS.ProcessEnv,
-    install: { id: string; version: string; integrity: string; registry: string | null; deps_integrity: string | null },
+    install: { id: string; version: string; integrity: string; registry: string | null; deps_integrity: string | null; aliases?: string[] },
   ): Promise<void> {
     const file = this.sourcesPath(env);
     if (!file) return;
@@ -676,8 +716,9 @@ function incompatibilityNote(release: { engines: Record<string, string> }): stri
   return "不支持这台机器的系统";
 }
 
-function catalogPlugin(entry: CatalogPlugin): MarketPlugin {
+function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local"): MarketPlugin {
   const latest = entry.versions.find((release) => versionCompatible(release.engines)) ?? entry.versions[0];
+  const blocked = appPluginInstallError(entry.kind, mode);
   return {
     id: entry.id,
     name: entry.name,
@@ -689,6 +730,9 @@ function catalogPlugin(entry: CatalogPlugin): MarketPlugin {
     keywords: entry.keywords,
     version: latest?.version ?? "",
     source: { type: "npm", label: entry.source.label },
+    legacy_ids: entry.legacy_ids,
+    local_only: entry.kind === "app",
+    install_blocked: blocked?.message ?? null,
     releases: entry.versions.map((release) => {
       const compatible = versionCompatible(release.engines);
       return {
@@ -711,11 +755,18 @@ function catalogPlugin(entry: CatalogPlugin): MarketPlugin {
   };
 }
 
-function lockEntry(lock: Record<string, unknown> | undefined, id: string): { registry?: string } | null {
-  const entry = lock?.[id];
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
-  const registry = (entry as { registry?: unknown }).registry;
-  return { registry: typeof registry === "string" ? registry : undefined };
+function lockEntry(
+  lock: Record<string, unknown> | undefined,
+  id: string,
+  aliases: string[] = [],
+): { registry?: string } | null {
+  for (const key of [id, ...aliases]) {
+    const entry = lock?.[key];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const registry = (entry as { registry?: unknown }).registry;
+    return { registry: typeof registry === "string" ? registry : undefined };
+  }
+  return null;
 }
 
 function publisherOf(manifest: PackageJson): string {

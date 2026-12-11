@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import {
   PluginSystem,
+  deploymentMode,
   protectBoot,
   readManifest,
   resolvePluginDataRoot,
@@ -44,6 +45,7 @@ export async function protectPluginBoot(
     pluginDir,
     dataRoot: resolvePluginDataRoot(env, pluginDir),
     databasePath: pluginDataVersionsPath(env, pluginDir),
+    deployment: deploymentMode(env, host),
     load: async (_id, directory) => {
       const manifest = await readManifest(directory);
       if (manifest.kind === "connector" || manifest.kind === "executor") {

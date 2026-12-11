@@ -637,6 +637,9 @@ export interface ManagedPluginEntry {
   pending?: { action: "update" | "uninstall"; to?: string; restart: string };
   status?: string;
   uninstalled?: boolean;
+  aliases?: string[];
+  release_integrity?: string | null;
+  deps_integrity?: string | null;
   runtime: {
     status: string;
     error: string | null;
@@ -648,6 +651,7 @@ export interface ManagedPluginEntry {
 export interface ManagedPluginState {
   available: boolean;
   error?: string;
+  deployment?: "local" | "server";
   plugins: Record<string, ManagedPluginEntry>;
   plugin_dir: string | null;
   restart_required: string[];
@@ -663,6 +667,9 @@ export interface CatalogPlugin {
   kind: string;
   keywords: string[];
   version: string;
+  legacy_ids?: string[];
+  local_only?: boolean;
+  install_blocked?: string | null;
   source: { type: "official" | "directory" | "npm"; label: string; path?: string };
   releases: Array<{
     version: string;
@@ -714,10 +721,15 @@ export async function fetchPluginState(): Promise<ManagedPluginState> {
   return {
     available: body.available === true,
     error: typeof body.error === "string" ? body.error : undefined,
+    deployment: body.deployment === "server" ? "server" : body.deployment === "local" ? "local" : undefined,
     plugins: body.plugins && typeof body.plugins === "object" ? body.plugins : {},
     plugin_dir: typeof body.plugin_dir === "string" ? body.plugin_dir : null,
     restart_required: Array.isArray(body.restart_required) ? body.restart_required : [],
   };
+}
+
+export function exportPluginManifest(): Promise<unknown> {
+  return pluginRequest("/v1/me/plugins/manifest");
 }
 
 export async function fetchPluginCatalog(refresh = false): Promise<PluginCatalog> {

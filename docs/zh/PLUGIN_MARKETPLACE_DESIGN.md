@@ -2,9 +2,9 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案 v0.10，待评审 |
+| 状态 | 当前切片已实现（v0.11）；下文其余章节是目标架构 |
 | 作者 | Product |
-| 日期 | 2026-12-10 |
+| 日期 | 2026-12-11 |
 | 适用范围 | Regenic 内核（本地或远程）+ Desktop（Electron）。插件由内核统一管理，本地与私有化服务器同一套机制 |
 | v0.2 变更 | 插件管理放到内核，桌面端只做界面；分发统一走 npm 协议（公共 npm、企业私有 npm 仓库、本地目录）；新增插件清单文件 `regenic-plugins.json` |
 | v0.3 变更 | 按评审补齐：自动更新与清单文件的关系、内核角色模型（前置条件）、插件数据迁移与回滚、启动保护、原生模块与平台、外部前置条件、「官方」替代「已验证」、插件间依赖、应用插件权限强制、桌面端与内核版本兼容、禁用连接器的行为、插件设置扩展点 |
@@ -15,7 +15,26 @@
 | v0.8 变更 | 多实例部署改为静态插件管理，数据版本与迁移由数据库协调；干净退出不计入启动失败，启动中可被探测；插件代表用户写入时按用户角色校验；自动更新不扩大权限；数据版本持久化，拒绝把新数据交给旧代码；链接目录插件纳入迁移和启动保护；应用插件热更新写变更日志并在反复崩溃时自动退回 |
 | v0.9 变更 | 只有就绪后的停止才算干净退出；多实例时应用插件只在主实例运行，签名密钥与日志进数据库；用户凭证在一次代理请求内有效，稍后执行的写入登记为任务；链接目录按整个目录的指纹判断变化；离线对齐只读检查数据版本；命令行 `restore` |
 | v0.10 变更 | 恢复快照时一并恢复数据版本记录；`snapshotted` 阶段退出改为恢复快照；启动失败改由加载标记和看门狗归因，按连续失败次数分级处理，正常关闭不计入；多实例迁移期间用「迁移中」标记挡住其他实例的读写，迁移实例退出后可接管；插件数据根目录可配置并要求共享；静态模式保留紧急停用；稍后执行的写入使用任务凭证 |
+| v0.11 变更 | 标明本文是目标架构；当前切片拒绝在远程内核安装应用插件；清单导出写入 npm 完整性而不是空值；插件 ID 支持 `legacy_ids`，官方 scope 日后从 `@regenicapi` 迁走时旧安装仍能对上；连接器首次安装热加载；本机内核 App Host 拉起应用插件进程；Insights 安装后不重启即可打开页面；官方飞书/Cursor/Server App 不再随内核启动静态加载 |
 | 相关文档 | [连接器市场](CONNECTOR_MARKETPLACE.md) · [扩展](EXTENSION.md) · [开发连接器](CONNECTOR.md) |
+
+---
+
+## 当前实现（本仓库已交付）
+
+本文其余章节是目标架构，不是当前代码的完成标准。已经落地的切片是：
+
+- 本地内核的插件目录、`state.json`、启动保护、本机命令行令牌。
+- 官方 / 私有 / 目录市场；连接器和应用插件都从 npm 或目录安装。
+- 应用插件由**本机内核 App Host** 拉起独立进程，桌面端只挂页面。因此 **`kind: app` 只能装在 `local` 内核**；`server` 形态直接拒绝安装。桌面在内核未提供宿主时仍可自己拉起（回退）。
+- 导出 `regenic-plugins.json` 时，npm 包写入市场给出的 tarball 完整性和仓库地址；没有完整性的不写 `null`。对齐时用这些值复现。
+- 插件 ID 以当前 npm 包名为准。`@regenicapi/...` **不是**永久官方 scope。日后迁到 `@regenic/...`（或任何新包名）时：新包在 `package.json` 的 `regenic.legacyIds` 和市场 JSON 的 `legacy_ids` 声明旧 ID；安装、市场合并、连接实例归属会把旧记录接到新 ID。数据目录留在第一次使用的 ID 下，不随包名搬家。
+- 主流程验收（当前切片，不是 Playwright 桌面端）：全新安装连接器会热注册驱动，不要求重启内核，随后可配置连接实例并开始同步；更新仍要重启。安装 Insights 这类应用插件不要求重启内核，桌面 App Host 拉起后侧栏有入口，页面在本机回环可打开。
+- 飞书 / Cursor / Server App 不再随 `connector-host` 在内核启动时静态加载。默认只从市场或插件目录装；`REGENIC_LEGACY_PLUGINS=on` 时才尝试加载内置副本。DSH 的公共 RPC 仍留在 host 边界。
+- `PluginSystem` 的类型、清单解析、目录布局已从近 2000 行的单文件拆出；安装、启用、启动保护和回滚仍在同一个类里。
+- 本机内核通过 `AppProcessHost` 拉起应用插件进程；`GET /v1/me/extensions` 返回 `host: "kernel"` 以及回环端口和页面密钥。
+
+明确未做，不要按已实现来设计：远程页面代理、多实例静态管理、插件角色、页面令牌 / 用户凭证 / 任务凭证。内核 App Host 目前只在本机拉起进程并给出回环地址，页面仍由桌面端沙箱打开。M2-8 里标了「〔真实进程〕」但尚未用 Playwright Electron 拉起整窗的那些行，仍是目标。
 
 ---
 
@@ -386,7 +405,7 @@ A 在迁移中途退出时，会话锁随进程释放，但标记还在，所有
 
 所有插件都是 npm 包，清单写在 `package.json` 的 `regenic` 字段里，这也是现有连接器已经在用的位置。npm 标准字段（`name`、`version`、`description`、`keywords`、`homepage`、`license`）直接复用，不在 `regenic` 里重复。
 
-- **插件 ID = npm 包名**，例如 `@regenic/dingtalk-connector`、`@bioby/regenic-insights`。npm 的作用域天然对应发布者，私有仓库的包名也天然隔离。
+- **插件 ID = npm 包名**，例如 `@regenic/dingtalk-connector`、`@bioby/regenic-insights`。npm 的作用域天然对应发布者，私有仓库的包名也天然隔离。下文里的 `@regenic/...` 是目标命名，不是当前已发布的永久官方 scope；现网包在 `@regenicapi/...`，迁走时靠 `legacyIds` / `legacy_ids` 兼容。
 - **插件版本 = npm 包版本**，必须是 SemVer。
 
 为兼容存量，加载器按以下顺序读取，读到即停止：
@@ -1870,7 +1889,7 @@ stateDiagram-v2
 
 **M2-8 市场主流程纵向验收**
 
-这一组全部是〔真实进程〕：真实桌面端 + 内核子进程 + 假 npm 仓库和夹具市场。
+目标是〔真实进程〕：真实桌面端 + 内核子进程 + 假 npm 仓库和夹具市场。当前切片先覆盖两条可自动跑的主路径（`apps/api/test/plugin-main-flow.test.cjs`、`apps/desktop/test/plugin-main-flow.test.ts`）：安装连接器后热注册驱动，不必重启即可配置并同步；安装 Insights 不重启内核，App Host 拉起后侧栏入口可打开页面。其余「〔真实进程〕」行仍待 Playwright Electron。
 
 | 断言 | 期望 |
 |---|---|
@@ -2033,8 +2052,8 @@ stateDiagram-v2
 |---|---|---|
 | 钉钉连接器 `@regenic/dingtalk-connector` | `REGENIC_CHANNEL_PLUGIN` | 发布到公共 npm，进官方市场；也可从目录安装。`kind: connector`，现有清单无需修改 |
 | CRM 订单 / 项目连接器 `@bioby/regenic-crm-order-connector` | `REGENIC_CRM_CONNECTOR` | 私有：发布到百拜私有 npm 仓库并进私有市场，或从目录安装（链接）；包版本需从 `0.0.0` 改为正式 SemVer，补 `CHANGELOG.md` |
-| 观测统计（旧 ID `bioby.insights`） | `REGENIC_EXTENSION_DIR` | 以 `@bioby/regenic-insights` 发布到 npm；`package.json` 补 `version` 和 `regenic` 字段（`kind: app`，`legacyIds: ["bioby.insights"]`）；旧 `regenic-extension.json` 过渡期保留 |
-| 飞书、Cursor、DSH、Server App | 内置 | 「已安装 → 内置」，可禁用不可卸载 |
+| 观测统计（旧 ID `bioby.insights`） | `REGENIC_EXTENSION_DIR` | 当前以 `@regenicapi/regenic-insights` 发布；`legacyIds: ["bioby.insights"]`。日后改 scope 时把旧包名追加进 `legacy_ids`，数据目录仍用第一次的 ID |
+| 飞书、Cursor、DSH、Server App | 内核依赖 / 市场 npm | 当前 npm 包在 `@regenicapi/...`。这不是永久官方 scope：迁到 `@regenic/...` 时新包声明 `legacyIds`，已安装记录和连接实例 `plugin_id` 会接到新 ID |
 | GitHub Copilot | 现有连接器市场 | 自动出现在新市场（format 1 适配） |
 | 已经装好的市场插件 | `~/.regenic/plugins/market-{包名 sha256 前 24 位}/package.json` | 首次启动读到包名和版本后，移到 `{编码后的包名}/{version}/`，`current` 指向它。`engines.regenic` 为 `"1.0"` 的旧清单继续按连接器协议 1.0 加载 |
 
@@ -2056,12 +2075,14 @@ stateDiagram-v2
   "format": 1,
   "registries": { "bioby": { "url": "https://npm.bioby.ai/", "scopes": ["@bioby"] } },
   "plugins": {
-    "@regenic/dingtalk-connector": "^0.2.0",
+    "@regenicapi/dingtalk-connector": "^0.2.0",
     "@bioby/regenic-crm-order-connector": "^1.0.0",
-    "@bioby/regenic-insights": "^1.0.0"
+    "@regenicapi/regenic-insights": "^1.0.0"
   }
 }
 ```
+
+示例里的 `@regenicapi/...` 是当前已发布名字。官方 scope 确定后改清单里的当前 ID，并把旧名写入 `legacy_ids`。
 
 ## 附录 B：术语
 

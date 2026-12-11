@@ -106,4 +106,28 @@ describe("installation plugin owner", () => {
       await opened.close();
     }
   });
+
+  it("rewrites plugin_id when the package is published under a new name", async () => {
+    const opened = await openStore();
+    try {
+      await opened.store.createInstallation(installation("feishu", "feishu-chat", {
+        plugin_id: "@regenicapi/feishu-connector",
+      }));
+      await backfillInstallationPlugins(
+        opened.store,
+        ORG,
+        [{
+          id: "@regenic/feishu-connector",
+          types: ["feishu-chat"],
+          aliases: ["@regenicapi/feishu-connector"],
+        }],
+        "2026-12-11T03:00:00.000Z",
+      );
+      const stored = await opened.store.findInstallation("feishu");
+      assert.equal(stored.plugin_id, "@regenic/feishu-connector");
+      assert.equal(stored.plugin_mark, undefined);
+    } finally {
+      await opened.close();
+    }
+  });
 });

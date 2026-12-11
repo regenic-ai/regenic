@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { readManifest } from "./system";
+import { readManifest } from "./manifest";
 
 /**
  * The section for `version` from a Keep-a-Changelog style file, without its

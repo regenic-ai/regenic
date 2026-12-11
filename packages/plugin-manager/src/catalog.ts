@@ -1,3 +1,5 @@
+import { identitiesOverlap, mergeIdentity, resolveIdentity } from "./plugin-id";
+
 /** §9 market catalog: format 2 model, format 1 adapter, source precedence, search. */
 
 export type SourceRank = "locked" | "user" | "official";
@@ -103,7 +105,7 @@ export function parseCatalog(data: unknown, source: CatalogSource): Catalog {
     registries: isRecord(data.registries)
       ? Object.fromEntries(Object.entries(data.registries).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
       : {},
-    plugins: dedupe(plugins),
+    plugins: absorbPlugins(plugins),
   };
 }
 
@@ -132,7 +134,7 @@ function parsePlugin(value: unknown, source: CatalogSource): CatalogPlugin {
     categories: strings(value.categories),
     keywords: strings(value.keywords),
     homepage: text(value.homepage) || null,
-    legacy_ids: strings(value.legacy_ids),
+    legacy_ids: [...new Set([...strings(value.legacy_ids), ...strings(value.legacyIds)])].filter((item) => item !== id),
     ...localizedNames(value.names),
     versions: sortVersions(versions),
     source,
@@ -227,27 +229,35 @@ function adaptFormat1(data: Record<string, unknown>, source: CatalogSource): Cat
     categories: [],
     featured: [],
     registries: { npm: "https://registry.npmjs.org/" },
-    plugins: dedupe(plugins),
+    plugins: absorbPlugins(plugins),
   };
 }
 
 /**
- * §9.3: one entry per plugin id. Locked sources win in their given order, then
- * user sources in the order they were added, then the official source.
+ * §9.3: one entry per plugin identity. Locked sources win in their given order,
+ * then user sources, then official. `legacy_ids` collapse a renamed package
+ * (for example `@regenicapi/feishu-connector` → `@regenic/feishu-connector`)
+ * onto the higher-ranked current id.
  */
 export function mergeCatalogs(catalogs: Catalog[]): CatalogPlugin[] {
   const ordered = catalogs
     .map((catalog, index) => ({ catalog, index }))
     .sort((a, b) => RANK_ORDER[a.catalog.source.rank] - RANK_ORDER[b.catalog.source.rank] || a.index - b.index);
-  const seen = new Map<string, CatalogPlugin>();
+  const seen: CatalogPlugin[] = [];
   for (const { catalog } of ordered) {
     for (const plugin of catalog.plugins) {
-      if (!seen.has(plugin.id)) {
-        seen.set(plugin.id, plugin);
-      }
+      absorbPlugin(seen, plugin);
     }
   }
-  return [...seen.values()];
+  return seen;
+}
+
+/** Look up a catalog plugin by its current package name or a previous name. */
+export function findCatalogPlugin(plugins: CatalogPlugin[], requested: string): CatalogPlugin | undefined {
+  return resolveIdentity(
+    requested,
+    plugins.map((plugin) => ({ ...plugin, aliases: plugin.legacy_ids })),
+  );
 }
 
 /** `/kind:connector /category:crm /source:acme words` → query. */
@@ -284,7 +294,7 @@ export function searchCatalog(plugins: CatalogPlugin[], query: CatalogQuery): Ca
     if (query.category && !plugin.categories.includes(query.category)) return false;
     if (query.source && plugin.source.id !== query.source) return false;
     if (!needle) return true;
-    const haystack = [plugin.id, plugin.name, plugin.summary, plugin.publisher.name, ...plugin.keywords]
+    const haystack = [plugin.id, plugin.name, plugin.summary, plugin.publisher.name, ...plugin.legacy_ids, ...plugin.keywords]
       .join("\n")
       .toLowerCase();
     return needle.split(/\s+/).every((word) => haystack.includes(word));
@@ -297,13 +307,41 @@ export function searchCatalog(plugins: CatalogPlugin[], query: CatalogQuery): Ca
   };
 }
 
-function dedupe(plugins: CatalogPlugin[]): CatalogPlugin[] {
-  const seen = new Set<string>();
-  return plugins.filter((plugin) => {
-    if (seen.has(plugin.id)) return false;
-    seen.add(plugin.id);
-    return true;
-  });
+/**
+ * One row per plugin identity. The current npm name wins when a later entry
+ * lists an earlier id in `legacy_ids`; otherwise the first (higher-rank) row
+ * keeps its metadata and collects the other names as aliases.
+ */
+function absorbPlugins(plugins: CatalogPlugin[]): CatalogPlugin[] {
+  const seen: CatalogPlugin[] = [];
+  for (const plugin of plugins) {
+    absorbPlugin(seen, plugin);
+  }
+  return seen;
+}
+
+function absorbPlugin(seen: CatalogPlugin[], plugin: CatalogPlugin): void {
+  const existing = seen.find((item) => identitiesOverlap(
+    { id: item.id, aliases: item.legacy_ids },
+    { id: plugin.id, aliases: plugin.legacy_ids },
+  ));
+  if (!existing) {
+    seen.push({ ...plugin, legacy_ids: [...plugin.legacy_ids] });
+    return;
+  }
+  const pluginIsCurrent = plugin.legacy_ids.includes(existing.id) && !existing.legacy_ids.includes(plugin.id);
+  const canonical = pluginIsCurrent ? plugin.id : existing.id;
+  const aliases = mergeIdentity(
+    { id: canonical, aliases: existing.legacy_ids },
+    { id: plugin.id, aliases: plugin.legacy_ids },
+  );
+  if (pluginIsCurrent && existing.source.id === plugin.source.id) {
+    const index = seen.indexOf(existing);
+    seen[index] = { ...plugin, id: canonical, legacy_ids: aliases };
+    return;
+  }
+  existing.id = canonical;
+  existing.legacy_ids = aliases;
 }
 
 function sortVersions(versions: CatalogVersion[]): CatalogVersion[] {

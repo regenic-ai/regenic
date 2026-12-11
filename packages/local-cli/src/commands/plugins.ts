@@ -6,6 +6,10 @@ import {
   acquireLock,
   autoUpdateDecision,
   dependencyLockMatches,
+  deploymentMode,
+  exportPluginManifest,
+  findRecordKey,
+  identitiesOverlap,
   lockKey,
   readLockHolder,
   resolvePluginDataRoot,
@@ -44,6 +48,9 @@ export interface InstalledPluginView {
   uninstalled?: boolean;
   data_version?: number;
   integrity?: string | null;
+  release_integrity?: string | null;
+  deps_integrity?: string | null;
+  aliases?: string[];
   source?: { type?: string; mode?: string; path?: string; registry?: string };
 }
 
@@ -63,26 +70,21 @@ export interface PluginManifestFile {
 }
 
 export function renderPluginManifest(installed: Record<string, InstalledPluginView>): PluginManifestFile {
-  const plugins: NonNullable<PluginManifestFile["plugins"]> = {};
-  const lock: NonNullable<PluginManifestFile["lock"]> = {};
-  for (const [id, entry] of Object.entries(installed)) {
-    if (entry.uninstalled) continue;
-    if (entry.source?.mode === "link" && entry.source.path) {
-      plugins[id] = { dir: entry.source.path, mode: "link", enabled: entry.enabled !== false };
-    } else {
-      plugins[id] = { version: entry.version ?? "", enabled: entry.enabled !== false };
-    }
-    lock[id] = {
-      version: entry.version ?? "",
-      registry: entry.source?.registry ?? null,
-      integrity: entry.integrity ?? null,
-      deps_integrity: null,
-    };
-  }
-  return { format: 1, mode: "record", source: null, plugins, lock };
+  return exportPluginManifest(
+    Object.fromEntries(
+      Object.entries(installed).map(([id, entry]) => [id, {
+        version: entry.version ?? "",
+        enabled: entry.enabled,
+        uninstalled: entry.uninstalled,
+        source: entry.source,
+        release_integrity: entry.release_integrity,
+        deps_integrity: entry.deps_integrity,
+      }]),
+    ),
+  ) as PluginManifestFile;
 }
 
-export function searchPlugins<T extends { id: string; name?: string; description?: string; keywords?: string[]; version?: string }>(
+export function searchPlugins<T extends { id: string; name?: string; description?: string; keywords?: string[]; version?: string; legacy_ids?: string[] }>(
   plugins: T[],
   query: string,
 ): T[] {
@@ -90,7 +92,8 @@ export function searchPlugins<T extends { id: string; name?: string; description
   if (!needle) return plugins;
   return plugins.filter((plugin) => {
     const keywords = Array.isArray(plugin.keywords) ? plugin.keywords.join(" ") : "";
-    return `${plugin.id} ${plugin.name ?? ""} ${plugin.description ?? ""} ${keywords}`.toLowerCase().includes(needle);
+    const aliases = Array.isArray(plugin.legacy_ids) ? plugin.legacy_ids.join(" ") : "";
+    return `${plugin.id} ${plugin.name ?? ""} ${plugin.description ?? ""} ${keywords} ${aliases}`.toLowerCase().includes(needle);
   });
 }
 
@@ -107,7 +110,8 @@ export function planPluginSync(
   const dataVersion: string[] = [];
   const blocked: string[] = [];
   for (const [id, spec] of Object.entries(wanted)) {
-    const current = installed[id];
+    const currentKey = findRecordKey(installed, { id }, (entry) => entry.aliases ?? []);
+    const current = currentKey ? installed[currentKey] : undefined;
     const declared = typeof spec === "string" ? spec : spec.version;
     const version = manifest.lock?.[id]?.version || declared;
     const lockedRegistry = manifest.lock?.[id]?.registry;
@@ -137,7 +141,12 @@ export function planPluginSync(
   }
   if (prune) {
     for (const [id, entry] of Object.entries(installed)) {
-      if (!entry.uninstalled && !wanted[id]) remove.push(id);
+      if (entry.uninstalled) continue;
+      const wantedHit = Object.keys(wanted).some((want) => identitiesOverlap(
+        { id, aliases: entry.aliases },
+        { id: want },
+      ));
+      if (!wantedHit) remove.push(id);
     }
   }
   return { install, update, remove, dataVersion, blocked };
@@ -210,9 +219,8 @@ async function runOnline(
     return 0;
   }
   if (action === "export") {
-    const body = await kernelRequest(base, "GET", "/v1/me/plugins/state", headers);
-    const plugins = asRecord(asRecord(body).plugins) as Record<string, InstalledPluginView>;
-    stdout.write(`${JSON.stringify(renderPluginManifest(plugins), null, 2)}\n`);
+    const body = await kernelRequest(base, "GET", "/v1/me/plugins/manifest", headers);
+    stdout.write(`${JSON.stringify(body, null, 2)}\n`);
     return 0;
   }
   if (action === "stats") {
@@ -505,6 +513,7 @@ async function runOffline(
     databasePath: database && !database.includes("://")
       ? join(dirname(database), "plugin-data-versions.sqlite")
       : join(pluginDir, "plugin-data-versions.sqlite"),
+    deployment: deploymentMode(env, undefined),
   });
   const lock = await acquireLock(lockKey(pluginDir, "kernel"), "offline");
   try {
@@ -519,6 +528,10 @@ async function runOffline(
       for (const [id, entry] of Object.entries(plugins)) {
         stdout.write(`${id}\t${entry.version}\t${entry.enabled ? "enabled" : "disabled"}\n`);
       }
+      return 0;
+    }
+    if (action === "export") {
+      stdout.write(`${JSON.stringify(exportPluginManifest(await system.list()), null, 2)}\n`);
       return 0;
     }
     if (action === "install") {

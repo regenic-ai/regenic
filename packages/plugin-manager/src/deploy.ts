@@ -39,6 +39,20 @@ export function pluginAccessError(
   return message ? { status: 403, message } : null;
 }
 
+export const APP_PLUGIN_LOCAL_ONLY =
+  "应用插件只能安装在本机内核上。远程内核没有应用宿主，装上之后也无法打开页面。";
+
+/** App plugins run in the local kernel App Host; a server kernel has no host and would never start the page. */
+export function appPluginInstallError(
+  kind: string,
+  mode: DeploymentMode,
+): { code: "app_plugin_local_only"; message: string } | null {
+  if (kind === "app" && mode === "server") {
+    return { code: "app_plugin_local_only", message: APP_PLUGIN_LOCAL_ONLY };
+  }
+  return null;
+}
+
 /** Local personal keys are the owner. Server writes need a loopback CLI token. */
 export function authorizePluginWrite(
   mode: DeploymentMode,

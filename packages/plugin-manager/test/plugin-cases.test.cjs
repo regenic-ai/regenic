@@ -5,13 +5,17 @@ const { join } = require("node:path");
 const { describe, it } = require("node:test");
 const {
   LockHeldError,
+  PluginError,
   PluginSystem,
   acquireLock,
+  appPluginInstallError,
   authorizePluginWrite,
   cliCredential,
   deploymentMode,
+  exportPluginManifest,
   isLoopbackAddress,
   kernelRestartRequired,
+  installRestartRequired,
   lockKey,
   managedAppDirectoriesSync,
   managedLoadPathsSync,
@@ -70,6 +74,7 @@ async function open(options = {}) {
     installations: options.installations,
     deleteCredentials: options.deleteCredentials,
     loadTimeoutMs: options.loadTimeoutMs,
+    deployment: options.deployment,
   });
   return { root, pluginDir, dataRoot, system };
 }
@@ -120,6 +125,13 @@ describe("plugin cases", () => {
     assert.equal(kernelRestartRequired({ kind: "connector" }), true);
     assert.equal(kernelRestartRequired({ kind: "connector", pending: { restart: "refresh_window" } }), false);
     assert.equal(kernelRestartRequired(null), true);
+    assert.equal(installRestartRequired({ kind: "connector" }, { status: "loaded", connector_types: ["demo"] }), false);
+    assert.equal(installRestartRequired({
+      kind: "connector",
+      pending: { to: "1.1.0", restart: "restart_kernel" },
+    }, { status: "loaded", connector_types: ["demo"] }), true);
+    assert.equal(installRestartRequired({ kind: "connector" }, { status: "failed", connector_types: [] }), true);
+    assert.equal(installRestartRequired({ kind: "app" }), false);
   });
 
   it("App Host 只拿到启用的应用插件目录", async () => {
@@ -1169,5 +1181,88 @@ describe("plugin cases", () => {
     await again.start();
     assert.deepEqual(migrated, [["@acme/app", 1, 2]]);
     again.close();
+  });
+
+  it("refuses app plugins on a server kernel", async () => {
+    const { root, system } = await open({ deployment: "server" });
+    const dir = await tree(root, "@acme/insights", "1.0.0", { kind: "app" });
+    await assert.rejects(
+      () => system.installFromDirectory(dir, "copy"),
+      (error) => error instanceof PluginError && error.code === "app_plugin_local_only",
+    );
+    assert.equal(appPluginInstallError("app", "server")?.code, "app_plugin_local_only");
+    assert.equal(appPluginInstallError("app", "local"), null);
+    assert.equal(appPluginInstallError("connector", "server"), null);
+    await system.close();
+  });
+
+  it("rebases a renamed package onto the new id and keeps the data directory", async () => {
+    const { root, pluginDir, dataRoot, system } = await open();
+    const previous = await tree(root, "@regenicapi/feishu-connector", "0.1.0");
+    await system.installFromDirectory(previous, "copy");
+    const oldData = join(dataRoot, "@regenicapi__feishu-connector");
+    await mkdir(oldData, { recursive: true });
+    await writeFile(join(oldData, "cursor.json"), "{\"ok\":1}");
+    const next = await tree(root, "@regenic/feishu-connector", "0.2.0", {
+      legacyIds: ["@regenicapi/feishu-connector"],
+    });
+    const entry = await system.installFromDirectory(next, "copy", {
+      type: "npm",
+      registry: "https://registry.npmjs.org/",
+      integrity: "sha512-from-market",
+      deps_integrity: null,
+    });
+    const installed = await system.list();
+    assert.equal(installed["@regenicapi/feishu-connector"], undefined);
+    assert.equal(installed["@regenic/feishu-connector"].aliases.includes("@regenicapi/feishu-connector"), true);
+    assert.equal(installed["@regenic/feishu-connector"].data_id, "@regenicapi/feishu-connector");
+    assert.equal(installed["@regenic/feishu-connector"].release_integrity, "sha512-from-market");
+    assert.equal(JSON.parse(await readFile(join(oldData, "cursor.json"), "utf8")).ok, 1);
+    const manifest = exportPluginManifest(installed);
+    assert.equal(manifest.lock["@regenic/feishu-connector"].integrity, "sha512-from-market");
+    assert.equal(manifest.lock["@regenicapi/feishu-connector"], undefined);
+    assert.equal(entry.pending?.to, "0.2.0");
+    await system.close();
+    const again = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    await again.start();
+    await again.uninstall("@regenicapi/feishu-connector", true);
+    assert.equal((await again.list())["@regenic/feishu-connector"], undefined);
+    await again.close();
+  });
+
+  it("keeps retained data when a renamed package is installed after uninstall", async () => {
+    const { root, dataRoot, system } = await open();
+    await system.installFromDirectory(await tree(root, "@regenicapi/feishu-connector", "0.1.0"), "copy");
+    const oldData = join(dataRoot, "@regenicapi__feishu-connector");
+    await mkdir(oldData, { recursive: true });
+    await writeFile(join(oldData, "keep.json"), "{\"kept\":1}");
+    await system.uninstall("@regenicapi/feishu-connector", false);
+    await system.installFromDirectory(await tree(root, "@regenic/feishu-connector", "0.2.0", {
+      legacyIds: ["@regenicapi/feishu-connector"],
+    }), "copy");
+    const installed = await system.list();
+    assert.equal(installed["@regenicapi/feishu-connector"], undefined);
+    assert.equal(installed["@regenic/feishu-connector"].uninstalled, undefined);
+    assert.equal(installed["@regenic/feishu-connector"].data_id, "@regenicapi/feishu-connector");
+    assert.equal(JSON.parse(await readFile(join(oldData, "keep.json"), "utf8")).kept, 1);
+    const exported = exportPluginManifest({
+      "@acme/dir": {
+        version: "1.0.0",
+        source: { type: "directory", mode: "copy", path: "/tmp/plugin" },
+        integrity: "sha512-directory-hash",
+      },
+      "@acme/npm": {
+        version: "1.0.0",
+        source: { type: "npm", mode: "copy", registry: "https://registry.npmjs.org/" },
+        release_integrity: "sha512-tarball",
+      },
+    });
+    assert.equal(exported.lock["@acme/dir"], undefined);
+    assert.equal(exported.lock["@acme/npm"].integrity, "sha512-tarball");
+    await system.close();
   });
 });

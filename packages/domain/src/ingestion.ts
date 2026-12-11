@@ -969,6 +969,8 @@ export interface AssignInstallationPlugin {
   plugin_id: string | null;
   plugin_mark: "插件缺失" | null;
   updated_at: string;
+  /** Set when rewriting a previous package name onto the current npm id. */
+  previous_plugin_id?: string;
 }
 
 export interface SetConnectorInstallationStatus {

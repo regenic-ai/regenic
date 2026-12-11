@@ -88,6 +88,12 @@ export class PluginStateController {
     proxied(this.plugins, headers, host);
     return this.market.catalog(refresh === "1");
   }
+
+  @Get("plugins/manifest")
+  manifest(@Headers() headers: HeaderMap, @Headers("host") host?: string) {
+    proxied(this.plugins, headers, host);
+    return this.market.exportManifest();
+  }
 }
 
 @Controller("v1/admin/plugins")

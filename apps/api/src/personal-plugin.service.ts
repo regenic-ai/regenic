@@ -3,9 +3,11 @@ import { bootedPluginSystem, pluginDataVersionsPath } from "./plugin-boot";
 import {
   Inject,
   Injectable,
+  Optional,
   ConflictException,
   NotFoundException,
   OnModuleDestroy,
+  forwardRef,
 } from "@nestjs/common";
 import {
   ChannelDriverRegistry,
@@ -23,11 +25,16 @@ import { loadEnv } from "@regenic/config";
 import {
   PluginError,
   PluginSystem,
+  appPluginInstallError,
   deploymentMode,
+  identityKeys,
   localRequestRejection,
+  readManifest,
   resolvePluginDataRoot,
   type DeploymentMode,
+  type NpmInstallOrigin,
 } from "@regenic/plugin-manager";
+import { AppHostService } from "./app-host.service";
 import { ownersFromInventory, publishConnectorOwners } from "./plugin-installation-owner";
 
 const WATCH_DEBOUNCE_MS = 400;
@@ -52,6 +59,9 @@ export class PersonalPluginService implements OnModuleDestroy {
     private readonly drivers: ChannelDriverRegistry,
     @Inject(LocalExecutorPluginRegistry)
     private readonly executors: LocalExecutorPluginRegistry,
+    @Optional()
+    @Inject(forwardRef(() => AppHostService))
+    private readonly appHost?: AppHostService,
   ) {}
 
   startAfterListen(env: NodeJS.ProcessEnv = process.env): void {
@@ -89,11 +99,17 @@ export class PersonalPluginService implements OnModuleDestroy {
   async installDirectory(
     source: string,
     mode: "copy" | "link",
-    origin?: { type: "npm"; registry: string },
+    origin?: NpmInstallOrigin,
   ) {
     const system = this.requireManaged();
+    const manifest = await readManifest(source).catch(() => null);
+    const blocked = manifest ? appPluginInstallError(manifest.kind, this.deployment()) : null;
+    if (blocked) {
+      throw new ConflictException({ error: { code: blocked.code, message: blocked.message } });
+    }
     const entry = await system.installFromDirectory(source, mode, origin);
     this.reload();
+    void this.appHost?.sync();
     return entry;
   }
 
@@ -120,6 +136,7 @@ export class PersonalPluginService implements OnModuleDestroy {
     const runtime = this.runtime(id);
     await this.requireManaged().uninstall(id, purge);
     this.retireDrivers(runtime?.connector_types ?? []);
+    void this.appHost?.sync();
   }
 
   async setManagedEnabled(id: string, enabled: boolean) {
@@ -130,6 +147,7 @@ export class PersonalPluginService implements OnModuleDestroy {
     } else {
       this.retireDrivers(runtime?.connector_types ?? []);
     }
+    void this.appHost?.sync();
     return entry;
   }
 
@@ -153,6 +171,7 @@ export class PersonalPluginService implements OnModuleDestroy {
         this.managed = booted.system;
         this.managedError = undefined;
         await this.rememberInstanceTypes();
+        await this.appHost?.sync();
         return;
       }
       if (booted.error) {
@@ -163,12 +182,14 @@ export class PersonalPluginService implements OnModuleDestroy {
         pluginDir,
         dataRoot: resolvePluginDataRoot(env, pluginDir),
         databasePath: pluginDataVersionsPath(env, pluginDir),
+        deployment: this.deployment(env),
       });
       try {
         await system.start("kernel");
         this.managed = system;
         this.managedError = undefined;
         await this.rememberInstanceTypes();
+        await this.appHost?.sync();
       } catch (error) {
         system.close();
         this.managedError = error instanceof Error ? error.message : String(error);
@@ -184,8 +205,13 @@ export class PersonalPluginService implements OnModuleDestroy {
   }
 
   /** What the old loader registered for this package in the running kernel. */
-  runtime(id: string): ManagedRuntime | null {
-    const item = this.list().find((candidate) => candidate.package_name === id);
+  runtime(id: string, aliases: readonly string[] = []): ManagedRuntime | null {
+    const keys = new Set(identityKeys({ id, aliases }));
+    const item = this.list().find((candidate) => {
+      const name = candidate.package_name?.trim();
+      const spec = candidate.spec?.trim();
+      return (name && keys.has(name)) || (spec && keys.has(spec));
+    });
     if (!item) {
       return null;
     }
@@ -263,9 +289,23 @@ export class PersonalPluginService implements OnModuleDestroy {
 
   /** Writes loaded connector_type ids onto plugin state so the traffic gate can match installations. */
   private async rememberInstanceTypes(): Promise<void> {
-    const owners = ownersFromInventory(listPluginInventory());
-    publishConnectorOwners(owners);
+    let owners = ownersFromInventory(listPluginInventory());
     const system = this.managed;
+    if (system) {
+      const installed = await system.list();
+      owners = owners.map((owner) => {
+        const match = Object.entries(installed).find(([id, item]) =>
+          id === owner.id || (item.aliases ?? []).includes(owner.id)
+        );
+        if (!match) {
+          return owner;
+        }
+        const [id, entry] = match;
+        const aliases = [...new Set([...(entry.aliases ?? []), owner.id === id ? undefined : owner.id].filter((item): item is string => Boolean(item)))];
+        return aliases.length > 0 ? { ...owner, id, aliases } : { ...owner, id };
+      });
+    }
+    publishConnectorOwners(owners);
     if (!system) return;
     const records: Record<string, string[]> = {};
     for (const owner of owners) {
@@ -295,6 +335,7 @@ export class PersonalPluginService implements OnModuleDestroy {
       console.info(`regenic extra connector: ${UNLOADED_CONNECTOR_REGISTRATION} (${loaded.retiredDrivers.join(", ")})`);
     }
     void this.rememberInstanceTypes();
+    void this.appHost?.sync();
     return {
       loaded_drivers: loaded.drivers,
       registered_drivers: loaded.registeredDrivers,

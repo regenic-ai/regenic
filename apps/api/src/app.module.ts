@@ -36,6 +36,7 @@ import { ConnectorMarketService } from "./connector-market.service";
 import { PersonalExecutorService } from "./personal-executor.service";
 import { PersonalWorkService } from "./personal-work.service";
 import { PersonalStoreMaintenanceService } from "./personal-store-maintenance.service";
+import { AppHostService } from "./app-host.service";
 import { ExtensionRegistry } from "./extension-registry";
 import { ExtensionFeedService } from "./extension-feed.service";
 import { ExtensionFeedController } from "./extension-feed.controller";
@@ -81,6 +82,7 @@ import { PluginMarketService } from "./plugin-market.service";
     PersonalApiGuard,
     PersonalConnectorImportService,
     PersonalPluginService,
+    AppHostService,
     ConnectorMarketService,
     PluginMarketService,
     ExtensionRegistry,

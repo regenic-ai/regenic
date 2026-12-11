@@ -78,18 +78,24 @@ describe("plugins command talks to the running kernel", () => {
 
   it("searches, exports and plans a manifest sync", async () => {
     const found = searchPlugins([
-      { id: "@regenicapi/feishu-connector", name: "飞书", description: "同步飞书会话", keywords: ["feishu"], version: "0.1.0" },
+      { id: "@regenic/feishu-connector", name: "飞书", description: "同步飞书会话", keywords: ["feishu"], version: "0.1.0", legacy_ids: ["@regenicapi/feishu-connector"] },
       { id: "@regenicapi/dsh-connector", name: "DSH", description: "命令行", keywords: [], version: "0.1.0" },
-    ], "飞书");
-    assert.deepEqual(found.map((plugin) => plugin.id), ["@regenicapi/feishu-connector"]);
+    ], "@regenicapi/feishu-connector");
+    assert.deepEqual(found.map((plugin) => plugin.id), ["@regenic/feishu-connector"]);
 
     const manifest = renderPluginManifest({
-      "@acme/demo": { version: "1.0.0", enabled: true, source: { mode: "copy", registry: "https://registry.npmjs.org/" } },
+      "@acme/demo": {
+        version: "1.0.0",
+        enabled: true,
+        source: { type: "npm", mode: "copy", registry: "https://registry.npmjs.org/" },
+        release_integrity: "sha512-from-market",
+      },
       "@acme/local": { version: "1.2.0", enabled: false, source: { mode: "link", path: "/opt/acme" } },
     });
     assert.equal(manifest.mode, "record");
     assert.deepEqual(manifest.plugins["@acme/local"], { dir: "/opt/acme", mode: "link", enabled: false });
-    assert.equal(manifest.lock["@acme/demo"].version, "1.0.0");
+    assert.equal(manifest.lock["@acme/demo"].integrity, "sha512-from-market");
+    assert.equal(manifest.lock["@acme/local"], undefined);
 
     const plan = planPluginSync({
       plugins: {
@@ -105,6 +111,18 @@ describe("plugins command talks to the running kernel", () => {
     assert.deepEqual(plan.install, ["@acme/new 0.3.0"]);
     assert.deepEqual(plan.update, ["@acme/demo 1.0.0 → 1.1.0"]);
     assert.deepEqual(plan.remove, ["@acme/extra"]);
+
+    const renamed = planPluginSync({
+      plugins: { "@regenicapi/feishu-connector": "0.1.0" },
+    }, {
+      "@regenic/feishu-connector": {
+        version: "0.1.0",
+        aliases: ["@regenicapi/feishu-connector"],
+      },
+    }, true);
+    assert.deepEqual(renamed.install, []);
+    assert.deepEqual(renamed.update, []);
+    assert.deepEqual(renamed.remove, []);
   });
 
   it("search, export, stats, update and sync call the running kernel", async () => {
@@ -141,6 +159,23 @@ describe("plugins command talks to the running kernel", () => {
             plugins: {
               "@acme/demo": { version: "1.0.0", enabled: true, source: { mode: "copy", registry: "https://registry.npmjs.org/" } },
               "@acme/kept": { version: "0.9.0", enabled: false, uninstalled: true },
+            },
+          }));
+          return;
+        }
+        if (request.url === "/v1/me/plugins/manifest") {
+          response.end(JSON.stringify({
+            format: 1,
+            mode: "record",
+            source: null,
+            plugins: { "@acme/demo": { version: "1.0.0", enabled: true } },
+            lock: {
+              "@acme/demo": {
+                version: "1.0.0",
+                registry: "https://registry.npmjs.org/",
+                integrity: "sha512-from-market",
+                deps_integrity: null,
+              },
             },
           }));
           return;

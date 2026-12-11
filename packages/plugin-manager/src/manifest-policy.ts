@@ -112,18 +112,45 @@ export interface InstalledReleaseRecord {
   integrity: string;
   registry: string | null;
   deps_integrity?: string | null;
+  aliases?: readonly string[];
+}
+
+export interface ExportablePlugin {
+  version: string;
+  enabled?: boolean;
+  uninstalled?: boolean;
+  source?: {
+    type?: string;
+    mode?: string;
+    path?: string;
+    registry?: string | null;
+  };
+  /** npm tarball SRI from the market, not the hashed install directory. */
+  release_integrity?: string | null;
+  deps_integrity?: string | null;
+}
+
+export interface PluginLockRecord {
+  version: string;
+  registry: string | null;
+  integrity: string;
+  deps_integrity: string | null;
 }
 
 /** Record mode remembers the installed version, registry, and integrity. */
 export function recordInstalledRelease(manifest: ManifestModeFile, install: InstalledReleaseRecord): ManifestModeFile {
   if (manifest.mode === "authoritative") return manifest;
   const plugins = { ...(manifest.plugins ?? {}) };
+  const lock = { ...(manifest.lock ?? {}) };
+  for (const alias of install.aliases ?? []) {
+    delete plugins[alias];
+    delete lock[alias];
+  }
   const previous = plugins[install.id];
   const enabled = previous !== null && typeof previous === "object" && "enabled" in previous
     ? (previous as { enabled?: boolean }).enabled !== false
     : true;
   plugins[install.id] = { version: install.version, enabled };
-  const lock = { ...(manifest.lock ?? {}) };
   lock[install.id] = {
     version: install.version,
     registry: install.registry,
@@ -137,6 +164,33 @@ export function recordInstalledRelease(manifest: ManifestModeFile, install: Inst
     plugins,
     lock,
   };
+}
+
+/**
+ * A reproducible export. npm packages keep the market tarball SRI and registry;
+ * directory links keep the path. Missing SRI is omitted rather than written as null.
+ */
+export function exportPluginManifest(installed: Record<string, ExportablePlugin>): ManifestModeFile {
+  const plugins: NonNullable<ManifestModeFile["plugins"]> = {};
+  const lock: Record<string, PluginLockRecord> = {};
+  for (const [id, entry] of Object.entries(installed)) {
+    if (entry.uninstalled) continue;
+    if (entry.source?.mode === "link" && entry.source.path) {
+      plugins[id] = { dir: entry.source.path, mode: "link", enabled: entry.enabled !== false };
+    } else {
+      plugins[id] = { version: entry.version, enabled: entry.enabled !== false };
+    }
+    const integrity = entry.release_integrity?.trim();
+    if (entry.source?.type === "npm" && integrity) {
+      lock[id] = {
+        version: entry.version,
+        registry: entry.source.registry ?? null,
+        integrity,
+        deps_integrity: entry.deps_integrity ?? null,
+      };
+    }
+  }
+  return { format: 1, mode: "record", source: null, plugins, lock };
 }
 
 export const DIVERGENCE_NOTICE = "本机与清单来源不一致，请同步回清单来源";

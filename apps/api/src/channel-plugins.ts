@@ -12,7 +12,7 @@ import {
 } from "@regenic/domain";
 import {
   BUILTIN_CONNECTOR_SPECS,
-  builtinChannelDrivers,
+  builtinDriverBindings,
   builtinTaskExecutors,
 } from "@regenic/connector-host";
 import { managedLoadPathsSync } from "@regenic/plugin-manager";
@@ -367,11 +367,12 @@ export function firstPartyPlugins(
   kernelPackageJson?: string,
 ): LoadedPlugins {
   if (!kernelPackageJson) {
-    const drivers = builtinChannelDrivers();
+    const bindings = builtinDriverBindings();
+    const drivers = bindings.map((item) => item.driver);
     const executors = builtinTaskExecutors();
-    for (let index = 0; index < BUILTIN_CONNECTOR_SPECS.length; index += 1) {
-      const spec = BUILTIN_CONNECTOR_SPECS[index]!;
-      const driver = drivers[index];
+    const driverBySpec = new Map(bindings.map((item) => [item.spec, item.driver]));
+    for (const spec of BUILTIN_CONNECTOR_SPECS) {
+      const driver = driverBySpec.get(spec);
       recordInventory(spec, undefined, "first_party", {
         status: "loaded",
         drivers: driver ? [driver.connector_type] : [],

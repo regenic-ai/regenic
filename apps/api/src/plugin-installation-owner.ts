@@ -3,10 +3,12 @@ import {
   type AssignInstallationPlugin,
   type ConnectorInstallation,
 } from "@regenic/domain";
+import { identityKeys } from "@regenic/plugin-manager";
 
 export interface ConnectorOwner {
   id: string;
   types: readonly string[];
+  aliases?: readonly string[];
 }
 
 type PluginBackfill = (owners: readonly ConnectorOwner[]) => Promise<void>;
@@ -89,18 +91,31 @@ export async function backfillInstallationPlugins(
 ): Promise<void> {
   const rows = await store.listInstallations(orgId);
   for (const row of rows) {
+    const ownerId = pluginIdForType(owners, row.connector_type);
+    const owner = owners.find((item) => item.id === ownerId);
+    const known = owner ? identityKeys({ id: owner.id, aliases: owner.aliases }) : [];
+    if (row.plugin_id && ownerId && known.includes(row.plugin_id) && row.plugin_id !== ownerId) {
+      await store.assignInstallationPlugin({
+        id: row.id,
+        org_id: row.org_id,
+        plugin_id: ownerId,
+        previous_plugin_id: row.plugin_id,
+        plugin_mark: null,
+        updated_at: now,
+      });
+      continue;
+    }
     if (row.plugin_id) {
       continue;
     }
-    const plugin_id = pluginIdForType(owners, row.connector_type);
-    if (!plugin_id && row.plugin_mark) {
+    if (!ownerId && row.plugin_mark) {
       continue;
     }
     await store.assignInstallationPlugin({
       id: row.id,
       org_id: row.org_id,
-      plugin_id: plugin_id ?? null,
-      plugin_mark: plugin_id ? null : PLUGIN_MISSING_MARK,
+      plugin_id: ownerId ?? null,
+      plugin_mark: ownerId ? null : PLUGIN_MISSING_MARK,
       updated_at: now,
     });
   }

@@ -47,6 +47,21 @@ export class DataVersions {
     this.db.prepare("DELETE FROM plugin_data_version WHERE plugin_id = ?").run(id);
   }
 
+  /** Follow a package rename; keep the recorded version on the new id. */
+  rename(from: string, to: string, at: string): void {
+    if (!from || from === to) {
+      return;
+    }
+    const version = this.get(from);
+    if (version === null) {
+      return;
+    }
+    if (this.get(to) === null) {
+      this.set(to, version, at);
+    }
+    this.delete(from);
+  }
+
   close(): void {
     this.db.close();
   }

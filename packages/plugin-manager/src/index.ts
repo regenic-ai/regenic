@@ -1,6 +1,8 @@
 export { DataVersions } from "./data-version";
 export {
+  APP_PLUGIN_LOCAL_ONLY,
   DeploymentError,
+  appPluginInstallError,
   authorizePluginWrite,
   cliCredential,
   deploymentMode,
@@ -12,6 +14,14 @@ export {
   pluginWriteIsRemote,
   type DeploymentMode,
 } from "./deploy";
+export {
+  findRecordKey,
+  identitiesOverlap,
+  identityKeys,
+  mergeIdentity,
+  resolveIdentity,
+  type PluginIdentity,
+} from "./plugin-id";
 export { LockHeldError, acquireLock, lockKey, readLockHolder, type HeldLock } from "./lock";
 export {
   runRequirements,
@@ -22,27 +32,43 @@ export {
 } from "./requirements";
 export {
   PluginError,
-  PluginSystem,
-  directoryFingerprint,
-  encodePluginId,
-  installedPackageDirectory,
-  kernelRestartRequired,
-  managedAppDirectoriesSync,
-  managedLoadPaths,
-  managedLoadPathsSync,
-  readManifest,
-  resolvePluginDataRoot,
   type Manifest,
+  type NpmInstallOrigin,
   type OpenOptions,
   type PluginEntry,
   type PluginSource,
-} from "./system";
+} from "./types";
+export {
+  directoryFingerprint,
+  encodePluginId,
+  installedPackageDirectory,
+  managedAppDirectoriesSync,
+  managedLoadPaths,
+  managedLoadPathsSync,
+  resolvePluginDataRoot,
+} from "./layout";
+export {
+  installRestartRequired,
+  kernelRestartRequired,
+  readManifest,
+} from "./manifest";
+export { PluginSystem } from "./system";
+export {
+  AppProcessHost,
+  appLoopbackUrl,
+  appProtocolSupported,
+  type AppHostApp,
+  type AppHostManifest,
+  type AppHostOptions,
+  type AppHostStatus,
+} from "./app-host";
 export { startWatchdog, type WatchdogOptions } from "./watchdog";
 export { listenBootProbe, protectBoot, type ProtectBootOptions } from "./boot";
 export {
   CatalogError,
   NO_CHANGELOG,
   compareSemver,
+  findCatalogPlugin,
   mergeCatalogs,
   parseCatalog,
   parseSearchText,
@@ -71,6 +97,7 @@ export {
   authoritativeManifest,
   autoUpdateDecision,
   dependencyLockMatches,
+  exportPluginManifest,
   hashText,
   lockedRegistry,
   manualUpdate,
@@ -78,6 +105,8 @@ export {
   recordInstalledRelease,
   permissionAdditions,
   permissionLabel,
+  type ExportablePlugin,
+  type PluginLockRecord,
 } from "./manifest-policy";
 export {
   connectorTrafficAllowed,

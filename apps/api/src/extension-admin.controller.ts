@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { PersonalApiGuard } from "./personal-api.guard";
+import { AppHostService } from "./app-host.service";
 import { ExtensionRegistry, type ExtensionRegistration } from "./extension-registry";
 import { ExtensionFeedService } from "./extension-feed.service";
 
@@ -22,7 +23,13 @@ export class ExtensionAdminController {
   constructor(
     @Inject(ExtensionRegistry) private readonly registry: ExtensionRegistry,
     @Inject(ExtensionFeedService) private readonly feed: ExtensionFeedService,
+    @Inject(AppHostService) private readonly apps: AppHostService,
   ) {}
+
+  @Get("extensions")
+  list() {
+    return this.apps.snapshot();
+  }
 
   @Put("extensions/:id")
   @HttpCode(204)

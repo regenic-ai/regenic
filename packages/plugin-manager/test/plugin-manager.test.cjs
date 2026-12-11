@@ -26,7 +26,7 @@ async function fixture(root, name, version, extra = {}) {
       data_version: extra.data_version ?? 1,
       rollback: extra.rollback ?? "safe",
       requirements: extra.requirements,
-      contributes: { drivers: ["demo"] },
+      contributes: { drivers: extra.drivers ?? ["demo"] },
     },
   }));
   await writeFile(join(dir, "index.js"), "module.exports = {}\n");
@@ -162,8 +162,8 @@ describe("plugin manager", () => {
         await system.requestStop("loading");
       },
     });
-    await system.installFromDirectory(await fixture(root, "@acme/hang", "1.0.0"), "copy");
-    await system.installFromDirectory(await fixture(root, "@acme/ok", "1.0.0"), "copy");
+    await system.installFromDirectory(await fixture(root, "@acme/hang", "1.0.0", { drivers: ["hang"] }), "copy");
+    await system.installFromDirectory(await fixture(root, "@acme/ok", "1.0.0", { drivers: ["ok"] }), "copy");
     await system.start();
     await system.noteStable();
     await system.abandon();

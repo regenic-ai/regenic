@@ -1,5 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import {
   cp,
   lstat,
@@ -13,56 +12,38 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DataVersions } from "./data-version";
+import { appPluginInstallError, type DeploymentMode } from "./deploy";
+import { readJson, writeJson } from "./json-file";
+import {
+  contentIntegrity,
+  directoryFingerprint,
+  encodePluginId,
+  runningPluginDirectory,
+} from "./layout";
 import { acquireLock, lockKey, type HeldLock } from "./lock";
-import { runRequirements, type CommandExecutor, type RegisteredCheck, type RequirementResult } from "./requirements";
+import { readManifest } from "./manifest";
+import { identitiesOverlap, identityKeys } from "./plugin-id";
+import { runRequirements, type CommandExecutor, type RegisteredCheck } from "./requirements";
+import {
+  PluginError,
+  type Manifest,
+  type NpmInstallOrigin,
+  type OpenOptions,
+  type PluginEntry,
+  type PluginSource,
+  type StateFile,
+} from "./types";
 
-export class PluginError extends Error {
-  constructor(readonly code: string, message: string) {
-    super(message);
-    this.name = "PluginError";
-  }
-}
-
-export interface PluginSource {
-  type: "directory" | "npm" | "env" | "builtin";
-  path?: string;
-  mode?: "link" | "copy";
-  fingerprint?: string;
-  registry?: string;
-}
-
-export interface PluginEntry {
-  version: string;
-  enabled: boolean;
-  kind: string;
-  source: PluginSource;
-  integrity?: string;
-  installed_at: string;
-  data_version: number;
-  rollback?: "safe" | "backup_required" | "blocked";
-  pending?: {
-    action: "update" | "uninstall";
-    to?: string;
-    restart: string;
-    /** Link install replaced by a copy, restored if the copy is canceled or rolled back. */
-    previous_source?: PluginSource;
-  };
-  status?: string;
-  uninstalled?: boolean;
-  /** Export names from contributes.drivers. */
-  connector_types?: string[];
-  /** connector_type values of the loaded drivers. The traffic gate matches these. */
-  instance_types?: string[];
-  dev?: boolean;
-  activation?: string[];
-  requirement_results?: RequirementResult[];
-}
-
-interface StateFile {
-  plugins: Record<string, PluginEntry>;
-}
+export {
+  PluginError,
+  type Manifest,
+  type NpmInstallOrigin,
+  type OpenOptions,
+  type PluginEntry,
+  type PluginSource,
+};
 
 interface Journal {
   plugin_id: string;
@@ -91,42 +72,6 @@ interface BootFile {
   recent: BootRecent[];
   last_beat_ms: number;
   ready_at_ms: number | null;
-}
-
-export interface Manifest {
-  id: string;
-  version: string;
-  kind: string;
-  dataVersion: number;
-  rollback: "safe" | "backup_required" | "blocked";
-  requirements: unknown;
-  connectorTypes: string[];
-  migrations?: string;
-  activation?: string[];
-  restart?: string;
-  engines?: string;
-  platforms?: string[];
-  nodeAbi?: number;
-  children?: string[];
-}
-
-export interface OpenOptions {
-  pluginDir: string;
-  dataRoot: string;
-  databasePath: string;
-  now?: () => Date;
-  stableMs?: number;
-  load?: (id: string, directory: string) => Promise<void> | void;
-  migrate?: (id: string, from: number, to: number, dataDir: string) => Promise<void> | void;
-  down?: (id: string, from: number, to: number, dataDir: string) => Promise<void> | void;
-  kernelVersion?: string;
-  platform?: string;
-  nodeAbi?: number;
-  executor?: CommandExecutor;
-  registeredChecks?: Record<string, RegisteredCheck>;
-  installations?: (id: string) => number;
-  deleteCredentials?: (id: string) => void;
-  loadTimeoutMs?: number;
 }
 
 const UNLOAD_ON_RESTART = "已暂停，重启后卸载模块";
@@ -161,6 +106,8 @@ export class PluginSystem {
   private readonly installations?: (id: string) => number;
   private readonly deleteCredentials?: (id: string) => void;
   private readonly loadTimeoutMs: number;
+  private readonly deployment: DeploymentMode;
+  private readonly dataIds = new Map<string, string>();
   private runLock: HeldLock | null = null;
   private readonly deferredPending = new Set<string>();
   private boot: BootFile = EMPTY_BOOT();
@@ -183,6 +130,7 @@ export class PluginSystem {
     this.installations = options.installations;
     this.deleteCredentials = options.deleteCredentials;
     this.loadTimeoutMs = options.loadTimeoutMs ?? 60_000;
+    this.deployment = options.deployment ?? "local";
   }
 
   async start(role: "kernel" | "offline" = "kernel"): Promise<void> {
@@ -316,11 +264,15 @@ export class PluginSystem {
   async installFromDirectory(
     source: string,
     mode: "copy" | "link",
-    origin?: { type: "npm"; registry: string },
+    origin?: NpmInstallOrigin,
   ): Promise<PluginEntry> {
     const manifest = await readManifest(source);
     if (manifest.kind === "bundle") {
       throw new PluginError("bundle", "选择要安装的子插件");
+    }
+    const blocked = appPluginInstallError(manifest.kind, this.deployment);
+    if (blocked) {
+      throw new PluginError(blocked.code, blocked.message);
     }
     await this.assertInstallable(source, manifest);
     const invalid = manifest.requirements;
@@ -332,21 +284,21 @@ export class PluginSystem {
     const requirementResults = this.executor
       ? await runRequirements(manifest.requirements, this.executor, this.registeredChecks)
       : [];
-    const recorded = this.versions.get(manifest.id);
-    if (recorded !== null && manifest.dataVersion < recorded) {
-      const installed = await this.hasEntry(manifest.id);
-      throw new PluginError(
-        "data_version_too_new",
-        installed
-          ? "这个版本读不懂现有数据"
-          : `保留的数据来自数据版本 ${recorded}，请安装数据版本不低于 ${recorded} 的版本，或先删除保留的数据`,
-      );
-    }
     return this.withCommit(async () => {
       const state = await this.readState();
-      const current = state.plugins[manifest.id];
+      await this.rekeyIfRenamed(state, manifest);
+      const current = this.lookup(state, manifest.id)?.entry;
+      const recorded = this.recordedDataVersion(manifest);
+      if (recorded !== null && manifest.dataVersion < recorded) {
+        throw new PluginError(
+          "data_version_too_new",
+          current
+            ? "这个版本读不懂现有数据"
+            : `保留的数据来自数据版本 ${recorded}，请安装数据版本不低于 ${recorded} 的版本，或先删除保留的数据`,
+        );
+      }
       const dropped = (current?.connector_types ?? []).filter((type) => !manifest.connectorTypes.includes(type));
-      if (current && !current.uninstalled && dropped.length > 0 && (this.installations?.(manifest.id) ?? 0) > 0) {
+      if (current && !current.uninstalled && dropped.length > 0 && this.installationsCount(manifest.id, current) > 0) {
         throw new PluginError("type_in_use", "新版本去掉了一个仍有实例的类型");
       }
       const installedAt = this.now().toISOString();
@@ -373,6 +325,10 @@ export class PluginSystem {
             fingerprint,
           };
       if (!current || current.uninstalled) {
+        const retained = this.lookup(state, manifest.id, manifest.aliases, true);
+        const dataId = retained?.entry.data_id
+          ?? (retained && retained.id !== manifest.id ? retained.id : undefined)
+          ?? await this.resolveDataId(manifest);
         const entry: PluginEntry = {
           version: manifest.version,
           enabled: true,
@@ -384,6 +340,10 @@ export class PluginSystem {
           connector_types: manifest.connectorTypes,
           activation: this.activationOf(manifest),
           requirement_results: requirementResults,
+          aliases: uniqueStrings([...(manifest.aliases ?? []), ...(retained?.entry.aliases ?? []), retained && retained.id !== manifest.id ? retained.id : ""]).filter((key) => key !== manifest.id),
+          ...(dataId ? { data_id: dataId } : {}),
+          ...(origin?.integrity ? { release_integrity: origin.integrity } : {}),
+          ...(origin && "deps_integrity" in origin ? { deps_integrity: origin.deps_integrity ?? null } : {}),
         };
         if (recorded === null) {
           this.versions.set(manifest.id, manifest.dataVersion, installedAt);
@@ -433,6 +393,11 @@ export class PluginSystem {
       };
       current.rollback = manifest.rollback;
       current.source = sourceRecord;
+      current.aliases = uniqueStrings([...(current.aliases ?? []), ...(manifest.aliases ?? [])]);
+      if (origin?.integrity) {
+        current.release_integrity = origin.integrity;
+        current.deps_integrity = origin.deps_integrity ?? null;
+      }
       if (mode === "copy") {
         current.integrity = await contentIntegrity(this.versionDir(manifest.id, manifest.version));
       }
@@ -487,13 +452,13 @@ export class PluginSystem {
   async cancel(id: string): Promise<void> {
     await this.withCommit(async () => {
       const state = await this.readState();
-      const entry = this.require(state, id);
-      if (!entry.pending?.to) {
+      const found = this.requireKey(state, id);
+      if (!found.entry.pending?.to) {
         return;
       }
-      await this.discardPendingCopy(id, entry);
-      delete entry.pending;
-      await this.removeJournal(id);
+      await this.discardPendingCopy(found.id, found.entry);
+      delete found.entry.pending;
+      await this.removeJournal(found.id);
       await this.writeState(state);
     });
   }
@@ -501,11 +466,13 @@ export class PluginSystem {
   async uninstall(id: string, purge: boolean): Promise<void> {
     await this.withCommit(async () => {
       const state = await this.readState();
-      const entry = this.require(state, id);
+      const found = this.requireKey(state, id);
+      const entry = found.entry;
+      id = found.id;
       if (entry.source.type === "env") {
         throw new PluginError("env_plugin", "环境变量加载的插件不能卸载");
       }
-      if ((this.installations?.(id) ?? 0) > 0) {
+      if (this.installationsCount(id, entry) > 0) {
         throw new PluginError("instances_remain", "仍有连接实例");
       }
       if (entry.pending?.to) {
@@ -518,6 +485,9 @@ export class PluginSystem {
         await rm(this.pluginDataDir(id), { recursive: true, force: true });
         this.deleteCredentials?.(id);
         this.versions.delete(id);
+        for (const alias of entry.aliases ?? []) {
+          this.versions.delete(alias);
+        }
         delete state.plugins[id];
       } else {
         entry.uninstalled = true;
@@ -557,7 +527,7 @@ export class PluginSystem {
       const state = await this.readState();
       let changed = false;
       for (const [id, types] of Object.entries(records)) {
-        const entry = state.plugins[id];
+        const entry = this.lookup(state, id)?.entry;
         if (!entry) continue;
         const next = [...new Set(types)].sort();
         const current = entry.instance_types ?? [];
@@ -668,9 +638,11 @@ export class PluginSystem {
     await this.withCommit(() => this.reloadLocked(id));
   }
 
-  private async reloadLocked(id: string): Promise<void> {
+  private async reloadLocked(requested: string): Promise<void> {
     const state = await this.readState();
-    const entry = this.require(state, id);
+    const found = this.requireKey(state, requested);
+    const id = found.id;
+    const entry = found.entry;
     if (entry.source.mode !== "link" || !entry.source.path) {
       return;
     }
@@ -744,19 +716,21 @@ export class PluginSystem {
     await this.writeState(state);
   }
 
-  async openPage(id: string): Promise<void> {
+  async openPage(requested: string): Promise<void> {
     const state = await this.readState();
-    const entry = this.require(state, id);
-    await this.invokeLoad(id, entry, entry.pending?.to ?? entry.version);
+    const found = this.requireKey(state, requested);
+    await this.invokeLoad(found.id, found.entry, found.entry.pending?.to ?? found.entry.version);
   }
 
   async rollback(id: string, confirmed = false): Promise<void> {
     await this.withCommit(() => this.rollbackLocked(id, confirmed));
   }
 
-  private async rollbackLocked(id: string, confirmed = false): Promise<void> {
+  private async rollbackLocked(requested: string, confirmed = false): Promise<void> {
     const state = await this.readState();
-    const entry = this.require(state, id);
+    const found = this.requireKey(state, requested);
+    const id = found.id;
+    const entry = found.entry;
     if (entry.rollback === "blocked") {
       throw new PluginError("rollback_blocked", "这个版本不能回滚");
     }
@@ -1428,17 +1402,128 @@ export class PluginSystem {
     }
   }
 
+  private lookup(
+    state: StateFile,
+    id: string,
+    extraAliases: readonly string[] = [],
+    includeUninstalled = false,
+  ): { id: string; entry: PluginEntry } | null {
+    const usable = (entry: PluginEntry) => includeUninstalled || !entry.uninstalled;
+    const direct = state.plugins[id];
+    if (direct && usable(direct)) {
+      return { id, entry: direct };
+    }
+    for (const [key, entry] of Object.entries(state.plugins)) {
+      if (!usable(entry)) {
+        continue;
+      }
+      if (identitiesOverlap({ id: key, aliases: entry.aliases }, { id, aliases: extraAliases })) {
+        return { id: key, entry };
+      }
+    }
+    return null;
+  }
+
+  /** Data version follows the current npm name; leftover rows under old names are renamed. */
+  private recordedDataVersion(manifest: Manifest): number | null {
+    for (const key of identityKeys({ id: manifest.id, aliases: manifest.aliases })) {
+      const value = this.versions.get(key);
+      if (value === null) {
+        continue;
+      }
+      if (key !== manifest.id) {
+        this.versions.rename(key, manifest.id, this.now().toISOString());
+      }
+      return this.versions.get(manifest.id) ?? value;
+    }
+    return null;
+  }
+
   private require(state: StateFile, id: string): PluginEntry {
-    const entry = state.plugins[id];
-    if (!entry || entry.uninstalled) {
+    return this.requireKey(state, id).entry;
+  }
+
+  private requireKey(state: StateFile, id: string): { id: string; entry: PluginEntry } {
+    const found = this.lookup(state, id);
+    if (!found) {
       throw new PluginError("not_found", `plugin ${id} is not installed`);
     }
-    return entry;
+    return found;
+  }
+
+  private installationsCount(id: string, entry: PluginEntry): number {
+    if (!this.installations) {
+      return 0;
+    }
+    return identityKeys({ id, aliases: entry.aliases }).reduce(
+      (sum, key) => sum + (this.installations?.(key) ?? 0),
+      0,
+    );
   }
 
   private async hasEntry(id: string): Promise<boolean> {
-    const entry = (await this.readState()).plugins[id];
-    return Boolean(entry && !entry.uninstalled);
+    return Boolean(this.lookup(await this.readState(), id));
+  }
+
+  private rememberDataIds(state: StateFile): void {
+    this.dataIds.clear();
+    for (const [id, entry] of Object.entries(state.plugins)) {
+      const dataId = entry.data_id ?? id;
+      this.dataIds.set(id, dataId);
+      for (const alias of entry.aliases ?? []) {
+        this.dataIds.set(alias, dataId);
+      }
+    }
+  }
+
+  private async resolveDataId(manifest: Manifest): Promise<string | undefined> {
+    for (const key of identityKeys({ id: manifest.id, aliases: manifest.aliases })) {
+      if (await directoryExists(join(this.dataRoot, encodePluginId(key)))) {
+        return key === manifest.id ? undefined : key;
+      }
+    }
+    return undefined;
+  }
+
+  private async rekeyIfRenamed(state: StateFile, manifest: Manifest): Promise<void> {
+    const found = this.lookup(state, manifest.id, manifest.aliases, true);
+    if (!found || found.id === manifest.id) {
+      if (found) {
+        found.entry.aliases = uniqueStrings([...(found.entry.aliases ?? []), ...(manifest.aliases ?? [])]);
+      }
+      return;
+    }
+    const from = found.id;
+    const to = manifest.id;
+    const entry = found.entry;
+    const fromCode = this.pluginCodeDir(from);
+    const toCode = this.pluginCodeDir(to);
+    if (await directoryExists(fromCode) && !(await directoryExists(toCode))) {
+      await mkdir(dirname(toCode), { recursive: true });
+      await rename(fromCode, toCode);
+    }
+    const fromJournal = this.journalPath(from);
+    const toJournal = this.journalPath(to);
+    if (await this.pathExists(fromJournal) && !(await this.pathExists(toJournal))) {
+      await mkdir(dirname(toJournal), { recursive: true });
+      const journal = await this.readJournal(from);
+      if (journal) {
+        journal.plugin_id = to;
+        await this.writeJournal(journal);
+        await this.removeJournal(from);
+      }
+    }
+    entry.data_id = entry.data_id ?? from;
+    entry.aliases = uniqueStrings([from, ...(entry.aliases ?? []), ...(manifest.aliases ?? [])]).filter((key) => key !== to);
+    this.versions.rename(from, to, this.now().toISOString());
+    this.boot.recent = this.boot.recent.map((item) => item.id === from ? { ...item, id: to } : item);
+    this.boot.loading = this.boot.loading === from ? to : this.boot.loading;
+    this.boot.stuck = this.boot.stuck === from ? to : this.boot.stuck;
+    delete state.plugins[from];
+    state.plugins[to] = entry;
+    this.rememberDataIds(state);
+    await this.writeState(state);
+    await this.writeBoot(this.boot);
   }
 
   private async migrateLegacyLayout(): Promise<void> {
@@ -1562,7 +1647,7 @@ export class PluginSystem {
   }
 
   private pluginDataDir(id: string): string {
-    return join(this.dataRoot, encodePluginId(id));
+    return join(this.dataRoot, encodePluginId(this.dataIds.get(id) ?? id));
   }
 
   private backupDir(id: string, version: string): string {
@@ -1570,10 +1655,13 @@ export class PluginSystem {
   }
 
   private async readState(): Promise<StateFile> {
-    return readJson<StateFile>(join(this.pluginDir, "state.json"), { plugins: {} });
+    const state = await readJson<StateFile>(join(this.pluginDir, "state.json"), { plugins: {} });
+    this.rememberDataIds(state);
+    return state;
   }
 
   private async writeState(state: StateFile): Promise<void> {
+    this.rememberDataIds(state);
     await writeJson(join(this.pluginDir, "state.json"), state);
   }
 
@@ -1602,64 +1690,6 @@ export class PluginSystem {
   private async removeJournal(id: string): Promise<void> {
     await rm(this.journalPath(id), { force: true });
   }
-}
-
-export async function readManifest(directory: string): Promise<Manifest> {
-  const pkgPath = join(directory, "package.json");
-  const raw = JSON.parse(await readFile(pkgPath, "utf8")) as {
-    name?: string;
-    version?: string;
-    engines?: { regenic?: unknown };
-    regenic?: Record<string, unknown>;
-  };
-  const regenic = raw.regenic ?? {};
-  const extension = await readFile(join(directory, "regenic-extension.json"), "utf8")
-    .then((text) => JSON.parse(text) as { id?: string })
-    .catch(() => null);
-  const id = raw.name || extension?.id;
-  if (!id || !raw.version) {
-    throw new PluginError("invalid_manifest", "plugin package needs a name and version");
-  }
-  const kind = typeof regenic.kind === "string"
-    ? regenic.kind
-    : extension
-      ? "app"
-      : "connector";
-  const contributes = regenic.contributes as { drivers?: string[]; plugins?: unknown[] } | undefined;
-  const rollback = regenic.rollback;
-  const engines = regenic.engines as { regenic?: unknown } | undefined;
-  const engineRange = typeof engines?.regenic === "string"
-    ? engines.regenic
-    : typeof raw.engines?.regenic === "string"
-      ? raw.engines.regenic
-      : undefined;
-  return {
-    id,
-    version: raw.version,
-    kind,
-    dataVersion: typeof regenic.data_version === "number" ? regenic.data_version : 0,
-    rollback: rollback === "backup_required" || rollback === "blocked" ? rollback : "safe",
-    requirements: regenic.requirements,
-    connectorTypes: Array.isArray(contributes?.drivers) ? contributes.drivers : [],
-    migrations: typeof regenic.migrations === "string" ? regenic.migrations : undefined,
-    activation: Array.isArray(regenic.activation) ? regenic.activation.filter((item): item is string => typeof item === "string") : undefined,
-    restart: typeof regenic.restart === "string" ? regenic.restart : undefined,
-    engines: engineRange,
-    platforms: Array.isArray(regenic.platforms) ? regenic.platforms.filter((item): item is string => typeof item === "string") : undefined,
-    nodeAbi: typeof regenic.node_abi === "number" ? regenic.node_abi : undefined,
-    children: Array.isArray(contributes?.plugins) ? contributes.plugins.filter((item): item is string => typeof item === "string") : undefined,
-  };
-}
-
-/** Kernel restart is only for connectors and executors, or a change that declares one. */
-export function kernelRestartRequired(
-  entry: { kind?: string; pending?: { restart?: string } | null } | null | undefined,
-): boolean {
-  const declared = entry?.pending?.restart;
-  if (declared === "none" || declared === "refresh_window") return false;
-  if (declared === "restart_kernel") return true;
-  const kind = entry?.kind ?? "connector";
-  return kind !== "app" && kind !== "theme" && kind !== "language";
 }
 
 function effectiveRestart(kind: string, declared?: string): string {
@@ -1724,185 +1754,6 @@ async function packageVersion(directory: string): Promise<string | null> {
   }
 }
 
-export function encodePluginId(id: string): string {
-  return id.replace(/\//g, "__");
-}
-
-/** Plugin data lives beside the kernel database unless REGENIC_PLUGIN_DATA_ROOT is set. */
-export function resolvePluginDataRoot(env: NodeJS.ProcessEnv, pluginDir: string): string {
-  const explicit = env.REGENIC_PLUGIN_DATA_ROOT?.trim();
-  if (explicit) {
-    return explicit;
-  }
-  const database = env.REGENIC_DATABASE?.trim();
-  if (database && !database.includes("://")) {
-    return join(dirname(database), "extensions");
-  }
-  return join(pluginDir, "..", "extensions");
-}
-
-export async function contentIntegrity(directory: string): Promise<string> {
-  const files: string[] = [];
-  await collectFiles(directory, directory, files);
-  files.sort();
-  const hash = createHash("sha512");
-  for (const rel of files) {
-    hash.update(rel);
-    hash.update("\0");
-    hash.update(await readFile(join(directory, rel)));
-    hash.update("\0");
-  }
-  return `sha512-${hash.digest("base64")}`;
-}
-
-async function collectFiles(root: string, directory: string, files: string[]): Promise<void> {
-  for (const name of await readdir(directory)) {
-    if (name === "node_modules" || name === ".git" || name.endsWith(".previous") || name.endsWith(".incoming")) {
-      continue;
-    }
-    const full = join(directory, name);
-    const stat = await lstat(full);
-    if (stat.isSymbolicLink()) continue;
-    if (stat.isDirectory()) {
-      await collectFiles(root, full, files);
-      continue;
-    }
-    files.push(relative(root, full));
-  }
-}
-
-export async function directoryFingerprint(directory: string): Promise<string> {
-  const files: string[] = [];
-  await walk(directory, directory, files);
-  files.sort();
-  return createHash("sha256").update(files.join("\n")).digest("hex");
-}
-
-async function walk(root: string, directory: string, files: string[]): Promise<void> {
-  for (const name of await readdir(directory)) {
-    if (name === "node_modules" || name === ".git") {
-      continue;
-    }
-    const full = join(directory, name);
-    const stat = await lstat(full);
-    const rel = relative(root, full);
-    if (stat.isSymbolicLink()) {
-      continue;
-    }
-    if (stat.isDirectory()) {
-      await walk(root, full, files);
-      continue;
-    }
-    files.push(`${rel}:${stat.size}:${Math.floor(stat.mtimeMs)}`);
-  }
-}
-
-/** Installed package directory, including disabled plugins. Uninstalled entries have no package left to read. */
-export function installedPackageDirectory(pluginDir: string, id: string, entry: PluginEntry): string | null {
-  if (entry.uninstalled) return null;
-  return entryDirectory(pluginDir, id, entry);
-}
-
-/** Code the running kernel should load. A restart-required update stays on the committed copy until boot marks the journal loaded. */
-export function runningPluginDirectory(pluginDir: string, id: string, entry: PluginEntry): string | null {
-  if (!entry.enabled || entry.uninstalled) {
-    return null;
-  }
-  if (entry.kind !== "connector" && entry.kind !== "executor") {
-    return null;
-  }
-  return entryDirectory(pluginDir, id, entry);
-}
-
-function entryDirectory(pluginDir: string, id: string, entry: PluginEntry): string | null {
-  const pending = entry.pending;
-  const phase = journalPhaseSync(pluginDir, id);
-  const activated = phase === "loaded" || phase === "migrated" || phase === "committing";
-  const source = pending && !activated && pending.previous_source ? pending.previous_source : entry.source;
-  if (source?.mode === "link" && source.path) {
-    return source.path;
-  }
-  const version = pending?.action === "update" && pending.to && activated ? pending.to : entry.version;
-  if (!version) {
-    return null;
-  }
-  return join(pluginDir, encodePluginId(id), version);
-}
-
-function journalPhaseSync(pluginDir: string, id: string): string | null {
-  try {
-    const parsed = JSON.parse(readFileSync(
-      join(pluginDir, "journal", `${encodeURIComponent(id)}.json`),
-      "utf8",
-    )) as { phase?: unknown };
-    return typeof parsed.phase === "string" ? parsed.phase : null;
-  } catch {
-    return null;
-  }
-}
-
-export function managedLoadPathsSync(pluginDir: string): string[] {
-  let state: StateFile;
-  try {
-    state = JSON.parse(readFileSync(join(pluginDir, "state.json"), "utf8")) as StateFile;
-  } catch {
-    return [];
-  }
-  const paths: string[] = [];
-  for (const [id, entry] of Object.entries(state.plugins ?? {})) {
-    const directory = runningPluginDirectory(pluginDir, id, entry);
-    if (directory) {
-      paths.push(directory);
-    }
-  }
-  return paths;
-}
-
-/** Enabled `app` plugins; the desktop App Host starts these as separate processes. */
-export function managedAppDirectoriesSync(pluginDir: string): Array<{ id: string; directory: string }> {
-  let state: StateFile;
-  try {
-    state = JSON.parse(readFileSync(join(pluginDir, "state.json"), "utf8")) as StateFile;
-  } catch {
-    return [];
-  }
-  const apps: Array<{ id: string; directory: string }> = [];
-  for (const [id, entry] of Object.entries(state.plugins ?? {})) {
-    if (entry.kind !== "app" || !entry.enabled || entry.uninstalled) {
-      continue;
-    }
-    const directory = entryDirectory(pluginDir, id, entry);
-    if (directory) {
-      apps.push({ id, directory });
-    }
-  }
-  return apps;
-}
-
-export async function managedLoadPaths(pluginDir: string): Promise<string[]> {
-  const state = await readJson<StateFile>(join(pluginDir, "state.json"), { plugins: {} });
-  const paths: string[] = [];
-  for (const [id, entry] of Object.entries(state.plugins)) {
-    const directory = runningPluginDirectory(pluginDir, id, entry);
-    if (directory) {
-      paths.push(directory);
-    }
-  }
-  return paths;
-}
-
-async function readJson<T>(file: string, fallback: T): Promise<T> {
-  try {
-    return JSON.parse(await readFile(file, "utf8")) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-async function writeJson(file: string, value: unknown): Promise<void> {
-  await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`);
-  const { rename } = await import("node:fs/promises");
-  await rename(tmp, file);
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((item) => item.trim()).filter(Boolean))];
 }

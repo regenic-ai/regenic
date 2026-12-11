@@ -2125,8 +2125,19 @@ export async function assignInstallationPlugin(
       `
         UPDATE connector_installations
         SET plugin_id = ?, plugin_mark = ?, updated_at = ?
-        WHERE id = ? AND org_id = ? AND plugin_id IS NULL
-          AND (plugin_mark IS NULL OR (plugin_mark = '插件缺失' AND ? IS NOT NULL))
+        WHERE id = ? AND org_id = ?
+          AND (
+            (
+              plugin_id IS NULL
+              AND (plugin_mark IS NULL OR (plugin_mark = '插件缺失' AND ? IS NOT NULL))
+            )
+            OR (
+              plugin_id IS NOT NULL
+              AND plugin_id = ?
+              AND ? IS NOT NULL
+              AND plugin_id != ?
+            )
+          )
       `,
     )
     .run(
@@ -2135,6 +2146,9 @@ export async function assignInstallationPlugin(
       input.updated_at,
       input.id,
       input.org_id,
+      input.plugin_id,
+      input.previous_plugin_id ?? null,
+      input.plugin_id,
       input.plugin_id,
     );
   return updated.changes === 1 ? findInstallation(db, input.id) : findInstallation(db, input.id);

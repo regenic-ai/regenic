@@ -8,6 +8,7 @@ import {
   checkPluginUpdates,
   disableAllPlugins,
   fetchEngine,
+  exportPluginManifest as fetchExportedPluginManifest,
   fetchPluginCatalog,
   fetchPluginState,
   installPlugin,
@@ -215,7 +216,11 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
     await run(`install:${row.id}`, async () => {
       const result = await installPlugin(row.id, version);
       setRestartDismissed(false);
-      const runtimeTypes = (await fetchPluginState()).plugins[row.id]?.runtime?.connector_types ?? [];
+      const stateNow = await fetchPluginState();
+      const runtimeTypes = Object.entries(stateNow.plugins).find(([id, entry]) => samePlugin(
+        { id: row.id, aliases: row.catalog?.legacy_ids },
+        { id, aliases: entry.aliases },
+      ))?.[1]?.runtime?.connector_types ?? [];
       const freshInstall = !row.entry && !result.restart_required;
       const settled = freshInstall ? await settleInstalledPlugin(runtimeTypes) : null;
       const lines = [
@@ -307,29 +312,9 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
     });
   }
 
-  function exportManifest(): void {
-    if (!state) return;
-    const plugins: Record<string, unknown> = {};
-    const lock: Record<string, unknown> = {};
-    for (const [id, entry] of Object.entries(state.plugins)) {
-      if (entry.uninstalled) continue;
-      plugins[id] = entry.source.mode === "link" && entry.source.path
-        ? { dir: entry.source.path, mode: "link", enabled: entry.enabled }
-        : { version: entry.version, enabled: entry.enabled };
-      lock[id] = {
-        version: entry.version,
-        registry: entry.source.registry ?? null,
-        integrity: null,
-        deps_integrity: null,
-      };
-    }
-    const blob = new Blob([JSON.stringify({
-      format: 1,
-      mode: "record",
-      source: null,
-      plugins,
-      lock,
-    }, null, 2)], { type: "application/json" });
+  async function exportManifest(): Promise<void> {
+    const manifest = await fetchExportedPluginManifest();
+    const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -372,7 +357,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
   async function gear(action: "dir" | "source" | "updates" | "open" | "disableAll" | "export"): Promise<void> {
     setGearOpen(false);
     if (action === "export") {
-      exportManifest();
+      await run("export", () => exportManifest());
       return;
     }
     if (action === "open") {
@@ -720,7 +705,9 @@ function PluginDetail({
           ) : null}
           <div className="plugins-detail-actions">
             {!row.installed && !entry?.enabled ? (
-              row.entry && !row.entry.uninstalled ? null : (
+              row.entry && !row.entry.uninstalled ? null : catalog?.install_blocked ? (
+                <p className="plugins-inline-hint">{catalog.install_blocked}</p>
+              ) : (
                 <button
                   type="button"
                   className="primary"
@@ -986,9 +973,27 @@ function localizedPluginName(name: string, names: Record<string, string> | undef
   return localized || name;
 }
 
+function pluginKeys(id: string, aliases: string[] = []): string[] {
+  return [...new Set([id, ...aliases].map((item) => item.trim()).filter(Boolean))];
+}
+
+function samePlugin(
+  left: { id: string; aliases?: string[] },
+  right: { id: string; aliases?: string[] },
+): boolean {
+  const keys = new Set(pluginKeys(left.id, left.aliases));
+  return pluginKeys(right.id, right.aliases).some((key) => keys.has(key));
+}
+
 function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPluginEntry>, locale: string): Row[] {
+  const used = new Set<string>();
   const rows: Row[] = plugins.map((plugin) => {
-    const entry = entries[plugin.id] ?? null;
+    const match = Object.entries(entries).find(([id, entry]) => samePlugin(
+      { id: plugin.id, aliases: plugin.legacy_ids },
+      { id, aliases: entry.aliases },
+    ));
+    const entry = match?.[1] ?? null;
+    if (match) used.add(match[0]);
     const installed = Boolean(entry && !entry.uninstalled && entry.enabled);
     return {
       id: plugin.id,
@@ -1007,7 +1012,7 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
     };
   });
   for (const [id, entry] of Object.entries(entries)) {
-    if (rows.some((row) => row.id === id)) continue;
+    if (used.has(id) || rows.some((row) => row.id === id)) continue;
     rows.push({
       id,
       name: localizedPluginName(entry.name || id.replace(/^@[^/]+\//, ""), entry.names, locale),

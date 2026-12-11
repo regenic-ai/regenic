@@ -7,6 +7,7 @@ const { join } = require("node:path");
 const { describe, it } = require("node:test");
 const {
   NO_CHANGELOG,
+  findCatalogPlugin,
   mergeCatalogs,
   parseCatalog,
   parseSearchText,
@@ -142,6 +143,55 @@ describe("plugin market catalog", () => {
     const fromOfficial = parseCatalog(index, official).plugins[0];
     assert.deepEqual(fromOfficial.publisher, { id: "regenic", name: "Regenic", official: true });
     assert.equal(parseCatalog(index, acme).plugins[0].publisher.official, false);
+  });
+
+  it("renamed packages collapse onto the current id via legacy_ids", () => {
+    const previous = parseCatalog({
+      format: 2,
+      plugins: [{
+        id: "@regenicapi/feishu-connector",
+        name: "Feishu",
+        versions: [{ version: "0.1.0", changelog_md: "old" }],
+      }],
+    }, official);
+    const next = parseCatalog({
+      format: 2,
+      plugins: [{
+        id: "@regenic/feishu-connector",
+        name: "Feishu",
+        legacy_ids: ["@regenicapi/feishu-connector"],
+        versions: [{ version: "0.2.0", changelog_md: "moved" }],
+      }],
+    }, { id: "locked", label: "锁定", rank: "locked" });
+    const plugins = mergeCatalogs([previous, next]);
+    assert.equal(plugins.length, 1);
+    assert.equal(plugins[0].id, "@regenic/feishu-connector");
+    assert.deepEqual(plugins[0].legacy_ids, ["@regenicapi/feishu-connector"]);
+    assert.equal(searchCatalog(plugins, parseSearchText("@regenicapi/feishu-connector")).items[0].id, "@regenic/feishu-connector");
+    assert.equal(findCatalogPlugin(plugins, "@regenicapi/feishu-connector").id, "@regenic/feishu-connector");
+  });
+
+  it("a later catalog row that lists the previous id as legacy becomes the current id", () => {
+    const catalog = parseCatalog({
+      format: 2,
+      plugins: [
+        {
+          id: "@regenicapi/feishu-connector",
+          name: "Feishu old",
+          versions: [{ version: "0.1.0" }],
+        },
+        {
+          id: "@regenic/feishu-connector",
+          name: "Feishu",
+          legacyIds: ["@regenicapi/feishu-connector"],
+          versions: [{ version: "0.2.0" }],
+        },
+      ],
+    }, official);
+    assert.equal(catalog.plugins.length, 1);
+    assert.equal(catalog.plugins[0].id, "@regenic/feishu-connector");
+    assert.deepEqual(catalog.plugins[0].legacy_ids, ["@regenicapi/feishu-connector"]);
+    assert.equal(catalog.plugins[0].versions[0].version, "0.2.0");
   });
 
   it("M2-6.04 私有数据源里写了 official: true", () => {
