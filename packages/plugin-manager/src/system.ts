@@ -136,6 +136,7 @@ export class PluginSystem {
   async start(role: "kernel" | "offline" = "kernel"): Promise<void> {
     await mkdir(this.pluginDir, { recursive: true });
     await this.finishPendingUninstalls(await this.readState());
+    await this.dropUninstalledDirectoryLinks();
     await this.migrateLegacyLayout();
     this.runLock = await acquireLock(lockKey(this.pluginDir, "kernel"), role);
     this.boot = await this.readBoot();
@@ -488,6 +489,10 @@ export class PluginSystem {
         for (const alias of entry.aliases ?? []) {
           this.versions.delete(alias);
         }
+      }
+      // A directory link is the user's own folder. Uninstall drops the install
+      // record so the market does not keep listing it. The folder and its data stay.
+      if (purge || directoryLink(entry)) {
         delete state.plugins[id];
       } else {
         entry.uninstalled = true;
@@ -1609,6 +1614,19 @@ export class PluginSystem {
     await this.pointCurrent(manifest.id, entry.version);
   }
 
+  /** Old uninstalls kept a directory link as "uninstalled". Those rows are not installs. */
+  private async dropUninstalledDirectoryLinks(): Promise<void> {
+    const state = await this.readState();
+    let changed = false;
+    for (const [id, entry] of Object.entries(state.plugins)) {
+      if (entry.uninstalled && directoryLink(entry)) {
+        delete state.plugins[id];
+        changed = true;
+      }
+    }
+    if (changed) await this.writeState(state);
+  }
+
   private async finishPendingUninstalls(state: StateFile): Promise<void> {
     for (const [id, entry] of Object.entries(state.plugins)) {
       if (entry.pending?.action !== "uninstall") continue;
@@ -1738,6 +1756,10 @@ async function containsNativeModule(directory: string): Promise<boolean> {
     }
   }
   return false;
+}
+
+function directoryLink(entry: PluginEntry): boolean {
+  return entry.source.type === "directory" && entry.source.mode === "link";
 }
 
 async function directoryExists(directory: string): Promise<boolean> {

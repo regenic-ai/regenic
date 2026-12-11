@@ -413,6 +413,53 @@ describe("plugin cases", () => {
     system.close();
   });
 
+  it("从目录链接安装的插件卸载后不保留安装记录", async () => {
+    const { root, dataRoot, system } = await open();
+    const source = await tree(root, "@acme/demo", "1.0.0");
+    await system.installFromDirectory(source, "link");
+    const dataDir = join(dataRoot, "@acme__demo");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, "kept.txt"), "keep");
+    await system.uninstall("@acme/demo", false);
+    assert.equal((await system.list())["@acme/demo"], undefined);
+    assert.equal(await readFile(join(dataDir, "kept.txt"), "utf8"), "keep");
+    const manifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
+    assert.equal(manifest.name, "@acme/demo");
+    system.close();
+  });
+
+  it("启动时清掉以前留下的目录链接卸载记录", async () => {
+    const { pluginDir, system } = await open();
+    await writeFile(join(pluginDir, "state.json"), JSON.stringify({
+      plugins: {
+        "@acme/demo": {
+          version: "1.0.0",
+          enabled: false,
+          kind: "connector",
+          source: { type: "directory", path: "/tmp/demo", mode: "link" },
+          installed_at: "2026-12-11T00:00:00.000Z",
+          data_version: 1,
+          uninstalled: true,
+          status: "已卸载但保留数据",
+        },
+        "@acme/kept": {
+          version: "1.0.0",
+          enabled: false,
+          kind: "connector",
+          source: { type: "npm", mode: "copy" },
+          installed_at: "2026-12-11T00:00:00.000Z",
+          data_version: 1,
+          uninstalled: true,
+        },
+      },
+    }));
+    await system.start("offline");
+    const listed = await system.list();
+    assert.equal(listed["@acme/demo"], undefined);
+    assert.equal(listed["@acme/kept"].uninstalled, true);
+    system.close();
+  });
+
   it("M1-3.16 卸载应用插件，默认选项", async () => {
     const { root, dataRoot, system } = await open();
     const source = await tree(root, "@acme/app", "1.0.0", { kind: "app" });
