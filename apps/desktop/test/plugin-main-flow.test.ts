@@ -15,6 +15,7 @@ import {
   listExtensions,
   noteKernelReady,
   stopExtensionHost,
+  syncManagedExtensions,
 } from "../src/main/extension-host.ts";
 import { extensionNavLabel } from "../src/shared/extension-nav.ts";
 
@@ -151,6 +152,67 @@ describe("plugin main flows", () => {
       await stopExtensionHost();
       await kernel.close();
       system.close();
+    }
+  });
+
+  it("内核已托管后，再装上的应用插件同步进侧栏", async () => {
+    let apps: unknown[] = [];
+    const server = createServer((request, response) => {
+      if (request.method === "GET" && request.url === "/v1/me/extensions") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ host: "kernel", apps }));
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => `http://127.0.0.1:${port}`,
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => "/tmp",
+        getPluginDir: () => "/tmp",
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      assert.equal(listExtensions().length, 0);
+
+      apps = [{
+        id: "bioby.insights",
+        name: "观测统计",
+        status: "ready",
+        protocol: "1",
+        port: 54321,
+        page_secret: "secret",
+        directory: "/tmp/insights",
+        managed: true,
+        subscribe: ["recipe"],
+        pages: [{
+          id: "main",
+          nav_label: "统计",
+          nav_labels: { en: "Insights", zh: "统计" },
+          path: "/",
+        }],
+      }];
+      await syncManagedExtensions();
+      const listed = listExtensions().find((item) => item.id === "bioby.insights");
+      assert.equal(listed?.status, "ready");
+      assert.equal(listed?.pages[0]?.id, "main");
+      assert.equal(
+        extensionNavLabel(listed?.pages[0]?.label, listed?.pages[0]?.labels, "zh"),
+        "统计",
+      );
+    } finally {
+      await stopExtensionHost();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
     }
   });
 });

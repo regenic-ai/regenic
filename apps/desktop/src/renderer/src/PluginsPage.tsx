@@ -50,6 +50,7 @@ interface PluginsPageProps {
   focus?: (PluginFocus & { at: number }) | null;
   onChanged?: () => Promise<void>;
   onOpenConnections?: () => void;
+  onOpenExtension?: (page: { extensionId: string; pageId: string }) => void;
 }
 
 interface Row {
@@ -70,6 +71,7 @@ interface Notice {
   tone: "ok" | "error";
   text: string;
   configure?: { pluginId: string; connectorType: string; fresh?: boolean };
+  openPage?: { extensionId: string; pageId: string };
 }
 
 const KIND_KEYS: Record<string, MessageKey> = {
@@ -80,7 +82,7 @@ const KIND_KEYS: Record<string, MessageKey> = {
 
 const ICON_TONES = ["blue", "teal", "purple", "green", "orange"] as const;
 
-export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnections }: PluginsPageProps) {
+export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnections, onOpenExtension }: PluginsPageProps) {
   const { t, locale } = useLocale();
   const [tab, setTab] = useState<PluginTab>("market");
   const [detailTab, setDetailTab] = useState<DetailTab>("overview");
@@ -223,6 +225,9 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
       ))?.[1]?.runtime?.connector_types ?? [];
       const freshInstall = !row.entry && !result.restart_required;
       const settled = freshInstall ? await settleInstalledPlugin(runtimeTypes) : null;
+      const appPage = row.kind === "app"
+        ? matchingAppPage(row, await window.regenic?.listExtensions?.() ?? [])
+        : null;
       const lines = [
         settled?.created
           ? t("plugins.configuredNotice", { name: row.name })
@@ -230,7 +235,9 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
             ? t(settled.openedTerminal ? "plugins.guideNotice" : "plugins.guideFormNotice", { name: row.name })
             : row.entry
               ? t("plugins.updatedNotice", { name: row.name, version: result.version })
-              : t("plugins.installedNotice", { name: row.name }),
+              : row.kind === "app"
+                ? t("plugins.installedAppNotice", { name: row.name })
+                : t("plugins.installedNotice", { name: row.name }),
         ...result.notes,
       ];
       if (settled?.error) lines.push(settled.error);
@@ -242,9 +249,11 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
         configure: connectorType
           ? { pluginId: row.id, connectorType, fresh: Boolean(settled?.guided) }
           : undefined,
+        openPage: appPage ?? undefined,
       });
       setTab("installed");
       setSelectedId(row.id);
+      if (appPage) onOpenExtension?.(appPage);
       if (settled?.guideType) openConfig(row, settled.guideType, true);
     });
   }
@@ -487,6 +496,18 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
         <div className={`plugins-notice ${notice.tone}`} role="status">
           <p>{notice.text}</p>
           <div className="plugins-banner-actions">
+            {notice.openPage ? (
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  onOpenExtension?.(notice.openPage!);
+                  setNotice(null);
+                }}
+              >
+                {t("plugins.openPage")}
+              </button>
+            ) : null}
             {notice.configure ? (
               <button
                 type="button"
@@ -602,6 +623,14 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
               onUninstall={() => void uninstall(selected)}
               onRollback={(confirmed) => void rollback(selected, confirmed)}
               onAddConnection={connectorTypes[0] ? () => openConfig(selected) : undefined}
+              onOpenPage={selected.kind === "app" && selected.installed
+                ? () => {
+                    void window.regenic?.listExtensions?.().then((items) => {
+                      const page = matchingAppPage(selected, items);
+                      if (page) onOpenExtension?.(page);
+                    });
+                  }
+                : undefined}
               configPanel={selected.installed && connectorTypes.length > 0 ? (
                 <ConnectionPanel
                   kinds={connectorTypes
@@ -645,6 +674,7 @@ function PluginDetail({
   onUninstall,
   onRollback,
   onAddConnection,
+  onOpenPage,
   onRemoveSource,
   configPanel,
 }: {
@@ -661,6 +691,7 @@ function PluginDetail({
   onUninstall: () => void;
   onRollback?: (confirmed: boolean) => void;
   onAddConnection?: () => void;
+  onOpenPage?: () => void;
   onRemoveSource?: () => void;
   configPanel?: ReactNode;
 }) {
@@ -721,6 +752,11 @@ function PluginDetail({
             {row.hasUpdate ? (
               <button type="button" className="primary" disabled={installing} onClick={() => onConfirm("install")}>
                 {installing ? t("plugins.updating") : t("plugins.update")}
+              </button>
+            ) : null}
+            {row.installed && onOpenPage ? (
+              <button type="button" className={row.hasUpdate ? "ghost" : "primary"} onClick={onOpenPage}>
+                {t("plugins.openPage")}
               </button>
             ) : null}
             {row.installed && onAddConnection ? (
@@ -983,6 +1019,25 @@ function samePlugin(
 ): boolean {
   const keys = new Set(pluginKeys(left.id, left.aliases));
   return pluginKeys(right.id, right.aliases).some((key) => keys.has(key));
+}
+
+function matchingAppPage(
+  row: Row,
+  items: Array<{ id: string; name: string; status: string; pages: Array<{ id: string }> }>,
+): { extensionId: string; pageId: string } | null {
+  const item = items.find((candidate) =>
+    candidate.status === "ready"
+    && candidate.pages.length > 0
+    && (
+      samePlugin(
+        { id: row.id, aliases: [...(row.catalog?.legacy_ids ?? []), ...(row.entry?.aliases ?? [])] },
+        { id: candidate.id },
+      )
+      || candidate.name === row.name
+    )
+  );
+  const page = item?.pages[0];
+  return item && page ? { extensionId: item.id, pageId: page.id } : null;
 }
 
 function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPluginEntry>, locale: string): Row[] {

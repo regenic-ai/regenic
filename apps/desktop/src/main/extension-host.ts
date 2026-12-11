@@ -195,7 +195,7 @@ export async function syncManagedExtensions(): Promise<void> {
   if (!deps?.localKernel() || !kernelUp) return;
   const run = registration.then(async () => {
     if (!kernelUp) return;
-    if (kernelHostsApps || await adoptKernelApps()) return;
+    if (await adoptKernelApps()) return;
     const wanted = new Set(managedAppDirectoriesSync(deps!.getPluginDir()).map((item) => item.directory));
     for (const [id, extension] of extensions) {
       if (!extension.managed || wanted.has(extension.directory)) continue;

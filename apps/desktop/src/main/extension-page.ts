@@ -84,6 +84,7 @@ export class ExtensionPage {
         nodeIntegration: false,
       },
     });
+    view.setBackgroundColor("#f6f7f9");
     view.webContents.setWindowOpenHandler(({ url }) => {
       if (extensionBrowserLink(url)) void shell.openExternal(url);
       return { action: "deny" };

@@ -109,7 +109,7 @@ export class PersonalPluginService implements OnModuleDestroy {
     }
     const entry = await system.installFromDirectory(source, mode, origin);
     this.reload();
-    void this.appHost?.sync();
+    await this.appHost?.sync();
     return entry;
   }
 
@@ -136,7 +136,7 @@ export class PersonalPluginService implements OnModuleDestroy {
     const runtime = this.runtime(id);
     await this.requireManaged().uninstall(id, purge);
     this.retireDrivers(runtime?.connector_types ?? []);
-    void this.appHost?.sync();
+    await this.appHost?.sync();
   }
 
   async setManagedEnabled(id: string, enabled: boolean) {
@@ -147,7 +147,7 @@ export class PersonalPluginService implements OnModuleDestroy {
     } else {
       this.retireDrivers(runtime?.connector_types ?? []);
     }
-    void this.appHost?.sync();
+    await this.appHost?.sync();
     return entry;
   }
 

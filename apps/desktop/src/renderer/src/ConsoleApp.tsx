@@ -2195,6 +2195,10 @@ export function ConsoleApp() {
             focus={pluginFocus}
             onChanged={refresh}
             onOpenConnections={() => setNav("engine")}
+            onOpenExtension={(page) => {
+              setExtensionNotice(null);
+              setExtensionPage(page);
+            }}
           />
         ) : null}
         {!extensionPage && nav === "settings" ? (
