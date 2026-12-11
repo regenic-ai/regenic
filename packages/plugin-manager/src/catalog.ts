@@ -38,6 +38,8 @@ export interface CatalogPlugin {
   keywords: string[];
   homepage: string | null;
   legacy_ids: string[];
+  /** Locale-specific titles. `name` stays the default when a locale is missing. */
+  names?: Record<string, string>;
   versions: CatalogVersion[];
   source: CatalogSource;
 }
@@ -131,6 +133,7 @@ function parsePlugin(value: unknown, source: CatalogSource): CatalogPlugin {
     keywords: strings(value.keywords),
     homepage: text(value.homepage) || null,
     legacy_ids: strings(value.legacy_ids),
+    ...localizedNames(value.names),
     versions: sortVersions(versions),
     source,
   };
@@ -327,6 +330,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
+}
+
+function localizedNames(value: unknown): { names?: Record<string, string> } {
+  if (!isRecord(value)) return {};
+  const names = Object.fromEntries(
+    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== ""),
+  );
+  return Object.keys(names).length > 0 ? { names } : {};
 }
 
 function text(value: unknown): string {

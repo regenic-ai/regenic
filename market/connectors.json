@@ -240,6 +240,64 @@
           }
         }
       ]
+    },
+    {
+      "id": "@regenicapi/regenic-insights",
+      "kind": "app",
+      "name": "观测统计",
+      "names": {
+        "en": "Insights",
+        "zh": "观测统计"
+      },
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "按连接器、规则和 Agent 统计同步量、运行结果和耗时。",
+      "categories": [
+        "analytics"
+      ],
+      "legacy_ids": [
+        "bioby.insights"
+      ],
+      "keywords": [
+        "dashboard",
+        "insights",
+        "regenic-plugin",
+        "统计"
+      ],
+      "homepage": "https://github.com/regenic-ai/regenic-insights#readme",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-11T05:57:26.384Z",
+          "channel": "stable",
+          "engines": {
+            "regenic": "1.0",
+            "page_bridge": "1",
+            "extension_protocol": "1"
+          },
+          "restart": "none",
+          "changelog_md": "- 观测统计作为应用插件发布。插件 ID 是 `@regenicapi/regenic-insights`，旧 ID `bioby.insights` 仍可用来迁移已有数据目录。\n- 侧栏页面、链路摘要和变更订阅与原来的 `regenic-extension.json` 一致。",
+          "permissions": [
+            "events:read",
+            "network:loopback"
+          ],
+          "data_version": 1,
+          "integrity": "sha512-QVfJeEwZ+TfF5UzkgbvYrw0+MZFpAEf91Ut+L/A/6clyMQ7Bz8yVUriw0aJllDy8U7DQdXl7ThJNiTHKcwhDeQ==",
+          "registry": "npm",
+          "contributes": {
+            "pages": [
+              {
+                "id": "main",
+                "nav_label": "统计",
+                "path": "/"
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

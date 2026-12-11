@@ -13,6 +13,7 @@ import { CONNECTOR_PROTOCOL } from "@regenic/domain";
 import {
   DIVERGENCE_NOTICE,
   hashText,
+  installedPackageDirectory,
   mergeCatalogs,
   kernelRestartRequired,
   noteLocalDivergence,
@@ -21,6 +22,7 @@ import {
   type Catalog,
   type CatalogPlugin,
   type CatalogSource,
+  type PluginEntry,
 } from "@regenic/plugin-manager";
 
 import { ConnectorMarketService } from "./connector-market.service";
@@ -58,6 +60,7 @@ export interface MarketChange {
 export interface MarketPlugin {
   id: string;
   name: string;
+  names?: Record<string, string>;
   description: string;
   publisher: string;
   official: boolean;
@@ -104,6 +107,7 @@ interface PackageJson {
     plugin?: boolean;
     kind?: string;
     displayName?: string;
+    displayNames?: Record<string, string>;
     publisher?: string;
     contributes?: { drivers?: unknown; executors?: unknown };
   };
@@ -179,8 +183,16 @@ export class PluginMarketService {
   async state(env: NodeJS.ProcessEnv = process.env) {
     const base = await this.plugins.managedState();
     const plugins: Record<string, unknown> = {};
-    for (const [id, entry] of Object.entries(base.plugins as Record<string, object>)) {
-      plugins[id] = { ...entry, runtime: this.plugins.runtime(id) };
+    const pluginDir = this.plugins.managedPluginDirectory(env);
+    for (const [id, entry] of Object.entries(base.plugins as Record<string, PluginEntry>)) {
+      const directory = pluginDir ? installedPackageDirectory(pluginDir, id, entry) : null;
+      const shown = directory ? packageTitle(readPackage(directory)) : null;
+      plugins[id] = {
+        ...entry,
+        runtime: this.plugins.runtime(id),
+        ...(shown?.name ? { name: shown.name } : {}),
+        ...(shown?.names ? { names: shown.names } : {}),
+      };
     }
     return {
       ...base,
@@ -396,6 +408,7 @@ export class PluginMarketService {
     return {
       id: manifest.name,
       name: manifest.regenic.displayName || manifest.name,
+      ...packageTitle(manifest),
       description: manifest.description ?? "",
       publisher: manifest.regenic.publisher ?? publisherOf(manifest),
       official: false,
@@ -668,6 +681,7 @@ function catalogPlugin(entry: CatalogPlugin): MarketPlugin {
   return {
     id: entry.id,
     name: entry.name,
+    ...(entry.names ? { names: entry.names } : {}),
     description: entry.summary,
     publisher: entry.publisher.name || (entry.id.startsWith("@") ? entry.id.slice(1).split("/")[0] : ""),
     official: entry.publisher.official,
@@ -716,6 +730,18 @@ function publisherOf(manifest: PackageJson): string {
   }
   const scope = manifest.name?.startsWith("@") ? manifest.name.slice(1).split("/")[0] : null;
   return scope ?? "";
+}
+
+function packageTitle(manifest: PackageJson | null): { name?: string; names?: Record<string, string> } {
+  const regenic = manifest?.regenic;
+  const names: Record<string, string> = {};
+  for (const [locale, value] of Object.entries(regenic?.displayNames ?? {})) {
+    if (typeof value === "string" && value.trim()) names[locale] = value.trim();
+  }
+  const displayName = typeof regenic?.displayName === "string" ? regenic.displayName.trim() : "";
+  if (displayName && !names.zh) names.zh = displayName;
+  if (Object.keys(names).length === 0) return {};
+  return { name: names.zh || displayName || manifest?.name, names };
 }
 
 function readPackage(directory: string): PackageJson | null {

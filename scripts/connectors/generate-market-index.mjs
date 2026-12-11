@@ -153,6 +153,7 @@ export async function generateMarketIndex({
     const displayName = typeof latest.regenic.displayName === "string"
       ? latest.regenic.displayName.trim()
       : "";
+    const names = localizedNames(latest.regenic);
     const description = typeof latest.description === "string" ? latest.description.trim() : "";
     const categories = Array.isArray(latest.regenic.categories)
       ? latest.regenic.categories.filter((item) => typeof item === "string" && item.trim())
@@ -164,6 +165,7 @@ export async function generateMarketIndex({
       id: name,
       kind,
       name: displayName || name,
+      ...(Object.keys(names).length > 0 ? { names } : {}),
       publisher: OFFICIAL_PUBLISHER,
       summary: description,
       categories,
@@ -284,6 +286,15 @@ function isMarketApp(value) {
     && start.command.trim().length > 0
     && Array.isArray(value.regenic.contributes?.pages)
     && pageEntries(value.regenic.contributes.pages).length > 0;
+}
+
+function localizedNames(regenic) {
+  if (!isRecord(regenic.displayNames)) return {};
+  const names = {};
+  for (const [locale, value] of Object.entries(regenic.displayNames)) {
+    if (typeof value === "string" && value.trim()) names[locale] = value.trim();
+  }
+  return names;
 }
 
 function pageEntries(pages) {

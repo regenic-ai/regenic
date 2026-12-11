@@ -625,6 +625,8 @@ export async function fetchEngine(
 }
 
 export interface ManagedPluginEntry {
+  name?: string;
+  names?: Record<string, string>;
   version: string;
   enabled: boolean;
   kind: string;
@@ -654,6 +656,7 @@ export interface ManagedPluginState {
 export interface CatalogPlugin {
   id: string;
   name: string;
+  names?: Record<string, string>;
   description: string;
   publisher: string;
   official: boolean;

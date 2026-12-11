@@ -25,6 +25,7 @@ export {
   PluginSystem,
   directoryFingerprint,
   encodePluginId,
+  installedPackageDirectory,
   kernelRestartRequired,
   managedAppDirectoriesSync,
   managedLoadPaths,

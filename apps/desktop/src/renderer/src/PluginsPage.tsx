@@ -80,7 +80,7 @@ const KIND_KEYS: Record<string, MessageKey> = {
 const ICON_TONES = ["blue", "teal", "purple", "green", "orange"] as const;
 
 export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnections }: PluginsPageProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [tab, setTab] = useState<PluginTab>("market");
   const [detailTab, setDetailTab] = useState<DetailTab>("overview");
   const [query, setQuery] = useState(kindFilter ? `/kind:${kindFilter} ` : "");
@@ -137,7 +137,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
     return () => window.removeEventListener("mousedown", close);
   }, [gearOpen]);
 
-  const rows = useMemo(() => buildRows(catalog.plugins, state?.plugins ?? {}), [catalog, state]);
+  const rows = useMemo(() => buildRows(catalog.plugins, state?.plugins ?? {}, locale), [catalog, state, locale]);
   const counts = useMemo(() => ({
     installed: rows.filter((row) => row.installed).length,
     updates: rows.filter((row) => row.hasUpdate).length,
@@ -981,13 +981,18 @@ function PluginDetail({
   );
 }
 
-function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPluginEntry>): Row[] {
+function localizedPluginName(name: string, names: Record<string, string> | undefined, locale: string): string {
+  const localized = names?.[locale]?.trim();
+  return localized || name;
+}
+
+function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPluginEntry>, locale: string): Row[] {
   const rows: Row[] = plugins.map((plugin) => {
     const entry = entries[plugin.id] ?? null;
     const installed = Boolean(entry && !entry.uninstalled && entry.enabled);
     return {
       id: plugin.id,
-      name: plugin.name,
+      name: localizedPluginName(plugin.name, plugin.names ?? entry?.names, locale),
       description: plugin.description,
       publisher: plugin.publisher,
       official: plugin.official,
@@ -1005,7 +1010,7 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
     if (rows.some((row) => row.id === id)) continue;
     rows.push({
       id,
-      name: id.replace(/^@[^/]+\//, ""),
+      name: localizedPluginName(entry.name || id.replace(/^@[^/]+\//, ""), entry.names, locale),
       description: "",
       publisher: id.startsWith("@") ? id.slice(1).split("/")[0] ?? "" : "",
       official: false,

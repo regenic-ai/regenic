@@ -1813,6 +1813,12 @@ async function walk(root: string, directory: string, files: string[]): Promise<v
   }
 }
 
+/** Installed package directory, including disabled plugins. Uninstalled entries have no package left to read. */
+export function installedPackageDirectory(pluginDir: string, id: string, entry: PluginEntry): string | null {
+  if (entry.uninstalled) return null;
+  return entryDirectory(pluginDir, id, entry);
+}
+
 /** Code the running kernel should load. A restart-required update stays on the committed copy until boot marks the journal loaded. */
 export function runningPluginDirectory(pluginDir: string, id: string, entry: PluginEntry): string | null {
   if (!entry.enabled || entry.uninstalled) {
