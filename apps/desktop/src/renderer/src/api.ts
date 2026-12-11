@@ -43,8 +43,6 @@ import type {
   ThreadPrompt,
   UiPrefsView,
   ConnectorImportView,
-  ConnectorMarketView,
-  ConnectorInstallJob,
   CancellationJobView,
   WorkIdentityDiagnosticView,
   WorkRunDetail,
@@ -626,151 +624,183 @@ export async function fetchEngine(
   };
 }
 
-export async function fetchConnectorMarket(
-  refresh = false,
-): Promise<ConnectorMarketView> {
-  const response = await kernelFetch(
-    `/v1/me/connector-market${refresh ? "?refresh=1" : ""}`,
-    { signal: AbortSignal.timeout(ENGINE_FETCH_MS) },
-  );
-  if (!response.ok) {
-    throw new Error(`connector market ${response.status}`);
-  }
-  const market = (await response.json()) as ConnectorMarketView;
-  return {
-    configured: market.configured === true,
-    title: typeof market.title === "string" ? market.title : null,
-    connectors: Array.isArray(market.connectors)
-      ? market.connectors.map((item) => ({
-          ...item,
-          versions: Array.isArray(item.versions)
-            ? item.versions.map((release) => ({
-                ...release,
-                driver_exports: stringList(release.driver_exports),
-                executor_exports: stringList(release.executor_exports),
-              }))
-            : [],
-        }))
-      : [],
-  };
+export interface ManagedPluginEntry {
+  name?: string;
+  names?: Record<string, string>;
+  version: string;
+  enabled: boolean;
+  kind: string;
+  source: { type: "directory" | "npm" | "env" | "builtin"; path?: string; mode?: "link" | "copy"; registry?: string };
+  installed_at: string;
+  data_version: number;
+  rollback?: "safe" | "backup_required" | "blocked";
+  pending?: { action: "update" | "uninstall"; to?: string; restart: string };
+  status?: string;
+  uninstalled?: boolean;
+  aliases?: string[];
+  release_integrity?: string | null;
+  deps_integrity?: string | null;
+  runtime: {
+    status: string;
+    error: string | null;
+    connector_types: string[];
+    executors: string[];
+  } | null;
 }
 
-export async function installConnectorFromMarket(
-  packageName: string,
-  version: string,
-): Promise<ConnectorInstallJob> {
-  const response = await kernelFetch("/v1/me/connector-market/install", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      package_name: packageName,
-      version,
-      confirmed: true,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) {
-    throw new Error(`connector market install ${response.status}`);
-  }
-  return await response.json() as ConnectorInstallJob;
+export interface ManagedPluginState {
+  available: boolean;
+  error?: string;
+  deployment?: "local" | "server";
+  plugins: Record<string, ManagedPluginEntry>;
+  plugin_dir: string | null;
+  restart_required: string[];
 }
 
-export interface ConnectorMarketRegistrationResult {
-  package_name: string;
-  registered: boolean;
-  plugin_status: string;
-  driver_types: string[];
-  registered_driver_types: string[];
-  executor_sources: string[];
-  registered_executor_sources: string[];
-  error: string | null;
-}
-
-export async function retryConnectorMarketRegistration(
-  packageName: string,
-): Promise<ConnectorMarketRegistrationResult> {
-  const response = await kernelFetch("/v1/me/connector-market/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ package_name: packageName }),
-    signal: AbortSignal.timeout(ENGINE_FETCH_MS),
-  });
-  if (!response.ok) {
-    throw new Error(`connector market registration ${response.status}`);
-  }
-  return await response.json() as ConnectorMarketRegistrationResult;
-}
-
-export async function updateConnectorFromMarket(
-  packageName: string,
-  version: string,
-): Promise<ConnectorInstallJob> {
-  const response = await kernelFetch("/v1/me/connector-market/update", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      package_name: packageName,
-      version,
-      confirmed: true,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) {
-    throw new Error(`connector market update ${response.status}`);
-  }
-  return await response.json() as ConnectorInstallJob;
-}
-
-export async function rollbackConnectorFromMarket(
-  packageName: string,
-): Promise<{ package_name: string; version: string; pending_restart: boolean }> {
-  const response = await kernelFetch(
-    `/v1/me/connector-market/${encodeURIComponent(packageName)}/rollback`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ confirmed: true }),
-      signal: AbortSignal.timeout(ENGINE_FETCH_MS),
-    },
-  );
-  if (!response.ok) {
-    throw new Error(`connector market rollback ${response.status}`);
-  }
-  return await response.json() as {
-    package_name: string;
+export interface CatalogPlugin {
+  id: string;
+  name: string;
+  names?: Record<string, string>;
+  description: string;
+  publisher: string;
+  official: boolean;
+  kind: string;
+  keywords: string[];
+  version: string;
+  legacy_ids?: string[];
+  local_only?: boolean;
+  install_blocked?: string | null;
+  source: { type: "official" | "directory" | "npm"; label: string; path?: string };
+  releases: Array<{
     version: string;
-    pending_restart: boolean;
+    published_at: string | null;
+    compatible: boolean;
+    note: string | null;
+    changelog?: string | null;
+    restart?: string | null;
+    data_version?: number | null;
+    rollback?: "safe" | "backup_required" | "blocked";
+    channel?: "stable" | "beta";
+    permissions?: string[];
+    plugin_dependencies?: string[];
+  }>;
+  changes: Array<{ commit: string; date: string; subject: string }>;
+  behind: number;
+  homepage: string | null;
+}
+
+export interface PluginCatalog {
+  plugins: CatalogPlugin[];
+  sources: Array<{ type: string; label: string; path?: string; error?: string }>;
+}
+
+export interface PluginInstallResult {
+  id: string;
+  version: string;
+  restart_required: boolean;
+  notes: string[];
+}
+
+async function pluginRequest<T>(path: string, body?: unknown): Promise<T> {
+  const response = await kernelFetch(path, body === undefined
+    ? undefined
+    : {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+    throw new Error(payload?.error?.message || `plugins ${response.status}`);
+  }
+  return response.json().catch(() => undefined) as Promise<T>;
+}
+
+export async function fetchPluginState(): Promise<ManagedPluginState> {
+  const body = await pluginRequest<Partial<ManagedPluginState>>("/v1/me/plugins/state");
+  return {
+    available: body.available === true,
+    error: typeof body.error === "string" ? body.error : undefined,
+    deployment: body.deployment === "server" ? "server" : body.deployment === "local" ? "local" : undefined,
+    plugins: body.plugins && typeof body.plugins === "object" ? body.plugins : {},
+    plugin_dir: typeof body.plugin_dir === "string" ? body.plugin_dir : null,
+    restart_required: Array.isArray(body.restart_required) ? body.restart_required : [],
   };
 }
 
-export async function fetchConnectorMarketInstall(
-  installationId: string,
-): Promise<ConnectorInstallJob> {
-  const response = await kernelFetch(
-    `/v1/me/connector-market/install/${encodeURIComponent(installationId)}`,
-    { signal: AbortSignal.timeout(ENGINE_FETCH_MS) },
-  );
-  if (!response.ok) {
-    throw new Error(`connector market install status ${response.status}`);
-  }
-  return await response.json() as ConnectorInstallJob;
+export function exportPluginManifest(): Promise<unknown> {
+  return pluginRequest("/v1/me/plugins/manifest");
 }
 
-export async function uninstallConnectorFromMarket(
-  packageName: string,
-): Promise<{ package_name: string; pending_restart: boolean; removed: boolean }> {
-  const response = await kernelFetch(
-    `/v1/me/connector-market/install/${encodeURIComponent(packageName)}`,
-    { method: "DELETE", signal: AbortSignal.timeout(ENGINE_FETCH_MS) },
-  );
-  if (!response.ok) {
-    throw new Error(`connector market uninstall ${response.status}`);
-  }
-  return await response.json() as {
-    package_name: string;
-    pending_restart: boolean;
-    removed: boolean;
+export async function fetchPluginCatalog(refresh = false): Promise<PluginCatalog> {
+  const body = await pluginRequest<Partial<PluginCatalog>>(`/v1/me/plugins/catalog${refresh ? "?refresh=1" : ""}`);
+  return {
+    plugins: Array.isArray(body.plugins) ? body.plugins : [],
+    sources: Array.isArray(body.sources) ? body.sources : [],
   };
+}
+
+export function rollbackPlugin(id: string, confirmed = false): Promise<unknown> {
+  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/rollback`, { confirmed });
+}
+
+export function installPlugin(id: string, version?: string): Promise<PluginInstallResult> {
+  return pluginRequest("/v1/admin/plugins/install", { id, version });
+}
+
+export function installPluginDirectory(path: string): Promise<unknown> {
+  return pluginRequest("/v1/admin/plugins/install-directory", { path, mode: "link" });
+}
+
+export function setPluginEnabled(id: string, enabled: boolean): Promise<unknown> {
+  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/enabled`, { enabled });
+}
+
+export function uninstallPlugin(id: string, purgeData: boolean): Promise<unknown> {
+  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/uninstall`, { purge_data: purgeData });
+}
+
+export function cancelPluginChange(id: string): Promise<unknown> {
+  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/cancel`, {});
+}
+
+export function checkPluginUpdates(): Promise<PluginCatalog> {
+  return pluginRequest("/v1/admin/plugins/check-updates", {});
+}
+
+export function disableAllPlugins(): Promise<unknown> {
+  return pluginRequest("/v1/admin/plugins/disable-all", {});
+}
+
+export function addPluginSource(path: string): Promise<PluginCatalog> {
+  return pluginRequest("/v1/admin/plugins/sources", { path });
+}
+
+export function removePluginSource(path: string): Promise<PluginCatalog> {
+  return pluginRequest("/v1/admin/plugins/sources/remove", { path });
+}
+
+export async function restartKernel(): Promise<void> {
+  if (!window.regenic?.restartKernel) {
+    throw new Error("restart unavailable");
+  }
+  await window.regenic.restartKernel();
+}
+
+export async function openLocalPath(target: string): Promise<void> {
+  await window.regenic?.openPath?.(target);
+}
+
+/** Start or stop app plugins after install, enable, disable, or uninstall. */
+export async function syncAppPlugins(): Promise<void> {
+  await window.regenic?.syncExtensions?.().catch(() => undefined);
+}
+
+export async function openSetupTerminal(script: string): Promise<void> {
+  if (!window.regenic?.openTerminal) {
+    throw new Error("terminal unavailable");
+  }
+  await window.regenic.openTerminal(script);
 }
 
 export async function fetchHeartbeat(): Promise<PersonalHeartbeatView> {
@@ -964,6 +994,12 @@ function catalogSetupSteps(
           ? { href }
           : {}),
         ...(step.visible_when ? { visible_when: step.visible_when } : {}),
+        ...(typeof step.when_service === "string" && step.when_service.trim()
+          ? { when_service: step.when_service.trim() }
+          : {}),
+        ...(step.when_phase === "missing" || step.when_phase === "signed_out"
+          ? { when_phase: step.when_phase }
+          : {}),
       },
     ];
   });

@@ -35,6 +35,7 @@ async function isolatedHost(t, databaseRoot) {
     ...isolatedEnvironment(root), REGENIC_AUTHORITY_DRIVER: "sqlite",
     REGENIC_DATABASE: join(root, "authority.db"), REGENIC_BLOB_ROOT: join(root, "blobs"),
     REGENIC_ORG: "synthetic-owner", REGENIC_PERSONAL_API_KEY: "synthetic-key",
+    REGENIC_LEGACY_PLUGINS: "on",
   };
   const children = [];
   const resources = new Map();

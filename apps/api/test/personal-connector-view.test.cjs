@@ -3,8 +3,8 @@ const { describe, it } = require("node:test");
 const {
   builtinChannelDrivers,
   dshSessionDriver,
-  feishuChatDriver,
 } = require("@regenic/connector-host");
+const { feishuChatDriver } = require("@regenicapi/feishu-connector");
 const {
   catalogFromDrivers,
   connectorAllowsMultiple,
@@ -177,7 +177,7 @@ describe("connector catalog hints", () => {
     );
     assert.deepEqual(
       dsh.prerequisites.map((item) => item.key),
-      ["dsh-web", "dsh-cli"],
+      ["dsh-web", "dsh-cli", "dsh-token"],
     );
     assert.equal(dsh.prerequisites[1].visible_when.value, "cli");
     assert.equal(dsh.prerequisites[0].required, false);

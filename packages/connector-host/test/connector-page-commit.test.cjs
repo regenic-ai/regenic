@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
-const { CursorAgentPollConnector } = require("@regenic/cursor-connector");
+const { CursorAgentPollConnector } = require("@regenicapi/cursor-connector");
 const {
   ConnectorRunner,
   INGEST_SCHEMA_VERSION,
@@ -14,8 +14,8 @@ const {
   DshCliSessionClient,
   DshSessionPollConnector,
   MemoryDshRunLog,
-} = require("@regenic/dsh-connector");
-const { feishuChatDriver, FeishuChatPollConnector } = require("@regenic/feishu-connector");
+} = require("@regenicapi/dsh-connector");
+const { feishuChatDriver, FeishuChatPollConnector } = require("@regenicapi/feishu-connector");
 
 describe("connector pages require the host atomic store", () => {
   it("rejects a Feishu page split across independent stores", async () => {

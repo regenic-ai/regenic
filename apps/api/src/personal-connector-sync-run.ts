@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { connectorTrafficAllowed } from "@regenic/plugin-manager";
 import {
   type ConnectorRuntimeStore,
   type IngestQuarantine,
@@ -47,7 +48,7 @@ export async function startSyncRun(
   const host = state.runtime.requireHost();
   const store = host.get("authority");
   const installation = await state.requireInstallation(store, installationId);
-  if (installation.status !== "enabled") {
+  if (!connectorTrafficAllowed(installation)) {
     throw new PersonalConnectorError(
       "disabled",
       "Connector installation is disabled",

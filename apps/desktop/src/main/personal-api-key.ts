@@ -41,5 +41,7 @@ function isPersonalApiRequest(requestUrl: string, apiOrigin: string): boolean {
     !api.username &&
     !api.password &&
     request.origin === api.origin &&
-    (request.pathname === "/v1/me" || request.pathname.startsWith("/v1/me/"));
+    (request.pathname === "/v1/me" ||
+      request.pathname.startsWith("/v1/me/") ||
+      request.pathname.startsWith("/v1/admin/plugins/"));
 }

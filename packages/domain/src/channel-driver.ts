@@ -436,6 +436,11 @@ export class ChannelDriverRegistry {
     return !this.retired.has(connectorType) && this.drivers.has(connectorType);
   }
 
+  /** A retired type stays out of the registry until the process starts again. */
+  isRetired(connectorType: string): boolean {
+    return this.retired.has(connectorType);
+  }
+
   /** Locators still queued, keyed by thread id. Threads no driver owns are absent. */
   queuedAttachmentLocators(
     installations: readonly ConnectorInstallation[],

@@ -197,6 +197,7 @@ export const AUTHORITY_WRITE_METHODS = [
   "putUiPref",
   "putExecutorInstallation",
   "deleteExecutorInstallation",
+  "assignInstallationPlugin",
   "createInstallation",
   "setInstallationStatus",
   "updateInstallationConfig",

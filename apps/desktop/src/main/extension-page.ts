@@ -84,6 +84,7 @@ export class ExtensionPage {
         nodeIntegration: false,
       },
     });
+    view.setBackgroundColor("#f6f7f9");
     view.webContents.setWindowOpenHandler(({ url }) => {
       if (extensionBrowserLink(url)) void shell.openExternal(url);
       return { action: "deny" };
@@ -105,12 +106,15 @@ export class ExtensionPage {
     session.fromPartition(this.partition).webRequest.onBeforeSendHeaders(
       { urls: [`http://127.0.0.1:${this.port}/*`] },
       (details, callback) => {
-        callback({
-          requestHeaders: {
-            ...details.requestHeaders,
-            "X-Regenic-Page-Secret": this.pageSecret,
-          },
-        });
+        const requestHeaders = { ...details.requestHeaders };
+        for (const key of Object.keys(requestHeaders)) {
+          const lower = key.toLowerCase();
+          if (lower === "x-regenic-plugin-token" || lower === "x-regenic-personal-key") {
+            delete requestHeaders[key];
+          }
+        }
+        requestHeaders["X-Regenic-Page-Secret"] = this.pageSecret;
+        callback({ requestHeaders });
       },
     );
   }

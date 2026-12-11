@@ -59,6 +59,8 @@ export interface ResolvedCatalogSetupStep {
   command?: string;
   href?: string;
   visible_when?: DriverCatalogSetupStep["visible_when"];
+  when_service?: string;
+  when_phase?: DriverCatalogSetupStep["when_phase"];
 }
 
 export interface ResolvedImportFiles {
@@ -279,6 +281,10 @@ function resolveSetupStep(
     ...(command ? { command } : {}),
     ...(href ? { href } : {}),
     ...(step.visible_when ? { visible_when: step.visible_when } : {}),
+    ...(step.when_service?.trim() ? { when_service: step.when_service.trim() } : {}),
+    ...(step.when_phase === "missing" || step.when_phase === "signed_out"
+      ? { when_phase: step.when_phase }
+      : {}),
   };
 }
 

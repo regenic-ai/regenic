@@ -1,18 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  fetchConnectorMarket,
-  fetchConnectorMarketInstall,
-  installConnectorFromMarket,
   installConnector,
   releaseConnectorStream,
-  rollbackConnectorFromMarket,
-  retryConnectorMarketRegistration,
   retryConnectorQuarantines,
   setConnectorStatus,
   setExecutorStatus,
-  uninstallConnectorFromMarket,
   uninstallConnector,
-  updateConnectorFromMarket,
   updateConnectorConfig,
 } from "./api";
 import { ConnectorKind } from "./ConnectorSettings";
@@ -21,22 +14,24 @@ import { releasableStreams } from "./connector-recovery";
 import { AgentList } from "./ExecutorSettings";
 import { connectorActionError } from "./format";
 import { useLocale } from "./LocaleContext";
+import type { PluginFocus } from "./PluginsPage";
 import type {
-  ConnectorMarketView,
-  ConnectorInstallJob,
-  EngineInstallationView,
+  ConnectorCatalogItem,
   PersonalEngineView,
-  PluginInventoryItem,
 } from "./types";
 
 export function EnginePage({
   engine,
   error,
   onChanged,
+  onOpenPlugins,
+  openInstallType,
 }: {
   engine: PersonalEngineView | null;
   error: string | null;
   onChanged: () => Promise<void>;
+  onOpenPlugins: (focus?: PluginFocus) => void;
+  openInstallType?: string | null;
 }) {
   const { t } = useLocale();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -46,6 +41,10 @@ export function EnginePage({
   const [actionError, setActionError] = useState<string | null>(null);
   const [tab, setTab] = useState<"sources" | "handlers">("sources");
   const actionLock = useRef(false);
+
+  useEffect(() => {
+    if (openInstallType) setInstallingType(openInstallType);
+  }, [openInstallType]);
 
   const runAction = async (id: string, action: () => Promise<void>) => {
     if (actionLock.current) {
@@ -83,6 +82,132 @@ export function EnginePage({
 
   const unsignedPlugins = unsignedPluginCount(engine);
   const failedPlugins = failedPluginCount(engine);
+  const catalog = engine.catalog ?? [];
+  const listedKinds = catalog.filter(
+    (kind) => kind.installed || kind.connector_type === openInstallType,
+  );
+  const renderKind = (kind: ConnectorCatalogItem) => (
+    <ConnectorKind
+      key={kind.connector_type}
+      kind={kind}
+      onConfigure={(installationId) =>
+        onOpenPlugins({ connectorType: kind.connector_type, installationId })}
+      installations={engine.installations.filter(
+        (item) =>
+          item.connector_type === kind.connector_type &&
+          !pendingUninstallIds.includes(item.id),
+      )}
+      busyId={busyId}
+      installing={installingType === kind.connector_type}
+      pendingUninstall={engine.installations.some(
+        (item) =>
+          item.connector_type === kind.connector_type &&
+          pendingUninstallIds.includes(item.id),
+      )}
+      pairingCode={pairingCodes}
+      onOpenInstall={() => {
+        if (actionLock.current || busyId !== null) {
+          return;
+        }
+        setInstallingType(kind.connector_type);
+      }}
+      onCloseInstall={() => {
+        if (actionLock.current || busyId === kind.connector_type) {
+          return;
+        }
+        setInstallingType(null);
+      }}
+      onInstall={(config) =>
+        void runAction(kind.connector_type, async () => {
+          const installed = await installConnector(
+            kind.connector_type,
+            config,
+          );
+          if (installed.pairing_code?.trim()) {
+            setPairingCodes((current) => ({
+              ...current,
+              [installed.id]: installed.pairing_code!.trim(),
+            }));
+          }
+          setInstallingType(null);
+        })
+      }
+      onRetryQuarantines={(id) =>
+        void runAction(id, async () => {
+          await retryConnectorQuarantines(id);
+        })
+      }
+      onEnable={(installation) =>
+        void runAction(installation.id, async () => {
+          await setConnectorStatus(
+            installation.id,
+            "enabled",
+          );
+        })
+      }
+      onUpdate={(installation, config) =>
+        runAction(installation.id, async () => {
+          await updateConnectorConfig(installation.id, config);
+        })
+      }
+      error={actionError}
+      onRefresh={onChanged}
+      onPairingCode={(id, code) => {
+        setPairingCodes((current) => ({ ...current, [id]: code }));
+      }}
+      onUninstall={(installation) => {
+        if (
+          actionLock.current ||
+          busyId !== null ||
+          pendingUninstallIds.includes(installation.id)
+        ) {
+          return;
+        }
+        if (
+          !window.confirm(
+            t("engine.uninstallConfirm", {
+              type: kind.title,
+              name: installation.label,
+            }),
+          )
+        ) {
+          return;
+        }
+        setPendingUninstallIds((current) =>
+          current.includes(installation.id)
+            ? current
+            : [...current, installation.id],
+        );
+        void runAction(installation.id, async () => {
+          await uninstallConnector(installation.id);
+          setPairingCodes((current) => {
+            const next = { ...current };
+            delete next[installation.id];
+            return next;
+          });
+        }).then((ok) => {
+          if (!ok) {
+            setPendingUninstallIds((current) =>
+              current.filter((id) => id !== installation.id),
+            );
+          }
+        });
+      }}
+      releases={releasableStreams(connectorAnomalies(engine)).filter((item) =>
+        engine.installations.some(
+          (installation) =>
+            installation.id === item.installationId &&
+            installation.connector_type === kind.connector_type &&
+            !pendingUninstallIds.includes(installation.id),
+        ),
+      )}
+      onRelease={(installationId, streamKey) => {
+        void runAction(streamKey, () =>
+          releaseConnectorStream(installationId, streamKey),
+        );
+      }}
+    />
+  );
 
   return (
     <div className="page page-wide page-apps">
@@ -127,133 +252,13 @@ export function EnginePage({
                 {t("engine.failedPlugins", { count: failedPlugins })}
               </p>
             ) : null}
-            {(engine.catalog ?? []).map((kind) => (
-              <ConnectorKind
-                key={kind.connector_type}
-                kind={kind}
-                installations={engine.installations.filter(
-                  (item) =>
-                    item.connector_type === kind.connector_type &&
-                    !pendingUninstallIds.includes(item.id),
-                )}
-                busyId={busyId}
-                installing={installingType === kind.connector_type}
-                pendingUninstall={engine.installations.some(
-                  (item) =>
-                    item.connector_type === kind.connector_type &&
-                    pendingUninstallIds.includes(item.id),
-                )}
-                pairingCode={pairingCodes}
-                onOpenInstall={() => {
-                  if (actionLock.current || busyId !== null) {
-                    return;
-                  }
-                  setInstallingType(kind.connector_type);
-                }}
-                onCloseInstall={() => {
-                  if (actionLock.current || busyId === kind.connector_type) {
-                    return;
-                  }
-                  setInstallingType(null);
-                }}
-                onInstall={(config) =>
-                  void runAction(kind.connector_type, async () => {
-                    const installed = await installConnector(
-                      kind.connector_type,
-                      config,
-                    );
-                    if (installed.pairing_code?.trim()) {
-                      setPairingCodes((current) => ({
-                        ...current,
-                        [installed.id]: installed.pairing_code!.trim(),
-                      }));
-                    }
-                    setInstallingType(null);
-                  })
-                }
-                onRetryQuarantines={(id) =>
-                  void runAction(id, async () => {
-                    await retryConnectorQuarantines(id);
-                  })
-                }
-                onEnable={(installation) =>
-                  void runAction(installation.id, async () => {
-                    await setConnectorStatus(
-                      installation.id,
-                      "enabled",
-                    );
-                  })
-                }
-                onUpdate={(installation, config) =>
-                  runAction(installation.id, async () => {
-                    await updateConnectorConfig(installation.id, config);
-                  })
-                }
-                error={actionError}
-                onRefresh={onChanged}
-                onPairingCode={(id, code) => {
-                  setPairingCodes((current) => ({ ...current, [id]: code }));
-                }}
-                onUninstall={(installation) => {
-                  if (
-                    actionLock.current ||
-                    busyId !== null ||
-                    pendingUninstallIds.includes(installation.id)
-                  ) {
-                    return;
-                  }
-                  if (
-                    !window.confirm(
-                      t("engine.uninstallConfirm", {
-                        type: kind.title,
-                        name: installation.label,
-                      }),
-                    )
-                  ) {
-                    return;
-                  }
-                  setPendingUninstallIds((current) =>
-                    current.includes(installation.id)
-                      ? current
-                      : [...current, installation.id],
-                  );
-                  void runAction(installation.id, async () => {
-                    await uninstallConnector(installation.id);
-                    setPairingCodes((current) => {
-                      const next = { ...current };
-                      delete next[installation.id];
-                      return next;
-                    });
-                  }).then((ok) => {
-                    if (!ok) {
-                      setPendingUninstallIds((current) =>
-                        current.filter((id) => id !== installation.id),
-                      );
-                    }
-                  });
-                }}
-                releases={releasableStreams(connectorAnomalies(engine)).filter((item) =>
-                  engine.installations.some(
-                    (installation) =>
-                      installation.id === item.installationId &&
-                      installation.connector_type === kind.connector_type &&
-                      !pendingUninstallIds.includes(installation.id),
-                  ),
-                )}
-                onRelease={(installationId, streamKey) => {
-                  void runAction(streamKey, () =>
-                    releaseConnectorStream(installationId, streamKey),
-                  );
-                }}
-              />
-            ))}
+            <p className="muted">{t("plugins.connectorListLead")}</p>
+            {listedKinds.map(renderKind)}
+            <button type="button" className="ghost" onClick={() => onOpenPlugins()}>
+              {t("plugins.addConnector")}
+            </button>
             {actionError ? <p className="action-error">{actionError}</p> : null}
           </section>
-          <ConnectorMarketplace
-            plugins={engine.plugins ?? []}
-            installations={engine.installations}
-            onChanged={onChanged}
-          />
         </>
       ) : (
         <section className="card engine-connectors">
@@ -282,722 +287,6 @@ export function EnginePage({
     </div>
   );
 }
-
-function ConnectorMarketplace({
-  plugins,
-  installations,
-  onChanged,
-}: {
-  plugins: PluginInventoryItem[];
-  installations: EngineInstallationView[];
-  onChanged: () => Promise<void>;
-}) {
-  const { t } = useLocale();
-  const [market, setMarket] = useState<ConnectorMarketView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
-  const [installing, setInstalling] = useState<string | null>(null);
-  const [installJob, setInstallJob] = useState<ConnectorInstallJob | null>(null);
-  const [installNotice, setInstallNotice] = useState<Record<string, {
-    message: string;
-    error?: boolean;
-    refresh?: boolean;
-    driverType?: string;
-    retryRegistration?: boolean;
-  }>>({});
-  const [installedPackages, setInstalledPackages] = useState<Set<string>>(new Set());
-  const [uninstalling, setUninstalling] = useState<string | null>(null);
-  const [changingVersion, setChangingVersion] = useState<string | null>(null);
-  const [retryingRegistration, setRetryingRegistration] = useState<string | null>(null);
-  const [visibleCount, setVisibleCount] = useState(30);
-  const [confirm, setConfirm] = useState<MarketConfirm | null>(null);
-
-  const startInstall = (packageName: string, version: string) => {
-    void (async () => {
-      setInstalling(packageName);
-      setInstallNotice((current) => ({
-        ...current,
-        [packageName]: { message: "" },
-      }));
-      try {
-        const job = await installConnectorFromMarket(packageName, version);
-        setInstallJob(job);
-        localStorage.setItem("regenic.connector-market.install", JSON.stringify(job));
-      } catch (caught) {
-        setInstalling(null);
-        setInstallNotice((current) => ({
-          ...current,
-          [packageName]: {
-            message: caught instanceof Error && caught.message.endsWith("409")
-              ? t("market.installAlreadyRunning")
-              : t("market.installFailed"),
-            error: true,
-          },
-        }));
-      }
-    })();
-  };
-
-  const startUpdate = (packageName: string, version: string) => {
-    void (async () => {
-      setChangingVersion(packageName);
-      try {
-        const job = await updateConnectorFromMarket(packageName, version);
-        setInstallJob(job);
-        setInstalling(packageName);
-        localStorage.setItem("regenic.connector-market.install", JSON.stringify(job));
-      } catch {
-        setInstallNotice((current) => ({
-          ...current,
-          [packageName]: { message: t("market.updateFailed"), error: true },
-        }));
-      } finally {
-        setChangingVersion(null);
-      }
-    })();
-  };
-
-  const startRollback = (packageName: string) => {
-    void (async () => {
-      setChangingVersion(packageName);
-      try {
-        const rollback = await rollbackConnectorFromMarket(packageName);
-        setInstallNotice((current) => ({
-          ...current,
-          [packageName]: {
-            message: t("market.rollbackStaged", { version: rollback.version }),
-          },
-        }));
-        try {
-          await onChanged();
-        } catch {
-          setInstallNotice((current) => ({
-            ...current,
-            [packageName]: {
-              ...current[packageName],
-              message: t("market.rollbackRefreshFailed"),
-              refresh: true,
-            },
-          }));
-        }
-      } catch {
-        setInstallNotice((current) => ({
-          ...current,
-          [packageName]: { message: t("market.rollbackFailed"), error: true },
-        }));
-      } finally {
-        setChangingVersion(null);
-      }
-    })();
-  };
-
-  const startUninstall = (packageName: string, instanceCount: number) => {
-    void (async () => {
-      setUninstalling(packageName);
-      try {
-        await uninstallConnectorFromMarket(packageName);
-        setInstallNotice((current) => ({
-          ...current,
-          [packageName]: {
-            message: t("market.uninstallPendingNotice"),
-            error: false,
-          },
-        }));
-        try {
-          await onChanged();
-        } catch {
-          setInstallNotice((current) => ({
-            ...current,
-            [packageName]: {
-              ...current[packageName],
-              message: t("market.uninstallRefreshFailed"),
-              refresh: true,
-            },
-          }));
-        }
-      } catch (caught) {
-        setInstallNotice((current) => ({
-          ...current,
-          [packageName]: {
-            message: caught instanceof Error && caught.message.endsWith("409")
-              ? t("market.uninstallInstancesFirst", { count: instanceCount })
-              : t("market.uninstallFailed"),
-            error: true,
-          },
-        }));
-      } finally {
-        setUninstalling(null);
-      }
-    })();
-  };
-
-  const loadMarket = useCallback(async (refresh = false, quiet = false) => {
-    if (!quiet) {
-      setLoading(true);
-      setError(null);
-    }
-    try {
-      setMarket(await fetchConnectorMarket(refresh));
-      return true;
-    } catch {
-      if (!quiet) setError(t("market.unavailable"));
-      return false;
-    } finally {
-      if (!quiet) setLoading(false);
-    }
-  }, [t]);
-
-  useEffect(() => {
-    void loadMarket();
-  }, [loadMarket]);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("regenic.connector-market.install");
-      if (saved) {
-        const job = JSON.parse(saved) as ConnectorInstallJob;
-        setInstallJob(job);
-        setInstalling(job.package_name);
-      }
-    } catch {
-      localStorage.removeItem("regenic.connector-market.install");
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!installJob) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const job = await fetchConnectorMarketInstall(installJob.id);
-        if (!active) return;
-        if (job.phase === "completed" || job.phase === "failed") {
-          localStorage.removeItem("regenic.connector-market.install");
-          setInstallJob(null);
-          setInstalling(null);
-          if (job.installed || job.result?.installed) {
-            setInstalledPackages((current) => new Set(current).add(job.package_name));
-          }
-          if (job.phase === "failed") {
-            const message = job.operation === "update"
-              ? t(job.error?.includes("restarted")
-                  ? "market.updateStatusLost"
-                  : job.result?.pending_restart
-                    ? "market.updateStatusUnknown"
-                    : "market.updateFailed")
-              : job.installed
-                ? t("market.installRegistrationUnknown")
-                : t("market.installFailed");
-            setInstallNotice((current) => ({
-              ...current,
-              [job.package_name]: {
-                message,
-                error: true,
-                refresh: job.installed,
-                retryRegistration: job.operation !== "update" && job.installed,
-              },
-            }));
-            if (job.installed) {
-              await onChanged().catch(() => undefined);
-            }
-            return;
-          }
-
-          const registered = job.result?.registered === true;
-          const isUpdate = job.operation === "update";
-          let refreshed = true;
-          try {
-            await onChanged();
-          } catch {
-            refreshed = false;
-          }
-          const marketRefreshed = await loadMarket(true, true);
-          const registeredFeatures = [
-            ...(job.result?.driver_types ?? []),
-            ...(job.result?.executor_sources ?? []).map((source) => `executor:${source}`),
-          ].join(", ");
-          const notice = isUpdate
-            ? t("market.updateStaged", { version: job.version })
-            : registered
-              ? t("market.installRegistered", {
-                types: registeredFeatures,
-              })
-              : t("market.installRegistrationFailed");
-          const refreshNote = refreshed && marketRefreshed
-            ? ""
-            : ` ${t(isUpdate
-                ? "market.refreshAfterUpdateFailed"
-                : "market.refreshAfterInstallFailed")}`;
-          setInstallNotice((current) => ({
-            ...current,
-            [job.package_name]: {
-              message: `${notice}${refreshNote}`,
-              error: !isUpdate && !registered,
-              refresh: (!isUpdate && !registered) || !refreshed || !marketRefreshed,
-              driverType: isUpdate ? undefined : job.result?.driver_types[0],
-              retryRegistration: !isUpdate && !registered,
-            },
-          }));
-          return;
-        }
-        setInstallJob(job);
-        localStorage.setItem("regenic.connector-market.install", JSON.stringify(job));
-        timer = setTimeout(poll, 1200);
-      } catch (caught) {
-        if (!active) return;
-        if (caught instanceof Error && caught.message.endsWith("404")) {
-          localStorage.removeItem("regenic.connector-market.install");
-          setInstallJob(null);
-          setInstalling(null);
-          if (installJob.installed) {
-            setInstalledPackages((current) => new Set(current).add(installJob.package_name));
-          }
-          setInstallNotice((current) => ({
-            ...current,
-            [installJob.package_name]: {
-              message: t("market.installStatusLost"),
-              error: true,
-              refresh: true,
-              retryRegistration:
-                installJob.operation !== "update" && installJob.installed,
-            },
-          }));
-          return;
-        }
-        timer = setTimeout(poll, 2500);
-      }
-    };
-    void poll();
-    return () => {
-      active = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, [installJob?.id, loadMarket, onChanged, t]);
-
-  const connectors = (market?.connectors ?? []).filter((item) => {
-    const query = search.trim().toLocaleLowerCase();
-    if (!query) return true;
-    const searchable = [
-      item.name,
-      item.title,
-      item.description,
-      item.author,
-      ...item.keywords,
-    ]
-      .filter((value): value is string => typeof value === "string");
-    return searchable.some((value) => value.toLocaleLowerCase().includes(query));
-  });
-  const visibleConnectors = connectors.slice(0, visibleCount);
-
-  return (
-    <section className="card engine-connectors">
-      <div className="card-head">
-        <h2>{t("market.title")}</h2>
-        <button
-          type="button"
-          className="ghost"
-          disabled={loading}
-          onClick={() => void loadMarket(true)}
-        >
-          {loading ? t("market.refreshing") : t("market.refresh")}
-        </button>
-      </div>
-      <p className="muted">{t("market.lead")}</p>
-      {loading && !market ? <p className="muted">{t("market.loading")}</p> : null}
-      {error ? <p className="action-error">{error}</p> : null}
-      {!loading && !error && !market?.configured ? (
-        <>
-          <p className="muted">{t("market.notConfigured")}</p>
-          <p className="muted">{t("market.setupSteps")}</p>
-        </>
-      ) : null}
-      {!error && market?.configured ? (
-        <>
-          {market.connectors.length > 3 ? (
-            <label className="field market-search">
-              <span className="sr-only">{t("market.search")}</span>
-              <input
-                type="search"
-                value={search}
-                placeholder={t("market.searchPlaceholder")}
-                onChange={(event) => {
-                  setSearch(event.currentTarget.value);
-                  setVisibleCount(30);
-                }}
-              />
-            </label>
-          ) : null}
-          {connectors.length === 0 ? (
-            <p className="muted">
-              {market.connectors.length > 0
-                ? t("market.noResults")
-                : t("market.empty")}
-            </p>
-          ) : null}
-          {visibleConnectors.map((item) => {
-            const latest = item.versions[0];
-            const compatibleReleases = item.versions.filter((release) => release.compatible);
-            const installRelease = compatibleReleases[0];
-            const plugin = plugins.find(
-              (candidate) =>
-                candidate.origin === "extra" &&
-                candidate.package_name === item.name,
-            );
-            const installedInstanceCount = plugin
-              ? installations.filter((installation) =>
-                  plugin.drivers.includes(installation.connector_type),
-                ).length
-              : 0;
-            const blockingInstallations = plugin
-              ? installations.filter((installation) =>
-                  plugin.drivers.includes(installation.connector_type),
-                )
-              : [];
-            const job = installJob?.package_name === item.name ? installJob : null;
-            const source = item.repository ?? item.homepage ?? `https://www.npmjs.com/package/${item.name}`;
-            const publisher = item.author ?? t("market.unknownPublisher");
-            const confirmHere = confirm?.packageName === item.name ? confirm : null;
-            return (
-              <article
-                className={`connector-kind market-card${plugin?.status === "loaded" ? " is-installed" : ""}`}
-                key={item.name}
-              >
-                <div className="app-row">
-                  <div className="app-row-copy">
-                    <strong>{item.title}</strong>
-                    {item.description ? <p>{item.description}</p> : null}
-                  </div>
-                  <div className="app-row-actions">
-                    {!plugin && !installedPackages.has(item.name) && installRelease ? (
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={installing !== null || installJob !== null || confirmHere !== null}
-                        onClick={() => setConfirm({
-                          packageName: item.name,
-                          title: t("market.confirmInstallTitle", {
-                            name: item.title,
-                            version: installRelease.version,
-                          }),
-                          facts: [
-                            [t("market.confirmPackage"), `${item.name}@${installRelease.version}`],
-                            [t("market.confirmPublisher"), publisher],
-                            [t("market.confirmSource"), source],
-                          ],
-                          body: t("market.confirmInstallRisk"),
-                          confirmLabel: t("market.confirmInstall"),
-                          run: () => startInstall(item.name, installRelease.version),
-                        })}
-                      >
-                        {installing === item.name ? t("market.installing") : t("connector.install")}
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-                {latest && !latest.compatible ? (
-                  <p className="action-error">
-                    {t("market.unsupportedProtocol", { version: latest.engines_regenic })}
-                  </p>
-                ) : null}
-                {plugin?.error ? (
-                  <p className="action-error">{plugin.error}</p>
-                ) : null}
-                {job ? (
-                  <div className="market-progress" role="status" aria-live="polite">
-                    <div className="market-progress-bar"><span /></div>
-                    <p className="muted">
-                      {t(`market.phase.${job.phase}`, {
-                        name: job.package_name,
-                        version: job.version,
-                      })}
-                    </p>
-                  </div>
-                ) : null}
-                {confirmHere ? (
-                  <div className={`market-confirm${confirmHere.danger ? " is-danger" : ""}`}>
-                    <strong>{confirmHere.title}</strong>
-                    {confirmHere.facts?.length ? (
-                      <dl>
-                        {confirmHere.facts.map(([label, value]) => (
-                          <div key={label}>
-                            <dt>{label}</dt>
-                            <dd>
-                              {value.startsWith("https://") ? (
-                                <a href={value} target="_blank" rel="noreferrer">{value}</a>
-                              ) : value}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    ) : null}
-                    <p>{confirmHere.body}</p>
-                    <div className="market-confirm-actions">
-                      <button
-                        type="button"
-                        className={`primary${confirmHere.danger ? " danger" : ""}`}
-                        onClick={() => {
-                          setConfirm(null);
-                          confirmHere.run();
-                        }}
-                      >
-                        {confirmHere.confirmLabel}
-                      </button>
-                      <button type="button" className="ghost" onClick={() => setConfirm(null)}>
-                        {t("market.cancel")}
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-                <div className="market-actions">
-                  {plugin?.install_source === "market" &&
-                    plugin.status !== "update_pending" &&
-                    plugin.status !== "uninstall_pending" &&
-                    plugin.version !== installRelease?.version &&
-                    installRelease ? (
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={
-                        installing !== null ||
-                        installJob !== null ||
-                        changingVersion !== null ||
-                        confirmHere !== null
-                      }
-                      onClick={() => setConfirm({
-                        packageName: item.name,
-                        title: t("market.updateVersionButton", { version: installRelease.version }),
-                        body: t("market.updateConfirm", {
-                          name: item.name,
-                          from: plugin.version ?? "",
-                          to: installRelease.version,
-                          publisher,
-                          source,
-                        }),
-                        confirmLabel: t("market.updateVersionButton", { version: installRelease.version }),
-                        run: () => startUpdate(item.name, installRelease.version),
-                      })}
-                    >
-                      {changingVersion === item.name
-                        ? t("market.updating")
-                        : t("market.updateVersionButton", { version: installRelease.version })}
-                    </button>
-                  ) : null}
-                  {plugin?.install_source === "market" &&
-                    plugin.status !== "update_pending" &&
-                    plugin.status !== "uninstall_pending" &&
-                    plugin.previous_version ? (
-                    <button
-                      type="button"
-                      className="ghost"
-                      disabled={changingVersion !== null || installJob !== null || confirmHere !== null}
-                      onClick={() => setConfirm({
-                        packageName: item.name,
-                        title: t("market.rollbackButton", { version: plugin.previous_version ?? "" }),
-                        body: t("market.rollbackConfirm", {
-                          name: item.name,
-                          version: plugin.previous_version ?? "",
-                        }),
-                        confirmLabel: t("market.rollbackButton", { version: plugin.previous_version ?? "" }),
-                        run: () => startRollback(item.name),
-                      })}
-                    >
-                      {t("market.rollbackButton", { version: plugin.previous_version })}
-                    </button>
-                  ) : null}
-                  {!plugin && !installedPackages.has(item.name) && compatibleReleases.length === 0 ? (
-                    <span className="muted">{t("market.noCompatibleRelease")}</span>
-                  ) : null}
-                  {plugin?.install_source === "market" &&
-                    plugin.status !== "uninstall_pending" &&
-                    plugin.status !== "update_pending" ? (
-                    <button
-                      type="button"
-                      className="ghost"
-                      disabled={
-                        uninstalling !== null ||
-                        installedInstanceCount > 0 ||
-                        installJob !== null ||
-                        confirmHere !== null
-                      }
-                      onClick={() => setConfirm({
-                        packageName: item.name,
-                        title: t("market.uninstall"),
-                        body: t("market.uninstallConfirm", { name: item.name }),
-                        confirmLabel: t("market.uninstall"),
-                        danger: true,
-                        run: () => startUninstall(item.name, installedInstanceCount),
-                      })}
-                    >
-                      {uninstalling === item.name
-                        ? t("market.uninstalling")
-                        : t("market.uninstall")}
-                    </button>
-                  ) : null}
-                  {plugin?.install_source === "market" && installedInstanceCount > 0 ? (
-                    <div className="muted market-blockers">
-                      <p>{t("market.uninstallInstancesFirst", { count: installedInstanceCount })}</p>
-                      <p>{t("market.uninstallBlockedInstances")}</p>
-                      <ul>
-                        {blockingInstallations.map((installation) => (
-                          <li key={installation.id}>
-                            <a href={`#connector-installation-${encodeURIComponent(installation.id)}`}>
-                              {installation.label} ({installation.connector_type})
-                            </a>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                </div>
-                {installNotice[item.name]?.message ? (
-                  <p className={installNotice[item.name].error ? "action-error" : "action-hint"}>
-                    {installNotice[item.name].message}
-                    {installNotice[item.name].retryRegistration ? (
-                      <>
-                        {" "}
-                        <button
-                          type="button"
-                          className="ghost"
-                          disabled={retryingRegistration !== null}
-                          onClick={() => {
-                            void (async () => {
-                              setRetryingRegistration(item.name);
-                              try {
-                                const result = await retryConnectorMarketRegistration(item.name);
-                                let refreshed = true;
-                                try {
-                                  await onChanged();
-                                } catch {
-                                  refreshed = false;
-                                }
-                                const registeredTypes = [
-                                  ...result.registered_driver_types,
-                                  ...result.registered_executor_sources.map(
-                                    (source) => `executor:${source}`,
-                                  ),
-                                ].join(", ");
-                                setInstallNotice((current) => ({
-                                  ...current,
-                                  [item.name]: result.registered
-                                    ? {
-                                        message: `${t("market.registrationRetrySucceeded", {
-                                          types: registeredTypes,
-                                        })}${refreshed ? "" : ` ${t("market.refreshAfterInstallFailed")}`}`,
-                                        driverType: result.driver_types[0],
-                                        refresh: !refreshed,
-                                      }
-                                    : {
-                                        message: t("market.registrationRetryFailed", {
-                                          types: [
-                                            ...result.driver_types.filter(
-                                              (type) => !result.registered_driver_types.includes(type),
-                                            ),
-                                            ...result.executor_sources
-                                              .filter((source) =>
-                                                !result.registered_executor_sources.includes(source))
-                                              .map((source) => `executor:${source}`),
-                                          ].join(", ") || item.name,
-                                        }),
-                                        error: true,
-                                        retryRegistration: true,
-                                      },
-                                }));
-                              } catch {
-                                setInstallNotice((current) => ({
-                                  ...current,
-                                  [item.name]: {
-                                    ...current[item.name],
-                                    message: t("market.registrationRetryFailed", {
-                                      types: current[item.name]?.driverType ?? item.name,
-                                    }),
-                                    retryRegistration: true,
-                                    error: true,
-                                  },
-                                }));
-                              } finally {
-                                setRetryingRegistration(null);
-                              }
-                            })();
-                          }}
-                        >
-                          {retryingRegistration === item.name
-                            ? t("market.registrationRetrying")
-                            : t("market.retryRegistration")}
-                        </button>
-                      </>
-                    ) : null}
-                    {installNotice[item.name].driverType && !installNotice[item.name].error ? (
-                      <> <a href={installNotice[item.name].driverType
-                        ? `#connector-type-${encodeURIComponent(installNotice[item.name].driverType ?? "")}`
-                        : "#engine-connector-config"}>{t("market.configureNext")}</a></>
-                    ) : null}
-                    {installNotice[item.name].refresh ? (
-                      <>
-                        {" "}
-                        <button
-                          type="button"
-                          className="ghost"
-                          onClick={() => {
-                            void (async () => {
-                              try {
-                                await onChanged();
-                                await loadMarket(true, true);
-                              } catch {
-                                setInstallNotice((current) => ({
-                                  ...current,
-                                  [item.name]: {
-                                    ...current[item.name],
-                                    message: t("market.refreshAfterInstallFailed"),
-                                  },
-                                }));
-                              }
-                            })();
-                          }}
-                        >
-                          {t("market.refreshLocalStatus")}
-                        </button>
-                      </>
-                    ) : null}
-                  </p>
-                ) : null}
-              </article>
-            );
-          })}
-          {visibleCount < connectors.length ? (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => setVisibleCount((count) => count + 30)}
-            >
-              {t("market.showMore", { count: connectors.length - visibleCount })}
-            </button>
-          ) : null}
-          {installJob &&
-            !visibleConnectors.some((item) => item.name === installJob.package_name) ? (
-            <p className="action-hint" role="status" aria-live="polite">
-              {t(`market.phase.${installJob.phase}`, {
-                name: installJob.package_name,
-                version: installJob.version,
-              })}
-            </p>
-          ) : null}
-        </>
-      ) : null}
-    </section>
-  );
-}
-
-type MarketConfirm = {
-  packageName: string;
-  title: string;
-  body: string;
-  facts?: Array<[string, string]>;
-  confirmLabel: string;
-  danger?: boolean;
-  run: () => void;
-};
 
 function unsignedPluginCount(engine: PersonalEngineView): number {
   return (engine.plugins ?? []).filter(

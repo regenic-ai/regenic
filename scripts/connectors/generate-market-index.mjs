@@ -3,6 +3,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 const REGISTRY_URL = "https://registry.npmjs.org/";
 const NUMERIC_IDENTIFIER = "(?:0|[1-9]\\d*)";
@@ -17,6 +18,8 @@ const SHA512_INTEGRITY = /^sha512-[A-Za-z0-9+/]+={0,2}$/u;
 const NPM_PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
 const MAX_PACKUMENT_BYTES = 5 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 15_000;
+/** This index lists only Regenic's own packages; the kernel honors the flag from the official source only. */
+const OFFICIAL_PUBLISHER = { id: "regenic", name: "Regenic", official: true };
 
 export function parsePackageList(text) {
   const packages = [];
@@ -42,6 +45,7 @@ export async function generateMarketIndex({
   packages,
   title,
   fetchImpl = fetch,
+  changelogs,
 }) {
   if (typeof title !== "string" || title.trim().length === 0) {
     throw new Error("Market title is required");
@@ -73,61 +77,117 @@ export async function generateMarketIndex({
       throw new Error(`Invalid npm metadata for ${name}`);
     }
 
-    const releases = Object.entries(packument.versions)
-      .filter(([, manifest]) => isMarketConnector(manifest))
-      .map(([version, manifest]) => {
-        const publishedAt = packument.time?.[version];
-        const integrity = sha512Integrity(manifest.dist?.integrity);
-        if (manifest.name !== name || manifest.version !== version) {
-          throw new Error(`npm metadata for ${name}@${version} has a mismatched package identity`);
-        }
-        if (!SEMVER.test(version)) {
-          throw new Error(`${name}@${version} is not an exact SemVer version`);
-        }
-        if (typeof publishedAt !== "string" || !Number.isFinite(Date.parse(publishedAt))) {
-          throw new Error(`${name}@${version} has no valid npm publish time`);
-        }
-        if (integrity === undefined) {
-          throw new Error(`${name}@${version} has no valid SHA-512 npm integrity`);
-        }
-        return {
-          version,
-          published_at: new Date(publishedAt).toISOString(),
-          engines_regenic: manifest.regenic.engines.regenic.trim(),
+    const releases = [];
+    let kind = null;
+    for (const [version, manifest] of Object.entries(packument.versions)) {
+      const releaseKind = marketKind(manifest);
+      if (!releaseKind) continue;
+      if (kind && kind !== releaseKind) {
+        throw new Error(`${name}@${version} changes plugin kind from ${kind} to ${releaseKind}`);
+      }
+      kind = releaseKind;
+      const publishedAt = packument.time?.[version];
+      const integrity = sha512Integrity(manifest.dist?.integrity);
+      if (manifest.name !== name || manifest.version !== version) {
+        throw new Error(`npm metadata for ${name}@${version} has a mismatched package identity`);
+      }
+      if (!SEMVER.test(version)) {
+        throw new Error(`${name}@${version} is not an exact SemVer version`);
+      }
+      if (typeof publishedAt !== "string" || !Number.isFinite(Date.parse(publishedAt))) {
+        throw new Error(`${name}@${version} has no valid npm publish time`);
+      }
+      if (integrity === undefined) {
+        throw new Error(`${name}@${version} has no valid SHA-512 npm integrity`);
+      }
+      const notes = await releaseNotes(name, version, manifest, changelogs, fetchImpl);
+      if (!notes) {
+        throw new Error(`${name}: CHANGELOG has no section for ${version}`);
+      }
+      const permissions = Array.isArray(manifest.regenic.permissions)
+        ? manifest.regenic.permissions.filter((item) => typeof item === "string")
+        : [];
+      const common = {
+        version,
+        published_at: new Date(publishedAt).toISOString(),
+        channel: version.includes("-") ? "beta" : "stable",
+      };
+      releases.push(releaseKind === "app"
+        ? {
+          ...common,
+          engines: stringEntries(manifest.regenic.engines),
+          restart: "none",
+          changelog_md: notes,
+          permissions,
+          ...(Number.isInteger(manifest.regenic.data_version) ? { data_version: manifest.regenic.data_version } : {}),
           integrity,
-          driver_exports: [...manifest.regenic.contributes.drivers].sort(),
-          executor_exports: Array.isArray(manifest.regenic.contributes.executors)
-            ? [...manifest.regenic.contributes.executors].sort()
-            : [],
-        };
-      })
-      .sort((left, right) => Date.parse(right.published_at) - Date.parse(left.published_at)
-        || left.version.localeCompare(right.version));
+          registry: "npm",
+          contributes: {
+            pages: pageEntries(manifest.regenic.contributes.pages),
+          },
+        }
+        : {
+          ...common,
+          engines: { connector_protocol: manifest.regenic.engines.regenic.trim() },
+          restart: "restart_kernel",
+          changelog_md: notes,
+          permissions,
+          integrity,
+          registry: "npm",
+          contributes: {
+            drivers: [...manifest.regenic.contributes.drivers].sort(),
+            executors: Array.isArray(manifest.regenic.contributes.executors)
+              ? [...manifest.regenic.contributes.executors].sort()
+              : [],
+          },
+        });
+    }
+    releases.sort((left, right) => Date.parse(right.published_at) - Date.parse(left.published_at)
+      || left.version.localeCompare(right.version));
 
     if (releases.length === 0) {
-      throw new Error(`${name} has no published Regenic connector releases`);
+      throw new Error(`${name} has no published Regenic plugin releases`);
     }
 
     const latest = packument.versions[releases[0].version];
     const displayName = typeof latest.regenic.displayName === "string"
       ? latest.regenic.displayName.trim()
       : "";
+    const names = localizedNames(latest.regenic);
     const description = typeof latest.description === "string" ? latest.description.trim() : "";
+    const categories = Array.isArray(latest.regenic.categories)
+      ? latest.regenic.categories.filter((item) => typeof item === "string" && item.trim())
+      : [];
+    const legacyIds = Array.isArray(latest.regenic.legacyIds)
+      ? latest.regenic.legacyIds.filter((item) => typeof item === "string" && item.trim())
+      : [];
     connectors.push({
-      name,
-      title: displayName || name,
-      description,
-      ...(authorName(latest.author) ? { author: authorName(latest.author) } : {}),
-      ...(safeWebUrl(latest.homepage) ? { homepage: safeWebUrl(latest.homepage) } : {}),
-      ...(repositoryUrl(latest.repository) ? { repository: repositoryUrl(latest.repository) } : {}),
+      id: name,
+      kind,
+      name: displayName || name,
+      ...(Object.keys(names).length > 0 ? { names } : {}),
+      publisher: OFFICIAL_PUBLISHER,
+      summary: description,
+      categories,
+      ...(legacyIds.length > 0 ? { legacy_ids: legacyIds } : {}),
       keywords: Array.isArray(latest.keywords)
         ? [...new Set(latest.keywords.filter((keyword) => typeof keyword === "string" && keyword.trim()))].sort()
         : [],
+      ...(safeWebUrl(latest.homepage) || repositoryUrl(latest.repository)
+        ? { homepage: safeWebUrl(latest.homepage) || repositoryUrl(latest.repository) }
+        : {}),
       versions: releases,
     });
   }
 
-  return { format: 1, title: title.trim(), connectors };
+  return {
+    format: 2,
+    title: title.trim(),
+    registries: { npm: REGISTRY_URL },
+    featured: [],
+    categories: [],
+    plugins: connectors,
+  };
 }
 
 export async function writeMarketIndex(outputPath, index) {
@@ -143,12 +203,117 @@ export async function writeMarketIndex(outputPath, index) {
   }
 }
 
+async function releaseNotes(name, version, manifest, changelogs, fetchImpl) {
+  const provided = changelogs?.[name];
+  if (typeof provided === "string") {
+    return extractChangelog(provided, version);
+  }
+  const tarball = manifest.dist?.tarball;
+  if (typeof tarball !== "string" || !tarball.startsWith("https://")) {
+    return null;
+  }
+  const response = await fetchImpl(tarball, { redirect: "follow", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  if (!response.ok) {
+    throw new Error(`Could not read CHANGELOG for ${name}@${version}: HTTP ${response.status}`);
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const text = readTarText(gunzipSync(bytes), "CHANGELOG.md");
+  return text ? extractChangelog(text, version) : null;
+}
+
+function extractChangelog(markdown, version) {
+  const lines = markdown.split(/\r?\n/);
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const heading = new RegExp(`^(#{1,6})\\s*\\[?v?${escaped}\\]?(?=\\s|$|\\s*-)`);
+  let level = 0;
+  let start = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = lines[index].match(heading);
+    if (match) {
+      level = match[1].length;
+      start = index + 1;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let index = start; index < lines.length; index += 1) {
+    const match = lines[index].match(/^(#{1,6})\s/);
+    if (match && match[1].length <= level) {
+      end = index;
+      break;
+    }
+  }
+  const body = lines.slice(start, end).join("\n").trim();
+  return body || null;
+}
+
+function readTarText(buffer, filename) {
+  let offset = 0;
+  while (offset + 512 <= buffer.length) {
+    const header = buffer.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/u, "");
+    const prefix = header.subarray(345, 500).toString("utf8").replace(/\0.*$/u, "");
+    const full = prefix ? `${prefix}/${name}` : name;
+    const size = Number.parseInt(header.subarray(124, 136).toString("utf8").replace(/\0.*$/u, "").trim(), 8) || 0;
+    const start = offset + 512;
+    if (full === filename || full.endsWith(`/${filename}`)) {
+      return buffer.subarray(start, start + size).toString("utf8");
+    }
+    offset = start + Math.ceil(size / 512) * 512;
+  }
+  return null;
+}
+
+/** "connector", "app", or null when the version is not a market plugin. */
+function marketKind(value) {
+  if (!isRecord(value)
+    || !isRecord(value.regenic)
+    || value.regenic.plugin !== true
+    || typeof value.regenic.engines?.regenic !== "string"
+    || value.regenic.engines.regenic.trim().length === 0) {
+    return null;
+  }
+  if (value.regenic.kind === "app") return isMarketApp(value) ? "app" : null;
+  return isMarketConnector(value) ? "connector" : null;
+}
+
+function isMarketApp(value) {
+  const start = value.regenic.runtime?.start;
+  return isRecord(start)
+    && typeof start.command === "string"
+    && start.command.trim().length > 0
+    && Array.isArray(value.regenic.contributes?.pages)
+    && pageEntries(value.regenic.contributes.pages).length > 0;
+}
+
+function localizedNames(regenic) {
+  if (!isRecord(regenic.displayNames)) return {};
+  const names = {};
+  for (const [locale, value] of Object.entries(regenic.displayNames)) {
+    if (typeof value === "string" && value.trim()) names[locale] = value.trim();
+  }
+  return names;
+}
+
+function pageEntries(pages) {
+  if (!Array.isArray(pages)) return [];
+  return pages
+    .filter((page) => isRecord(page)
+      && typeof page.id === "string" && page.id.trim()
+      && typeof page.nav_label === "string" && page.nav_label.trim()
+      && typeof page.path === "string" && page.path.startsWith("/"))
+    .map((page) => ({ id: page.id, nav_label: page.nav_label, path: page.path }));
+}
+
+function stringEntries(value) {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry) => typeof entry[1] === "string"));
+}
+
 function isMarketConnector(value) {
-  return isRecord(value)
-    && isRecord(value.regenic)
-    && value.regenic.plugin === true
-    && typeof value.regenic.engines?.regenic === "string"
-    && value.regenic.engines.regenic.trim().length > 0
+  return value.regenic.kind !== "app"
     && Array.isArray(value.regenic.contributes?.drivers)
     && value.regenic.contributes.drivers.length > 0
     && value.regenic.contributes.drivers.every((item) => typeof item === "string" && item.trim())
@@ -260,7 +425,7 @@ async function main(argv) {
   const packages = parsePackageList(await readFile(options.input, "utf8"));
   const index = await generateMarketIndex({ packages, title: options.title });
   await writeMarketIndex(options.output, index);
-  console.log(`Wrote ${index.connectors.length} connector(s) to ${resolve(options.output)}`);
+  console.log(`Wrote ${index.plugins.length} plugin(s) to ${resolve(options.output)}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

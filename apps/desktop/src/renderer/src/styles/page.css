@@ -806,10 +806,18 @@
 
 .setup-step-command {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  align-items: start;
   margin-top: 6px;
+}
+
+.setup-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.setup-step-actions .ghost {
+  width: auto;
 }
 
 .setup-step-command code {

@@ -57,9 +57,9 @@ node scripts/connectors/generate-market-index.mjs \
   --title "Regenic Connectors"
 ```
 
-The generator reads full JSON package metadata only from the fixed `https://registry.npmjs.org/` origin, rejects redirects, limits each response to 5 MiB, and uses a 15-second timeout. The full representation is required because npm's abbreviated install metadata omits package-defined `regenic` fields and publish times. It never downloads tarballs, installs dependencies, or runs package code. Generation fails as a whole if any listed package is unavailable, has mismatched package identity, has no published version meeting the Regenic plugin contract, or lacks an exact version, publish time, or SHA-512 integrity.
+The generator reads full JSON package metadata from the fixed `https://registry.npmjs.org/` origin, rejects redirects on that request, limits it to 5 MiB, and uses a 15-second timeout. The full representation is required because npm's abbreviated install metadata omits package-defined `regenic` fields and publish times. It then downloads that version's tarball and reads only `CHANGELOG.md`, taking the section for the version. It does not install dependencies or run package code. Callers may also pass release notes they have already read. Generation fails as a whole, and writes nothing, if any listed package is unavailable, has mismatched package identity, has no published version meeting the Regenic plugin contract, or lacks an exact version, publish time, SHA-512 integrity, or a changelog section for that version.
 
-The UTF-8 JSON index uses format `1`, with top-level `title` and `connectors`. Each connector includes its npm package name, display metadata, and releases. Each release includes exact SemVer, publish time, `engines.regenic`, driver export names, optional executor export names, and npm SHA-512 `integrity`. Readers treat a missing `executor_exports` field in an older format-1 index as an empty list. Publish the generated file with the static site.
+The UTF-8 JSON index uses format `2`. Each plugin has an `id`, `kind`, and `versions`; each version has `changelog_md`, `engines`, `contributes`, and the npm SHA-512 `integrity`. Older format 1 indexes still load. A release without `changelog_md` is shown as "the publisher did not provide release notes" only through that adapter.
 
 ## Configure market discovery
 

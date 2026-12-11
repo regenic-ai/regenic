@@ -17,6 +17,7 @@ import {
   matchesCatalogFieldWhen,
   type SyncProgressView,
 } from "@regenic/domain";
+import { installationSyncAllowed } from "./plugin-installation-owner";
 import {
   CONNECTOR_INSTALL_DOCS,
   type CatalogDocRef,
@@ -63,6 +64,8 @@ export interface ConnectorPrerequisite {
   required: boolean;
   hint?: string;
   ready: boolean;
+  /** CLI dependency: missing, installed but signed out, or ready. */
+  phase?: "missing" | "signed_out" | "ready";
   visible_when?: ConnectorFieldWhen;
 }
 
@@ -240,6 +243,8 @@ function catalogSetupSteps(
     command?: string;
     href?: string;
     visible_when?: ConnectorFieldWhen;
+    when_service?: string;
+    when_phase?: "missing" | "signed_out";
   }> | undefined,
 ): ConnectorSetupStep[] {
   return (steps ?? []).flatMap((step) => {
@@ -257,6 +262,10 @@ function catalogSetupSteps(
         ...(command ? { command } : {}),
         ...(href ? { href } : {}),
         ...(step.visible_when ? { visible_when: step.visible_when } : {}),
+        ...(step.when_service?.trim() ? { when_service: step.when_service.trim() } : {}),
+        ...(step.when_phase === "missing" || step.when_phase === "signed_out"
+          ? { when_phase: step.when_phase }
+          : {}),
       },
     ];
   });
@@ -306,9 +315,12 @@ export function connectorCatalog(
     const prerequisites = definition.prerequisites.map((prerequisite) => {
       const service = serviceState(readiness.services, prerequisite.key);
       const hint = resolveCopy(tables, locale, service?.hint) ?? service?.hint ?? prerequisite.hint;
+      const ready = prerequisiteReady(prerequisite, env, service);
+      const phase = servicePhase(service, ready);
       return {
         ...prerequisite,
-        ready: prerequisiteReady(prerequisite, env, service),
+        ready,
+        ...(phase ? { phase } : {}),
         hint: typeof hint === "string" ? hint : prerequisite.hint,
       };
     });
@@ -345,6 +357,8 @@ export interface EngineInstallationView {
   id: string;
   connector_type: string;
   status: ConnectorInstallationStatus;
+  plugin_id?: string;
+  plugin_mark?: ConnectorInstallation["plugin_mark"];
   label: string;
   detail: string | null;
   settings: Record<string, string | number | boolean | string[]>;
@@ -490,13 +504,15 @@ export function toInstallationView(
     id: installation.id,
     connector_type: installation.connector_type,
     status: installation.status,
+    ...(installation.plugin_id ? { plugin_id: installation.plugin_id } : {}),
+    ...(installation.plugin_mark ? { plugin_mark: installation.plugin_mark } : {}),
     label,
     detail,
     settings: installationSettings(
       installation.config,
       driver?.installCatalog?.({ env: process.env }),
     ),
-    syncable: enabled && capabilities.sync,
+    syncable: enabled && capabilities.sync && installationSyncAllowed(installation),
     can_reply: enabled && capabilities.reply,
     can_create: enabled && capabilities.create,
     create_with_task: enabled && capabilities.create === true && capabilities.create_with_task === true,
@@ -694,4 +710,29 @@ function prerequisiteReady(
     return typeof value === "string" && value.trim().length > 0;
   }
   return service?.ready === true;
+}
+
+function servicePhase(
+  service: CatalogServiceState | undefined,
+  ready: boolean,
+): ConnectorPrerequisite["phase"] | undefined {
+  const key = copyKey(service?.hint);
+  if (
+    key === "probe.notInstalled" ||
+    key === "probe.cliMissing" ||
+    key === "probe.cliVersion"
+  ) return "missing";
+  if (
+    key === "probe.notSignedIn" ||
+    key === "probe.webUnauthorized" ||
+    key === "probe.clusterUnauthorized"
+  ) return "signed_out";
+  if (ready) return "ready";
+  return undefined;
+}
+
+function copyKey(hint: CopyRef | undefined): string | undefined {
+  if (typeof hint === "string") return hint;
+  if (hint && "key" in hint) return hint.key;
+  return undefined;
 }

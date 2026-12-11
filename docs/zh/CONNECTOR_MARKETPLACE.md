@@ -57,9 +57,9 @@ node scripts/connectors/generate-market-index.mjs \
   --title "Regenic Connectors"
 ```
 
-生成器只从固定的 `https://registry.npmjs.org/` 读取完整 JSON 包元数据，不跟随重定向，单次请求最多读取 5 MiB，并在 15 秒超时。必须使用完整表示，因为 npm 的精简安装元数据会省略包自定义的 `regenic` 字段和发布时间。它不会下载 tarball、安装依赖或运行包代码。列表中的任何包不可读、元数据与包名不符、没有符合 Regenic 插件约定的发布版本，或缺少精确版本、发布时间及 SHA-512 完整性摘要时，整次生成失败，不会静默跳过错误条目。
+生成器先从固定的 `https://registry.npmjs.org/` 读取完整 JSON 包元数据，不跟随这次请求的重定向，单次最多读取 5 MiB，并在 15 秒超时。必须使用完整表示，因为 npm 的精简安装元数据会省略包自定义的 `regenic` 字段和发布时间。然后它下载该版本的 tarball，只读取其中的 `CHANGELOG.md`，截取对应版本的小节；不安装依赖，也不运行包代码。调用方也可以传入已经读好的更新说明。列表中的任何包不可读、元数据与包名不符、没有符合 Regenic 插件约定的发布版本、缺少精确版本、发布时间、SHA-512 完整性摘要，或 `CHANGELOG.md` 没有该版本小节时，整次生成失败，不会写出文件。
 
-索引是 UTF-8 JSON，格式为 `1`，顶层包含 `title` 和 `connectors`；每个连接器包含 npm 包名、展示信息及版本列表。每个版本包含精确 SemVer、发布时间、`engines.regenic`、driver 导出名、可选的 executor 导出名和 npm SHA-512 `integrity`。读取旧 format-1 索引时，缺少 `executor_exports` 会按空列表处理。生成结果可与网站静态文件一起发布；Regenic 的索引读取和安装 API 会校验来源、发布元数据、下载完整性及用户确认。
+索引是 UTF-8 JSON，格式为 `2`。每个插件有 `id`、`kind` 和 `versions`；每个版本有 `changelog_md`、`engines`、`contributes` 和 npm SHA-512 `integrity`。旧的 format 1 索引仍能被读取，缺省的更新说明显示「发布者未提供更新说明」。
 
 ## 配置市场发现
 

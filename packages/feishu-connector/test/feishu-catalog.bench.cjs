@@ -9,8 +9,8 @@
  * Synthetic delays are the 2026-12-10 signed-in UAT samples: list ~0.8s,
  * group search ~1.1s, contact search ~1.3s, auth status ~0.4s.
  *
- *   pnpm --filter @regenic/feishu-connector bench:catalog
- *   pnpm --filter @regenic/feishu-connector bench:catalog -- --live --query 群
+ *   pnpm --filter @regenicapi/feishu-connector bench:catalog
+ *   pnpm --filter @regenicapi/feishu-connector bench:catalog -- --live --query 群
  */
 
 const { performance } = require("node:perf_hooks");

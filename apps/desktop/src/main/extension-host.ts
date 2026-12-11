@@ -1,11 +1,13 @@
+import { managedAppDirectoriesSync } from "@regenic/plugin-manager";
+import { forwardExtensionRequest } from "@regenic/plugin-manager/access";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { BrowserWindow } from "electron";
 import { extensionPageNav, type ExtensionPageNav } from "../shared/extension-nav.ts";
-import { ExtensionPage, type ExtensionPageTheme } from "./extension-page";
-import { extensionLoopbackUrl, extensionProtocolSupported } from "./extension-protocol";
+import type { ExtensionPage, ExtensionPageTheme } from "./extension-page.ts";
+import { extensionLoopbackUrl, extensionProtocolSupported } from "./extension-protocol.ts";
 
 export interface ExtensionPageView {
   id: string;
@@ -20,6 +22,8 @@ export interface ExtensionStatus {
   status: "starting" | "ready" | "unavailable";
   reason?: string;
   pages: ExtensionPageNav[];
+  /** Installed through the plugin manager. Uninstall it there; settings must not delete its data. */
+  managed?: boolean;
 }
 
 interface Manifest {
@@ -45,6 +49,7 @@ interface RunningExtension {
   failures: number;
   page: ExtensionPage | null;
   partition: string;
+  managed: boolean;
 }
 
 export interface ExtensionHostDeps {
@@ -52,6 +57,7 @@ export interface ExtensionHostDeps {
   getOrigin: () => string;
   getPersonalKey: () => string | null;
   getDataRoot: () => string;
+  getPluginDir: () => string;
   getLocale: () => "en" | "zh";
   nodeBinary: () => string;
   localKernel: () => boolean;
@@ -62,6 +68,7 @@ let deps: ExtensionHostDeps | null = null;
 let removed = new Set<string>();
 let duplicates: ExtensionStatus[] = [];
 let kernelUp = false;
+let kernelHostsApps = false;
 let registration: Promise<void> = Promise.resolve();
 
 export function installExtensionHost(next: ExtensionHostDeps): void {
@@ -73,6 +80,7 @@ export async function noteKernelReady(): Promise<void> {
   kernelUp = true;
   const run = registration.then(async () => {
     if (!kernelUp) return;
+    if (await adoptKernelApps()) return;
     loadRemoved();
     await discover();
     if (!kernelUp) return;
@@ -84,10 +92,12 @@ export async function noteKernelReady(): Promise<void> {
 
 export function noteKernelLost(): void {
   kernelUp = false;
+  kernelHostsApps = false;
 }
 
 export async function stopExtensionHost(): Promise<void> {
   kernelUp = false;
+  kernelHostsApps = false;
   await Promise.all([...extensions.values()].map((extension) => retire(extension, false)));
   extensions.clear();
   publish();
@@ -97,13 +107,23 @@ export function listExtensions(): ExtensionStatus[] {
   return [...extensions.values()].map(statusOf).concat(duplicates);
 }
 
-export async function showExtension(extensionId: string, pageId: string, query?: string): Promise<void> {
+/** Loopback URL the sidebar would open for this page, or null if the plugin is not ready. */
+export function extensionPageUrl(extensionId: string, pageId: string, query?: string): string | null {
   const extension = extensions.get(extensionId);
   const page = extension?.manifest.pages?.find((item) => item.id === pageId);
+  if (!extension || !page || extension.status !== "ready") return null;
+  return extensionLoopbackUrl(extension.port, page.path, query);
+}
+
+export async function showExtension(extensionId: string, pageId: string, query?: string): Promise<void> {
+  const extension = extensions.get(extensionId);
   const window = deps?.getWindow();
-  const pageUrl = extension && page ? extensionLoopbackUrl(extension.port, page.path, query) : null;
-  if (!extension || !page || !window || extension.status !== "ready" || !pageUrl) return;
-  extension.page ??= new ExtensionPage(extension.partition, extension.port, extension.pageSecret);
+  const pageUrl = extensionPageUrl(extensionId, pageId, query);
+  if (!extension || !window || extension.status !== "ready" || !pageUrl) return;
+  if (!extension.page) {
+    const { ExtensionPage } = await import("./extension-page.ts");
+    extension.page = new ExtensionPage(extension.partition, extension.port, extension.pageSecret);
+  }
   await extension.page.show(window, pageUrl, extensionTheme());
 }
 
@@ -138,12 +158,15 @@ export async function extensionSummary(recipeId: string): Promise<{
     new URLSearchParams({ recipe_id: recipeId, timezone }).toString(),
   );
   if (!url) return null;
-  const response = await fetch(url, {
-    headers: { "X-Regenic-Page-Secret": extension.pageSecret },
+  const response = await forwardExtensionRequest(url, {
+    pluginId: extension.manifest.id,
+    targetPluginId: extension.manifest.id,
+    extensionProtocol: extension.manifest.protocol,
+    pageSecret: extension.pageSecret,
     signal: AbortSignal.timeout(2000),
   }).catch(() => null);
-  if (!response?.ok) return null;
-  const body = await response.json() as {
+  if (!response || response.status !== 200) return null;
+  const body = JSON.parse(response.body) as {
     items: Array<{ label: string; value: string; hint?: string }>;
     page?: { page_id: string; query?: string };
   };
@@ -157,6 +180,7 @@ export async function removeExtension(id: string): Promise<void> {
     return;
   }
   const extension = extensions.get(id);
+  if (extension?.managed) return;
   if (extension) {
     await retire(extension, true);
     extensions.delete(id);
@@ -166,14 +190,142 @@ export async function removeExtension(id: string): Promise<void> {
   publish();
 }
 
+/** Pick up app plugins installed, enabled, disabled, or removed through the plugin manager. */
+export async function syncManagedExtensions(): Promise<void> {
+  if (!deps?.localKernel() || !kernelUp) return;
+  const run = registration.then(async () => {
+    if (!kernelUp) return;
+    if (await adoptKernelApps()) return;
+    if (kernelHostsApps) return;
+    const wanted = new Set(managedAppDirectoriesSync(deps!.getPluginDir()).map((item) => item.directory));
+    for (const [id, extension] of extensions) {
+      if (!extension.managed || wanted.has(extension.directory)) continue;
+      await retire(extension, false);
+      extensions.delete(id);
+    }
+    await discover();
+    if (!kernelUp) return;
+    await attachAll();
+  });
+  registration = run.then(() => undefined, () => undefined);
+  await run;
+}
+
+type KernelApp = {
+  id: string;
+  name: string;
+  status: ExtensionStatus["status"];
+  reason?: string;
+  protocol: string;
+  port: number;
+  page_secret: string;
+  directory: string;
+  managed: boolean;
+  subscribe: string[];
+  pages?: Manifest["pages"];
+  summaries?: Manifest["summaries"];
+};
+
+async function readKernelApps(): Promise<{ host?: string; apps?: KernelApp[] } | null> {
+  const key = deps?.getPersonalKey();
+  if (!deps || !key) return null;
+  const response = await fetch(`${deps.getOrigin()}/v1/me/extensions`, {
+    headers: { "x-regenic-personal-key": key },
+  }).catch(() => null);
+  if (!response?.ok) return null;
+  return await response.json() as { host?: string; apps?: KernelApp[] };
+}
+
+async function adoptKernelApps(): Promise<boolean> {
+  let body = await readKernelApps();
+  if (body?.host !== "kernel") return false;
+  kernelHostsApps = true;
+  await applyKernelApps(body.apps ?? []);
+  const deadline = Date.now() + 8_000;
+  while (
+    kernelUp
+    && kernelHostsApps
+    && (body.apps ?? []).some((item) => item.status === "starting")
+    && Date.now() < deadline
+  ) {
+    await delay(150);
+    body = await readKernelApps();
+    if (body?.host !== "kernel") break;
+    await applyKernelApps(body.apps ?? []);
+  }
+  return true;
+}
+
+async function applyKernelApps(apps: KernelApp[]): Promise<void> {
+  const seen = new Set<string>();
+  for (const app of apps) {
+    seen.add(app.id);
+    const existing = extensions.get(app.id);
+    const same = existing
+      && existing.port === app.port
+      && existing.pageSecret === app.page_secret
+      && existing.directory === app.directory;
+    if (same && existing) {
+      existing.status = app.status;
+      existing.reason = app.reason;
+      existing.manifest = {
+        id: app.id,
+        name: app.name,
+        protocol: app.protocol,
+        start: existing.manifest.start,
+        subscribe: app.subscribe,
+        pages: app.pages,
+        summaries: app.summaries,
+      };
+      continue;
+    }
+    if (existing) await retire(existing, false);
+    extensions.set(app.id, {
+      manifest: {
+        id: app.id,
+        name: app.name,
+        protocol: app.protocol,
+        start: { command: "node" },
+        subscribe: app.subscribe,
+        pages: app.pages,
+        summaries: app.summaries,
+      },
+      directory: app.directory,
+      port: app.port,
+      token: "",
+      pageSecret: app.page_secret,
+      dataDir: "",
+      child: null,
+      status: app.status,
+      reason: app.reason,
+      failures: 0,
+      page: existing?.page ?? null,
+      partition: `extension-${app.id}`,
+      managed: app.managed,
+    });
+  }
+  for (const [id, extension] of extensions) {
+    if (seen.has(id)) continue;
+    await retire(extension, false);
+    extensions.delete(id);
+  }
+  publish();
+}
+
 async function discover(): Promise<void> {
   duplicates = [];
+  const candidates: Array<{ directory: string; managed: boolean }> = [];
   const root = process.env.REGENIC_EXTENSION_DIR;
-  if (!root || !existsSync(root)) return;
-  const { readdirSync } = await import("node:fs");
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const directory = join(root, entry.name);
+  if (root && existsSync(root)) {
+    const { readdirSync } = await import("node:fs");
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (entry.isDirectory()) candidates.push({ directory: join(root, entry.name), managed: false });
+    }
+  }
+  for (const app of managedAppDirectoriesSync(deps!.getPluginDir())) {
+    candidates.push({ directory: app.directory, managed: true });
+  }
+  for (const { directory, managed } of candidates) {
     const manifestPath = join(directory, "regenic-extension.json");
     if (!existsSync(manifestPath)) continue;
     let manifest: Manifest;
@@ -182,13 +334,14 @@ async function discover(): Promise<void> {
     } catch {
       continue;
     }
-    if (!manifest.id || !manifest.start?.command || removed.has(manifest.id)) continue;
+    if (!manifest.id || !manifest.start?.command || (!managed && removed.has(manifest.id))) continue;
+    if (extensions.get(manifest.id)?.directory === directory) continue;
     if (!extensionProtocolSupported(manifest.protocol)) {
-      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.protocol"));
+      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.protocol", managed));
       continue;
     }
     if (!manifest.name || !Array.isArray(manifest.subscribe) || manifest.subscribe.length === 0) {
-      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.manifest"));
+      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.manifest", managed));
       continue;
     }
     if (extensions.has(manifest.id)) {
@@ -211,6 +364,7 @@ async function discover(): Promise<void> {
       failures: 0,
       page: null,
       partition: `extension-${manifest.id}`,
+      managed,
     });
   }
 }
@@ -273,10 +427,13 @@ async function waitUntilHealthy(extension: RunningExtension): Promise<void> {
   const child = extension.child;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (extension.child !== child || child == null) return;
-    const response = await fetch(`http://127.0.0.1:${extension.port}/health`, {
-      headers: { "X-Regenic-Page-Secret": extension.pageSecret },
+    const response = await forwardExtensionRequest(`http://127.0.0.1:${extension.port}/health`, {
+      pluginId: extension.manifest.id,
+      targetPluginId: extension.manifest.id,
+      extensionProtocol: extension.manifest.protocol,
+      pageSecret: extension.pageSecret,
     }).catch(() => null);
-    if (response?.ok) {
+    if (response?.status === 200) {
       extension.status = "ready";
       extension.failures = 0;
       publish();
@@ -331,17 +488,19 @@ async function attachAll(): Promise<void> {
 
 async function retire(extension: RunningExtension, deleteData: boolean): Promise<void> {
   const key = deps?.getPersonalKey();
-  if (key) {
+  if (key && !kernelHostsApps) {
     await fetch(`${deps!.getOrigin()}/v1/me/extensions/${encodeURIComponent(extension.manifest.id)}`, {
       method: "DELETE",
       headers: { "x-regenic-personal-key": key },
     }).catch(() => undefined);
   }
-  extension.child?.kill();
-  extension.child = null;
+  if (!kernelHostsApps) {
+    extension.child?.kill();
+    extension.child = null;
+  }
   extension.page?.dispose(deps?.getWindow() ?? null);
   extension.page = null;
-  if (deleteData) rmSync(extension.dataDir, { recursive: true, force: true });
+  if (deleteData && extension.dataDir) rmSync(extension.dataDir, { recursive: true, force: true });
 }
 
 export async function openExtensionRecord(payload: { target?: string; record_id?: string }): Promise<void> {
@@ -371,6 +530,7 @@ function statusOf(extension: RunningExtension): ExtensionStatus {
     status: extension.status,
     reason: extension.reason,
     pages: navigationPages(extension.manifest.pages),
+    managed: extension.managed,
   };
 }
 
@@ -382,8 +542,9 @@ function navigationPages(pages: Manifest["pages"]): ExtensionPageNav[] {
   });
 }
 
-function failed(manifest: Manifest, directory: string, reason: string): RunningExtension {
+function failed(manifest: Manifest, directory: string, reason: string, managed: boolean): RunningExtension {
   return {
+    managed,
     manifest,
     directory,
     port: 0,

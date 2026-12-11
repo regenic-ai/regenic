@@ -99,6 +99,9 @@ export interface RegenicDesktop {
     origin?: string;
   }) => Promise<KernelSettingsView>;
   pickDirectory: () => Promise<string | null>;
+  restartKernel?: () => Promise<void>;
+  openPath?: (target: string) => Promise<string>;
+  openTerminal?: (script: string) => Promise<void>;
   pickDataDirectory: () => Promise<DataDirectoryPlan | null>;
   setDataDirectory: (input: {
     path: string;
@@ -121,12 +124,14 @@ export interface RegenicDesktop {
   getHostStats: () => Promise<HostStats>;
   reportOpenConversation: (input: { threadId: string | null; nav: string }) => void;
   reportPageVisibility: (state: string) => void;
+  syncExtensions?: () => Promise<unknown>;
   listExtensions: () => Promise<Array<{
     id: string;
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
     pages: ExtensionPageNav[];
+    managed?: boolean;
   }>>;
   onExtensionsChanged: (listener: (items: Array<{
     id: string;
@@ -134,6 +139,7 @@ export interface RegenicDesktop {
     status: "starting" | "ready" | "unavailable";
     reason?: string;
     pages: ExtensionPageNav[];
+    managed?: boolean;
   }>) => void) => () => void;
   showExtension: (extensionId: string, pageId: string, query?: string) => Promise<void>;
   hideExtension: () => void;

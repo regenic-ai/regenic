@@ -451,6 +451,7 @@ async function startPersonalApi(database, blobRoot, extraEnv = {}) {
     PORT: "4370",
     LISTEN_HOST: "127.0.0.1",
     REGENIC_CONNECTOR_PULL_MS: "0",
+    REGENIC_LEGACY_PLUGINS: "on",
     REGENIC_PERSONAL_API: undefined,
     REGENIC_PERSONAL_API_KEY: PERSONAL_API_KEY,
     REGENIC_PERSONAL_LIVE_KEY: undefined,

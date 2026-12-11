@@ -2,12 +2,14 @@ import "./undici-process-guard";
 import "reflect-metadata";
 import { loadEnv } from "@regenic/config";
 import { createHttpApp, enablePersonalCors, listenHttpApp } from "./http-app";
+import { protectPluginBoot } from "./plugin-boot";
 import { releaseListenPort, sidecarParentExited } from "./sidecar-shutdown";
 
 const SIDECAR_SHUTDOWN_TIMEOUT_MS = 5_000;
 
 async function bootstrap() {
   const env = loadEnv();
+  await protectPluginBoot(process.env, env.PORT, env.LISTEN_HOST);
   const app = await createHttpApp();
   enablePersonalCors(app, env);
   app.enableShutdownHooks();

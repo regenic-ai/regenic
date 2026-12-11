@@ -318,7 +318,7 @@ async function loadSdk(): Promise<SdkModule> {
     return (await import("@cursor/sdk")) as SdkModule;
   } catch {
     throw new CursorApiError(
-      "Local Cursor needs @cursor/sdk. From the repo root run pnpm --filter @regenic/cursor-connector add @cursor/sdk",
+      "Local Cursor needs @cursor/sdk. From the repo root run pnpm --filter @regenicapi/cursor-connector add @cursor/sdk",
       501,
       "send_failed",
     );

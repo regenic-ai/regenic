@@ -78,6 +78,7 @@ import type {
   ConversationIntakeCommit,
   EventAttachmentReferenceBackfill,
   IngestQuarantine,
+  AssignInstallationPlugin,
   NewConnectorInstallation,
   NewEvent,
   NewOutboundAttempt,
@@ -1317,6 +1318,12 @@ export class SqliteSplitAuthorityStore
     input: NewConnectorInstallation,
   ): Promise<ConnectorInstallation> {
     return this.writer.call("createInstallation", [input]);
+  }
+
+  async assignInstallationPlugin(
+    input: AssignInstallationPlugin,
+  ): Promise<ConnectorInstallation | null> {
+    return this.writer.call("assignInstallationPlugin", [input]);
   }
 
   async setInstallationStatus(

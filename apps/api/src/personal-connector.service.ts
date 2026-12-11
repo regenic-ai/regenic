@@ -1,4 +1,10 @@
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import { connectorTrafficAllowed } from "@regenic/plugin-manager";
+import {
+  backfillInstallationPlugins,
+  bindInstallationPluginBackfill,
+  installationSyncAllowed,
+} from "./plugin-installation-owner";
 import {
   ChannelDriverRegistry,
   DueWorkClaimLimiter,
@@ -226,6 +232,18 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   }
 
   async onApplicationBootstrap(): Promise<void> {
+    bindInstallationPluginBackfill(async (owners) => {
+      if (!this.runtime.isReady()) {
+        return;
+      }
+      const store = this.runtime.requireHost().get("authority");
+      await backfillInstallationPlugins(
+        store,
+        this.runtime.orgId(),
+        owners,
+        new Date().toISOString(),
+      );
+    });
     if (this.runtime.isReady()) {
       await this.getSyncSettings();
       await this.ensureReleasedLoaded();
@@ -304,7 +322,16 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     const installations = await this.runtime.requireHost().get("authority")
       .listInstallations(this.runtime.orgId());
     for (const installation of installations) {
-      if (installation.status !== "enabled") {
+      if (
+        !installationSyncAllowed(installation) ||
+        !connectorTrafficAllowed(installation) ||
+        this.drivers.isRetired(installation.connector_type)
+      ) {
+        try {
+          await connectorPush.ensureConnectorLivePush(this.connectorState(), installation.id);
+        } catch {
+          // Stopping one tail must not skip the others.
+        }
         continue;
       }
       try {
@@ -1018,7 +1045,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       if (path === "/v1/me/engine") {
         const installations = await store.listInstallations(this.runtime.orgId());
         for (const installation of installations) {
-          if (installation.status !== "enabled") {
+          if (!connectorTrafficAllowed(installation)) {
             continue;
           }
           const driver = this.drivers.get(installation.connector_type);
@@ -1050,7 +1077,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       if (
         !installation ||
         installation.org_id !== this.runtime.orgId() ||
-        installation.status !== "enabled"
+        !connectorTrafficAllowed(installation)
       ) {
         return false;
       }

@@ -33,15 +33,17 @@ import { PersonalPluginService } from "./personal-plugin.service";
 import { PersonalConnectorImportService } from "./personal-connector-import.service";
 import { PersonalEventsService } from "./personal-events.service";
 import { ConnectorMarketService } from "./connector-market.service";
-import { ConnectorMarketInstaller } from "./connector-market-installer";
 import { PersonalExecutorService } from "./personal-executor.service";
 import { PersonalWorkService } from "./personal-work.service";
 import { PersonalStoreMaintenanceService } from "./personal-store-maintenance.service";
+import { AppHostService } from "./app-host.service";
 import { ExtensionRegistry } from "./extension-registry";
 import { ExtensionFeedService } from "./extension-feed.service";
 import { ExtensionFeedController } from "./extension-feed.controller";
 import { ExtensionSourcesController } from "./extension-sources.controller";
 import { ExtensionAdminController } from "./extension-admin.controller";
+import { PluginAdminController, PluginStateController } from "./plugin-admin.controller";
+import { PluginMarketService } from "./plugin-market.service";
 
 @Module({
   controllers: [
@@ -54,6 +56,8 @@ import { ExtensionAdminController } from "./extension-admin.controller";
     ExtensionFeedController,
     ExtensionSourcesController,
     ExtensionAdminController,
+    PluginStateController,
+    PluginAdminController,
   ],
   providers: [
     DshApiService,
@@ -78,8 +82,9 @@ import { ExtensionAdminController } from "./extension-admin.controller";
     PersonalApiGuard,
     PersonalConnectorImportService,
     PersonalPluginService,
+    AppHostService,
     ConnectorMarketService,
-    ConnectorMarketInstaller,
+    PluginMarketService,
     ExtensionRegistry,
     ExtensionFeedService,
     {

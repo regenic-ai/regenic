@@ -130,6 +130,7 @@ import type {
   ConversationIntakeCommit,
   EventRevision,
   TombstoneEvent,
+  AssignInstallationPlugin,
   NewConnectorInstallation,
   ConnectorInstallation,
   SetConnectorInstallationStatus,
@@ -206,6 +207,7 @@ import {
   beginAttemptOn,
   claimSyncWork,
   commandSyncRun,
+  assignInstallationPlugin,
   createInstallation,
   createSyncRun,
   deleteInstallation,
@@ -1959,6 +1961,12 @@ export class PostgresAuthorityStore
     input: NewConnectorInstallation,
   ): Promise<ConnectorInstallation> {
     return createInstallation(this.sql, input);
+  }
+
+  async assignInstallationPlugin(
+    input: AssignInstallationPlugin,
+  ): Promise<ConnectorInstallation | null> {
+    return assignInstallationPlugin(this.sql, input);
   }
 
   async findInstallation(id: string): Promise<ConnectorInstallation | null> {

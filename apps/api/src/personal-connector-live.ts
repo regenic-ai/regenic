@@ -1,3 +1,4 @@
+import { connectorTrafficAllowed } from "@regenic/plugin-manager";
 import type { Host } from "@regenic/plugin-host";
 import {
   asConnectorHost,
@@ -57,7 +58,7 @@ export async function followThread(
   const store = host.get("authority");
   const installation = await state.requireInstallation(store, installationId);
   const driver = state.drivers.get(installation.connector_type);
-  if (!driver || installation.status !== "enabled") {
+  if (!driver || !connectorTrafficAllowed(installation)) {
     return;
   }
   await state.resumeReleasedStream(installation.id, threadIdOf(thread));
@@ -381,7 +382,7 @@ async function runPullOlderThread(
     return true;
   }
   for (const installation of installations) {
-    if (installation.status !== "enabled") {
+    if (!connectorTrafficAllowed(installation)) {
       continue;
     }
     const driver = state.drivers.get(installation.connector_type);
@@ -494,7 +495,7 @@ async function runRecentLiveForThread(
     return;
   }
   for (const installation of installations) {
-    if (installation.status !== "enabled") {
+    if (!connectorTrafficAllowed(installation)) {
       continue;
     }
     const driver = state.drivers.get(installation.connector_type);
@@ -600,7 +601,7 @@ async function runDrainMediaThread(
     return;
   }
   for (const installation of installations) {
-    if (installation.status !== "enabled") {
+    if (!connectorTrafficAllowed(installation)) {
       continue;
     }
     const driver = state.drivers.get(installation.connector_type);

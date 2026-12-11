@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchConnectorPairingCode, fetchCatalogFieldOptions, fetchConnectorCredentials, importConnectorFile } from "./api";
+import { fetchConnectorPairingCode, fetchCatalogFieldOptions, fetchConnectorCredentials, importConnectorFile, openSetupTerminal } from "./api";
 import { ConnectorFormFields } from "./ConnectorFormFields";
 import { InfoTip } from "./InfoTip";
 import {
@@ -21,6 +21,7 @@ import {
   catalogInstallConfirm,
   matchesCatalogFieldWhen,
 } from "./connector-install-guard";
+import { cliPhase, setupTerminalScript, visibleSetupSteps } from "./connector-setup";
 import {
   attemptSummary,
   connectorActionError,
@@ -61,6 +62,7 @@ export function ConnectorKind({
   onPairingCode,
   releases = [],
   onRelease,
+  onConfigure,
 }: {
   kind: ConnectorCatalogItem;
   installations: EngineInstallationView[];
@@ -87,6 +89,8 @@ export function ConnectorKind({
     detail: string | null;
   }>;
   onRelease?: (installationId: string, streamKey: string) => void;
+  /** Opens setup in the plugin page instead of the dialog. */
+  onConfigure?: (installationId?: string) => void;
 }) {
   const { t } = useLocale();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -127,7 +131,7 @@ export function ConnectorKind({
               type="button"
               className={kind.installed ? "ghost" : "primary"}
               disabled={busyId !== null || installing}
-              onClick={onOpenInstall}
+              onClick={() => (onConfigure ? onConfigure() : onOpenInstall())}
             >
               {busyId === kind.connector_type
                 ? t(serverApp ? "serverApp.connecting" : "connector.installing")
@@ -164,7 +168,7 @@ export function ConnectorKind({
       {pendingUninstall && installations.length === 0 ? (
         <p className="muted">{t("connector.uninstalling")}</p>
       ) : null}
-      {installing ? (
+      {installing && !onConfigure ? (
         <ConnectorSettingsDialog
           title={addingAnother
             ? t("connector.addAnotherTitle", { title: kind.title })
@@ -195,9 +199,11 @@ export function ConnectorKind({
           pairingCode={pairingCode?.[installation.id]}
           error={error}
           onEdit={() =>
-            setEditingId((current) =>
-              current === installation.id ? null : installation.id,
-            )
+            onConfigure
+              ? onConfigure(installation.id)
+              : setEditingId((current) =>
+                  current === installation.id ? null : installation.id,
+                )
           }
           onRetryQuarantines={() => onRetryQuarantines(installation.id)}
           onEnable={() => onEnable(installation)}
@@ -366,7 +372,7 @@ function ConnectorSettingsDialog({
   );
 }
 
-function ConnectorSettingsForm({
+export function ConnectorSettingsForm({
   kind,
   busy,
   error,
@@ -494,6 +500,7 @@ function ConnectorSettingsForm({
         <SetupStepList
           steps={kind.setup_steps ?? []}
           values={values}
+          prerequisites={prerequisites}
           collapsible={kind.setup_ready}
         />
       ) : null}
@@ -562,21 +569,44 @@ function fieldNeedsRemoteOptions(
 function SetupStepList({
   steps,
   values,
+  prerequisites,
   collapsible,
 }: {
   steps: ConnectorSetupStep[];
   values: ConnectorFormValues;
+  prerequisites: ConnectorCatalogItem["prerequisites"];
   collapsible: boolean;
 }) {
   const { t } = useLocale();
   const [copied, setCopied] = useState<string | null>(null);
+  const [terminalError, setTerminalError] = useState<string | null>(null);
   // React 19 DetailsHTMLAttributes only has `open` (no defaultOpen).
   const [stepsOpen, setStepsOpen] = useState(true);
-  const visible = steps.filter((step) =>
-    matchesCatalogFieldWhen(step.visible_when, values),
-  );
+  const phase = cliPhase(prerequisites);
+  const visible = visibleSetupSteps(steps, values, prerequisites);
+  const startedInstall = useRef(false);
+  const installCommand = visible.find((step) => step.command && /\b(?:npm|npx|pnpm|yarn|brew)\b/.test(step.command) && /\binstall\b/.test(step.command))?.command;
+  useEffect(() => {
+    if (phase !== "missing" || !installCommand || startedInstall.current) return;
+    startedInstall.current = true;
+    const body = setupTerminalScript([{ title: "", command: installCommand }], t("connector.terminalDone"));
+    if (!body) return;
+    setTerminalError(null);
+    void openSetupTerminal(body).catch(() => setTerminalError(t("connector.terminalFailed")));
+  }, [installCommand, phase, t]);
   if (visible.length === 0) {
     return null;
+  }
+  const script = setupTerminalScript(visible, t("connector.terminalDone"));
+  async function openTerminal(source: typeof visible): Promise<void> {
+    const body = setupTerminalScript(source, t("connector.terminalDone"));
+    if (!body) return;
+    setTerminalError(null);
+    try {
+      await openSetupTerminal(body);
+    } catch {
+      setTerminalError(t("connector.terminalFailed"));
+    }
   }
   const list = (
     <ol className="setup-step-list">
@@ -607,27 +637,32 @@ function SetupStepList({
             {step.command ? (
               <div className="setup-step-command">
                 <code>{step.command}</code>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(step.command!).then(
-                      () => {
-                        setCopied(copyKey);
-                        window.setTimeout(() => {
-                          setCopied((current) =>
-                            current === copyKey ? null : current,
-                          );
-                        }, 1500);
-                      },
-                      () => undefined,
-                    );
-                  }}
-                >
-                  {copied === copyKey
-                    ? t("connector.copied")
-                    : t("connector.copy")}
-                </button>
+                <div className="setup-step-actions">
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(step.command!).then(
+                        () => {
+                          setCopied(copyKey);
+                          window.setTimeout(() => {
+                            setCopied((current) =>
+                              current === copyKey ? null : current,
+                            );
+                          }, 1500);
+                        },
+                        () => undefined,
+                      );
+                    }}
+                  >
+                    {copied === copyKey
+                      ? t("connector.copied")
+                      : t("connector.copy")}
+                  </button>
+                  <button type="button" className="ghost" onClick={() => void openTerminal([step])}>
+                    {t("connector.openTerminal")}
+                  </button>
+                </div>
               </div>
             ) : null}
           </li>
@@ -635,10 +670,18 @@ function SetupStepList({
       })}
     </ol>
   );
+  const guide = script ? (
+    <button type="button" className="ghost" onClick={() => void openTerminal(visible)}>
+      {t("connector.openTerminal")}
+    </button>
+  ) : null;
+  const failure = terminalError ? <p className="action-error">{terminalError}</p> : null;
   if (!collapsible) {
     return (
       <div className="setup-steps">
         <h3>{t("connector.setupSteps")}</h3>
+        {guide}
+        {failure}
         {list}
       </div>
     );
@@ -650,6 +693,8 @@ function SetupStepList({
       onToggle={(event) => setStepsOpen(event.currentTarget.open)}
     >
       <summary>{t("connector.setupSteps")}</summary>
+      {guide}
+      {failure}
       {list}
     </details>
   );

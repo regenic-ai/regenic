@@ -1,11 +1,18 @@
 {
-  "name": "@regenic/feishu-connector",
-  "version": "0.0.0",
+  "name": "@regenicapi/feishu-connector",
+  "version": "0.1.1",
+  "description": "Regenic connector for Feishu (Lark): sync chats as the signed-in user through lark-cli and send replies back.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/regenic-ai/regenic.git",
+    "directory": "packages/feishu-connector"
+  },
   "private": true,
   "regenic": {
     "plugin": true,
     "catalogOrder": 30,
-    "id": "@regenic/feishu-connector",
+    "id": "@regenicapi/feishu-connector",
     "displayName": "Feishu",
     "engines": {
       "regenic": "1.0"

@@ -17,7 +17,7 @@ import {
   type DshMuxOpen,
   type DshRpcServices,
   type DshSpawn,
-} from "@regenic/dsh-connector";
+} from "@regenicapi/dsh-connector";
 
 export interface DshHostServiceOptions {
   org_id: string;

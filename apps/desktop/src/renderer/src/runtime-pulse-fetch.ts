@@ -19,6 +19,8 @@ function reachabilityFromEngineFetch(
 export async function fetchRuntimePulse(input: {
   detailed: boolean;
   current: PersonalEngineView | null;
+  /** Connector forms live on the engine catalog, which a heartbeat does not refresh. */
+  catalog?: boolean;
 }): Promise<{
   engine: PersonalEngineView;
   reachability: KernelReachability;
@@ -33,7 +35,7 @@ export async function fetchRuntimePulse(input: {
       source: "engine",
     };
   }
-  if (!input.current) {
+  if (input.catalog || !input.current) {
     const started = Date.now();
     const engine = await fetchEngine({ detailed: false });
     return {

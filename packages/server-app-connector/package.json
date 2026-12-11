@@ -1,14 +1,27 @@
 {
-  "name": "@regenic/server-app-connector",
-  "version": "0.0.0",
+  "name": "@regenicapi/server-app-connector",
+  "version": "0.1.0",
+  "description": "Regenic connector for team or self-hosted services that send messages to the inbox or work as an Agent.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/regenic-ai/regenic.git",
+    "directory": "packages/server-app-connector"
+  },
   "private": true,
   "regenic": {
     "plugin": true,
     "catalogOrder": 40,
-    "id": "@regenic/server-app-connector",
+    "id": "@regenicapi/server-app-connector",
     "displayName": "Server app",
-    "engines": { "regenic": "1.0" },
-    "contributes": { "drivers": ["serverAppDriver"] }
+    "engines": {
+      "regenic": "1.0"
+    },
+    "contributes": {
+      "drivers": [
+        "serverAppDriver"
+      ]
+    }
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

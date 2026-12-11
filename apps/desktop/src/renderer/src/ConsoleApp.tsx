@@ -41,6 +41,7 @@ import { bannerAlerts } from "./connector-alerts";
 import { connectorAnomalies } from "./connector-anomalies";
 import { createRefreshJoin, engineRevision } from "./console-refresh";
 import { EnginePage } from "./EnginePage";
+import { PluginsPage, type PluginFocus } from "./PluginsPage";
 import { engineChip, releaseOtherLivePulls } from "./format";
 import { buildShellStatus } from "./shell-status";
 import {
@@ -158,6 +159,8 @@ const SIDEBAR_COLLAPSED_KEY = "regenic.sidebar.collapsed";
 export function ConsoleApp() {
   const { t, locale } = useLocale();
   const [nav, setNav] = useState<NavId>("inbox");
+  const [pluginKind, setPluginKind] = useState<"connector" | null>(null);
+  const [pluginFocus, setPluginFocus] = useState<(PluginFocus & { at: number }) | null>(null);
   const [extensions, setExtensions] = useState<Array<{
     id: string;
     name: string;
@@ -969,9 +972,11 @@ export function ConsoleApp() {
           refreshJoin.current.beginPass();
           const epoch = workspaceEpoch.current;
           const originAtStart = currentApiOrigin();
-          const detailed = navRef.current === "engine";
+          const page = navRef.current;
+          const detailed = page === "engine";
           const pulse = await fetchRuntimePulse({
             detailed,
+            catalog: page === "plugins",
             current: engineRef.current,
           });
           if (
@@ -1306,7 +1311,7 @@ export function ConsoleApp() {
   }, [listView, refresh]);
 
   useEffect(() => {
-    if (nav === "engine") {
+    if (nav === "engine" || nav === "plugins") {
       void refresh();
     }
   }, [nav, refresh]);
@@ -1978,6 +1983,10 @@ export function ConsoleApp() {
         status={shellStatus}
         onNav={(next) => {
           setExtensionPage(null);
+          if (next === "plugins") {
+            setPluginKind(null);
+            setPluginFocus(null);
+          }
           setNav(next);
         }}
         extensions={extensions.flatMap((extension) =>
@@ -2129,7 +2138,11 @@ export function ConsoleApp() {
             seed={recipeSeed}
             onSeedConsumed={consumeRecipeSeed}
             onBound={() => setNav("inbox")}
-            onGoEngine={() => setNav("engine")}
+            onGoEngine={() => {
+              setPluginKind(null);
+              setPluginFocus(null);
+              setNav("plugins");
+            }}
             onOpenThread={(threadId) => {
               setSelectedId(threadId);
               setNav("inbox");
@@ -2145,6 +2158,11 @@ export function ConsoleApp() {
             engine={engine}
             error={error}
             onChanged={refresh}
+            onOpenPlugins={(focus) => {
+              setPluginKind("connector");
+              setPluginFocus(focus ? { ...focus, at: Date.now() } : null);
+              setNav("plugins");
+            }}
           />
         ) : null}
         {searchOpened || nav === "search" ? (
@@ -2170,11 +2188,29 @@ export function ConsoleApp() {
         {!extensionPage && nav === "status" ? (
           <StatusPage status={shellStatus} onOpenConnections={() => setNav("engine")} />
         ) : null}
+        {!extensionPage && nav === "plugins" ? (
+          <PluginsPage
+            engine={engine}
+            kindFilter={pluginKind}
+            focus={pluginFocus}
+            onChanged={refresh}
+            onOpenConnections={() => setNav("engine")}
+            onOpenExtension={(page) => {
+              setExtensionNotice(null);
+              setExtensionPage(page);
+            }}
+          />
+        ) : null}
         {!extensionPage && nav === "settings" ? (
           <SettingsPage
             onChanged={refresh}
             onStoreCleared={resetWorkspace}
             onKernelChanged={resetWorkspace}
+            onOpenPlugins={() => {
+              setPluginKind(null);
+              setPluginFocus(null);
+              setNav("plugins");
+            }}
           />
         ) : null}
       </div>

@@ -1,0 +1,230 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
+import type { Request } from "express";
+import {
+  authorizePluginWrite,
+  cliCredential,
+  pluginAccessError,
+  pluginWriteIsRemote,
+} from "@regenic/plugin-manager";
+import { PersonalApiGuard } from "./personal-api.guard";
+import { PersonalPluginService } from "./personal-plugin.service";
+import { PluginMarketService } from "./plugin-market.service";
+
+type HeaderMap = Record<string, string | string[] | undefined>;
+
+function proxied(plugins: PersonalPluginService, headers: HeaderMap, host?: string): void {
+  const reason = pluginAccessError(plugins.deployment(), headers, host);
+  if (reason) {
+    throw new ForbiddenException({ error: { code: "proxied_local_kernel", message: reason.message } });
+  }
+}
+
+async function authorizeWrite(
+  plugins: PersonalPluginService,
+  headers: HeaderMap,
+  peerAddress: string | undefined,
+  host?: string,
+): Promise<void> {
+  proxied(plugins, headers, host);
+  const presented = headerValue(headers, "x-regenic-cli-token");
+  const expected = presented.trim() ? await plugins.cliToken() : null;
+  const credential = cliCredential(presented, expected);
+  if (!authorizePluginWrite(plugins.deployment(), credential, pluginWriteIsRemote(peerAddress, headers))) {
+    throw new ForbiddenException({
+      error: { code: "server_write_forbidden", message: "个人密钥不能修改服务器上的插件。请在服务器本机使用命令行。" },
+    });
+  }
+}
+
+function headerValue(headers: HeaderMap, name: string): string {
+  const value = headers[name];
+  return Array.isArray(value) ? value[0] ?? "" : value ?? "";
+}
+
+function requiredString(value: unknown, code: string, message: string): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) {
+    throw new BadRequestException({ error: { code, message } });
+  }
+  return text;
+}
+
+@Controller("v1/me")
+@UseGuards(PersonalApiGuard)
+export class PluginStateController {
+  constructor(
+    @Inject(PersonalPluginService)
+    private readonly plugins: PersonalPluginService,
+    @Inject(PluginMarketService)
+    private readonly market: PluginMarketService,
+  ) {}
+
+  @Get("plugins/state")
+  state(@Headers() headers: HeaderMap, @Headers("host") host?: string) {
+    proxied(this.plugins, headers, host);
+    return this.market.state();
+  }
+
+  @Get("plugins/catalog")
+  catalog(
+    @Headers() headers: HeaderMap,
+    @Headers("host") host?: string,
+    @Query("refresh") refresh?: string,
+  ) {
+    proxied(this.plugins, headers, host);
+    return this.market.catalog(refresh === "1");
+  }
+
+  @Get("plugins/manifest")
+  manifest(@Headers() headers: HeaderMap, @Headers("host") host?: string) {
+    proxied(this.plugins, headers, host);
+    return this.market.exportManifest();
+  }
+}
+
+@Controller("v1/admin/plugins")
+@UseGuards(PersonalApiGuard)
+export class PluginAdminController {
+  constructor(
+    @Inject(PersonalPluginService)
+    private readonly plugins: PersonalPluginService,
+    @Inject(PluginMarketService)
+    private readonly market: PluginMarketService,
+  ) {}
+
+  @Post("install")
+  @HttpCode(200)
+  async install(
+    @Req() request: Request,
+    @Headers() headers: HeaderMap,
+    @Headers("host") host: string | undefined,
+    @Body() body: { id?: unknown; version?: unknown } | undefined,
+  ) {
+    await this.writeGate(request, headers, host);
+    const id = requiredString(body?.id, "invalid_plugin", "A plugin id is required.");
+    const version = typeof body?.version === "string" && body.version.trim() ? body.version.trim() : undefined;
+    return this.market.install(id, version);
+  }
+
+  @Post("install-directory")
+  @HttpCode(200)
+  async installDirectory(
+    @Req() request: Request,
+    @Headers() headers: HeaderMap,
+    @Headers("host") host: string | undefined,
+    @Body() body: { path?: unknown; mode?: unknown } | undefined,
+  ) {
+    await this.writeGate(request, headers, host);
+    const source = requiredString(body?.path, "invalid_path", "A directory path is required.");
+    const mode = body?.mode === "link" ? "link" : "copy";
+    return this.plugins.installDirectory(source, mode);
+  }
+
+  @Post("check-updates")
+  @HttpCode(200)
+  async checkUpdates(@Req() request: Request, @Headers() headers: HeaderMap, @Headers("host") host?: string) {
+    await this.writeGate(request, headers, host);
+    return this.market.checkUpdates();
+  }
+
+  @Post("disable-all")
+  @HttpCode(200)
+  async disableAll(@Req() request: Request, @Headers() headers: HeaderMap, @Headers("host") host?: string) {
+    await this.writeGate(request, headers, host);
+    return this.market.disableAllNonBuiltin();
+  }
+
+  @Post("sources")
+  @HttpCode(200)
+  async addSource(
+    @Req() request: Request,
+    @Headers() headers: HeaderMap,
+    @Headers("host") host: string | undefined,
+    @Body() body: { path?: unknown } | undefined,
+  ) {
+    await this.writeGate(request, headers, host);
+    return this.market.addSource(requiredString(body?.path, "invalid_path", "A directory path is required."));
+  }
+
+  @Post("sources/remove")
+  @HttpCode(200)
+  async removeSource(
+    @Req() request: Request,
+    @Headers() headers: HeaderMap,
+    @Headers("host") host: string | undefined,
+    @Body() body: { path?: unknown } | undefined,
+  ) {
+    await this.writeGate(request, headers, host);
+    return this.market.removeSource(requiredString(body?.path, "invalid_path", "A directory path is required."));
+  }
+
+  @Post(":id/rollback")
+  @HttpCode(200)
+  async rollback(
+    @Req() request: Request,
+    @Param("id") id: string,
+    @Headers() headers: HeaderMap,
+    @Headers("host") host: string | undefined,
+    @Body() body: { confirmed?: unknown } | undefined,
+  ) {
+    await this.writeGate(request, headers, host);
+    await this.plugins.rollbackManaged(decodeURIComponent(id), body?.confirmed === true);
+    return { id: decodeURIComponent(id), rolled_back: true };
+  }
+
+  @Post(":id/cancel")
+  @HttpCode(200)
+  async cancel(
+    @Req() request: Request,
+    @Param("id") id: string,
+    @Headers() headers: HeaderMap,
+    @Headers("host") host?: string,
+  ) {
+    await this.writeGate(request, headers, host);
+    return this.plugins.cancelManaged(decodeURIComponent(id));
+  }
+
+  @Post(":id/uninstall")
+  @HttpCode(200)
+  async uninstall(
+    @Req() request: Request,
+    @Param("id") id: string,
+    @Headers() headers: HeaderMap,
+    @Headers("host") host: string | undefined,
+    @Body() body: { purge_data?: unknown } | undefined,
+  ) {
+    await this.writeGate(request, headers, host);
+    return this.market.uninstall(decodeURIComponent(id), body?.purge_data === true);
+  }
+
+  @Post(":id/enabled")
+  @HttpCode(200)
+  async enabled(
+    @Req() request: Request,
+    @Param("id") id: string,
+    @Headers() headers: HeaderMap,
+    @Headers("host") host: string | undefined,
+    @Body() body: { enabled?: unknown } | undefined,
+  ) {
+    await this.writeGate(request, headers, host);
+    return this.market.setEnabled(decodeURIComponent(id), body?.enabled !== false);
+  }
+
+  private writeGate(request: Request, headers: HeaderMap, host?: string): Promise<void> {
+    return authorizeWrite(this.plugins, headers, request.socket.remoteAddress, host);
+  }
+}

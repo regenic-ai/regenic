@@ -24,7 +24,7 @@ const MOD = MAC ? "⌘" : "Ctrl+";
 export const NAV_SHORTCUTS: Partial<Record<string, NavId>> = {
   "1": "inbox",
   "2": "recipes",
-  "3": "engine",
+  "3": "plugins",
   ",": "settings",
 };
 
@@ -271,13 +271,13 @@ export function Sidebar({
           onClick={() => onNav("recipes")}
         />
         <NavItem
-          label={t("nav.engine")}
+          label={t("nav.market")}
           icon={<ConnectIcon />}
           hint={<ConnectedAppsHint />}
-          active={nav === "engine"}
+          active={nav === "plugins" || nav === "engine"}
           collapsed={collapsed}
           shortcut="3"
-          onClick={() => onNav("engine")}
+          onClick={() => onNav("plugins")}
         />
         {extensions.map((item) => (
           <NavItem

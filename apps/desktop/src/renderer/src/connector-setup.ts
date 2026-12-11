@@ -1,0 +1,102 @@
+import {
+  connectorFieldInvalid,
+  connectorFieldMissing,
+  connectorFormPayload,
+  initialConnectorValues,
+} from "./connector-form.ts";
+import { catalogInstallConfirm, matchesCatalogFieldWhen } from "./connector-install-guard.ts";
+import type { ConnectorCatalogItem, ConnectorPrerequisite, ConnectorSetupStep } from "./types.ts";
+
+export type CliPhase = "missing" | "signed_out" | "ready";
+
+export type ConnectionSetupPlan =
+  | { action: "install"; config: Record<string, unknown> }
+  | { action: "guide"; steps: ConnectorSetupStep[] };
+
+/** Default config is enough when every visible required field and check already passes. */
+export function connectionSetupPlan(kind: ConnectorCatalogItem): ConnectionSetupPlan {
+  const values = initialConnectorValues(kind.fields);
+  const visibleFields = kind.fields.filter((field) =>
+    matchesCatalogFieldWhen(field.visible_when, values),
+  );
+  const missing = visibleFields.some((field) => connectorFieldMissing(field, values[field.key]));
+  const invalid = visibleFields.some((field) => connectorFieldInvalid(field, values[field.key]));
+  const blocked = (kind.prerequisites ?? [])
+    .filter((item) => matchesCatalogFieldWhen(item.visible_when, values))
+    .some((item) => item.required && !item.ready);
+  const needsAck = catalogInstallConfirm(kind, values) !== undefined;
+  const steps = visibleSetupSteps(kind.setup_steps ?? [], values, kind.prerequisites ?? []);
+  const waiting = steps.some((step) => step.when_phase === "missing" || step.when_phase === "signed_out");
+  if (!missing && !invalid && !blocked && !needsAck && !waiting) {
+    return { action: "install", config: connectorFormPayload(kind.fields, values) };
+  }
+  return { action: "guide", steps };
+}
+
+/** Install the CLI only while it is missing. Once it is installed, keep the sign-in step until login succeeds. */
+export function cliPhase(items: ConnectorPrerequisite[]): CliPhase | undefined {
+  const local = items.filter((item) => item.kind === "local_service" && item.phase);
+  if (local.some((item) => item.phase === "missing")) return "missing";
+  if (local.some((item) => item.phase === "signed_out")) return "signed_out";
+  if (local.length > 0 && local.every((item) => item.phase === "ready")) return "ready";
+  return undefined;
+}
+
+export function visibleSetupSteps(
+  steps: ConnectorSetupStep[],
+  values: Record<string, unknown>,
+  phaseOrPrerequisites?: CliPhase | ConnectorPrerequisite[],
+): ConnectorSetupStep[] {
+  const prerequisites = Array.isArray(phaseOrPrerequisites)
+    ? phaseOrPrerequisites.filter((item) => matchesCatalogFieldWhen(item.visible_when, values))
+    : [];
+  const fallback = Array.isArray(phaseOrPrerequisites) ? cliPhase(prerequisites) : phaseOrPrerequisites;
+  return steps.filter((step) => {
+    if (!matchesCatalogFieldWhen(step.visible_when, values)) return false;
+    if (step.when_service) {
+      const item = prerequisites.find((entry) => entry.key === step.when_service);
+      if (!item) return false;
+      if (!step.when_phase) return true;
+      return !item.phase || item.phase === step.when_phase;
+    }
+    const phase = fallback;
+    if (step.when_phase) {
+      return !phase || phase === step.when_phase;
+    }
+    const role = setupCommandRole(step.command);
+    if (!role) return true;
+    if (phase === "ready") return false;
+    if (phase === "missing") return role === "install";
+    if (phase === "signed_out") return role === "login";
+    return true;
+  });
+}
+
+function setupCommandRole(command: string | undefined): "install" | "login" | null {
+  const text = command?.trim() ?? "";
+  if (!text) return null;
+  if (/\bauth login\b/.test(text)) return "login";
+  if (/\b(?:npm|npx|pnpm|yarn|brew)\b/.test(text) && /\binstall\b/.test(text)) return "install";
+  return null;
+}
+
+export function setupTerminalScript(steps: ConnectorSetupStep[], done: string): string | null {
+  const lines = ["set -e"];
+  let commands = 0;
+  steps.forEach((step, index) => {
+    const title = step.title.replace(/[\r\n\0]/g, " ").trim();
+    if (title) lines.push(`printf '%s\\n' ${shellSingle(`${index + 1}. ${title}`)}`);
+    const command = step.command?.trim();
+    if (!command || /[\r\n\0]/.test(command)) return;
+    lines.push(command);
+    commands += 1;
+  });
+  if (commands === 0) return null;
+  const closing = done.replace(/[\r\n\0]/g, " ").trim();
+  if (closing) lines.push(`printf '%s\\n' ${shellSingle(closing)}`);
+  return lines.join("\n");
+}
+
+function shellSingle(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}

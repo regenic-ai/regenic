@@ -55,6 +55,60 @@ describe("kernel ready wait", () => {
     assert.ok(probes >= 2);
   });
 
+  it("M1-6.23 桌面端等待一个持续 booting、阶段有进展的内核超过 30 秒", async () => {
+    let now = 0;
+    const seen: string[] = [];
+    await waitForPersonalKernel({
+      origin: "http://127.0.0.1:4370",
+      intervalMs: 1_000,
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+      onBooting: (progress) => seen.push(progress),
+      probe: async () =>
+        now < 45_000 ? { booting: `migrating|@acme/demo|${Math.floor(now / 10_000)}` } : "personal",
+    });
+    assert.ok(now >= 45_000);
+    assert.equal(seen.length, 5);
+  });
+
+  it("M1-6.38 /health 不响应 45 秒", async () => {
+    let now = 0;
+    await waitForPersonalKernel({
+      origin: "http://127.0.0.1:4370",
+      intervalMs: 1_000,
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+      probe: async () => (now < 45_000 ? "none" : "personal"),
+    });
+    assert.ok(now >= 45_000);
+  });
+
+  it("M1-6.39 /health 不响应超过 60 秒", async () => {
+    let now = 0;
+    let probes = 0;
+    await assert.rejects(
+      () =>
+        waitForPersonalKernel({
+          origin: "http://127.0.0.1:4370",
+          intervalMs: 1_000,
+          now: () => now,
+          sleep: async (ms) => {
+            now += ms;
+          },
+          probe: async () => {
+            probes += 1;
+            return probes <= 3 ? { booting: "migrating|@acme/demo|1" } : "none";
+          },
+        }),
+      /did not become ready \(last probe: none\)/,
+    );
+    assert.ok(now >= 62_000 && now < 64_000);
+  });
+
   it("reads database_path from a personal engine", async () => {
     const server = createServer((request, response) => {
       if (request.url?.startsWith("/v1/me/engine")) {

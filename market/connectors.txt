@@ -1,2 +1,8 @@
-# Official Regenic connector packages
+# Official Regenic plugin packages
 @regenic/connector-github-copilot
+@regenicapi/cursor-connector
+@regenicapi/dingtalk-connector
+@regenicapi/dsh-connector
+@regenicapi/feishu-connector
+@regenicapi/server-app-connector
+@regenicapi/regenic-insights

@@ -12,9 +12,11 @@ import {
 } from "@regenic/domain";
 import {
   BUILTIN_CONNECTOR_SPECS,
-  builtinChannelDrivers,
+  builtinDriverBindings,
   builtinTaskExecutors,
 } from "@regenic/connector-host";
+import { managedLoadPathsSync } from "@regenic/plugin-manager";
+import { shareHostModules } from "./plugin-host-modules";
 
 const nodeRequire = createRequire(__filename);
 const DEFAULT_CATALOG_ORDER = 1_000;
@@ -103,13 +105,25 @@ export interface PluginInventoryItem {
  * - REGENIC_CRM_CONNECTOR: same, kept for existing deploys
  * - REGENIC_PLUGIN_DIR: directory of packages (each child with package.json)
  */
+/** Off hides the old env-plugin loader and loose plugin-directory scan. Managed installs still load. */
+export function legacyPluginsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.REGENIC_LEGACY_PLUGINS?.trim().toLowerCase();
+  return value !== "off" && value !== "0" && value !== "false";
+}
+
+/** The four connectors that used to ship inside the kernel. Explicitly on only. */
+export function builtinPluginsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.REGENIC_LEGACY_PLUGINS?.trim().toLowerCase();
+  return value === "on" || value === "1" || value === "true";
+}
+
 export function createChannelDriverRegistry(
   env: NodeJS.ProcessEnv = process.env,
 ): ChannelDriverRegistry {
   completePendingMarketRemovals(env);
   completePendingMarketVersionChanges(env);
   const registry = new ChannelDriverRegistry();
-  for (const driver of firstPartyChannelDrivers()) {
+  for (const driver of firstPartyChannelDrivers(env)) {
     registry.register(driver);
   }
   for (const driver of extraChannelDrivers(env)) {
@@ -132,7 +146,7 @@ export function createExecutorPluginRegistry(
   env: NodeJS.ProcessEnv = process.env,
 ): LocalExecutorPluginRegistry {
   const registry = new LocalExecutorPluginRegistry();
-  for (const plugin of firstPartyTaskExecutors()) {
+  for (const plugin of firstPartyTaskExecutors(env)) {
     registry.register(plugin);
   }
   for (const plugin of extraTaskExecutors(env)) {
@@ -154,11 +168,17 @@ export function createExecutorPluginRegistry(
   return registry;
 }
 
-export function firstPartyChannelDrivers(): ChannelDriver[] {
+export function firstPartyChannelDrivers(env: NodeJS.ProcessEnv = process.env): ChannelDriver[] {
+  if (!builtinPluginsEnabled(env)) {
+    return [];
+  }
   return firstPartyPlugins().drivers;
 }
 
-export function firstPartyTaskExecutors(): TaskExecutor[] {
+export function firstPartyTaskExecutors(env: NodeJS.ProcessEnv = process.env): TaskExecutor[] {
+  if (!builtinPluginsEnabled(env)) {
+    return [];
+  }
   return firstPartyPlugins().executors;
 }
 
@@ -212,6 +232,9 @@ export function extraPlugins(
  * Registers only new connector_type / executor source values.
  * Does not unload or replace a driver that is already in the registry.
  */
+export const UNLOADED_CONNECTOR_REGISTRATION =
+  "This connector was unloaded. Restart Regenic before it can be registered again.";
+
 export function loadNewExtraPlugins(
   drivers: ChannelDriverRegistry,
   executors: LocalExecutorPluginRegistry,
@@ -221,15 +244,21 @@ export function loadNewExtraPlugins(
   executors: string[];
   registeredDrivers: string[];
   registeredExecutors: string[];
+  retiredDrivers: string[];
 } {
   const addedDrivers: string[] = [];
   const addedExecutors: string[] = [];
   const registeredDrivers: string[] = [];
   const registeredExecutors: string[] = [];
+  const retiredDrivers: string[] = [];
   const extra = extraPlugins(env);
   for (const driver of extra.drivers) {
     const spec = extraDriverSpecByObject.get(driver);
     if (!spec) continue;
+    if (drivers.isRetired(driver.connector_type)) {
+      retiredDrivers.push(driver.connector_type);
+      continue;
+    }
     if (drivers.has(driver.connector_type)) {
       if (extraDriverOwnerByType.get(driver.connector_type) === spec) {
         registeredDrivers.push(driver.connector_type);
@@ -237,6 +266,10 @@ export function loadNewExtraPlugins(
       continue;
     }
     drivers.register(driver);
+    if (!drivers.has(driver.connector_type)) {
+      retiredDrivers.push(driver.connector_type);
+      continue;
+    }
     extraDriverOwnerByType.set(driver.connector_type, spec);
     addedDrivers.push(driver.connector_type);
     registeredDrivers.push(driver.connector_type);
@@ -263,6 +296,7 @@ export function loadNewExtraPlugins(
     executors: addedExecutors,
     registeredDrivers,
     registeredExecutors,
+    retiredDrivers,
   };
 }
 
@@ -293,6 +327,7 @@ export function retryMarketPluginRegistration(
   const registeredExecutorSources: string[] = [];
   for (const driver of loaded.drivers) {
     extraDriverSpecByObject.set(driver, spec);
+    if (drivers.isRetired(driver.connector_type)) continue;
     if (drivers.has(driver.connector_type)) {
       if (extraDriverOwnerByType.get(driver.connector_type) === spec) {
         registeredDriverTypes.push(driver.connector_type);
@@ -300,6 +335,7 @@ export function retryMarketPluginRegistration(
       continue;
     }
     drivers.register(driver);
+    if (!drivers.has(driver.connector_type)) continue;
     extraDriverOwnerByType.set(driver.connector_type, spec);
     registeredDriverTypes.push(driver.connector_type);
   }
@@ -331,16 +367,17 @@ export function firstPartyPlugins(
   kernelPackageJson?: string,
 ): LoadedPlugins {
   if (!kernelPackageJson) {
-    const drivers = builtinChannelDrivers();
+    const bindings = builtinDriverBindings();
+    const drivers = bindings.map((item) => item.driver);
     const executors = builtinTaskExecutors();
-    for (let index = 0; index < BUILTIN_CONNECTOR_SPECS.length; index += 1) {
-      const spec = BUILTIN_CONNECTOR_SPECS[index]!;
-      const driver = drivers[index];
+    const driverBySpec = new Map(bindings.map((item) => [item.spec, item.driver]));
+    for (const spec of BUILTIN_CONNECTOR_SPECS) {
+      const driver = driverBySpec.get(spec);
       recordInventory(spec, undefined, "first_party", {
         status: "loaded",
         drivers: driver ? [driver.connector_type] : [],
         executors:
-          spec === "@regenic/dsh-connector"
+          spec === "@regenicapi/dsh-connector"
             ? executors.flatMap((executor) => {
                 const source = executor.catalog().source?.trim();
                 return source ? [source] : [];
@@ -710,6 +747,9 @@ function readPluginPackage(spec: string): PluginPackage | undefined {
 }
 
 function explicitPluginSpecs(env: NodeJS.ProcessEnv): string[] {
+  if (!legacyPluginsEnabled(env)) {
+    return [];
+  }
   const specs: string[] = [];
   for (const key of ["REGENIC_CHANNEL_PLUGIN", "REGENIC_CRM_CONNECTOR"]) {
     const spec = env[key]?.trim();
@@ -725,15 +765,23 @@ function pluginDirSpecs(env: NodeJS.ProcessEnv): string[] {
   if (!pluginDir || !existsSync(pluginDir)) {
     return [];
   }
+  shareHostModules(pluginDir);
   const specs: string[] = [];
-  for (const entry of readdirSync(pluginDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) {
-      continue;
+  if (legacyPluginsEnabled(env)) {
+    for (const entry of readdirSync(pluginDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) {
+        continue;
+      }
+      const child = path.join(pluginDir, entry.name);
+      if (existsSync(path.join(child, "package.json"))) {
+        specs.push(child);
+      }
     }
-    const child = path.join(pluginDir, entry.name);
-    if (existsSync(path.join(child, "package.json"))) {
-      specs.push(child);
-    }
+  }
+  try {
+    specs.push(...managedLoadPathsSync(pluginDir));
+  } catch (error) {
+    console.warn("regenic plugins: cannot read managed plugin state", error);
   }
   return specs;
 }

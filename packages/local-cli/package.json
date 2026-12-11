@@ -24,8 +24,9 @@
     "@regenic/embedding-provider": "workspace:*",
     "@regenic/lexical-index": "workspace:*",
     "@regenic/plugin-host": "workspace:*",
+    "@regenic/plugin-manager": "workspace:*",
     "@regenic/vector-index": "workspace:*",
-    "@regenic/dsh-connector": "workspace:*",
+    "@regenicapi/dsh-connector": "workspace:*",
     "@regenic/model-provider": "workspace:*"
   },
   "devDependencies": {

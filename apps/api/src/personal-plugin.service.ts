@@ -1,10 +1,13 @@
 import { watch, type FSWatcher } from "node:fs";
+import { bootedPluginSystem, pluginDataVersionsPath } from "./plugin-boot";
 import {
   Inject,
   Injectable,
+  Optional,
   ConflictException,
   NotFoundException,
   OnModuleDestroy,
+  forwardRef,
 } from "@nestjs/common";
 import {
   ChannelDriverRegistry,
@@ -12,29 +15,53 @@ import {
 } from "@regenic/domain";
 import {
   ensurePluginDirectory,
-  beginMarketVersionChange,
   listPluginInventory,
   loadNewExtraPlugins,
-  marketVersionHistory,
-  markMarketVersionChangePending,
-  markMarketPluginRemovalPending,
+  UNLOADED_CONNECTOR_REGISTRATION,
+  resolvePluginDirectory,
   retryMarketPluginRegistration as retryPluginRegistration,
-  type MarketVersionChange,
 } from "./channel-plugins";
+import { loadEnv } from "@regenic/config";
+import {
+  PluginError,
+  PluginSystem,
+  appPluginInstallError,
+  deploymentMode,
+  identityKeys,
+  localRequestRejection,
+  readManifest,
+  resolvePluginDataRoot,
+  type DeploymentMode,
+  type NpmInstallOrigin,
+} from "@regenic/plugin-manager";
+import { AppHostService } from "./app-host.service";
+import { ownersFromInventory, publishConnectorOwners } from "./plugin-installation-owner";
 
 const WATCH_DEBOUNCE_MS = 400;
+
+export interface ManagedRuntime {
+  status: string;
+  error: string | null;
+  connector_types: string[];
+  executors: string[];
+}
 
 @Injectable()
 export class PersonalPluginService implements OnModuleDestroy {
   private watcher: FSWatcher | undefined;
   private debounce: ReturnType<typeof setTimeout> | undefined;
   private started = false;
+  private managed: PluginSystem | undefined;
+  private managedError: string | undefined;
 
   constructor(
     @Inject(ChannelDriverRegistry)
     private readonly drivers: ChannelDriverRegistry,
     @Inject(LocalExecutorPluginRegistry)
     private readonly executors: LocalExecutorPluginRegistry,
+    @Optional()
+    @Inject(forwardRef(() => AppHostService))
+    private readonly appHost?: AppHostService,
   ) {}
 
   startAfterListen(env: NodeJS.ProcessEnv = process.env): void {
@@ -43,10 +70,161 @@ export class PersonalPluginService implements OnModuleDestroy {
     }
     this.started = true;
     this.watchPluginDir(env);
+    void this.startManaged(env);
+  }
+
+  cliToken(): Promise<string | null> {
+    return this.managed?.cliToken() ?? Promise.resolve(null);
+  }
+
+  deployment(env: NodeJS.ProcessEnv = process.env): DeploymentMode {
+    return deploymentMode(env, loadEnv().LISTEN_HOST);
+  }
+
+  rejectProxied(headers: Record<string, string | string[] | undefined>, host?: string): string | null {
+    return localRequestRejection(this.deployment(), headers, host);
+  }
+
+  managedState() {
+    if (!this.managed) {
+      return { available: false, error: this.managedError ?? "plugin manager is not running", plugins: {} };
+    }
+    return this.managed.list().then((plugins) => ({
+      available: true,
+      deployment: this.deployment(),
+      plugins,
+    }));
+  }
+
+  async installDirectory(
+    source: string,
+    mode: "copy" | "link",
+    origin?: NpmInstallOrigin,
+  ) {
+    const system = this.requireManaged();
+    const manifest = await readManifest(source).catch(() => null);
+    const blocked = manifest ? appPluginInstallError(manifest.kind, this.deployment()) : null;
+    if (blocked) {
+      throw new ConflictException({ error: { code: blocked.code, message: blocked.message } });
+    }
+    const entry = await system.installFromDirectory(source, mode, origin);
+    this.reload();
+    await this.appHost?.sync();
+    return entry;
+  }
+
+  async cancelManaged(id: string) {
+    await this.requireManaged().cancel(id);
+    this.reload();
+  }
+
+  async rollbackManaged(id: string, confirmed = false) {
+    try {
+      await this.requireManaged().rollback(id, confirmed);
+    } catch (error) {
+      if (error instanceof PluginError) {
+        throw new ConflictException({
+          error: { code: error.code, message: error.message },
+        });
+      }
+      throw error;
+    }
+    this.reload();
+  }
+
+  async uninstallManaged(id: string, purge: boolean) {
+    const runtime = this.runtime(id);
+    await this.requireManaged().uninstall(id, purge);
+    this.retireDrivers(runtime?.connector_types ?? []);
+    await this.appHost?.sync();
+  }
+
+  async setManagedEnabled(id: string, enabled: boolean) {
+    const runtime = this.runtime(id);
+    const entry = await this.requireManaged().setEnabled(id, enabled);
+    if (enabled) {
+      this.reload();
+    } else {
+      this.retireDrivers(runtime?.connector_types ?? []);
+    }
+    await this.appHost?.sync();
+    return entry;
+  }
+
+  private requireManaged(): PluginSystem {
+    if (!this.managed) {
+      throw new ConflictException({
+        error: { code: "plugin_manager_unavailable", message: this.managedError ?? "plugin manager is not running" },
+      });
+    }
+    return this.managed;
+  }
+
+  private async startManaged(env: NodeJS.ProcessEnv): Promise<void> {
+    try {
+      const pluginDir = resolvePluginDirectory(env);
+      if (!pluginDir) {
+        return;
+      }
+      const booted = bootedPluginSystem();
+      if (booted.system) {
+        this.managed = booted.system;
+        this.managedError = undefined;
+        await this.rememberInstanceTypes();
+        await this.appHost?.sync();
+        return;
+      }
+      if (booted.error) {
+        this.managedError = booted.error;
+        return;
+      }
+      const system = new PluginSystem({
+        pluginDir,
+        dataRoot: resolvePluginDataRoot(env, pluginDir),
+        databasePath: pluginDataVersionsPath(env, pluginDir),
+        deployment: this.deployment(env),
+      });
+      try {
+        await system.start("kernel");
+        this.managed = system;
+        this.managedError = undefined;
+        await this.rememberInstanceTypes();
+        await this.appHost?.sync();
+      } catch (error) {
+        system.close();
+        this.managedError = error instanceof Error ? error.message : String(error);
+        console.warn("regenic plugins: manager did not start", this.managedError);
+      }
+    } finally {
+      publishConnectorOwners(ownersFromInventory(listPluginInventory()));
+    }
   }
 
   list() {
     return listPluginInventory();
+  }
+
+  /** What the old loader registered for this package in the running kernel. */
+  runtime(id: string, aliases: readonly string[] = []): ManagedRuntime | null {
+    const keys = new Set(identityKeys({ id, aliases }));
+    const item = this.list().find((candidate) => {
+      const name = candidate.package_name?.trim();
+      const spec = candidate.spec?.trim();
+      return (name && keys.has(name)) || (spec && keys.has(spec));
+    });
+    if (!item) {
+      return null;
+    }
+    return {
+      status: item.status,
+      error: item.error,
+      connector_types: [...item.drivers],
+      executors: [...item.executors],
+    };
+  }
+
+  managedPluginDirectory(env: NodeJS.ProcessEnv = process.env): string | null {
+    return resolvePluginDirectory(env);
   }
 
   retryMarketRegistration(packageName: string, env: NodeJS.ProcessEnv = process.env) {
@@ -78,7 +256,9 @@ export class PersonalPluginService implements OnModuleDestroy {
     const registeredDriverTypes = result?.registeredDriverTypes ?? [];
     const executorSources = result?.executorSources ?? [];
     const registeredExecutorSources = result?.registeredExecutorSources ?? [];
-    const registered = plugin?.status === "loaded" &&
+    const needsRestart = driverTypes.some((type) => this.drivers.isRetired(type));
+    const registered = !needsRestart &&
+      plugin?.status === "loaded" &&
       !plugin.error &&
       driverTypes.length > 0 &&
       registeredDriverTypes.length === driverTypes.length &&
@@ -94,8 +274,10 @@ export class PersonalPluginService implements OnModuleDestroy {
       registered_executor_sources: registeredExecutorSources,
       error: registered
         ? null
-        : plugin?.error ??
-          "One or more connector types or executor sources are already registered by another plugin.",
+        : needsRestart
+          ? UNLOADED_CONNECTOR_REGISTRATION
+          : plugin?.error ??
+            "One or more connector types or executor sources are already registered by another plugin.",
     };
   }
 
@@ -105,30 +287,35 @@ export class PersonalPluginService implements OnModuleDestroy {
     }
   }
 
-  markMarketRemovalPending(
-    packageName: string,
-    env: NodeJS.ProcessEnv = process.env,
-  ): string[] {
-    const connectorTypes = markMarketPluginRemovalPending(packageName, env);
-    this.retireDrivers(connectorTypes);
-    return connectorTypes;
-  }
-
-  marketVersionHistory(packageName: string, env: NodeJS.ProcessEnv = process.env) {
-    const directory = ensurePluginDirectory(env);
-    return directory ? marketVersionHistory(packageName, directory) : [];
-  }
-
-  beginMarketVersionChange(
-    change: MarketVersionChange,
-    env: NodeJS.ProcessEnv = process.env,
-  ): void {
-    beginMarketVersionChange(change, env);
-    markMarketVersionChangePending(
-      change.package_name,
-      change.to_version,
-      change.operation,
-    );
+  /** Writes loaded connector_type ids onto plugin state so the traffic gate can match installations. */
+  private async rememberInstanceTypes(): Promise<void> {
+    let owners = ownersFromInventory(listPluginInventory());
+    const system = this.managed;
+    if (system) {
+      const installed = await system.list();
+      owners = owners.map((owner) => {
+        const match = Object.entries(installed).find(([id, item]) =>
+          id === owner.id || (item.aliases ?? []).includes(owner.id)
+        );
+        if (!match) {
+          return owner;
+        }
+        const [id, entry] = match;
+        const aliases = [...new Set([...(entry.aliases ?? []), owner.id === id ? undefined : owner.id].filter((item): item is string => Boolean(item)))];
+        return aliases.length > 0 ? { ...owner, id, aliases } : { ...owner, id };
+      });
+    }
+    publishConnectorOwners(owners);
+    if (!system) return;
+    const records: Record<string, string[]> = {};
+    for (const owner of owners) {
+      records[owner.id] = [...owner.types];
+    }
+    try {
+      await system.noteInstanceTypes(records);
+    } catch (error) {
+      console.warn("regenic plugins: did not record connector types", error);
+    }
   }
 
   reload(env: NodeJS.ProcessEnv = process.env) {
@@ -144,6 +331,11 @@ export class PersonalPluginService implements OnModuleDestroy {
         `regenic extra connector: loaded ${loaded.drivers.join(", ") || "—"} / ${loaded.executors.join(", ") || "—"}`,
       );
     }
+    if (loaded.retiredDrivers.length > 0) {
+      console.info(`regenic extra connector: ${UNLOADED_CONNECTOR_REGISTRATION} (${loaded.retiredDrivers.join(", ")})`);
+    }
+    void this.rememberInstanceTypes();
+    void this.appHost?.sync();
     return {
       loaded_drivers: loaded.drivers,
       registered_drivers: loaded.registeredDrivers,
@@ -164,6 +356,11 @@ export class PersonalPluginService implements OnModuleDestroy {
 
   onModuleDestroy(): void {
     this.stopBackground();
+    const managed = this.managed;
+    this.managed = undefined;
+    if (managed) {
+      void managed.requestStop("ready").finally(() => managed.close());
+    }
   }
 
   private watchPluginDir(env: NodeJS.ProcessEnv): void {

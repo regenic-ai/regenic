@@ -285,6 +285,9 @@ export type ConnectorInstallationStatus =
   | "disabled"
   | "needs_attention";
 
+/** An installation whose connector type has no loaded plugin. Data stays; sync does not run. */
+export const PLUGIN_MISSING_MARK = "插件缺失";
+
 export interface ConnectorInstallation {
   id: string;
   org_id: string;
@@ -292,6 +295,10 @@ export interface ConnectorInstallation {
   status: ConnectorInstallationStatus;
   config: Record<string, JsonValue>;
   credentials_ref?: string;
+  /** Package that registered connector_type when this installation was created or backfilled. */
+  plugin_id?: string;
+  /** Set when no loaded plugin owns connector_type. Status stays enabled, disabled, or needs_attention. */
+  plugin_mark?: typeof PLUGIN_MISSING_MARK;
   created_at: string;
   updated_at: string;
 }
@@ -303,5 +310,6 @@ export interface NewConnectorInstallation {
   status: ConnectorInstallationStatus;
   config: Record<string, JsonValue>;
   credentials_ref?: string;
+  plugin_id?: string;
   created_at: string;
 }

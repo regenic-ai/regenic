@@ -70,10 +70,12 @@ export function SettingsPage({
   onChanged,
   onStoreCleared,
   onKernelChanged,
+  onOpenPlugins,
 }: {
   onChanged: () => Promise<void>;
   onStoreCleared: () => Promise<void>;
   onKernelChanged: () => Promise<void>;
+  onOpenPlugins: () => void;
 }) {
   const { locale, setLocale, t } = useLocale();
   const [mode, setMode] = useState<KernelMode>("local");
@@ -448,6 +450,10 @@ export function SettingsPage({
               ))}
             </div>
           ))}
+          <div className="settings-nav-group">
+            <span className="settings-nav-label">{t("plugins.nav")}</span>
+            <button type="button" onClick={onOpenPlugins}>{t("plugins.nav")}</button>
+          </div>
         </nav>
 
         <div className="settings-sections">
@@ -973,6 +979,7 @@ function ExtensionSettings() {
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
+    managed?: boolean;
   }>>([]);
   const reasonText = (reason?: string) =>
     reason && isMessageKey(reason) ? t(reason) : reason;
@@ -996,7 +1003,9 @@ function ExtensionSettings() {
           <li key={`${item.id}:${item.reason ?? item.status}`}>
             <span>{item.name}</span>
             <span className="muted">{item.status === "ready" ? t("extension.running") : item.status === "unavailable" ? reasonText(item.reason) ?? t("extension.unavailable") : t("extension.starting")}</span>
-            {item.id.startsWith("duplicate:") ? null : (
+            {item.managed ? (
+              <span className="muted">{t("extension.managedHint")}</span>
+            ) : item.id.startsWith("duplicate:") ? null : (
               <button type="button" className="ghost" onClick={() => void window.regenic.removeExtension(item.id)}>
                 {t("extension.remove")}
               </button>

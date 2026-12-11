@@ -724,6 +724,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       REGENIC_PLUGIN_DIR: join(root, "plugins"),
       REGENIC_CHANNEL_PLUGIN: undefined,
       REGENIC_CRM_CONNECTOR: undefined,
+      REGENIC_LEGACY_PLUGINS: "on",
       PORT: "4370",
       LISTEN_HOST: "127.0.0.1",
     });

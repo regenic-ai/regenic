@@ -1,36 +1,381 @@
 {
-  "format": 1,
+  "format": 2,
   "title": "Regenic Connectors",
-  "connectors": [
+  "registries": {
+    "npm": "https://registry.npmjs.org/"
+  },
+  "featured": [],
+  "categories": [],
+  "plugins": [
     {
-      "name": "@regenic/connector-github-copilot",
-      "title": "GitHub Copilot CLI",
-      "description": "Regenic connector for GitHub Copilot CLI SDK task sessions",
+      "id": "@regenic/connector-github-copilot",
+      "kind": "connector",
+      "name": "GitHub Copilot CLI",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "Regenic connector for GitHub Copilot CLI SDK task sessions",
+      "categories": [],
       "keywords": [],
       "versions": [
         {
           "version": "0.1.1",
           "published_at": "2026-11-05T11:06:33.370Z",
-          "engines_regenic": "1.0",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "GitHub Copilot CLI SDK task sessions.",
+          "permissions": [],
           "integrity": "sha512-NY2ALIaixWDZ6D3t0/8i+gkmG8HOHc2bZ9e4AOMv9lN+uwV6pO0v57HSKKtfm25rcxb1pJZg7RYsndLRG3PLBw==",
-          "driver_exports": [
-            "githubCopilotSessionDriver"
-          ],
-          "executor_exports": [
-            "githubCopilotTaskExecutor"
-          ]
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "githubCopilotSessionDriver"
+            ],
+            "executors": [
+              "githubCopilotTaskExecutor"
+            ]
+          }
         },
         {
           "version": "0.1.0",
           "published_at": "2026-11-05T08:56:52.949Z",
-          "engines_regenic": "1.0",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "GitHub Copilot CLI SDK task sessions.",
+          "permissions": [],
           "integrity": "sha512-Aqa/wBeawtSWM1cu2cCkfmGJ42/YtEyVFOfJ4x07tpl0wMBLr9TxeecutQSATt5U4MlXz3AxgFHgRu+7TN5rxg==",
-          "driver_exports": [
-            "githubCopilotSessionDriver"
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "githubCopilotSessionDriver"
+            ],
+            "executors": [
+              "githubCopilotTaskExecutor"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "@regenicapi/cursor-connector",
+      "kind": "connector",
+      "name": "Cursor",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "Regenic connector for Cursor: open a local Cursor agent session from the inbox.",
+      "categories": [],
+      "keywords": [],
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:09:13.032Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "首个独立发布版本：从 Regenic 内核拆出，通过应用市场按 npm 包安装。",
+          "permissions": [],
+          "integrity": "sha512-y2dTrxkZmFwxhaCGDxh69mcc/psWmJWQZ+l1T72xrZvvE3pkT+MNTtmK0OmfEEJon7SBvaawSra3Ax5UZWftSQ==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "cursorAgentDriver"
+            ],
+            "executors": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "@regenicapi/dingtalk-connector",
+      "kind": "connector",
+      "name": "DingTalk",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "DingTalk chat connector for Regenic. User-level history and replies through dws.",
+      "categories": [],
+      "keywords": [],
+      "homepage": "https://github.com/regenic-ai/dingtalk-connector#readme",
+      "versions": [
+        {
+          "version": "0.1.1",
+          "published_at": "2026-12-11T06:39:33.781Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "准备步骤由包声明：`dws` 未安装时只显示安装，已安装但未登录时只显示登录。",
+          "permissions": [],
+          "integrity": "sha512-Wpbm2Z7YsxdyqkHEf7Ke8OvjqE3l9dh+yR6TSjwhPD1kupKzW4UUHjRsKecjcGt3EZ2Oie/blwn+v9oNI0aguQ==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "dingtalkChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:07:15.689Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "首个发布版本：以登录用户身份通过 dws 同步钉钉群聊和单聊历史，并以本人身份回复、发送图片和文件。",
+          "permissions": [],
+          "integrity": "sha512-NyN00CkFA/ux4jojfMBKbbn6nqzkSVE31pBjhMtoRiC+N7chitdQ8lAtMUDPXHTClN1B0G47pxnU/iKTpwvkmg==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "dingtalkChatDriver"
+            ],
+            "executors": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "@regenicapi/dsh-connector",
+      "kind": "connector",
+      "name": "DSH",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "Regenic connector for DSH: sync every DSH session into the inbox and hand work to DSH as an Agent.",
+      "categories": [],
+      "keywords": [],
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "versions": [
+        {
+          "version": "0.1.2",
+          "published_at": "2026-12-11T06:58:30.661Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "安装步骤指定 `@deepseek-ai/dsh@0.2.2-rc.5`。版本不对时重新安装；dsh web 要求 token 时先打开表单填写，不再直接建连接。",
+          "permissions": [],
+          "integrity": "sha512-Kz1ioxYyy1gKLz1XR22uLoL1FjFoFZxbeR+aOh9qUAr5spQvaTbLb45Gb+zf9Z27fi99qN72gYMaKYmBGI0xKw==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "dshSessionDriver"
+            ],
+            "executors": [
+              "dshTaskExecutor"
+            ]
+          }
+        },
+        {
+          "version": "0.1.1",
+          "published_at": "2026-12-11T06:39:59.447Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "本机还没有 `dsh` 时才显示安装步骤。",
+          "permissions": [],
+          "integrity": "sha512-RdpanKkyYf5mNc8QkoZYeh1qbTqrmGMczPE9gUgKLgLLKflh3Pq5G54N4aVpe9aRIgy7sCPGcp6Puu/Lvaaq4g==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "dshSessionDriver"
+            ],
+            "executors": [
+              "dshTaskExecutor"
+            ]
+          }
+        },
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:06:32.161Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "首个独立发布版本：从 Regenic 内核拆出，通过应用市场按 npm 包安装。",
+          "permissions": [],
+          "integrity": "sha512-lEGDV+V6n++Og7Q1r238wDr6ZheVnq+GnZA0OZemMxgoO7fIGAzT+I1cE4QejYZ11Eyqd/22ZI8jPEx7CNcVAQ==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "dshSessionDriver"
+            ],
+            "executors": [
+              "dshTaskExecutor"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "@regenicapi/feishu-connector",
+      "kind": "connector",
+      "name": "Feishu",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "Regenic connector for Feishu (Lark): sync chats as the signed-in user through lark-cli and send replies back.",
+      "categories": [],
+      "keywords": [],
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "versions": [
+        {
+          "version": "0.1.1",
+          "published_at": "2026-12-11T06:41:02.726Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "准备步骤由包声明：`lark-cli` 未安装时只显示安装，已安装但未登录时只显示登录。",
+          "permissions": [],
+          "integrity": "sha512-ukAXb7k9vZtuZvL7ct+xG0j48Clz7KPyAiE/MmG+e87juc1UIImCa6GQi9hoJj+P4vgM2Fz6sFc5FkuAAD2vqA==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "feishuChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:10:07.458Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "首个独立发布版本：从 Regenic 内核拆出，通过应用市场按 npm 包安装。",
+          "permissions": [],
+          "integrity": "sha512-p4Ppihiez9znTJQe7ZMq5RhmMNh86ourMzVmQmIjedjCs28KRPSkJ5eBFfnK8rfCDaW3G07yJnZyTMmHJN371Q==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "feishuChatDriver"
+            ],
+            "executors": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "@regenicapi/server-app-connector",
+      "kind": "connector",
+      "name": "Server app",
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "Regenic connector for team or self-hosted services that send messages to the inbox or work as an Agent.",
+      "categories": [],
+      "keywords": [],
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-10T13:07:27.985Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "首个独立发布版本：从 Regenic 内核拆出，通过应用市场按 npm 包安装。",
+          "permissions": [],
+          "integrity": "sha512-+gJ6y6snCrqL276DANU3WrcljpSndsC9BsY+n01t6eMvEdfWIoX9IkuM5u8uWbLVqmhF5Fbh1x59jXEsh+x8zQ==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "serverAppDriver"
+            ],
+            "executors": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "@regenicapi/regenic-insights",
+      "kind": "app",
+      "name": "观测统计",
+      "names": {
+        "en": "Insights",
+        "zh": "观测统计"
+      },
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "按连接器、规则和 Agent 统计同步量、运行结果和耗时。",
+      "categories": [
+        "analytics"
+      ],
+      "legacy_ids": [
+        "bioby.insights"
+      ],
+      "keywords": [
+        "dashboard",
+        "insights",
+        "regenic-plugin",
+        "统计"
+      ],
+      "homepage": "https://github.com/regenic-ai/regenic-insights#readme",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-11T05:57:26.384Z",
+          "channel": "stable",
+          "engines": {
+            "regenic": "1.0",
+            "page_bridge": "1",
+            "extension_protocol": "1"
+          },
+          "restart": "none",
+          "changelog_md": "- 观测统计作为应用插件发布。插件 ID 是 `@regenicapi/regenic-insights`，旧 ID `bioby.insights` 仍可用来迁移已有数据目录。\n- 侧栏页面、链路摘要和变更订阅与原来的 `regenic-extension.json` 一致。",
+          "permissions": [
+            "events:read",
+            "network:loopback"
           ],
-          "executor_exports": [
-            "githubCopilotTaskExecutor"
-          ]
+          "data_version": 1,
+          "integrity": "sha512-QVfJeEwZ+TfF5UzkgbvYrw0+MZFpAEf91Ut+L/A/6clyMQ7Bz8yVUriw0aJllDy8U7DQdXl7ThJNiTHKcwhDeQ==",
+          "registry": "npm",
+          "contributes": {
+            "pages": [
+              {
+                "id": "main",
+                "nav_label": "统计",
+                "path": "/"
+              }
+            ]
+          }
         }
       ]
     }

@@ -34,7 +34,7 @@ import {
 import { dshLiveHubFor } from "./dsh-session-live";
 import { loopbackHttpUrl, resolveOperatorDshBaseUrl } from "./dsh-url";
 import { dshLocaleTables } from "./locales";
-import { probeDshCatalog } from "./probe";
+import { DSH_CLI_INSTALL_COMMAND, probeDshCatalog } from "./probe";
 import {
   createDshSessionSyncSource,
   createDshWebSyncSource,
@@ -273,6 +273,13 @@ export const dshSessionDriver: ChannelDriver = {
             required: false,
             hint: "prereq.cluster.hint",
           },
+          {
+            kind: "local_service" as const,
+            key: "dsh-token",
+            label: "prereq.token",
+            required: false,
+            hint: "prereq.token.hint",
+          },
         ],
         setup_steps: [
           {
@@ -282,6 +289,8 @@ export const dshSessionDriver: ChannelDriver = {
           {
             title: "setup.token.title",
             body: "setup.token.body",
+            when_service: "dsh-token",
+            when_phase: "signed_out" as const,
           },
           {
             title: "setup.allSessions.title",
@@ -358,11 +367,23 @@ export const dshSessionDriver: ChannelDriver = {
           hint: "prereq.dshCli.hint",
           visible_when: { field: "transport", value: "cli" },
         },
+        {
+          kind: "local_service" as const,
+          key: "dsh-token",
+          label: "prereq.token",
+          required: false,
+          hint: "prereq.token.hint",
+          visible_when: { field: "transport", value: "web" },
+        },
       ],
       setup_steps: [
         {
           title: "setup.install.title",
           body: "setup.install.body",
+          command: DSH_CLI_INSTALL_COMMAND,
+          href: "https://www.npmjs.com/package/@deepseek-ai/dsh",
+          when_service: "dsh-cli",
+          when_phase: "missing" as const,
         },
         {
           title: "setup.web.title",
@@ -372,6 +393,8 @@ export const dshSessionDriver: ChannelDriver = {
         {
           title: "setup.token.title",
           body: "setup.token.body",
+          when_service: "dsh-token",
+          when_phase: "signed_out" as const,
           visible_when: { field: "transport", value: "web" },
         },
         {

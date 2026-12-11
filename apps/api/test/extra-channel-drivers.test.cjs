@@ -214,10 +214,10 @@ describe("extraChannelDrivers", () => {
 describe("first-party channel plugins", () => {
   it("discovers kernel dependencies that declare regenic.plugin", () => {
     assert.deepEqual(firstPartyPluginSpecs(), [
-      "@regenic/dsh-connector",
-      "@regenic/feishu-connector",
-      "@regenic/cursor-connector",
-      "@regenic/server-app-connector",
+      "@regenicapi/dsh-connector",
+      "@regenicapi/feishu-connector",
+      "@regenicapi/cursor-connector",
+      "@regenicapi/server-app-connector",
     ]);
   });
 
@@ -321,6 +321,46 @@ describe("first-party channel plugins", () => {
     }
   });
 
+  it("does not report a retired connector type as registered", () => {
+    const pluginDir = mkdtempSync(join(tmpdir(), "regenic-market-retired-"));
+    const packageName = `retired-market-${Date.now()}`;
+    const packageHash = createHash("sha256").update(packageName).digest("hex").slice(0, 24);
+    const packageDir = join(pluginDir, `market-${packageHash}`);
+    mkdirSync(packageDir);
+    writeFileSync(
+      join(packageDir, "package.json"),
+      extraManifest(packageName, { drivers: ["retiredDriver"] }),
+    );
+    writeFileSync(
+      join(packageDir, ".regenic-market-install.json"),
+      JSON.stringify({ package_name: packageName, version: "1.0.0" }),
+    );
+    writeFileSync(
+      join(packageDir, "index.cjs"),
+      `exports.retiredDriver = {
+        connector_type: "retired-market-driver",
+        source: "retired-market-driver",
+        install() { return { id: "1", org_id: "o", connector_type: "retired-market-driver", status: "enabled", config: {}, created_at: "" }; },
+      };`,
+    );
+    const env = { REGENIC_PLUGIN_DIR: pluginDir };
+    const drivers = createChannelDriverRegistry(env);
+    drivers.retire("retired-market-driver");
+    const plugins = new PersonalPluginService(drivers, new LocalExecutorPluginRegistry());
+    try {
+      const result = plugins.retryMarketRegistration(packageName, env);
+      assert.equal(result.registered, false);
+      assert.deepEqual(result.registered_driver_types, []);
+      assert.match(result.error, /Restart Regenic/);
+      assert.equal(drivers.has("retired-market-driver"), false);
+      const reloaded = loadNewExtraPlugins(drivers, new LocalExecutorPluginRegistry(), env);
+      assert.deepEqual(reloaded.retiredDrivers, ["retired-market-driver"]);
+      assert.equal(reloaded.registeredDrivers.includes("retired-market-driver"), false);
+    } finally {
+      rmSync(pluginDir, { recursive: true, force: true });
+    }
+  });
+
   it("reports an executor source collision during market registration", () => {
     const pluginDir = mkdtempSync(join(tmpdir(), "regenic-market-executor-conflict-"));
     const packageName = `retry-market-executor-${Date.now()}`;
@@ -382,28 +422,31 @@ describe("first-party channel plugins", () => {
 
   it("assembles registries without Nest importing driver symbols", () => {
     const drivers = createChannelDriverRegistry({}).list().map((item) => item.connector_type);
-    assert.deepEqual(drivers, [
+    assert.deepEqual(drivers, []);
+    assert.equal(createExecutorPluginRegistry({}).default(), undefined);
+    const legacy = createChannelDriverRegistry({ REGENIC_LEGACY_PLUGINS: "on" }).list().map((item) => item.connector_type);
+    assert.deepEqual(legacy, [
       "dsh-session",
       "feishu-chat",
       "cursor-agent",
       "server-app",
     ]);
-    assert.equal(createExecutorPluginRegistry({}).default()?.executor_type, "dsh");
+    assert.equal(createExecutorPluginRegistry({ REGENIC_LEGACY_PLUGINS: "on" }).default()?.executor_type, "dsh");
     const appModule = readFileSync(join(__dirname, "../src/app.module.ts"), "utf8");
     assert.equal(/from "@regenic\/(?:slack|dsh|feishu|cursor|whatsapp)/.test(appModule), false);
     const firstParty = listPluginInventory().filter((item) => item.origin === "first_party");
     assert.deepEqual(
       firstParty.map((item) => item.id),
       [
-        "@regenic/cursor-connector",
-        "@regenic/dsh-connector",
-        "@regenic/feishu-connector",
-        "@regenic/server-app-connector",
+        "@regenicapi/cursor-connector",
+        "@regenicapi/dsh-connector",
+        "@regenicapi/feishu-connector",
+        "@regenicapi/server-app-connector",
       ],
     );
     assert.ok(firstParty.every((item) => item.trust === "core" && item.status === "loaded"));
     assert.deepEqual(
-      firstParty.find((item) => item.id === "@regenic/dsh-connector")?.executors,
+      firstParty.find((item) => item.id === "@regenicapi/dsh-connector")?.executors,
       ["dsh"],
     );
   });

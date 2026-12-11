@@ -48,6 +48,7 @@ import type {
 } from "@regenic/connector-contract";
 export {
   INGEST_SCHEMA_VERSION,
+  PLUGIN_MISSING_MARK,
 } from "@regenic/connector-contract";
 export type {
   BackfillRange,
@@ -962,6 +963,16 @@ export interface RenewConnectorLease extends ReleaseConnectorLease {
   lease_duration_ms: number;
 }
 
+export interface AssignInstallationPlugin {
+  id: string;
+  org_id: string;
+  plugin_id: string | null;
+  plugin_mark: "插件缺失" | null;
+  updated_at: string;
+  /** Set when rewriting a previous package name onto the current npm id. */
+  previous_plugin_id?: string;
+}
+
 export interface SetConnectorInstallationStatus {
   id: string;
   org_id: string;
@@ -1113,6 +1124,7 @@ export interface ConnectorRuntimeStore extends SyncStore, SyncWorkStore, PushWat
   listInstallations(orgId: string): Promise<ConnectorInstallation[]>;
   setInstallationStatus(input: SetConnectorInstallationStatus): Promise<ConnectorInstallation | null>;
   updateInstallationConfig(input: SetConnectorInstallationConfig): Promise<ConnectorInstallation | null>;
+  assignInstallationPlugin(input: AssignInstallationPlugin): Promise<ConnectorInstallation | null>;
   deleteInstallation(id: string, orgId: string): Promise<boolean>;
   acquireLease(input: AcquireConnectorLease): Promise<ConnectorLease | null>;
   renewLease(input: RenewConnectorLease): Promise<ConnectorLease | null>;
