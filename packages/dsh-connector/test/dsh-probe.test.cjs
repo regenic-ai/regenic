@@ -43,6 +43,10 @@ describe("DSH catalog probe", () => {
     );
     assert.equal(dshCliCatalogHint(false), "probe.cliMissing");
     assert.equal(dshCliCatalogHint(true), "probe.cliReady");
+    const { dshCliVersionHint, DSH_CLI_VERSION } = require("../dist");
+    assert.equal(dshCliVersionHint(undefined), "probe.cliMissing");
+    assert.equal(dshCliVersionHint("0.0.1"), "probe.cliVersion");
+    assert.equal(dshCliVersionHint(DSH_CLI_VERSION), "probe.cliReady");
   });
 
   it("probes dsh web and the local dsh binary from the driver", async () => {
@@ -117,7 +121,7 @@ describe("DSH catalog probe", () => {
     resetDshProbeCache();
   });
 
-  it("reports authentication requirements while keeping the reachable service ready", async () => {
+  it("asks for a token when dsh web rejects the current credential", async () => {
     resetDshProbeCache();
     const fetches = [];
     const probe = await probeDshCatalog({
@@ -128,11 +132,10 @@ describe("DSH catalog probe", () => {
         return new Response("no", { status: 401 });
       },
     });
-    assert.equal(probe.services["dsh-web"].ready, true);
-    assert.equal(
-      probe.services["dsh-web"].hint,
-      "probe.webUnauthorized",
-    );
+    assert.equal(probe.services["dsh-web"].ready, false);
+    assert.equal(probe.services["dsh-web"].hint, "probe.webUnauthorized");
+    assert.equal(probe.services["dsh-token"].ready, false);
+    assert.equal(probe.services["dsh-token"].hint, "probe.webUnauthorized");
     assert.match(fetches[0].url, /\/connect\?token=test-token&interactions=none/u);
     assert.equal(fetches[0].headers.authorization, undefined);
     resetDshProbeCache();
@@ -158,6 +161,27 @@ describe("DSH catalog probe", () => {
     });
     assert.equal(probe.services["dsh-web"].ready, false);
     assert.equal(probe.services["dsh-web"].hint, "probe.webIncompatible");
+    assert.equal(probe.services["dsh-token"].ready, true);
+    resetDshProbeCache();
+  });
+
+  it("treats a different dsh version as not installed for this connector", async () => {
+    resetDshProbeCache();
+    const probe = await probeDshCatalog({
+      env: {},
+      now: () => 1,
+      async fetch() {
+        throw new Error("down");
+      },
+      async connect() {
+        return "refused";
+      },
+      async probeVersion() {
+        return "9.9.9";
+      },
+    });
+    assert.equal(probe.services["dsh-cli"].ready, false);
+    assert.equal(probe.services["dsh-cli"].hint, "probe.cliVersion");
     resetDshProbeCache();
   });
 });

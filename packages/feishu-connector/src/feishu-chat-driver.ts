@@ -242,11 +242,15 @@ export const feishuChatDriver: ChannelDriver = {
           title: "setup.installCli.title",
           command: "npx @larksuite/cli@latest install",
           href: "https://github.com/larksuite/cli",
+          when_service: "lark-cli",
+          when_phase: "missing" as const,
         },
         {
           title: "setup.signIn.title",
           body: "setup.signIn.body",
           command: "lark-cli config init && lark-cli auth login --recommend",
+          when_service: "lark-cli",
+          when_phase: "signed_out" as const,
         },
         {
           title: "setup.choose.title",

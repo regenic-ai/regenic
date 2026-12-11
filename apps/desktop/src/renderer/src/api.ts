@@ -982,6 +982,12 @@ function catalogSetupSteps(
           ? { href }
           : {}),
         ...(step.visible_when ? { visible_when: step.visible_when } : {}),
+        ...(typeof step.when_service === "string" && step.when_service.trim()
+          ? { when_service: step.when_service.trim() }
+          : {}),
+        ...(step.when_phase === "missing" || step.when_phase === "signed_out"
+          ? { when_phase: step.when_phase }
+          : {}),
       },
     ];
   });

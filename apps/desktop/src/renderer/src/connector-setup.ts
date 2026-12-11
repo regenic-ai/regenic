@@ -5,7 +5,9 @@ import {
   initialConnectorValues,
 } from "./connector-form.ts";
 import { catalogInstallConfirm, matchesCatalogFieldWhen } from "./connector-install-guard.ts";
-import type { ConnectorCatalogItem, ConnectorSetupStep } from "./types.ts";
+import type { ConnectorCatalogItem, ConnectorPrerequisite, ConnectorSetupStep } from "./types.ts";
+
+export type CliPhase = "missing" | "signed_out" | "ready";
 
 export type ConnectionSetupPlan =
   | { action: "install"; config: Record<string, unknown> }
@@ -23,13 +25,57 @@ export function connectionSetupPlan(kind: ConnectorCatalogItem): ConnectionSetup
     .filter((item) => matchesCatalogFieldWhen(item.visible_when, values))
     .some((item) => item.required && !item.ready);
   const needsAck = catalogInstallConfirm(kind, values) !== undefined;
-  const steps = (kind.setup_steps ?? []).filter((step) =>
-    matchesCatalogFieldWhen(step.visible_when, values),
-  );
-  if (!missing && !invalid && !blocked && !needsAck) {
+  const steps = visibleSetupSteps(kind.setup_steps ?? [], values, kind.prerequisites ?? []);
+  const waiting = steps.some((step) => step.when_phase === "missing" || step.when_phase === "signed_out");
+  if (!missing && !invalid && !blocked && !needsAck && !waiting) {
     return { action: "install", config: connectorFormPayload(kind.fields, values) };
   }
   return { action: "guide", steps };
+}
+
+/** Install the CLI only while it is missing. Once it is installed, keep the sign-in step until login succeeds. */
+export function cliPhase(items: ConnectorPrerequisite[]): CliPhase | undefined {
+  const local = items.filter((item) => item.kind === "local_service" && item.phase);
+  if (local.some((item) => item.phase === "missing")) return "missing";
+  if (local.some((item) => item.phase === "signed_out")) return "signed_out";
+  if (local.length > 0 && local.every((item) => item.phase === "ready")) return "ready";
+  return undefined;
+}
+
+export function visibleSetupSteps(
+  steps: ConnectorSetupStep[],
+  values: Record<string, unknown>,
+  phaseOrPrerequisites?: CliPhase | ConnectorPrerequisite[],
+): ConnectorSetupStep[] {
+  const prerequisites = Array.isArray(phaseOrPrerequisites) ? phaseOrPrerequisites : [];
+  const fallback = Array.isArray(phaseOrPrerequisites) ? cliPhase(prerequisites) : phaseOrPrerequisites;
+  return steps.filter((step) => {
+    if (!matchesCatalogFieldWhen(step.visible_when, values)) return false;
+    if (step.when_service) {
+      const item = prerequisites.find((entry) => entry.key === step.when_service);
+      if (!item) return false;
+      if (!step.when_phase) return true;
+      return !item.phase || item.phase === step.when_phase;
+    }
+    const phase = fallback;
+    if (step.when_phase) {
+      return !phase || phase === step.when_phase;
+    }
+    const role = setupCommandRole(step.command);
+    if (!role) return true;
+    if (phase === "ready") return false;
+    if (phase === "missing") return role === "install";
+    if (phase === "signed_out") return role === "login";
+    return true;
+  });
+}
+
+function setupCommandRole(command: string | undefined): "install" | "login" | null {
+  const text = command?.trim() ?? "";
+  if (!text) return null;
+  if (/\bauth login\b/.test(text)) return "login";
+  if (/\b(?:npm|npx|pnpm|yarn|brew)\b/.test(text) && /\binstall\b/.test(text)) return "install";
+  return null;
 }
 
 export function setupTerminalScript(steps: ConnectorSetupStep[], done: string): string | null {

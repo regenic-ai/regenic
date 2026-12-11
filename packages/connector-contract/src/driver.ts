@@ -325,6 +325,10 @@ export interface DriverCatalogSetupStep {
   command?: string;
   href?: LocaleHref;
   visible_when?: DriverCatalogFieldWhen;
+  /** Local-service prerequisite this step follows. */
+  when_service?: string;
+  /** Show only while that service is missing or installed but signed out. */
+  when_phase?: "missing" | "signed_out";
 }
 
 /** Optional file import the Engine card can offer without a per-channel API. */

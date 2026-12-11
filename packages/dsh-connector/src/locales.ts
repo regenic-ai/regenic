@@ -32,9 +32,9 @@ export const dshLocaleTables = defineLocaleTables({
     "prereq.token": "DSH web token",
     "prereq.token.hint":
       "Set REGENIC_DSH_TOKEN before starting the desktop if dsh web requires a Bearer token.",
-    "setup.install.title": "Install dsh",
+    "setup.install.title": "Install dsh 0.2.2-rc.5",
     "setup.install.body":
-      "The binary must work in your terminal before the web server or CLI transport will.",
+      "This connector needs @deepseek-ai/dsh@0.2.2-rc.5. A missing or different dsh is installed with that version.",
     "setup.web.title": "Start the local web server",
     "setup.token.title": "Configure a token if the server requires one",
     "setup.token.body":
@@ -54,6 +54,7 @@ export const dshLocaleTables = defineLocaleTables({
     "probe.webIncompatible":
       "dsh web is reachable, but its API is not compatible with this connector. Update DSH and try again.",
     "probe.webReady": "dsh web is reachable.",
+    "probe.tokenUnused": "This DSH does not require a token.",
     "probe.clusterDown":
       "Uses REGENIC_DSH_BASE_URL (cluster DNS, not a public URL)",
     "probe.clusterUnauthorized":
@@ -61,8 +62,10 @@ export const dshLocaleTables = defineLocaleTables({
     "probe.clusterIncompatible":
       "Cluster DSH is reachable, but its API is not compatible with this connector. Update DSH and try again.",
     "probe.clusterReady": "Cluster DSH is reachable.",
-    "probe.cliMissing": "dsh must work in your terminal.",
-    "probe.cliReady": "dsh is on PATH.",
+    "probe.cliMissing": "dsh 0.2.2-rc.5 must work in your terminal.",
+    "probe.cliVersion":
+      "dsh is installed, but this connector needs 0.2.2-rc.5. Reinstall that version.",
+    "probe.cliReady": "dsh 0.2.2-rc.5 is on PATH.",
     "executor.label": "DSH",
     "executor.description":
       "The optional skill and shared task instruction go on stdin ahead of the work evidence.",
@@ -98,8 +101,9 @@ export const dshLocaleTables = defineLocaleTables({
     "prereq.token": "DSH web token",
     "prereq.token.hint":
       "如果 dsh web 需要 Bearer token，启动桌面前设置 REGENIC_DSH_TOKEN。",
-    "setup.install.title": "安装 dsh",
-    "setup.install.body": "终端里的二进制必须先能用，web 或 CLI 传输才能工作。",
+    "setup.install.title": "安装 dsh 0.2.2-rc.5",
+    "setup.install.body":
+      "这个连接器需要 @deepseek-ai/dsh@0.2.2-rc.5。没有安装，或版本不一样时，会装这个版本。",
     "setup.web.title": "启动本机 web 服务",
     "setup.token.title": "如果服务器要求，在此配置 token",
     "setup.token.body":
@@ -119,6 +123,7 @@ export const dshLocaleTables = defineLocaleTables({
     "probe.webIncompatible":
       "dsh web 可访问，但 API 与此连接器不兼容。请更新 DSH 后重试。",
     "probe.webReady": "dsh web 可访问。",
+    "probe.tokenUnused": "当前这个 DSH 不要求 token。",
     "probe.clusterDown":
       "使用 REGENIC_DSH_BASE_URL（集群 DNS，不是公网地址）",
     "probe.clusterUnauthorized":
@@ -126,8 +131,9 @@ export const dshLocaleTables = defineLocaleTables({
     "probe.clusterIncompatible":
       "集群 DSH 可访问，但 API 与此连接器不兼容。请更新 DSH 后重试。",
     "probe.clusterReady": "集群 DSH 可访问。",
-    "probe.cliMissing": "终端里的 dsh 必须能用。",
-    "probe.cliReady": "dsh 已在 PATH 上。",
+    "probe.cliMissing": "终端里需要能用的 dsh 0.2.2-rc.5。",
+    "probe.cliVersion": "已经安装了 dsh，但这个连接器需要 0.2.2-rc.5。请改成这个版本。",
+    "probe.cliReady": "dsh 0.2.2-rc.5 已在 PATH 上。",
     "executor.label": "DSH",
     "executor.description": "可选的 Skill 和公共任务说明会写在工作材料前面，从 stdin 送进去。",
     "executor.field.skill": "Skill",

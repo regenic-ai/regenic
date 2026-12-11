@@ -51,9 +51,9 @@ describe("legacy plugin layout", () => {
     await mkdir(oldPath, { recursive: true });
     await writeFile(join(oldPath, "marker.txt"), "kept");
     await system.start();
-    const moved = join(dataRoot, "extensions", "@bioby__regenic-insights", "marker.txt");
-    assert.equal(await readFile(moved, "utf8"), "kept");
-    await assert.rejects(readFile(join(oldPath, "marker.txt"), "utf8"));
+    assert.equal(await readFile(join(oldPath, "marker.txt"), "utf8"), "kept");
+    await assert.rejects(readFile(join(dataRoot, "extensions", "@bioby__regenic-insights", "marker.txt"), "utf8"));
+    await assert.rejects(readFile(join(dataRoot, "extensions", "@regenicapi__regenic-insights", "marker.txt"), "utf8"));
     await system.close();
     const again = new PluginSystem({
       pluginDir: join(dataRoot, "..", "plugins"),
@@ -61,8 +61,7 @@ describe("legacy plugin layout", () => {
       databasePath: join(dataRoot, "..", "versions.sqlite"),
     });
     await again.start();
-    await assert.rejects(readFile(join(oldPath, "marker.txt"), "utf8"));
-    assert.equal(await readFile(moved, "utf8"), "kept");
+    assert.equal(await readFile(join(oldPath, "marker.txt"), "utf8"), "kept");
     await again.close();
   });
 

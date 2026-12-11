@@ -21,7 +21,7 @@ import {
   catalogInstallConfirm,
   matchesCatalogFieldWhen,
 } from "./connector-install-guard";
-import { setupTerminalScript } from "./connector-setup";
+import { cliPhase, setupTerminalScript, visibleSetupSteps } from "./connector-setup";
 import {
   attemptSummary,
   connectorActionError,
@@ -500,6 +500,7 @@ export function ConnectorSettingsForm({
         <SetupStepList
           steps={kind.setup_steps ?? []}
           values={values}
+          prerequisites={prerequisites}
           collapsible={kind.setup_ready}
         />
       ) : null}
@@ -568,10 +569,12 @@ function fieldNeedsRemoteOptions(
 function SetupStepList({
   steps,
   values,
+  prerequisites,
   collapsible,
 }: {
   steps: ConnectorSetupStep[];
   values: ConnectorFormValues;
+  prerequisites: ConnectorCatalogItem["prerequisites"];
   collapsible: boolean;
 }) {
   const { t } = useLocale();
@@ -579,9 +582,18 @@ function SetupStepList({
   const [terminalError, setTerminalError] = useState<string | null>(null);
   // React 19 DetailsHTMLAttributes only has `open` (no defaultOpen).
   const [stepsOpen, setStepsOpen] = useState(true);
-  const visible = steps.filter((step) =>
-    matchesCatalogFieldWhen(step.visible_when, values),
-  );
+  const phase = cliPhase(prerequisites);
+  const visible = visibleSetupSteps(steps, values, prerequisites);
+  const startedInstall = useRef(false);
+  const installCommand = visible.find((step) => step.command && /\b(?:npm|npx|pnpm|yarn|brew)\b/.test(step.command) && /\binstall\b/.test(step.command))?.command;
+  useEffect(() => {
+    if (phase !== "missing" || !installCommand || startedInstall.current) return;
+    startedInstall.current = true;
+    const body = setupTerminalScript([{ title: "", command: installCommand }], t("connector.terminalDone"));
+    if (!body) return;
+    setTerminalError(null);
+    void openSetupTerminal(body).catch(() => setTerminalError(t("connector.terminalFailed")));
+  }, [installCommand, phase, t]);
   if (visible.length === 0) {
     return null;
   }
@@ -625,30 +637,32 @@ function SetupStepList({
             {step.command ? (
               <div className="setup-step-command">
                 <code>{step.command}</code>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(step.command!).then(
-                      () => {
-                        setCopied(copyKey);
-                        window.setTimeout(() => {
-                          setCopied((current) =>
-                            current === copyKey ? null : current,
-                          );
-                        }, 1500);
-                      },
-                      () => undefined,
-                    );
-                  }}
-                >
-                  {copied === copyKey
-                    ? t("connector.copied")
-                    : t("connector.copy")}
-                </button>
-                <button type="button" className="ghost" onClick={() => void openTerminal([step])}>
-                  {t("connector.openTerminal")}
-                </button>
+                <div className="setup-step-actions">
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(step.command!).then(
+                        () => {
+                          setCopied(copyKey);
+                          window.setTimeout(() => {
+                            setCopied((current) =>
+                              current === copyKey ? null : current,
+                            );
+                          }, 1500);
+                        },
+                        () => undefined,
+                      );
+                    }}
+                  >
+                    {copied === copyKey
+                      ? t("connector.copied")
+                      : t("connector.copy")}
+                  </button>
+                  <button type="button" className="ghost" onClick={() => void openTerminal([step])}>
+                    {t("connector.openTerminal")}
+                  </button>
+                </div>
               </div>
             ) : null}
           </li>

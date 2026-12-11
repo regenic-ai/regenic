@@ -114,6 +114,25 @@
       "homepage": "https://github.com/regenic-ai/dingtalk-connector#readme",
       "versions": [
         {
+          "version": "0.1.1",
+          "published_at": "2026-12-11T06:39:33.781Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "准备步骤由包声明：`dws` 未安装时只显示安装，已安装但未登录时只显示登录。",
+          "permissions": [],
+          "integrity": "sha512-Wpbm2Z7YsxdyqkHEf7Ke8OvjqE3l9dh+yR6TSjwhPD1kupKzW4UUHjRsKecjcGt3EZ2Oie/blwn+v9oNI0aguQ==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "dingtalkChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
           "version": "0.1.0",
           "published_at": "2026-12-10T13:07:15.689Z",
           "channel": "stable",
@@ -148,6 +167,48 @@
       "keywords": [],
       "homepage": "https://github.com/regenic-ai/regenic#readme",
       "versions": [
+        {
+          "version": "0.1.2",
+          "published_at": "2026-12-11T06:58:30.661Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "安装步骤指定 `@deepseek-ai/dsh@0.2.2-rc.5`。版本不对时重新安装；dsh web 要求 token 时先打开表单填写，不再直接建连接。",
+          "permissions": [],
+          "integrity": "sha512-Kz1ioxYyy1gKLz1XR22uLoL1FjFoFZxbeR+aOh9qUAr5spQvaTbLb45Gb+zf9Z27fi99qN72gYMaKYmBGI0xKw==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "dshSessionDriver"
+            ],
+            "executors": [
+              "dshTaskExecutor"
+            ]
+          }
+        },
+        {
+          "version": "0.1.1",
+          "published_at": "2026-12-11T06:39:59.447Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "本机还没有 `dsh` 时才显示安装步骤。",
+          "permissions": [],
+          "integrity": "sha512-RdpanKkyYf5mNc8QkoZYeh1qbTqrmGMczPE9gUgKLgLLKflh3Pq5G54N4aVpe9aRIgy7sCPGcp6Puu/Lvaaq4g==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "dshSessionDriver"
+            ],
+            "executors": [
+              "dshTaskExecutor"
+            ]
+          }
+        },
         {
           "version": "0.1.0",
           "published_at": "2026-12-10T13:06:32.161Z",
@@ -185,6 +246,25 @@
       "keywords": [],
       "homepage": "https://github.com/regenic-ai/regenic#readme",
       "versions": [
+        {
+          "version": "0.1.1",
+          "published_at": "2026-12-11T06:41:02.726Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "准备步骤由包声明：`lark-cli` 未安装时只显示安装，已安装但未登录时只显示登录。",
+          "permissions": [],
+          "integrity": "sha512-ukAXb7k9vZtuZvL7ct+xG0j48Clz7KPyAiE/MmG+e87juc1UIImCa6GQi9hoJj+P4vgM2Fz6sFc5FkuAAD2vqA==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "feishuChatDriver"
+            ],
+            "executors": []
+          }
+        },
         {
           "version": "0.1.0",
           "published_at": "2026-12-10T13:10:07.458Z",

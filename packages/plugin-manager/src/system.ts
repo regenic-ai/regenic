@@ -1442,27 +1442,11 @@ export class PluginSystem {
   }
 
   private async migrateLegacyLayout(): Promise<void> {
-    await this.moveInsightsData();
     await this.finishMarketTransactions();
     const names = await readdir(this.pluginDir).catch(() => [] as string[]);
     for (const name of names) {
       if (!/^market-[0-9a-f]{24}$/u.test(name)) continue;
       await this.adoptMarketDirectory(join(this.pluginDir, name));
-    }
-  }
-
-  private async moveInsightsData(): Promise<void> {
-    const encoded = encodePluginId("@bioby/regenic-insights");
-    const pairs: Array<[string, string]> = [
-      [join(this.dataRoot, "extensions", "bioby.insights"), join(this.dataRoot, "extensions", encoded)],
-      [join(this.dataRoot, "bioby.insights"), join(this.dataRoot, encoded)],
-    ];
-    for (const [source, destination] of pairs) {
-      if (!(await directoryExists(source)) || source === destination) continue;
-      if (!(await directoryExists(destination))) {
-        await mkdir(dirname(destination), { recursive: true });
-        await rename(source, destination);
-      }
     }
   }
 

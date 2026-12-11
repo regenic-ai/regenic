@@ -393,7 +393,7 @@ A 在迁移中途退出时，会话锁随进程释放，但标记还在，所有
 
 1. `package.json` 的 `regenic` 字段，`manifest_version: 2`（新规范）。`engines.regenic` 是内核版本的 SemVer 范围；连接器协议写在 `engines.connector_protocol`。
 2. `package.json` 的 `regenic` 字段，无 `manifest_version`（现有连接器）→ 自动映射为 `kind: connector`。现有加载器要求 `engines.regenic` 精确等于 `"1.0"`，这个值表示连接器协议 1.0，不是内核版本。新加载器继续接受这个精确值，并把它看成 `connector_protocol: "1.0"`、内核版本不限。新清单不要再把协议版本写进 `engines.regenic`。
-3. `regenic-extension.json`（现有扩展）→ 自动映射为 `kind: app`；它的 `id`（如 `bioby.insights`）记为旧 ID 别名，用于迁移已有数据目录。
+3. `regenic-extension.json`（现有扩展）→ 自动映射为 `kind: app`；它的 `id`（如 `bioby.insights`）仍是应用的数据目录名。
 
 存量插件不需要改任何文件即可出现在「已安装」列表中。已经通过现有连接器市场安装的目录迁移见附录 A。
 
@@ -848,7 +848,7 @@ API 契约与 JSON 模型一一对应，切换只改数据源配置：
 - 「恢复快照」在本文任何地方都包括数据版本记录（第 10.5 节）和发送队列对账，不只恢复文件和数据库行。
 - 离线模式只会产生 `staged` 阶段的日志。
 
-插件自己的运行数据不放在插件目录。应用插件的文件放在**插件数据目录** `{插件数据根目录}/{id}`；插件数据根目录默认是 `{dataRoot}/extensions`，可以用 `REGENIC_PLUGIN_DATA_ROOT` 改到别处（第 7.7 节）。下文写 `{dataRoot}/extensions/{id}` 的地方都指默认位置。连接器的配置、游标和待发送队列在内核数据库里，凭据在内核所在机器的钥匙串或密钥文件里。卸载重装和数据目录迁移都不丢这些数据。从旧 `regenic-extension.json` 迁移过来的插件，首次启动时把 `{dataRoot}/extensions/{旧 ID}` 迁到新 ID 下。
+插件自己的运行数据不放在插件目录。应用插件的文件放在**插件数据目录** `{插件数据根目录}/{id}`；插件数据根目录默认是 `{dataRoot}/extensions`，可以用 `REGENIC_PLUGIN_DATA_ROOT` 改到别处（第 7.7 节）。下文写 `{dataRoot}/extensions/{id}` 的地方都指默认位置。连接器的配置、游标和待发送队列在内核数据库里，凭据在内核所在机器的钥匙串或密钥文件里。卸载重装和数据目录迁移都不丢这些数据。应用进程的数据目录仍由扩展清单里的 `id` 决定。观测统计的扩展 ID 仍是 `bioby.insights`，内核启动时不搬 `{dataRoot}/extensions/bioby.insights`。
 
 ### 10.2 安装状态机
 
@@ -1494,7 +1494,7 @@ stateDiagram-v2
 
 | 编号 | 交付 | 做完的样子 |
 |---|---|---|
-| M1-1 | 插件目录、`state.json`、统一清单读取、旧扩展 ID 的数据目录迁移、现有 `market-*` 目录迁移（含旧的待生效更新、回滚、卸载，附录 A）、连接器和处理器类型的归属 | 不设置三个旧环境变量，从目录装上连接器和应用插件；`version` 是正在运行的版本，`current` 在稳定前不指向待生效版本；旧的 `market-{哈希}` 目录被迁到新布局；旧的 `update_pending`、`uninstall_pending` 和待生效回滚变成新的 `pending`，不丢失也不提前生效；迁移中途退出后重跑结果相同；连接实例都带上 `plugin_id`，同一类型只能由一个插件注册 |
+| M1-1 | 插件目录、`state.json`、统一清单读取、旧扩展 ID 的数据目录保持原位、现有 `market-*` 目录迁移（含旧的待生效更新、回滚、卸载，附录 A）、连接器和处理器类型的归属 | 不设置三个旧环境变量，从目录装上连接器和应用插件；`version` 是正在运行的版本，`current` 在稳定前不指向待生效版本；旧的 `market-{哈希}` 目录被迁到新布局；旧的 `update_pending`、`uninstall_pending` 和待生效回滚变成新的 `pending`，不丢失也不提前生效；迁移中途退出后重跑结果相同；连接实例都带上 `plugin_id`，同一类型只能由一个插件注册 |
 | M1-2 | 从目录安装：链接、复制、bundle、开发模式 | 链接不复制文件，目录改动后重新加载能读到新代码；复制后与原目录无关；bundle 列出子插件 |
 | M1-3 | Plugin Manager：读 `/v1/me/plugins/*`，写 `/v1/admin/plugins/*`；部署形态判定、代理请求拒绝与本机命令行令牌（第 7.6 节）；旧写接口同等鉴权；安装、启用、禁用、卸载（保留或删除数据）、回滚、撤销待生效、任务状态；内核运行锁与提交锁 | `local` 形态个人密钥即所有者，`server` 形态个人密钥调用写接口（含旧写接口）被拒绝，本机命令行令牌成功。`local` 形态下带 `X-Forwarded-For` 或非回环 `Host` 的请求返回 403。内核运行期间一直持有运行锁；提交锁只在提交阶段持有。任务状态持久化 |
 | M1-4 | App Host 迁入内核，页面按第 7.5 节以独立来源打开 | 两个插件页面的来源和会话互不相同，一个页面读不到另一个的存储；页面导航不到别的来源；页面令牌只能访问本插件的代理和桥接，调用其他内核接口返回 401，过期后失效；所有者打开页面时个人密钥也不进入页面会话；插件令牌不到达页面；成员的写请求返回 403 |
@@ -1595,7 +1595,7 @@ stateDiagram-v2
 | 断言 | 期望 |
 |---|---|
 | 复制安装一个连接器 | `state.json` 有版本、`source.type = directory`、`mode = copy`、`integrity` |
-| 旧 ID `bioby.insights` 首次启动 | `{dataRoot}/extensions/bioby.insights` 被移到新 ID 目录，旧路径不再被读取 |
+| 旧 ID `bioby.insights` 首次启动 | `{dataRoot}/extensions/bioby.insights` 留在原处，不搬到插件包名目录；再次启动也一样 |
 | 现有 `market-{哈希}` 目录里直接放着 `package.json` | 首次启动后，包被移到 `{编码后的包名}/{version}/`，`current` 指向它，`engines.regenic: "1.0"` 仍能加载 |
 | 两个插件注册同一个 `connector_type` | 字典序靠后的插件整体加载失败，错误里写明类型已被谁注册；先加载的插件正常运行 |
 | 新建连接实例 | 实例记录了 `plugin_id` |

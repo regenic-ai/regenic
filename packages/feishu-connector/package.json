@@ -1,6 +1,6 @@
 {
   "name": "@regenicapi/feishu-connector",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Regenic connector for Feishu (Lark): sync chats as the signed-in user through lark-cli and send replies back.",
   "license": "MIT",
   "repository": {

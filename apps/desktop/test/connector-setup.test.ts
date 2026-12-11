@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { connectionSetupPlan, setupTerminalScript } from "../src/renderer/src/connector-setup.ts";
+import { cliPhase, connectionSetupPlan, setupTerminalScript, visibleSetupSteps } from "../src/renderer/src/connector-setup.ts";
 import { appleDoScript } from "../src/shared/terminal-script.ts";
 import type { ConnectorCatalogItem } from "../src/renderer/src/types.ts";
 
@@ -60,6 +60,26 @@ describe("connection setup", () => {
     assert.match(script ?? "", /Return to Regenic/);
   });
 
+  it("opens the form when DSH still needs a token", () => {
+    const plan = connectionSetupPlan(kind({
+      fields: [
+        { key: "transport", label: "Transport", required: true, default: "web" },
+        { key: "token", label: "Token", required: false, secret: true },
+      ],
+      prerequisites: [
+        { kind: "local_service", key: "dsh-cli", label: "dsh", required: false, ready: true, phase: "ready" },
+        { kind: "local_service", key: "dsh-token", label: "token", required: false, ready: false, phase: "signed_out" },
+      ],
+      setup_steps: [
+        { title: "Install dsh", command: "npm install -g @deepseek-ai/dsh@0.2.2-rc.5", when_service: "dsh-cli", when_phase: "missing" },
+        { title: "Add the token", when_service: "dsh-token", when_phase: "signed_out" },
+      ],
+    }));
+    assert.equal(plan.action, "guide");
+    if (plan.action !== "guide") return;
+    assert.deepEqual(plan.steps.map((step) => step.title), ["Add the token"]);
+  });
+
   it("asks for the form when a required field has no default and there is no command", () => {
     const plan = connectionSetupPlan(kind({
       fields: [{ key: "base_url", label: "Address", required: true }],
@@ -76,6 +96,34 @@ describe("connection setup", () => {
       install_confirm: { when: { field: "selection", value: "all" }, warning: "wide", ack: "I know" },
     }));
     assert.equal(plan.action, "guide");
+  });
+
+  it("installs the CLI when it is missing, and checks login once it is installed", () => {
+    const steps = [
+      { title: "Install dws", command: "npm install -g dingtalk-workspace-cli" },
+      { title: "Sign in", command: "dws auth login" },
+      { title: "Choose conversations" },
+    ];
+    const missing = visibleSetupSteps(steps, {}, "missing").map((step) => step.title);
+    const signedOut = visibleSetupSteps(steps, {}, "signed_out").map((step) => step.title);
+    const ready = visibleSetupSteps(steps, {}, "ready").map((step) => step.title);
+    assert.deepEqual(missing, ["Install dws", "Choose conversations"]);
+    assert.deepEqual(signedOut, ["Sign in", "Choose conversations"]);
+    assert.deepEqual(ready, ["Choose conversations"]);
+    assert.equal(cliPhase([{ kind: "local_service", key: "dws", label: "dws", required: true, ready: false, phase: "missing" }]), "missing");
+    assert.equal(cliPhase([{ kind: "local_service", key: "dws", label: "dws", required: true, ready: false, phase: "signed_out" }]), "signed_out");
+    assert.equal(cliPhase([{ kind: "local_service", key: "dws", label: "dws", required: true, ready: true, phase: "ready" }]), "ready");
+    const declared = [
+      { title: "Install dws", command: "npm install -g dingtalk-workspace-cli", when_service: "dws", when_phase: "missing" as const },
+      { title: "Sign in", command: "dws auth login", when_service: "dws", when_phase: "signed_out" as const },
+      { title: "Install dsh", when_service: "dsh-cli", when_phase: "missing" as const },
+    ];
+    const dws = (phase: "missing" | "signed_out" | "ready") => [{ kind: "local_service" as const, key: "dws", label: "dws", required: true, ready: phase === "ready", phase }];
+    const dsh = (phase: "missing" | "ready") => [{ kind: "local_service" as const, key: "dsh-cli", label: "dsh", required: true, ready: phase === "ready", phase }];
+    assert.deepEqual(visibleSetupSteps(declared, {}, dws("missing")).map((step) => step.title), ["Install dws"]);
+    assert.deepEqual(visibleSetupSteps(declared, {}, dws("signed_out")).map((step) => step.title), ["Sign in"]);
+    assert.deepEqual(visibleSetupSteps(declared, {}, dsh("missing")).map((step) => step.title), ["Install dsh"]);
+    assert.deepEqual(visibleSetupSteps(declared, {}, dsh("ready")).map((step) => step.title), []);
   });
 
   it("quotes the setup file for Terminal", () => {

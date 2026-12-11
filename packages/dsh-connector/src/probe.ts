@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import {
   LOCAL_NETWORK_BLOCKED_HINT,
   LOCAL_PROXY_HINT,
@@ -26,6 +27,11 @@ export const DSH_CLUSTER_DOWN_HINT =
 export const DSH_CLUSTER_READY_HINT = "Cluster DSH is reachable.";
 export const DSH_CLI_MISSING_HINT = "dsh must work in your terminal.";
 export const DSH_CLI_READY_HINT = "dsh is on PATH.";
+
+/** Protocol this connector calls. Install this package, not a newer or older dsh. */
+export const DSH_CLI_VERSION = "0.2.2-rc.5";
+export const DSH_CLI_PACKAGE = `@deepseek-ai/dsh@${DSH_CLI_VERSION}`;
+export const DSH_CLI_INSTALL_COMMAND = `npm install -g ${DSH_CLI_PACKAGE}`;
 
 export interface DshWebProbe {
   hosted: boolean;
@@ -71,32 +77,42 @@ export function dshCliCatalogHint(commandPresent: boolean): CopyRef {
   return commandPresent ? "probe.cliReady" : "probe.cliMissing";
 }
 
+export function dshCliVersionHint(version: string | undefined): CopyRef {
+  if (!version) return "probe.cliMissing";
+  return version === DSH_CLI_VERSION ? "probe.cliReady" : "probe.cliVersion";
+}
+
 export async function probeDshCatalog(options: {
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
   probeCommand?: (command: string) => Promise<boolean>;
+  probeVersion?: () => Promise<string | undefined>;
   now?: () => number;
   connect?: TcpConnect;
 } = {}): Promise<ConnectorCatalogProbe> {
   const probe = await probeDshWeb(options);
-  return {
-    services: {
-      "dsh-web": {
-        ready: probe.up,
-        hint: dshWebCatalogHint(probe),
-      },
-      "dsh-cli": {
-        ready: probe.command_present,
-        hint: dshCliCatalogHint(probe.command_present),
-      },
+  const cli = await resolveDshCli(probe, options);
+  const services: ConnectorCatalogProbe["services"] = {
+    "dsh-web": {
+      ready: probe.up && probe.auth_required !== true,
+      hint: dshWebCatalogHint(probe),
     },
+    "dsh-cli": cli,
   };
+  services["dsh-token"] = probe.auth_required
+    ? {
+        ready: false,
+        hint: probe.hosted ? "probe.clusterUnauthorized" : "probe.webUnauthorized",
+      }
+    : { ready: true, hint: "probe.tokenUnused" };
+  return { services };
 }
 
 export async function probeDshWeb(options: {
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
   probeCommand?: (command: string) => Promise<boolean>;
+  probeVersion?: () => Promise<string | undefined>;
   now?: () => number;
   connect?: TcpConnect;
 } = {}): Promise<DshWebProbe> {
@@ -114,10 +130,65 @@ export function resetDshProbeCache(): void {
   cache = null;
 }
 
+async function resolveDshCli(
+  probe: DshWebProbe,
+  options: {
+    probeCommand?: (command: string) => Promise<boolean>;
+    probeVersion?: () => Promise<string | undefined>;
+  },
+): Promise<{ ready: boolean; hint: CopyRef }> {
+  if (probe.hosted) {
+    return { ready: true, hint: dshCliCatalogHint(true) };
+  }
+  if (options.probeVersion) {
+    const version = await options.probeVersion();
+    const hint = dshCliVersionHint(version);
+    return { ready: hint === "probe.cliReady", hint };
+  }
+  if (options.probeCommand) {
+    if (probe.up) return { ready: true, hint: dshCliCatalogHint(true) };
+    const present = await options.probeCommand("dsh");
+    return { ready: present, hint: dshCliCatalogHint(present) };
+  }
+  const version = await probeInstalledDshVersion();
+  const hint = dshCliVersionHint(version);
+  return { ready: hint === "probe.cliReady", hint };
+}
+
+export async function probeInstalledDshVersion(
+  command = "dsh",
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const child = spawn(command, ["--version"], { stdio: ["ignore", "pipe", "ignore"] });
+    let output = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve(undefined);
+    }, PROBE_TIMEOUT_MS);
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      output += chunk;
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        resolve(undefined);
+        return;
+      }
+      resolve(output.match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/u)?.[0]);
+    });
+  });
+}
+
 async function runDshWebProbe(options: {
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
   probeCommand?: (command: string) => Promise<boolean>;
+  probeVersion?: () => Promise<string | undefined>;
   connect?: TcpConnect;
 }): Promise<DshWebProbe> {
   const env = options.env ?? process.env;
