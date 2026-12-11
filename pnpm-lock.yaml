@@ -386,6 +386,31 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
+  packages/automation-perf:
+    dependencies:
+      '@regenic/bench-kit':
+        specifier: workspace:*
+        version: link:../bench-kit
+      '@regenic/domain':
+        specifier: workspace:*
+        version: link:../domain
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.1
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
+  packages/bench-kit:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.1
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
   packages/blob-store:
     dependencies:
       '@regenic/domain':
@@ -716,8 +741,27 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
+  packages/plugin-perf:
+    dependencies:
+      '@regenic/bench-kit':
+        specifier: workspace:*
+        version: link:../bench-kit
+      '@regenic/plugin-host':
+        specifier: workspace:*
+        version: link:../plugin-host
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.1
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
   packages/search-perf:
     dependencies:
+      '@regenic/bench-kit':
+        specifier: workspace:*
+        version: link:../bench-kit
       '@regenic/domain':
         specifier: workspace:*
         version: link:../domain
@@ -750,6 +794,37 @@ importers:
         specifier: workspace:*
         version: link:../plugin-host
     devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.1
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
+  packages/sync-perf:
+    dependencies:
+      '@regenic/authority-store':
+        specifier: workspace:*
+        version: link:../authority-store
+      '@regenic/bench-kit':
+        specifier: workspace:*
+        version: link:../bench-kit
+      '@regenic/blob-store':
+        specifier: workspace:*
+        version: link:../blob-store
+      '@regenic/connector-contract':
+        specifier: workspace:*
+        version: link:../connector-contract
+      '@regenic/domain':
+        specifier: workspace:*
+        version: link:../domain
+      better-sqlite3:
+        specifier: 13.1.1
+        version: 13.1.1
+    devDependencies:
+      '@types/better-sqlite3':
+        specifier: ^7.6.13
+        version: 7.6.13
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.1

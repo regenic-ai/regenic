@@ -23,6 +23,19 @@ describe("search observation", () => {
     assert.ok(Math.abs(timing.total_ms - sum) < 20);
   });
 
+  it("keeps a sub-millisecond stage above zero", async () => {
+    const { timing } = await observeSearch(async () => {
+      await timeSearchStage("lexical", async () => {
+        const end = performance.now() + 0.4;
+        while (performance.now() < end) {
+          // Spin so the stage is shorter than the 1 ms histogram edge.
+        }
+      });
+    });
+    const lexical = timing.stages.find((entry) => entry.id === "lexical");
+    assert.ok(lexical.elapsed_ms > 0 && lexical.elapsed_ms < 5);
+  });
+
   it("stays visible to timers that are outside the search", async () => {
     assert.equal(searchInProgress(), false);
     let seenOutside = false;

@@ -22,6 +22,7 @@ describe("ranked scope performance", () => {
         broadTime: true,
       });
       assert.deepEqual(measured.scope_after, measured.scope_before);
+      assert.equal(measured.control.matched.length, 0);
       assert.equal(measured.thread.lexical.authorized_count, corpus.threadEvents);
       assert.equal(measured.thread.vector.authorized_count, corpus.threadEvents);
       assert.equal(measured.switched_thread.lexical.authorized_count, corpus.events - corpus.threadEvents);
@@ -50,3 +51,5 @@ describe("ranked scope performance", () => {
     }
   });
 });
+
+

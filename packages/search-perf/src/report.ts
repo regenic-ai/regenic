@@ -1,6 +1,6 @@
-import type { BenchEnvironment } from "./environment";
+import type { BenchEnvironment } from "@regenic/bench-kit";
+import { latencyRatio } from "@regenic/bench-kit";
 import type { RankedScopeMeasurement } from "./measure";
-import { latencyRatio } from "./statistics";
 
 export interface RankedScopeReport {
   schema_version: "1.0";
@@ -56,6 +56,7 @@ export function rankedScopeReport(input: {
       "thread-2 holds every event outside the measured thread. Compare thread-1 across corpus sizes.",
       "Synthetic events share one content hash and one chunk. This is not a WildChat quality run.",
       "alpha occurs only on the measured thread. report occurs on every event and has no pass/fail budget.",
+      "zzzz_no_match_7f3a is the lexical control query and must return no matches.",
       "Vector width defaults to 64. Pass --dimensions 768 for the production embedding width.",
       "Unscoped vector search stops at 4096 nearest candidates, the sqlite-vec k limit.",
     ],

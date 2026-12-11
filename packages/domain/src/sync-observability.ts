@@ -1,4 +1,11 @@
 import type { ConnectorTimingSample } from "@regenic/connector-contract";
+import {
+  createLatencyHistogram,
+  histogramPercentile,
+  isDurationMetricName,
+  observeLatency,
+  type LatencyHistogram,
+} from "./latency-histogram";
 
 export type SyncMetricName =
   | "lease_wait_ms"
@@ -60,6 +67,21 @@ export interface SyncMetricAggregate {
   max: number;
   last: number;
   recorded_at: string;
+  /** Approximate percentiles on `*_ms` series. Absent on counters. */
+  p50?: number;
+  p95?: number;
+  p99?: number;
+}
+
+interface SeriesRow {
+  name: SyncMetricName;
+  labels: SyncMetricLabels;
+  count: number;
+  sum: number;
+  max: number;
+  last: number;
+  recorded_at: string;
+  histogram?: LatencyHistogram;
 }
 
 export interface SyncMetricsSink {
@@ -67,7 +89,7 @@ export interface SyncMetricsSink {
 }
 
 export class SyncMetricsRegistry implements SyncMetricsSink {
-  private readonly aggregates = new Map<string, SyncMetricAggregate>();
+  private readonly aggregates = new Map<string, SeriesRow>();
 
   constructor(private readonly maxSeries = 4_096) {}
 
@@ -85,6 +107,8 @@ export class SyncMetricsRegistry implements SyncMetricsSink {
         if (oldest === undefined) break;
         this.aggregates.delete(oldest);
       }
+      const histogram = isDurationMetricName(point.name) ? createLatencyHistogram() : undefined;
+      if (histogram) observeLatency(histogram, point.value);
       this.aggregates.set(key, {
         name: point.name,
         labels,
@@ -93,6 +117,7 @@ export class SyncMetricsRegistry implements SyncMetricsSink {
         max: point.value,
         last: point.value,
         recorded_at: recordedAt,
+        ...(histogram ? { histogram } : {}),
       });
       return;
     }
@@ -101,14 +126,12 @@ export class SyncMetricsRegistry implements SyncMetricsSink {
     current.max = Math.max(current.max, point.value);
     current.last = point.value;
     current.recorded_at = recordedAt;
+    if (current.histogram) observeLatency(current.histogram, point.value);
   }
 
   snapshot(): SyncMetricAggregate[] {
     return [...this.aggregates.values()]
-      .map((aggregate) => ({
-        ...aggregate,
-        labels: { ...aggregate.labels },
-      }))
+      .map((row) => seriesSnapshot(row))
       .sort(
         (left, right) =>
           left.name.localeCompare(right.name) ||
@@ -119,6 +142,26 @@ export class SyncMetricsRegistry implements SyncMetricsSink {
   clear(): void {
     this.aggregates.clear();
   }
+}
+
+function seriesSnapshot(row: SeriesRow): SyncMetricAggregate {
+  const percentiles = row.histogram
+    ? {
+      p50: histogramPercentile(row.histogram, 0.5, row.max),
+      p95: histogramPercentile(row.histogram, 0.95, row.max),
+      p99: histogramPercentile(row.histogram, 0.99, row.max),
+    }
+    : {};
+  return {
+    name: row.name,
+    labels: { ...row.labels },
+    count: row.count,
+    sum: row.sum,
+    max: row.max,
+    last: row.last,
+    recorded_at: row.recorded_at,
+    ...percentiles,
+  };
 }
 
 /** Samples added between two snapshots. One RPC records each metric once. */
@@ -165,10 +208,13 @@ export function recordSyncDuration(
   >,
   startedAtMs: number,
   labels?: SyncMetricLabels,
+  nowMs = Date.now(),
 ): void {
   sink.record({
     name,
-    value: Math.max(0, Date.now() - startedAtMs),
+    // Whole milliseconds when both clocks are Date.now(). Callers that pass
+    // performance.now() keep 0.001 ms. Histogram buckets stay on integer edges.
+    value: Math.round(Math.max(0, nowMs - startedAtMs) * 1000) / 1000,
     labels,
   });
 }

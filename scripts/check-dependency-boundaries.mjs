@@ -24,6 +24,11 @@ for (const relative of coreApps) {
           `${relativePath(file)}: Core application imports concrete connector ${spec}`,
         );
       }
+      if (spec === "@regenic/bench-kit" || /^@regenic\/.+-perf$/.test(spec)) {
+        violations.push(
+          `${relativePath(file)}: Production application imports measurement package ${spec}`,
+        );
+      }
     }
   });
 }
@@ -76,6 +81,57 @@ scan("packages/connector-test-utils/src", (file, source) => {
     }
   }
 });
+
+scan("packages/bench-kit/src", (file, source) => {
+  for (const spec of importedSpecs(source)) {
+    if (spec.startsWith("@regenic/")) {
+      violations.push(
+        `${relativePath(file)}: bench-kit imports ${spec}`,
+      );
+    }
+  }
+});
+
+for (const entry of readdirSync(path.join(root, "packages"), { withFileTypes: true })) {
+  if (!entry.isDirectory()) {
+    continue;
+  }
+  const production = entry.name !== "bench-kit" && !entry.name.endsWith("-perf");
+  if (production) {
+    scan(path.join("packages", entry.name, "src"), (file, source) => {
+      for (const spec of importedSpecs(source)) {
+        if (spec === "@regenic/bench-kit" || /^@regenic\/.+-perf$/.test(spec)) {
+          violations.push(
+            `${relativePath(file)}: Production package imports measurement package ${spec}`,
+          );
+        }
+      }
+    });
+    continue;
+  }
+  if (!entry.name.endsWith("-perf")) {
+    continue;
+  }
+  for (const folder of ["src", "bench", "test"]) {
+    scan(path.join("packages", entry.name, folder), (file, source) => {
+      for (const spec of importedSpecs(source)) {
+        if (/^@regenic\/.+-perf$/.test(spec)) {
+          violations.push(
+            `${relativePath(file)}: Performance package imports ${spec}`,
+          );
+        }
+        if (
+          entry.name === "plugin-perf" &&
+          (spec === "@regenic/domain" || spec === "@regenic/api" || /^@regenic\/.+-connector$/.test(spec))
+        ) {
+          violations.push(
+            `${relativePath(file)}: plugin-perf imports ${spec}`,
+          );
+        }
+      }
+    });
+  }
+}
 
 if (violations.length > 0) {
   console.error("Dependency boundary violations:");

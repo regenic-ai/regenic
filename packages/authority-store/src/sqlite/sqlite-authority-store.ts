@@ -2096,8 +2096,11 @@ export class SqliteAuthorityStore
         log: number;
         checkpointed: number;
       }>;
-      const busy = rows[0]?.busy ?? 0;
-      if (busy !== 0) {
+      const log = rows[0]?.log ?? 0;
+      const checkpointed = rows[0]?.checkpointed ?? 0;
+      // PASSIVE returns busy 0 even when a reader stops the copy short.
+      // FULL and RESTART set busy, but those wait for every reader.
+      if (log > checkpointed) {
         processSyncMetrics.record({
           name: "wal_blocked_by_reader",
           value: 1,

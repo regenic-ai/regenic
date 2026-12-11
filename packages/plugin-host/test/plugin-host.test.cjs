@@ -46,6 +46,27 @@ describe("plugin-host", () => {
     await host.dispose();
   });
 
+  it("replaces a provided service after the previous plugin is disposed", async () => {
+    const host = await createHost();
+    const first = await host.plugin(definePlugin({
+      name: "v1",
+      apply(ctx) {
+        ctx.provide("svc", { name: "v1" });
+      },
+    }));
+    assert.deepEqual(host.get("svc"), { name: "v1" });
+    await first.dispose();
+    assert.throws(() => host.get("svc"), /Service is not available: svc/);
+    await host.plugin(definePlugin({
+      name: "v2",
+      apply(ctx) {
+        ctx.provide("svc", { name: "v2" });
+      },
+    }));
+    assert.deepEqual(host.get("svc"), { name: "v2" });
+    await host.dispose();
+  });
+
   it("removes event listeners when the owning plugin unloads", async () => {
     const host = await createHost();
     const seen = [];

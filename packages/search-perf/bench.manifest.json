@@ -1,0 +1,142 @@
+{
+  "package": "@regenic/search-perf",
+  "benches": [
+    {
+      "id": "ranked-scope",
+      "script": "bench:ranked-scope",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.lexical_scoped_to_unscoped",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.vector_scoped_to_unscoped",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "lexical_p50_ms",
+          "size": "events",
+          "limit": 4
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "vector_p50_ms",
+          "size": "events",
+          "limit": 4
+        }
+      ]
+    },
+    {
+      "id": "search-incremental-index",
+      "script": "bench:incremental",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.upsert_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "upsert.p50_ms",
+          "size": "documents",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "search-e2e",
+      "script": "bench:e2e",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.request_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "request.p50_ms",
+          "size": "events",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "search-query-during",
+      "script": "bench:query-during",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.query_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "query.p50_ms",
+          "size": "documents",
+          "limit": 4
+        }
+      ]
+    },
+    {
+      "id": "search-stages",
+      "script": "bench:stages",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.search_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "search.p50_ms",
+          "size": "events",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "search-authorization",
+      "script": "bench:authorization",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.query_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "query.p50_ms",
+          "size": "documents",
+          "limit": 4
+        }
+      ]
+    },
+    {
+      "id": "search-authorization-cache",
+      "script": "bench:auth-cache",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.query_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "warm.p50_ms",
+          "size": "documents",
+          "limit": 4
+        }
+      ]
+    }
+  ]
+}

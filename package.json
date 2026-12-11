@@ -22,6 +22,7 @@
     "test:consumer": "node scripts/testing/consumer.mjs",
     "test:compatibility": "node scripts/testing/compatibility.mjs",
     "test:desktop": "node scripts/testing/run.mjs desktop",
+    "test:bench": "node scripts/testing/run.mjs bench",
     "test:report": "node scripts/testing/report.mjs",
     "test:tooling": "node --test scripts/testing/test/*.test.mjs"
   }

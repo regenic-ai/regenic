@@ -2,7 +2,7 @@
   "name": "@regenic/search-perf",
   "version": "0.0.0",
   "private": true,
-  "description": "Isolated performance measurements for ranked search. Not used by production code.",
+  "description": "Isolated performance measurements for ranked search, incremental lexical indexing, query-while-indexing, lexical authorization-set cost, authorization-hash cache reuse, HTTP hybrid e2e, and in-process hybrid stages. Not used by production code.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -14,10 +14,17 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "pnpm --filter @regenic/search-perf... build && node --test test/*.test.cjs",
-    "bench:ranked-scope": "pnpm --filter @regenic/search-perf... build && node bench/ranked-scope.bench.cjs"
+    "test": "pnpm --filter @regenic/search-perf... build && node --test --test-concurrency=1 test/*.test.cjs",
+    "bench:ranked-scope": "pnpm --filter @regenic/search-perf... build && node bench/ranked-scope.bench.cjs",
+    "bench:incremental": "pnpm --filter @regenic/search-perf... build && node bench/incremental.bench.cjs",
+    "bench:e2e": "pnpm --filter @regenic/search-perf... build && node bench/e2e.bench.cjs",
+    "bench:query-during": "pnpm --filter @regenic/search-perf... build && node bench/query-during.bench.cjs",
+    "bench:stages": "pnpm --filter @regenic/search-perf... build && node bench/stages.bench.cjs",
+    "bench:authorization": "pnpm --filter @regenic/search-perf... build && node bench/authorization.bench.cjs",
+    "bench:auth-cache": "pnpm --filter @regenic/search-perf... build && node bench/auth-cache.bench.cjs"
   },
   "dependencies": {
+    "@regenic/bench-kit": "workspace:*",
     "@regenic/domain": "workspace:*",
     "@regenic/lexical-index": "workspace:*",
     "@regenic/vector-index": "workspace:*",
