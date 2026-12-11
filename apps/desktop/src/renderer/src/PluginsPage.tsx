@@ -225,6 +225,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
       ))?.[1]?.runtime?.connector_types ?? [];
       const freshInstall = !row.entry && !result.restart_required;
       const settled = freshInstall ? await settleInstalledPlugin(runtimeTypes) : null;
+      if (row.kind === "app") await syncAppPlugins();
       const appPage = row.kind === "app"
         ? matchingAppPage(row, await window.regenic?.listExtensions?.() ?? [])
         : null;

@@ -139,6 +139,15 @@ export class PersonalPluginService implements OnModuleDestroy {
     await this.appHost?.sync();
   }
 
+  noteHostedReady(id: string): Promise<void> {
+    return this.managed?.noteHostedReady(id) ?? Promise.resolve();
+  }
+
+  async noteHostedFailed(id: string): Promise<void> {
+    await this.managed?.noteHostedFailed(id);
+    void this.appHost?.sync();
+  }
+
   async setManagedEnabled(id: string, enabled: boolean) {
     const runtime = this.runtime(id);
     const entry = await this.requireManaged().setEnabled(id, enabled);

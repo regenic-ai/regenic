@@ -37,6 +37,8 @@ export class AppHostService implements OnModuleDestroy {
       nodeBinary: process.execPath,
       onRegister: (item) => this.registry.put(item.id, item),
       onRetire: (id) => this.registry.delete(id),
+      onReady: (id) => { void this.plugins.noteHostedReady(id); },
+      onFailed: (id) => { void this.plugins.noteHostedFailed(id); },
     });
     void this.sync();
   }

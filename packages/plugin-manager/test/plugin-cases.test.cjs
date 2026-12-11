@@ -571,7 +571,11 @@ describe("plugin cases", () => {
     assert.deepEqual(boot.recent, [{ id: "@acme/app", from: "1.0.0", to: "1.1.0" }]);
     assert.equal(loaded.at(-1), join(pluginDir, "@acme__app", "1.1.0"));
     const journal = JSON.parse(await readFile(join(pluginDir, "journal", `${encodeURIComponent("@acme/app")}.json`), "utf8"));
-    assert.equal(journal.phase, "loaded");
+    assert.equal(journal.phase, "migrated");
+    await system.tick(now + 61_000);
+    assert.equal((await system.list())["@acme/app"].version, "1.0.0");
+    now += 10_000;
+    await system.noteHostedReady("@acme/app");
     await system.tick(now + 59_000);
     assert.equal((await system.list())["@acme/app"].version, "1.0.0");
     await system.tick(now + 61_000);
@@ -1083,6 +1087,39 @@ describe("plugin cases", () => {
     system.close();
   });
 
+  it("链接目录新代码加载失败后，数据版本记回升级前", async () => {
+    let fail = false;
+    const { root, dataRoot, system } = await open({
+      load() {
+        if (fail) throw new Error("crash");
+      },
+      async migrate(_id, _from, _to, dataDir) {
+        await writeFile(join(dataDir, "value.txt"), "new");
+      },
+    });
+    const source = await tree(root, "@acme/demo", "1.0.0", { data_version: 1 });
+    await system.installFromDirectory(source, "link");
+    const dataDir = join(dataRoot, "@acme__demo");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, "value.txt"), "old");
+    await system.start();
+    fail = true;
+    const pkgPath = join(source, "package.json");
+    const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
+    pkg.version = "2.0.0";
+    pkg.regenic.data_version = 2;
+    await writeFile(pkgPath, JSON.stringify(pkg));
+    await utimes(pkgPath, new Date(), new Date());
+    await system.reload("@acme/demo");
+    assert.equal(await readFile(join(dataDir, "value.txt"), "utf8"), "old");
+    assert.equal(system.dataVersion("@acme/demo"), 1);
+    const entry = (await system.list())["@acme/demo"];
+    assert.equal(entry.version, "1.0.0");
+    assert.equal(entry.data_version, 1);
+    assert.equal(entry.enabled, false);
+    system.close();
+  });
+
   it("M2-4.22 链接目录的代码换成 data_version 更低的", async () => {
     let loads = 0;
     const { root, system } = await open({ load() { loads += 1; } });
@@ -1216,6 +1253,9 @@ describe("plugin cases", () => {
     }), "copy");
     assert.deepEqual(migrated, [["@acme/app", 1, 2]]);
     await system.noteStable();
+    assert.equal((await system.list())["@acme/app"].version, "1.0.0");
+    await system.noteHostedReady("@acme/app");
+    await system.noteStable();
     assert.equal((await system.list())["@acme/app"].version, "1.1.0");
     assert.equal((await system.list())["@acme/app"].data_version, 2);
     await system.close();
@@ -1228,6 +1268,52 @@ describe("plugin cases", () => {
     await again.start();
     assert.deepEqual(migrated, [["@acme/app", 1, 2]]);
     again.close();
+  });
+
+  it("应用进程没起来就退回，已迁移的数据也退回", async () => {
+    const { root, dataRoot, system } = await open({
+      migrate(_id, _from, _to, dataDir) {
+        return writeFile(join(dataDir, "value.txt"), "new");
+      },
+    });
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.0.0", {
+      kind: "app", data_version: 1,
+    }), "copy");
+    await system.start();
+    await system.noteStable();
+    const dataDir = join(dataRoot, "@acme__app");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, "value.txt"), "old");
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.1.0", {
+      kind: "app", data_version: 2,
+    }), "copy");
+    assert.equal(system.dataVersion("@acme/app"), 2);
+    await system.noteHostedFailed("@acme/app");
+    assert.equal(system.dataVersion("@acme/app"), 1);
+    assert.equal(await readFile(join(dataDir, "value.txt"), "utf8"), "old");
+    const entry = (await system.list())["@acme/app"];
+    assert.equal(entry.version, "1.0.0");
+    assert.equal(entry.data_version, 1);
+    assert.equal(entry.pending, undefined);
+    system.close();
+  });
+
+  it("回滚按正式版本排序，预发布标记不再把比较结果变成 NaN", async () => {
+    const { root, system } = await open();
+    await system.start();
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.0"), "copy");
+    await system.noteStable();
+    await system.abandon();
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.1-beta.1"), "copy");
+    await system.start();
+    await system.noteStable();
+    await system.abandon();
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.1+build.2"), "copy");
+    await system.start();
+    await system.noteStable();
+    await system.rollback("@acme/demo");
+    assert.equal((await system.list())["@acme/demo"].version, "1.0.1-beta.1");
+    system.close();
   });
 
   it("refuses app plugins on a server kernel", async () => {

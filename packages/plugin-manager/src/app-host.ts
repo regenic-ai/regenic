@@ -42,10 +42,15 @@ export interface AppHostOptions {
   onRegister?: (app: { id: string; subscribe: string[]; token: string }) => void;
   onRetire?: (id: string) => void;
   onChange?: () => void;
+  /** npm plugin id, once its page process is answering /health. */
+  onReady?: (pluginId: string) => void;
+  /** npm plugin id, once its page process has given up restarting. */
+  onFailed?: (pluginId: string) => void;
 }
 
 interface RunningApp {
   manifest: AppHostManifest;
+  pluginId?: string;
   directory: string;
   port: number;
   token: string;
@@ -126,9 +131,9 @@ export class AppProcessHost {
   }
 
   private async reconcile(): Promise<void> {
-    const wanted = new Map<string, { directory: string; managed: boolean }>();
+    const wanted = new Map<string, { directory: string; managed: boolean; pluginId?: string }>();
     for (const app of managedAppDirectoriesSync(this.options.pluginDir)) {
-      wanted.set(app.directory, { directory: app.directory, managed: true });
+      wanted.set(app.directory, { directory: app.directory, managed: true, pluginId: app.id });
     }
     for (const directory of this.options.extraDirectories ?? []) {
       if (!existsSync(directory)) continue;
@@ -146,6 +151,7 @@ export class AppProcessHost {
       await this.retire(app);
       this.apps.delete(id);
     }
+    const starting: Array<Promise<void>> = [];
     for (const candidate of wanted.values()) {
       const manifest = readExtensionManifest(candidate.directory);
       if (!manifest) continue;
@@ -154,10 +160,12 @@ export class AppProcessHost {
       if (existing) continue;
       if (!appProtocolSupported(manifest.protocol)) {
         this.apps.set(manifest.id, failed(manifest, candidate.directory, "extension.reason.protocol", candidate.managed));
+        if (candidate.pluginId) this.options.onFailed?.(candidate.pluginId);
         continue;
       }
       if (!manifest.name || !Array.isArray(manifest.subscribe) || manifest.subscribe.length === 0) {
         this.apps.set(manifest.id, failed(manifest, candidate.directory, "extension.reason.manifest", candidate.managed));
+        if (candidate.pluginId) this.options.onFailed?.(candidate.pluginId);
         continue;
       }
       const port = await freePort();
@@ -165,6 +173,7 @@ export class AppProcessHost {
       mkdirSync(dataDir, { recursive: true });
       const app: RunningApp = {
         manifest,
+        pluginId: candidate.pluginId,
         directory: candidate.directory,
         port,
         token: randomBytes(32).toString("base64url"),
@@ -181,13 +190,14 @@ export class AppProcessHost {
         subscribe: manifest.subscribe ?? [],
         token: app.token,
       });
-      this.startProcess(app);
+      starting.push(this.startProcess(app));
     }
+    await Promise.all(starting);
     this.options.onChange?.();
   }
 
-  private startProcess(app: RunningApp): void {
-    if (this.stopped || app.port === 0) return;
+  private startProcess(app: RunningApp): Promise<void> {
+    if (this.stopped || app.port === 0) return Promise.resolve();
     const command = app.manifest.start.command === "node"
       ? this.options.nodeBinary
       : app.manifest.start.command;
@@ -208,12 +218,14 @@ export class AppProcessHost {
     app.status = "starting";
     app.reason = undefined;
     this.options.onChange?.();
+    const ready = this.waitUntilHealthy(app);
     child.on("error", (error: NodeJS.ErrnoException) => {
       if (app.child === child) app.child = null;
       if (error.code === "ESRCH") return;
       app.status = "unavailable";
       app.reason = "extension.reason.spawn";
       this.options.onChange?.();
+      this.giveUp(app);
     });
     child.on("exit", () => {
       if (app.child === child) app.child = null;
@@ -226,6 +238,7 @@ export class AppProcessHost {
         app.status = "unavailable";
         app.reason ??= "extension.reason.restart";
         this.options.onChange?.();
+        this.giveUp(app);
         return;
       }
       const delay = Math.min(30_000, 1000 * 2 ** (app.failures - 1));
@@ -238,7 +251,7 @@ export class AppProcessHost {
         ) this.startProcess(app);
       }, delay);
     });
-    void this.waitUntilHealthy(app);
+    return ready;
   }
 
   private async waitUntilHealthy(app: RunningApp): Promise<void> {
@@ -258,6 +271,7 @@ export class AppProcessHost {
         app.status = "ready";
         app.failures = 0;
         this.options.onChange?.();
+        if (app.pluginId) this.options.onReady?.(app.pluginId);
         return;
       }
       await delay(250);
@@ -265,6 +279,10 @@ export class AppProcessHost {
     if (this.stopped || child == null || app.child !== child) return;
     app.reason = "extension.reason.health";
     child.kill();
+  }
+
+  private giveUp(app: RunningApp): void {
+    if (app.pluginId) this.options.onFailed?.(app.pluginId);
   }
 
   private async retire(app: RunningApp): Promise<void> {

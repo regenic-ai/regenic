@@ -245,9 +245,11 @@ export class PluginSystem {
 
   private async noteStableLocked(): Promise<void> {
     const state = await this.readState();
+    let appStillStarting = false;
     for (const [id, entry] of Object.entries(state.plugins)) {
       const journal = await this.readJournal(id);
       if (!journal || journal.phase !== "loaded") {
+        if (entry.kind === "app" && journal?.phase === "migrated") appStillStarting = true;
         continue;
       }
       entry.version = journal.to_version;
@@ -258,8 +260,43 @@ export class PluginSystem {
       await this.removeJournal(id);
     }
     await this.writeState(state);
+    if (appStillStarting) return;
     this.boot = EMPTY_BOOT();
     await this.writeBoot(this.boot);
+  }
+
+  /** The app process answered healthy. The stable window starts now, not at install time. */
+  async noteHostedReady(id: string): Promise<void> {
+    await this.withCommit(async () => {
+      const state = await this.readState();
+      const found = this.lookup(state, id);
+      if (!found) return;
+      const journal = await this.readJournal(found.id);
+      if (!journal || journal.phase === "loaded" || journal.phase === "done") return;
+      journal.phase = "loaded";
+      await this.writeJournal(journal);
+      this.boot.recent = this.boot.recent.filter((item) => item.id !== found.id);
+      this.boot.recent.push({ id: found.id, from: journal.from_version, to: journal.to_version });
+      this.boot.round_had_pending = true;
+      this.boot.attempt_open = true;
+      this.boot.phase = "ready";
+      this.boot.ready_at_ms = this.now().getTime();
+      await this.writeBoot(this.boot);
+    });
+  }
+
+  /** The new app process never stayed up. Put code and data back before the update is committed. */
+  async noteHostedFailed(id: string): Promise<void> {
+    await this.withCommit(async () => {
+      const state = await this.readState();
+      const found = this.lookup(state, id);
+      if (!found) return;
+      const journal = await this.readJournal(found.id);
+      if (!journal || journal.phase === "done" || journal.phase === "committing") return;
+      if (found.entry.kind !== "app") return;
+      await this.rollbackEntry(state, found.id, found.entry, journal);
+      await this.writeState(state);
+    });
   }
 
   async installFromDirectory(
@@ -434,7 +471,9 @@ export class PluginSystem {
         }
         const journal = await this.readJournal(manifest.id);
         if (journal) {
-          journal.phase = "loaded";
+          // An app is a separate process. The kernel load hook does not start it,
+          // so the update stays uncommitted until that process is actually ready.
+          journal.phase = manifest.kind === "app" ? "migrated" : "loaded";
           await this.writeJournal(journal);
         }
         this.boot.recent = this.boot.recent.filter((item) => item.id !== manifest.id);
@@ -713,6 +752,10 @@ export class PluginSystem {
         await this.invokeLoad(id, entry, manifest.version);
       } catch {
         await this.restoreSnapshot(id, previousVersion);
+        if (recorded !== null) {
+          this.versions.set(id, recorded, this.now().toISOString());
+          entry.data_version = recorded;
+        }
         entry.version = previousVersion;
         entry.enabled = false;
         entry.status = "加载失败（目录插件）";
@@ -946,7 +989,7 @@ export class PluginSystem {
         continue;
       }
       if (journal) {
-        journal.phase = "loaded";
+        journal.phase = manifest.kind === "app" ? "migrated" : "loaded";
         await this.writeJournal(journal);
       }
       this.boot.loading = null;
@@ -1720,15 +1763,20 @@ function effectiveRestart(kind: string, declared?: string): string {
 }
 
 function compareVersion(left: string, right: string): number {
-  const a = left.split(".").map((part) => Number(part));
-  const b = right.split(".").map((part) => Number(part));
+  const core = (value: string) => value.split("+")[0].split("-")[0].split(".").map((part) => {
+    const numeric = Number(part);
+    return Number.isFinite(numeric) ? numeric : 0;
+  });
+  const a = core(left);
+  const b = core(right);
   const length = Math.max(a.length, b.length);
   for (let index = 0; index < length; index += 1) {
     const diff = (a[index] ?? 0) - (b[index] ?? 0);
-    if (diff !== 0) {
-      return diff;
-    }
+    if (diff !== 0) return diff;
   }
+  const aPre = left.split("+")[0].includes("-");
+  const bPre = right.split("+")[0].includes("-");
+  if (aPre !== bPre) return aPre ? -1 : 1;
   return 0;
 }
 

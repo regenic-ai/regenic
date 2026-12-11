@@ -259,7 +259,11 @@ export function ConsoleApp() {
   useEffect(() => {
     if (!extensionPage) return;
     const extension = extensions.find((item) => item.id === extensionPage.extensionId);
-    if (!extension) return;
+    if (!extension) {
+      extensionRestarting.current = false;
+      setExtensionPage(null);
+      return;
+    }
     const hasPage = extension.pages.some((page) => page.id === extensionPage.pageId);
     if (!hasPage || extension.status === "unavailable") {
       extensionRestarting.current = false;

@@ -69,12 +69,14 @@ describe("AppProcessHost", () => {
       databasePath: join(root, "versions.sqlite"),
     });
     const registered = [];
+    const readyPlugins = [];
     const host = new AppProcessHost({
       pluginDir,
       dataRoot,
       origin: "http://127.0.0.1:9",
       nodeBinary: process.execPath,
       onRegister: (app) => registered.push(app.id),
+      onReady: (pluginId) => readyPlugins.push(pluginId),
     });
     try {
       const entry = await system.installFromDirectory(await appPackage(root), "copy");
@@ -84,11 +86,16 @@ describe("AppProcessHost", () => {
       const ready = await waitUntilReady(host, "bioby.insights");
       assert.equal(ready.managed, true);
       assert.deepEqual(registered, ["bioby.insights"]);
+      assert.deepEqual(readyPlugins, ["@regenicapi/regenic-insights"]);
       const pageUrl = appLoopbackUrl(ready.port, "/");
       assert.ok(pageUrl);
       const page = await fetch(pageUrl);
       assert.equal(page.status, 200);
       assert.match(await page.text(), /Insights/);
+
+      await system.uninstall("@regenicapi/regenic-insights", false);
+      await host.sync();
+      assert.equal(host.get("bioby.insights"), null);
     } finally {
       await host.stop();
       await system.close();
