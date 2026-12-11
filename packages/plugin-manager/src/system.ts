@@ -1667,6 +1667,17 @@ export async function readManifest(directory: string): Promise<Manifest> {
   };
 }
 
+/** Kernel restart is only for connectors and executors, or a change that declares one. */
+export function kernelRestartRequired(
+  entry: { kind?: string; pending?: { restart?: string } | null } | null | undefined,
+): boolean {
+  const declared = entry?.pending?.restart;
+  if (declared === "none" || declared === "refresh_window") return false;
+  if (declared === "restart_kernel") return true;
+  const kind = entry?.kind ?? "connector";
+  return kind !== "app" && kind !== "theme" && kind !== "language";
+}
+
 function effectiveRestart(kind: string, declared?: string): string {
   const rank: Record<string, number> = { none: 0, refresh_window: 1, restart_kernel: 2 };
   const fallback = kind === "app" || kind === "theme" || kind === "language" ? "none" : "restart_kernel";

@@ -131,6 +131,7 @@ export interface RegenicDesktop {
     status: "starting" | "ready" | "unavailable";
     reason?: string;
     pages: ExtensionPageNav[];
+    managed?: boolean;
   }>>;
   onExtensionsChanged: (listener: (items: Array<{
     id: string;
@@ -138,6 +139,7 @@ export interface RegenicDesktop {
     status: "starting" | "ready" | "unavailable";
     reason?: string;
     pages: ExtensionPageNav[];
+    managed?: boolean;
   }>) => void) => () => void;
   showExtension: (extensionId: string, pageId: string, query?: string) => Promise<void>;
   hideExtension: () => void;

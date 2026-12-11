@@ -14,6 +14,7 @@ import {
   DIVERGENCE_NOTICE,
   hashText,
   mergeCatalogs,
+  kernelRestartRequired,
   noteLocalDivergence,
   parseCatalog,
   recordInstalledRelease,
@@ -197,9 +198,8 @@ export class PluginMarketService {
         error: { code: "catalog_plugin_not_found", message: "这个插件不在应用市场里。" },
       });
     }
-    const before = await this.currentEntry(id);
     if (item.source.type === "npm") {
-      return this.installFromMarket(id, version, before, env);
+      return this.installFromMarket(id, version, env);
     }
 
     const directory = item.source.path;
@@ -212,14 +212,13 @@ export class PluginMarketService {
     this.history.delete(directory);
     const entry = await this.plugins.installDirectory(directory, "link");
     await this.markLocalDivergence(env);
-    return this.finish(id, entry.version, before, notes.filter(Boolean));
+    return this.finish(id, entry.version, notes.filter(Boolean), entry);
   }
 
   /** Downloads, verifies and copy-installs one market release, the same way for every plugin. */
   private async installFromMarket(
     id: string,
     version: string | undefined,
-    before: { version?: string } | null,
     env: NodeJS.ProcessEnv,
   ): Promise<MarketInstallResult> {
     const entry = this.marketEntries.get(id);
@@ -277,7 +276,7 @@ export class PluginMarketService {
         registry,
         deps_integrity: dependencyLock ? hashText(dependencyLock) : null,
       });
-      return this.finish(id, installed.pending?.to ?? installed.version, before, []);
+      return this.finish(id, installed.pending?.to ?? installed.version, [], installed);
     } finally {
       await rm(path.dirname(staged.directory), { recursive: true, force: true });
     }
@@ -296,13 +295,15 @@ export class PluginMarketService {
 
   async setEnabled(id: string, enabled: boolean) {
     const entry = await this.plugins.setManagedEnabled(id, enabled);
-    this.restartNeeded.add(id);
+    this.noteRestart(id, entry);
     return entry;
   }
 
   async uninstall(id: string, purge: boolean) {
+    const state = await this.plugins.managedState();
+    const entry = (state.plugins as Record<string, { kind?: string; pending?: { restart?: string } | null }>)[id];
     await this.plugins.uninstallManaged(id, purge);
-    this.restartNeeded.add(id);
+    this.noteRestart(id, entry);
   }
 
   async disableAllNonBuiltin() {
@@ -369,20 +370,20 @@ export class PluginMarketService {
   private finish(
     id: string,
     version: string,
-    before: { version?: string } | null,
     notes: string[],
+    entry: { kind?: string; pending?: { restart?: string } | null },
   ): MarketInstallResult {
-    const restart = Boolean(before) || this.plugins.runtime(id)?.status !== "loaded";
-    if (restart) {
-      this.restartNeeded.add(id);
-    }
+    const restart = kernelRestartRequired(entry);
+    this.noteRestart(id, entry);
     return { id, version, restart_required: restart, notes };
   }
 
-  private async currentEntry(id: string): Promise<{ version?: string } | null> {
-    const state = await this.plugins.managedState();
-    const entry = (state.plugins as Record<string, { version?: string; uninstalled?: boolean }>)[id];
-    return entry && !entry.uninstalled ? entry : null;
+  private noteRestart(
+    id: string,
+    entry: { kind?: string; pending?: { restart?: string } | null } | null | undefined,
+  ): void {
+    if (kernelRestartRequired(entry)) this.restartNeeded.add(id);
+    else this.restartNeeded.delete(id);
   }
 
   private async directoryPlugin(directory: string): Promise<MarketPlugin | null> {

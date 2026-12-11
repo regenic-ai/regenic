@@ -22,6 +22,8 @@ export interface ExtensionStatus {
   status: "starting" | "ready" | "unavailable";
   reason?: string;
   pages: ExtensionPageNav[];
+  /** Installed through the plugin manager. Uninstall it there; settings must not delete its data. */
+  managed?: boolean;
 }
 
 interface Manifest {
@@ -164,6 +166,7 @@ export async function removeExtension(id: string): Promise<void> {
     return;
   }
   const extension = extensions.get(id);
+  if (extension?.managed) return;
   if (extension) {
     await retire(extension, true);
     extensions.delete(id);
@@ -408,6 +411,7 @@ function statusOf(extension: RunningExtension): ExtensionStatus {
     status: extension.status,
     reason: extension.reason,
     pages: navigationPages(extension.manifest.pages),
+    managed: extension.managed,
   };
 }
 

@@ -11,6 +11,7 @@ const {
   cliCredential,
   deploymentMode,
   isLoopbackAddress,
+  kernelRestartRequired,
   lockKey,
   managedAppDirectoriesSync,
   managedLoadPathsSync,
@@ -109,6 +110,16 @@ describe("plugin cases", () => {
     await system.reload("@acme/app");
     assert.deepEqual(seen, ["1.1.0"]);
     system.close();
+  });
+
+  it("应用插件的安装和启用不需要重启内核", () => {
+    assert.equal(kernelRestartRequired({ kind: "app" }), false);
+    assert.equal(kernelRestartRequired({ kind: "theme" }), false);
+    assert.equal(kernelRestartRequired({ kind: "app", pending: { restart: "none" } }), false);
+    assert.equal(kernelRestartRequired({ kind: "app", pending: { restart: "restart_kernel" } }), true);
+    assert.equal(kernelRestartRequired({ kind: "connector" }), true);
+    assert.equal(kernelRestartRequired({ kind: "connector", pending: { restart: "refresh_window" } }), false);
+    assert.equal(kernelRestartRequired(null), true);
   });
 
   it("App Host 只拿到启用的应用插件目录", async () => {

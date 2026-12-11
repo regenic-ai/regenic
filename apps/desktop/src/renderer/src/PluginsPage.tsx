@@ -1116,6 +1116,7 @@ function statusLabel(row: Row, restartPending: boolean, t: (key: MessageKey) => 
   if (restartPending) return t("plugins.statusRestart");
   if (entry.runtime?.status === "loaded") return t("plugins.statusRunning");
   if (entry.runtime?.status === "failed") return t("plugins.statusFailed");
+  if (entry.kind === "app" || entry.kind === "theme" || entry.kind === "language") return t("plugins.statusRunning");
   return t("plugins.statusRestart");
 }
 

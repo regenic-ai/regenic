@@ -979,6 +979,7 @@ function ExtensionSettings() {
     name: string;
     status: "starting" | "ready" | "unavailable";
     reason?: string;
+    managed?: boolean;
   }>>([]);
   const reasonText = (reason?: string) =>
     reason && isMessageKey(reason) ? t(reason) : reason;
@@ -1002,7 +1003,9 @@ function ExtensionSettings() {
           <li key={`${item.id}:${item.reason ?? item.status}`}>
             <span>{item.name}</span>
             <span className="muted">{item.status === "ready" ? t("extension.running") : item.status === "unavailable" ? reasonText(item.reason) ?? t("extension.unavailable") : t("extension.starting")}</span>
-            {item.id.startsWith("duplicate:") ? null : (
+            {item.managed ? (
+              <span className="muted">{t("extension.managedHint")}</span>
+            ) : item.id.startsWith("duplicate:") ? null : (
               <button type="button" className="ghost" onClick={() => void window.regenic.removeExtension(item.id)}>
                 {t("extension.remove")}
               </button>
