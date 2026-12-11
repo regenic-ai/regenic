@@ -631,6 +631,7 @@ export interface ManagedPluginEntry {
   source: { type: "directory" | "npm" | "env" | "builtin"; path?: string; mode?: "link" | "copy"; registry?: string };
   installed_at: string;
   data_version: number;
+  rollback?: "safe" | "backup_required" | "blocked";
   pending?: { action: "update" | "uninstall"; to?: string; restart: string };
   status?: string;
   uninstalled?: boolean;
@@ -724,8 +725,8 @@ export async function fetchPluginCatalog(refresh = false): Promise<PluginCatalog
   };
 }
 
-export function rollbackPlugin(id: string): Promise<unknown> {
-  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/rollback`, {});
+export function rollbackPlugin(id: string, confirmed = false): Promise<unknown> {
+  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/rollback`, { confirmed });
 }
 
 export function installPlugin(id: string, version?: string): Promise<PluginInstallResult> {
@@ -773,6 +774,18 @@ export async function restartKernel(): Promise<void> {
 
 export async function openLocalPath(target: string): Promise<void> {
   await window.regenic?.openPath?.(target);
+}
+
+/** Start or stop app plugins after install, enable, disable, or uninstall. */
+export async function syncAppPlugins(): Promise<void> {
+  await window.regenic?.syncExtensions?.().catch(() => undefined);
+}
+
+export async function openSetupTerminal(script: string): Promise<void> {
+  if (!window.regenic?.openTerminal) {
+    throw new Error("terminal unavailable");
+  }
+  await window.regenic.openTerminal(script);
 }
 
 export async function fetchHeartbeat(): Promise<PersonalHeartbeatView> {

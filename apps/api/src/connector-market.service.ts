@@ -3,9 +3,6 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
-import { BUILTIN_CONNECTOR_SPECS } from "@regenic/connector-host";
-
-const BUILTIN_MARKET_IDS = new Set<string>(BUILTIN_CONNECTOR_SPECS);
 
 const INDEX_TIMEOUT_MS = 8_000;
 const MAX_INDEX_BYTES = 2 * 1024 * 1024;
@@ -257,7 +254,7 @@ function parseMarketIndex(value: unknown): {
   });
   return {
     title,
-    connectors: connectors.filter((connector) => !BUILTIN_MARKET_IDS.has(connector.name)),
+    connectors,
   };
 }
 

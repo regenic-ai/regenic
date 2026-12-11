@@ -2002,9 +2002,10 @@ export async function assignInstallationPlugin(
     `
       UPDATE connector_installations
       SET plugin_id = $1, plugin_mark = $2, updated_at = $3
-      WHERE id = $4 AND org_id = $5 AND plugin_id IS NULL AND plugin_mark IS NULL
+      WHERE id = $4 AND org_id = $5 AND plugin_id IS NULL
+        AND (plugin_mark IS NULL OR (plugin_mark = '插件缺失' AND $6 IS NOT NULL))
     `,
-    [input.plugin_id, input.plugin_mark, input.updated_at, input.id, input.org_id],
+    [input.plugin_id, input.plugin_mark, input.updated_at, input.id, input.org_id, input.plugin_id],
   );
   return findInstallation(db, input.id);
 }

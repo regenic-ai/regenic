@@ -6,7 +6,7 @@ const { tmpdir, homedir } = require("node:os");
 const { join } = require("node:path");
 const tar = require("tar");
 const { describe, it } = require("node:test");
-const { parseRegistries, stagePluginPackage, temporaryNpmrc, unbundledDependencies } = require("../dist/plugin-npm");
+const { marketInstallRegistry, parseRegistries, stagePluginPackage, temporaryNpmrc, unbundledDependencies } = require("../dist/plugin-npm");
 
 const TOKEN = "npm_secret_token_9f3c";
 const integrityOf = (bytes) => `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
@@ -321,5 +321,15 @@ describe("plugin npm sources", () => {
     });
     assert.ok(requests.length > 0);
     assert.ok(requests.every((item) => item.url.startsWith("https://npm.acme.test/")));
+  });
+
+  it("市场安装写到清单和安装记录上的是同一个仓库地址", () => {
+    const registries = parseRegistries(PRIVATE);
+    const locked = marketInstallRegistry("https://npm.acme.test/", registries, "locked");
+    const publicRegistry = marketInstallRegistry(undefined, registries, "npm");
+    assert.equal(locked, "https://npm.acme.test/");
+    assert.equal(publicRegistry, "https://registry.npmjs.org/");
+    assert.notEqual(locked, "locked");
+    assert.notEqual(publicRegistry, "npm");
   });
 });

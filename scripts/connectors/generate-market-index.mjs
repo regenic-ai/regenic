@@ -78,8 +78,14 @@ export async function generateMarketIndex({
     }
 
     const releases = [];
+    let kind = null;
     for (const [version, manifest] of Object.entries(packument.versions)) {
-      if (!isMarketConnector(manifest)) continue;
+      const releaseKind = marketKind(manifest);
+      if (!releaseKind) continue;
+      if (kind && kind !== releaseKind) {
+        throw new Error(`${name}@${version} changes plugin kind from ${kind} to ${releaseKind}`);
+      }
+      kind = releaseKind;
       const publishedAt = packument.time?.[version];
       const integrity = sha512Integrity(manifest.dist?.integrity);
       if (manifest.name !== name || manifest.version !== version) {
@@ -98,32 +104,49 @@ export async function generateMarketIndex({
       if (!notes) {
         throw new Error(`${name}: CHANGELOG has no section for ${version}`);
       }
-      const protocol = manifest.regenic.engines.regenic.trim();
-      releases.push({
+      const permissions = Array.isArray(manifest.regenic.permissions)
+        ? manifest.regenic.permissions.filter((item) => typeof item === "string")
+        : [];
+      const common = {
         version,
         published_at: new Date(publishedAt).toISOString(),
         channel: version.includes("-") ? "beta" : "stable",
-        engines: { connector_protocol: protocol },
-        restart: "restart_kernel",
-        changelog_md: notes,
-        permissions: Array.isArray(manifest.regenic.permissions)
-          ? manifest.regenic.permissions.filter((item) => typeof item === "string")
-          : [],
-        integrity,
-        registry: "npm",
-        contributes: {
-          drivers: [...manifest.regenic.contributes.drivers].sort(),
-          executors: Array.isArray(manifest.regenic.contributes.executors)
-            ? [...manifest.regenic.contributes.executors].sort()
-            : [],
-        },
-      });
+      };
+      releases.push(releaseKind === "app"
+        ? {
+          ...common,
+          engines: stringEntries(manifest.regenic.engines),
+          restart: "none",
+          changelog_md: notes,
+          permissions,
+          ...(Number.isInteger(manifest.regenic.data_version) ? { data_version: manifest.regenic.data_version } : {}),
+          integrity,
+          registry: "npm",
+          contributes: {
+            pages: pageEntries(manifest.regenic.contributes.pages),
+          },
+        }
+        : {
+          ...common,
+          engines: { connector_protocol: manifest.regenic.engines.regenic.trim() },
+          restart: "restart_kernel",
+          changelog_md: notes,
+          permissions,
+          integrity,
+          registry: "npm",
+          contributes: {
+            drivers: [...manifest.regenic.contributes.drivers].sort(),
+            executors: Array.isArray(manifest.regenic.contributes.executors)
+              ? [...manifest.regenic.contributes.executors].sort()
+              : [],
+          },
+        });
     }
     releases.sort((left, right) => Date.parse(right.published_at) - Date.parse(left.published_at)
       || left.version.localeCompare(right.version));
 
     if (releases.length === 0) {
-      throw new Error(`${name} has no published Regenic connector releases`);
+      throw new Error(`${name} has no published Regenic plugin releases`);
     }
 
     const latest = packument.versions[releases[0].version];
@@ -131,13 +154,20 @@ export async function generateMarketIndex({
       ? latest.regenic.displayName.trim()
       : "";
     const description = typeof latest.description === "string" ? latest.description.trim() : "";
+    const categories = Array.isArray(latest.regenic.categories)
+      ? latest.regenic.categories.filter((item) => typeof item === "string" && item.trim())
+      : [];
+    const legacyIds = Array.isArray(latest.regenic.legacyIds)
+      ? latest.regenic.legacyIds.filter((item) => typeof item === "string" && item.trim())
+      : [];
     connectors.push({
       id: name,
-      kind: "connector",
+      kind,
       name: displayName || name,
       publisher: OFFICIAL_PUBLISHER,
       summary: description,
-      categories: [],
+      categories,
+      ...(legacyIds.length > 0 ? { legacy_ids: legacyIds } : {}),
       keywords: Array.isArray(latest.keywords)
         ? [...new Set(latest.keywords.filter((keyword) => typeof keyword === "string" && keyword.trim()))].sort()
         : [],
@@ -234,12 +264,45 @@ function readTarText(buffer, filename) {
   return null;
 }
 
+/** "connector", "app", or null when the version is not a market plugin. */
+function marketKind(value) {
+  if (!isRecord(value)
+    || !isRecord(value.regenic)
+    || value.regenic.plugin !== true
+    || typeof value.regenic.engines?.regenic !== "string"
+    || value.regenic.engines.regenic.trim().length === 0) {
+    return null;
+  }
+  if (value.regenic.kind === "app") return isMarketApp(value) ? "app" : null;
+  return isMarketConnector(value) ? "connector" : null;
+}
+
+function isMarketApp(value) {
+  const start = value.regenic.runtime?.start;
+  return isRecord(start)
+    && typeof start.command === "string"
+    && start.command.trim().length > 0
+    && Array.isArray(value.regenic.contributes?.pages)
+    && pageEntries(value.regenic.contributes.pages).length > 0;
+}
+
+function pageEntries(pages) {
+  if (!Array.isArray(pages)) return [];
+  return pages
+    .filter((page) => isRecord(page)
+      && typeof page.id === "string" && page.id.trim()
+      && typeof page.nav_label === "string" && page.nav_label.trim()
+      && typeof page.path === "string" && page.path.startsWith("/"))
+    .map((page) => ({ id: page.id, nav_label: page.nav_label, path: page.path }));
+}
+
+function stringEntries(value) {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry) => typeof entry[1] === "string"));
+}
+
 function isMarketConnector(value) {
-  return isRecord(value)
-    && isRecord(value.regenic)
-    && value.regenic.plugin === true
-    && typeof value.regenic.engines?.regenic === "string"
-    && value.regenic.engines.regenic.trim().length > 0
+  return value.regenic.kind !== "app"
     && Array.isArray(value.regenic.contributes?.drivers)
     && value.regenic.contributes.drivers.length > 0
     && value.regenic.contributes.drivers.every((item) => typeof item === "string" && item.trim())

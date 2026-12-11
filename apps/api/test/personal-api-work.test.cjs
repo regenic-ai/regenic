@@ -164,6 +164,7 @@ async function startPersonalApiProcess(t, database, blobRoot, {
         : { REGENIC_AUTHORITY_DRIVER: "sqlite", REGENIC_DATABASE: database }),
       REGENIC_BLOB_ROOT: blobRoot,
       REGENIC_ORG: "local-owner", REGENIC_PERSONAL_API_KEY: PERSONAL_API_KEY,
+      REGENIC_LEGACY_PLUGINS: "on",
     },
     stdio: ["ignore", "ignore", "pipe", "ipc"],
   });

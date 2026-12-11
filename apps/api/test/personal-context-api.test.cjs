@@ -325,6 +325,7 @@ async function startApi(root, model = { driver: "none" }, embedding, seed = inge
     REGENIC_DATABASE: database,
     REGENIC_BLOB_ROOT: blobRoot,
     REGENIC_ORG: "local-owner",
+    REGENIC_LEGACY_PLUGINS: "on",
     REGENIC_PERSONAL_API: "1",
     LISTEN_HOST: "127.0.0.1",
     PORT: "4370",

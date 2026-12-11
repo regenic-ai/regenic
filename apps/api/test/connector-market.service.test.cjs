@@ -70,7 +70,7 @@ describe("ConnectorMarketService", () => {
     assert.equal(market.connectors.length, 1);
   });
 
-  it("reads a format 2 index and hides connectors compiled into the kernel", async () => {
+  it("reads a format 2 index and lists every official package", async () => {
     const service = new ConnectorMarketService();
     const root = path.resolve(__dirname, "../../..");
     const market = await service.getMarket(false, { REGENIC_REPO_ROOT: root }, async () => {
@@ -78,7 +78,14 @@ describe("ConnectorMarketService", () => {
     });
     assert.deepEqual(
       market.connectors.map((connector) => connector.name).sort(),
-      ["@regenic/connector-github-copilot", "@regenicapi/dingtalk-connector"],
+      [
+        "@regenic/connector-github-copilot",
+        "@regenicapi/cursor-connector",
+        "@regenicapi/dingtalk-connector",
+        "@regenicapi/dsh-connector",
+        "@regenicapi/feishu-connector",
+        "@regenicapi/server-app-connector",
+      ],
     );
     for (const connector of market.connectors) {
       assert.ok(connector.versions[0].driver_exports.length > 0);
@@ -88,7 +95,7 @@ describe("ConnectorMarketService", () => {
     const catalog = officialPluginCatalog(document, { id: "official", label: "npm", rank: "official" });
     const copilot = catalog.plugins.find((plugin) => plugin.id === "@regenic/connector-github-copilot");
     assert.ok(copilot.versions.some((version) => /GitHub Copilot/.test(version.changelog_md)));
-    assert.equal(catalog.plugins.some((plugin) => plugin.id === "@regenicapi/dsh-connector"), false);
+    assert.equal(catalog.plugins.some((plugin) => plugin.id === "@regenicapi/dsh-connector"), true);
   });
 
   it("validates and normalizes a configured static index", async () => {

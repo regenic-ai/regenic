@@ -761,7 +761,10 @@ export class PluginSystem {
       throw new PluginError("rollback_blocked", "这个版本不能回滚");
     }
     if (entry.rollback === "backup_required" && !confirmed) {
-      return;
+      throw new PluginError(
+        "rollback_confirmation_required",
+        "回滚会恢复到升级前的备份，之后新产生的数据会丢失",
+      );
     }
     const versionDir = entry.pending?.to ? this.versionDir(id, entry.pending.to) : "";
     const stagedOverLive = Boolean(
@@ -1807,6 +1810,10 @@ export function runningPluginDirectory(pluginDir: string, id: string, entry: Plu
   if (entry.kind !== "connector" && entry.kind !== "executor") {
     return null;
   }
+  return entryDirectory(pluginDir, id, entry);
+}
+
+function entryDirectory(pluginDir: string, id: string, entry: PluginEntry): string | null {
   const pending = entry.pending;
   const phase = journalPhaseSync(pluginDir, id);
   const activated = phase === "loaded" || phase === "migrated" || phase === "committing";
@@ -1848,6 +1855,27 @@ export function managedLoadPathsSync(pluginDir: string): string[] {
     }
   }
   return paths;
+}
+
+/** Enabled `app` plugins; the desktop App Host starts these as separate processes. */
+export function managedAppDirectoriesSync(pluginDir: string): Array<{ id: string; directory: string }> {
+  let state: StateFile;
+  try {
+    state = JSON.parse(readFileSync(join(pluginDir, "state.json"), "utf8")) as StateFile;
+  } catch {
+    return [];
+  }
+  const apps: Array<{ id: string; directory: string }> = [];
+  for (const [id, entry] of Object.entries(state.plugins ?? {})) {
+    if (entry.kind !== "app" || !entry.enabled || entry.uninstalled) {
+      continue;
+    }
+    const directory = entryDirectory(pluginDir, id, entry);
+    if (directory) {
+      apps.push({ id, directory });
+    }
+  }
+  return apps;
 }
 
 export async function managedLoadPaths(pluginDir: string): Promise<string[]> {

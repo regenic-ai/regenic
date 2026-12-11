@@ -237,6 +237,18 @@ export function redact(text: string, secrets: string[]): string {
   return secrets.filter(Boolean).reduce((result, secret) => result.split(secret).join("***"), text);
 }
 
+/** The registry written on the install and in the manifest lock. Both sides store this URL. */
+export function marketInstallRegistry(
+  lockedRegistry: string | undefined,
+  registries: ReadonlyArray<{ id: string; url: string }>,
+  stagedRegistryId: string,
+): string {
+  if (lockedRegistry) {
+    return lockedRegistry;
+  }
+  return registries.find((item) => item.id === stagedRegistryId)?.url ?? stagedRegistryId;
+}
+
 /** A locked registry is the only place the package and its dependencies are requested. */
 export function registryLockedTo(packageName: string, registryUrl: string, known: NpmRegistry[]): NpmRegistry {
   const url = normalizeRegistryUrl(registryUrl);

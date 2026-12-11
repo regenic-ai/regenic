@@ -7,9 +7,12 @@ import {
   addPluginSource,
   checkPluginUpdates,
   disableAllPlugins,
+  fetchEngine,
   fetchPluginCatalog,
   fetchPluginState,
   installPlugin,
+  openSetupTerminal,
+  syncAppPlugins,
   installPluginDirectory,
   openLocalPath,
   rollbackPlugin,
@@ -24,6 +27,7 @@ import {
   type PluginCatalog,
 } from "./api";
 import { ConnectorSettingsForm } from "./ConnectorSettings";
+import { connectionSetupPlan, setupTerminalScript } from "./connector-setup";
 import { installationStatusLabel } from "./format";
 import { useLocale } from "./LocaleContext";
 import type { MessageKey } from "../../shared/i18n.ts";
@@ -64,7 +68,7 @@ interface Row {
 interface Notice {
   tone: "ok" | "error";
   text: string;
-  configure?: { pluginId: string; connectorType: string };
+  configure?: { pluginId: string; connectorType: string; fresh?: boolean };
 }
 
 const KIND_KEYS: Record<string, MessageKey> = {
@@ -88,7 +92,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [confirming, setConfirming] = useState<"install" | "disable" | "uninstall" | null>(null);
+  const [confirming, setConfirming] = useState<"install" | "disable" | "uninstall" | "rollback" | null>(null);
   const [gearOpen, setGearOpen] = useState(false);
   const [restartDismissed, setRestartDismissed] = useState(false);
   const [configMode, setConfigMode] = useState<ConfigMode>(null);
@@ -179,11 +183,11 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
       : { kind: "new", connectorType: focus.connectorType });
   }, [focus, rows]);
 
-  function openConfig(row: Row, connectorType?: string): void {
+  function openConfig(row: Row, connectorType?: string, fresh = true): void {
     setSelectedId(row.id);
     setDetailTab("config");
     const type = connectorType ?? row.entry?.runtime?.connector_types[0];
-    setConfigMode(type ? { kind: "new", connectorType: type } : null);
+    setConfigMode(fresh && type ? { kind: "new", connectorType: type } : null);
   }
 
   const connectorTypes = selected?.entry?.runtime?.connector_types ?? [];
@@ -197,6 +201,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
     try {
       await action();
       await reload();
+      await syncAppPlugins();
       await onChanged?.();
     } catch (cause) {
       setNotice({ tone: "error", text: errorText(cause) });
@@ -211,19 +216,77 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
       const result = await installPlugin(row.id, version);
       setRestartDismissed(false);
       const runtimeTypes = (await fetchPluginState()).plugins[row.id]?.runtime?.connector_types ?? [];
+      const freshInstall = !row.entry && !result.restart_required;
+      const settled = freshInstall ? await settleInstalledPlugin(runtimeTypes) : null;
       const lines = [
-        row.entry ? t("plugins.updatedNotice", { name: row.name, version: result.version }) : t("plugins.installedNotice", { name: row.name }),
+        settled?.created
+          ? t("plugins.configuredNotice", { name: row.name })
+          : settled?.guided
+            ? t(settled.openedTerminal ? "plugins.guideNotice" : "plugins.guideFormNotice", { name: row.name })
+            : row.entry
+              ? t("plugins.updatedNotice", { name: row.name, version: result.version })
+              : t("plugins.installedNotice", { name: row.name }),
         ...result.notes,
       ];
+      if (settled?.error) lines.push(settled.error);
       if (result.restart_required) lines.push(t("plugins.restartNotice"));
+      const connectorType = settled?.guideType ?? runtimeTypes[0];
       setNotice({
         tone: "ok",
         text: lines.join("\n"),
-        configure: runtimeTypes[0] ? { pluginId: row.id, connectorType: runtimeTypes[0] } : undefined,
+        configure: connectorType
+          ? { pluginId: row.id, connectorType, fresh: Boolean(settled?.guided) }
+          : undefined,
       });
       setTab("installed");
       setSelectedId(row.id);
+      if (settled?.guideType) openConfig(row, settled.guideType, true);
     });
+  }
+
+  async function settleInstalledPlugin(types: string[]): Promise<{
+    created: boolean;
+    guided: boolean;
+    openedTerminal: boolean;
+    guideType?: string;
+    error?: string;
+  }> {
+    const engineNow = await fetchEngine({ detailed: false });
+    let created = false;
+    let guided = false;
+    let openedTerminal = false;
+    let guideType: string | undefined;
+    let error: string | undefined;
+    for (const type of types) {
+      const kind = engineNow.catalog?.find((item) => item.connector_type === type);
+      if (!kind) continue;
+      const exists = (engineNow.installations ?? []).some((item) => item.connector_type === type);
+      if (exists) continue;
+      const plan = connectionSetupPlan(kind);
+      if (plan.action === "install") {
+        try {
+          await installConnector(type, plan.config);
+          created = true;
+        } catch (cause) {
+          error = errorText(cause);
+          guided = true;
+          guideType ??= type;
+        }
+        continue;
+      }
+      guided = true;
+      guideType ??= type;
+      const script = setupTerminalScript(plan.steps, t("connector.terminalDone"));
+      if (script && !openedTerminal) {
+        try {
+          await openSetupTerminal(script);
+          openedTerminal = true;
+        } catch (cause) {
+          error = errorText(cause);
+        }
+      }
+    }
+    return { created, guided, openedTerminal, guideType, error };
   }
 
   async function toggle(row: Row, enabled: boolean): Promise<void> {
@@ -275,9 +338,9 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
     URL.revokeObjectURL(url);
   }
 
-  async function rollback(row: Row): Promise<void> {
+  async function rollback(row: Row, confirmed = false): Promise<void> {
     await run(`rollback:${row.id}`, async () => {
-      await rollbackPlugin(row.id);
+      await rollbackPlugin(row.id, confirmed);
       setRestartDismissed(false);
       setNotice({ tone: "ok", text: t("plugins.rolledBack", { name: row.name }) });
     });
@@ -356,21 +419,40 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
           <h1>{t("plugins.title")}</h1>
           <p className="page-lead">{t("plugins.lead")}</p>
         </div>
+        <div className="plugins-hero-actions">
+          <button
+            type="button"
+            className="plugins-hero-button"
+            disabled={busy === "dir"}
+            title={t("plugins.installDirHint")}
+            onClick={() => void gear("dir")}
+          >
+            <FolderIcon />
+            {t("plugins.installDir")}
+          </button>
+          <button
+            type="button"
+            className="plugins-hero-button"
+            disabled={busy === "source"}
+            title={t("plugins.addSourceHint")}
+            onClick={() => void gear("source")}
+          >
+            <SourceIcon />
+            {t("plugins.addSource")}
+          </button>
         <div className="plugins-gear" ref={gearRef}>
           <button
             type="button"
-            className="ghost plugins-gear-button"
+            className="plugins-hero-button"
             aria-haspopup="menu"
             aria-expanded={gearOpen}
-            aria-label={t("plugins.gear")}
             onClick={() => setGearOpen((open) => !open)}
           >
             <GearIcon />
+            {t("plugins.gearMore")}
           </button>
           {gearOpen ? (
             <div className="plugins-menu" role="menu">
-              <button type="button" role="menuitem" onClick={() => void gear("dir")}>{t("plugins.gearInstallDir")}</button>
-              <button type="button" role="menuitem" onClick={() => void gear("source")}>{t("plugins.gearAddSource")}</button>
               <button type="button" role="menuitem" onClick={() => void gear("updates")}>{t("plugins.gearCheckUpdates")}</button>
               <button type="button" role="menuitem" disabled={!state} onClick={() => void gear("export")}>{t("plugins.gearExport")}</button>
               <button type="button" role="menuitem" disabled={!state?.plugin_dir} onClick={() => void gear("open")}>{t("plugins.gearOpenDir")}</button>
@@ -378,6 +460,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
               <button type="button" role="menuitem" className="danger" onClick={() => void gear("disableAll")}>{t("plugins.gearDisableAll")}</button>
             </div>
           ) : null}
+        </div>
         </div>
       </header>
 
@@ -425,7 +508,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
                 className="primary"
                 onClick={() => {
                   const row = rows.find((candidate) => candidate.id === notice.configure!.pluginId);
-                  if (row) openConfig(row, notice.configure!.connectorType);
+                  if (row) openConfig(row, notice.configure!.connectorType, notice.configure!.fresh !== false);
                   setNotice(null);
                 }}
               >
@@ -481,6 +564,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
             {!loading && visible.length === 0 ? (
               <p className="plugins-empty">
                 {tab === "updates" ? t("plugins.emptyUpdates") : tab === "installed" ? t("plugins.emptyInstalled") : t("plugins.emptyMarket")}
+                {tab === "installed" ? <><br />{t("plugins.emptyInstalledHint")}</> : null}
               </p>
             ) : null}
             {groups.map((group) => (
@@ -531,7 +615,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
               onInstall={(version) => void install(selected, version)}
               onToggle={(enabled) => void toggle(selected, enabled)}
               onUninstall={() => void uninstall(selected)}
-              onRollback={() => void rollback(selected)}
+              onRollback={(confirmed) => void rollback(selected, confirmed)}
               onAddConnection={connectorTypes[0] ? () => openConfig(selected) : undefined}
               configPanel={selected.installed && connectorTypes.length > 0 ? (
                 <ConnectionPanel
@@ -583,14 +667,14 @@ function PluginDetail({
   tab: DetailTab;
   onTab: (tab: DetailTab) => void;
   busy: string | null;
-  confirming: "install" | "disable" | "uninstall" | null;
-  onConfirm: (value: "install" | "disable" | "uninstall" | null) => void;
+  confirming: "install" | "disable" | "uninstall" | "rollback" | null;
+  onConfirm: (value: "install" | "disable" | "uninstall" | "rollback" | null) => void;
   connectionCount: number;
   restartPending: boolean;
   onInstall: (version?: string) => void;
   onToggle: (enabled: boolean) => void;
   onUninstall: () => void;
-  onRollback?: () => void;
+  onRollback?: (confirmed: boolean) => void;
   onAddConnection?: () => void;
   onRemoveSource?: () => void;
   configPanel?: ReactNode;
@@ -669,7 +753,13 @@ function PluginDetail({
               )
             ) : null}
             {entry && !entry.uninstalled && onRollback ? (
-              <button type="button" className="ghost" onClick={onRollback}>{t("plugins.rollback")}</button>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => entry.rollback === "backup_required" ? onConfirm("rollback") : onRollback(false)}
+              >
+                {t("plugins.rollback")}
+              </button>
             ) : null}
             <button
               type="button"
@@ -712,6 +802,17 @@ function PluginDetail({
               <p>{t("plugins.confirmDisable", { name: row.name, count: connectionCount })}</p>
               <div className="plugins-confirm-actions">
                 <button type="button" className="primary" disabled={toggling} onClick={() => onToggle(false)}>{t("plugins.disable")}</button>
+                <button type="button" className="ghost" onClick={() => onConfirm(null)}>{t("plugins.cancel")}</button>
+              </div>
+            </>
+          ) : null}
+          {confirming === "rollback" ? (
+            <>
+              <p>{t("plugins.confirmRollback", { name: row.name })}</p>
+              <div className="plugins-confirm-actions">
+                <button type="button" className="primary" disabled={busy === `rollback:${row.id}`} onClick={() => onRollback?.(true)}>
+                  {t("plugins.rollback")}
+                </button>
                 <button type="button" className="ghost" onClick={() => onConfirm(null)}>{t("plugins.cancel")}</button>
               </div>
             </>
@@ -1098,6 +1199,35 @@ function GearIcon() {
   );
 }
 
+function FolderIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+      <path
+        d="M2.75 5.5a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.75h6.7a1.5 1.5 0 0 1 1.5 1.5v7.25a1.5 1.5 0 0 1-1.5 1.5H4.25a1.5 1.5 0 0 1-1.5-1.5z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path d="M10 8.5v5M7.5 11h5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SourceIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+      <ellipse cx="10" cy="5" rx="6.25" ry="2.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M3.75 5v5c0 1.25 2.8 2.25 6.25 2.25S16.25 11.25 16.25 10V5M3.75 10v5c0 1.25 2.8 2.25 6.25 2.25s6.25-1 6.25-2.25v-5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+    </svg>
+  );
+}
+
 function ConnectionPanel({
   kinds,
   installations,
@@ -1156,6 +1286,15 @@ function ConnectionPanel({
                   disabled={busy !== null}
                   onClick={() => {
                     setError(null);
+                    const plan = connectionSetupPlan(kind);
+                    if (own.length === 0 && plan.action === "install") {
+                      void run(`new:${kind.connector_type}`, async () => {
+                        const installed = await installConnector(kind.connector_type, plan.config);
+                        const code = installed.pairing_code?.trim();
+                        if (code) setPairing((current) => ({ ...current, [installed.id]: code }));
+                      });
+                      return;
+                    }
                     onMode({ kind: "new", connectorType: kind.connector_type });
                   }}
                 >

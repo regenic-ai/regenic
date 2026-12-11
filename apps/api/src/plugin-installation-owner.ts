@@ -15,14 +15,26 @@ let published: readonly ConnectorOwner[] | undefined;
 let backfill: PluginBackfill | undefined;
 
 export function ownersFromInventory(
-  items: readonly { package_name: string | null; drivers: readonly string[]; status: string }[],
+  items: readonly {
+    package_name: string | null;
+    spec?: string;
+    origin?: string;
+    drivers: readonly string[];
+    status: string;
+  }[],
 ): ConnectorOwner[] {
   const owners: ConnectorOwner[] = [];
   for (const item of items) {
-    if (!item.package_name || item.status === "failed" || item.drivers.length === 0) {
+    if (item.status === "failed" || item.drivers.length === 0) {
       continue;
     }
-    owners.push({ id: item.package_name, types: item.drivers });
+    const id = item.package_name?.trim()
+      || (item.origin === "first_party" ? item.spec?.trim() : "")
+      || "";
+    if (!id) {
+      continue;
+    }
+    owners.push({ id, types: item.drivers });
   }
   return owners;
 }
@@ -77,10 +89,13 @@ export async function backfillInstallationPlugins(
 ): Promise<void> {
   const rows = await store.listInstallations(orgId);
   for (const row of rows) {
-    if (row.plugin_id || row.plugin_mark) {
+    if (row.plugin_id) {
       continue;
     }
     const plugin_id = pluginIdForType(owners, row.connector_type);
+    if (!plugin_id && row.plugin_mark) {
+      continue;
+    }
     await store.assignInstallationPlugin({
       id: row.id,
       org_id: row.org_id,

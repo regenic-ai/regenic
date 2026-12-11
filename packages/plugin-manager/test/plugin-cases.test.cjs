@@ -12,6 +12,7 @@ const {
   deploymentMode,
   isLoopbackAddress,
   lockKey,
+  managedAppDirectoriesSync,
   managedLoadPathsSync,
   pluginAccessError,
   pluginScheduleAllowed,
@@ -108,6 +109,24 @@ describe("plugin cases", () => {
     await system.reload("@acme/app");
     assert.deepEqual(seen, ["1.1.0"]);
     system.close();
+  });
+
+  it("App Host 只拿到启用的应用插件目录", async () => {
+    const { root, pluginDir, system } = await open();
+    try {
+      const linked = await tree(root, "@acme/app", "1.0.0", { kind: "app" });
+      await system.installFromDirectory(linked, "link");
+      await system.installFromDirectory(await tree(root, "@acme/stats", "1.0.0", { kind: "app" }), "copy");
+      await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.0"), "copy");
+      assert.deepEqual(managedAppDirectoriesSync(pluginDir), [
+        { id: "@acme/app", directory: linked },
+        { id: "@acme/stats", directory: join(pluginDir, "@acme__stats", "1.0.0") },
+      ]);
+      await system.setEnabled("@acme/app", false);
+      assert.deepEqual(managedAppDirectoriesSync(pluginDir).map((item) => item.id), ["@acme/stats"]);
+    } finally {
+      system.close();
+    }
   });
 
   it("M1-2.03 复制安装后改原目录", async () => {
@@ -876,6 +895,27 @@ describe("plugin cases", () => {
     await system.start();
     await system.tick(Date.now() + 120_000);
     await system.rollback("@acme/demo");
+    assert.deepEqual(calls, [[2, 1]]);
+    assert.equal((await system.list())["@acme/demo"].version, "1.0.0");
+    system.close();
+  });
+
+  it("backup_required 未确认时版本不变，确认后才回滚", async () => {
+    const calls = [];
+    const { root, system } = await open({
+      down(_id, from, to) { calls.push([from, to]); },
+    });
+    await system.start();
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.0", { data_version: 1 }), "copy");
+    await system.noteStable();
+    await system.abandon();
+    await system.installFromDirectory(await tree(root, "@acme/demo", "2.0.0", { rollback: "backup_required", data_version: 2 }), "copy");
+    await system.start();
+    await system.tick(Date.now() + 120_000);
+    await assert.rejects(system.rollback("@acme/demo"), (error) => error.code === "rollback_confirmation_required");
+    assert.equal((await system.list())["@acme/demo"].version, "2.0.0");
+    assert.deepEqual(calls, []);
+    await system.rollback("@acme/demo", true);
     assert.deepEqual(calls, [[2, 1]]);
     assert.equal((await system.list())["@acme/demo"].version, "1.0.0");
     system.close();

@@ -10,7 +10,6 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
-import { BUILTIN_CONNECTOR_SPECS } from "@regenic/connector-host";
 import {
   DIVERGENCE_NOTICE,
   hashText,
@@ -25,10 +24,9 @@ import {
 
 import { ConnectorMarketService } from "./connector-market.service";
 import { PersonalPluginService } from "./personal-plugin.service";
-import { parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
+import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
 const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
-const BUILTIN_MARKET_IDS = new Set<string>(BUILTIN_CONNECTOR_SPECS);
 
 const GIT_TIMEOUT_MS = 20_000;
 const BUILD_TIMEOUT_MS = 180_000;
@@ -262,16 +260,21 @@ export class PluginMarketService {
       });
     });
     try {
+      const registry = marketInstallRegistry(
+        locked?.registry,
+        sources.registries ?? parseRegistries(env.REGENIC_NPM_REGISTRIES),
+        staged.registry,
+      );
       const installed = await this.plugins.installDirectory(staged.directory, "copy", {
         type: "npm",
-        registry: staged.registry,
+        registry,
       });
       await this.markLocalDivergence(env);
       await this.recordMarketInstall(env, {
         id,
         version: installed.pending?.to ?? installed.version,
         integrity: release.integrity,
-        registry: locked?.registry ?? registryUrlOf(sources.registries, staged.registry),
+        registry,
         deps_integrity: dependencyLock ? hashText(dependencyLock) : null,
       });
       return this.finish(id, installed.pending?.to ?? installed.version, before, []);
@@ -639,11 +642,9 @@ function catalogTitle(document: unknown): string | null {
   return typeof title === "string" && title.trim() ? title : null;
 }
 
-/** The plugin page reads format 2 directly. Packages compiled into the kernel are not offered again. */
+/** The plugin page reads format 2 directly. Every official package can be installed. */
 export function officialPluginCatalog(document: unknown, source: CatalogSource): Catalog {
-  const catalog = parseCatalog(document, source);
-  catalog.plugins = catalog.plugins.filter((plugin) => !BUILTIN_MARKET_IDS.has(plugin.id));
-  return catalog;
+  return parseCatalog(document, source);
 }
 
 function versionCompatible(engines: Record<string, string>): boolean {
@@ -700,10 +701,6 @@ function lockEntry(lock: Record<string, unknown> | undefined, id: string): { reg
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
   const registry = (entry as { registry?: unknown }).registry;
   return { registry: typeof registry === "string" ? registry : undefined };
-}
-
-function registryUrlOf(registries: Array<{ id: string; url: string }> | undefined, id: string): string | null {
-  return registries?.find((item) => item.id === id)?.url ?? null;
 }
 
 function publisherOf(manifest: PackageJson): string {

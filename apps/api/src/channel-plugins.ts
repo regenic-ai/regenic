@@ -105,10 +105,16 @@ export interface PluginInventoryItem {
  * - REGENIC_CRM_CONNECTOR: same, kept for existing deploys
  * - REGENIC_PLUGIN_DIR: directory of packages (each child with package.json)
  */
-/** Off hides built-in connectors and the old env-plugin loader. Managed installs still load. */
+/** Off hides the old env-plugin loader and loose plugin-directory scan. Managed installs still load. */
 export function legacyPluginsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const value = env.REGENIC_LEGACY_PLUGINS?.trim().toLowerCase();
   return value !== "off" && value !== "0" && value !== "false";
+}
+
+/** The four connectors that used to ship inside the kernel. Explicitly on only. */
+export function builtinPluginsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.REGENIC_LEGACY_PLUGINS?.trim().toLowerCase();
+  return value === "on" || value === "1" || value === "true";
 }
 
 export function createChannelDriverRegistry(
@@ -163,14 +169,14 @@ export function createExecutorPluginRegistry(
 }
 
 export function firstPartyChannelDrivers(env: NodeJS.ProcessEnv = process.env): ChannelDriver[] {
-  if (!legacyPluginsEnabled(env)) {
+  if (!builtinPluginsEnabled(env)) {
     return [];
   }
   return firstPartyPlugins().drivers;
 }
 
 export function firstPartyTaskExecutors(env: NodeJS.ProcessEnv = process.env): TaskExecutor[] {
-  if (!legacyPluginsEnabled(env)) {
+  if (!builtinPluginsEnabled(env)) {
     return [];
   }
   return firstPartyPlugins().executors;

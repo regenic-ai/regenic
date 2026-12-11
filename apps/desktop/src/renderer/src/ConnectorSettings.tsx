@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchConnectorPairingCode, fetchCatalogFieldOptions, fetchConnectorCredentials, importConnectorFile } from "./api";
+import { fetchConnectorPairingCode, fetchCatalogFieldOptions, fetchConnectorCredentials, importConnectorFile, openSetupTerminal } from "./api";
 import { ConnectorFormFields } from "./ConnectorFormFields";
 import { InfoTip } from "./InfoTip";
 import {
@@ -21,6 +21,7 @@ import {
   catalogInstallConfirm,
   matchesCatalogFieldWhen,
 } from "./connector-install-guard";
+import { setupTerminalScript } from "./connector-setup";
 import {
   attemptSummary,
   connectorActionError,
@@ -575,6 +576,7 @@ function SetupStepList({
 }) {
   const { t } = useLocale();
   const [copied, setCopied] = useState<string | null>(null);
+  const [terminalError, setTerminalError] = useState<string | null>(null);
   // React 19 DetailsHTMLAttributes only has `open` (no defaultOpen).
   const [stepsOpen, setStepsOpen] = useState(true);
   const visible = steps.filter((step) =>
@@ -582,6 +584,17 @@ function SetupStepList({
   );
   if (visible.length === 0) {
     return null;
+  }
+  const script = setupTerminalScript(visible, t("connector.terminalDone"));
+  async function openTerminal(source: typeof visible): Promise<void> {
+    const body = setupTerminalScript(source, t("connector.terminalDone"));
+    if (!body) return;
+    setTerminalError(null);
+    try {
+      await openSetupTerminal(body);
+    } catch {
+      setTerminalError(t("connector.terminalFailed"));
+    }
   }
   const list = (
     <ol className="setup-step-list">
@@ -633,6 +646,9 @@ function SetupStepList({
                     ? t("connector.copied")
                     : t("connector.copy")}
                 </button>
+                <button type="button" className="ghost" onClick={() => void openTerminal([step])}>
+                  {t("connector.openTerminal")}
+                </button>
               </div>
             ) : null}
           </li>
@@ -640,10 +656,18 @@ function SetupStepList({
       })}
     </ol>
   );
+  const guide = script ? (
+    <button type="button" className="ghost" onClick={() => void openTerminal(visible)}>
+      {t("connector.openTerminal")}
+    </button>
+  ) : null;
+  const failure = terminalError ? <p className="action-error">{terminalError}</p> : null;
   if (!collapsible) {
     return (
       <div className="setup-steps">
         <h3>{t("connector.setupSteps")}</h3>
+        {guide}
+        {failure}
         {list}
       </div>
     );
@@ -655,6 +679,8 @@ function SetupStepList({
       onToggle={(event) => setStepsOpen(event.currentTarget.open)}
     >
       <summary>{t("connector.setupSteps")}</summary>
+      {guide}
+      {failure}
       {list}
     </details>
   );

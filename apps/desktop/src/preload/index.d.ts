@@ -101,6 +101,7 @@ export interface RegenicDesktop {
   pickDirectory: () => Promise<string | null>;
   restartKernel?: () => Promise<void>;
   openPath?: (target: string) => Promise<string>;
+  openTerminal?: (script: string) => Promise<void>;
   pickDataDirectory: () => Promise<DataDirectoryPlan | null>;
   setDataDirectory: (input: {
     path: string;
@@ -123,6 +124,7 @@ export interface RegenicDesktop {
   getHostStats: () => Promise<HostStats>;
   reportOpenConversation: (input: { threadId: string | null; nav: string }) => void;
   reportPageVisibility: (state: string) => void;
+  syncExtensions?: () => Promise<unknown>;
   listExtensions: () => Promise<Array<{
     id: string;
     name: string;

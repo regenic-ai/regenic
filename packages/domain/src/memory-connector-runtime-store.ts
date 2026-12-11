@@ -186,15 +186,19 @@ export class MemoryConnectorRuntimeStore implements ConnectorRuntimeStore {
     if (!installation || installation.org_id !== input.org_id) {
       return null;
     }
-    if (installation.plugin_id || installation.plugin_mark) {
+    if (installation.plugin_id || (installation.plugin_mark && !input.plugin_id)) {
       return this.copyInstallation(installation);
     }
     const updated: ConnectorInstallation = {
       ...installation,
-      ...(input.plugin_id ? { plugin_id: input.plugin_id } : {}),
-      ...(input.plugin_mark ? { plugin_mark: input.plugin_mark } : {}),
       updated_at: input.updated_at,
     };
+    if (input.plugin_id) {
+      updated.plugin_id = input.plugin_id;
+      delete updated.plugin_mark;
+    } else if (input.plugin_mark) {
+      updated.plugin_mark = input.plugin_mark;
+    }
     this.installations.set(updated.id, updated);
     return this.copyInstallation(updated);
   }

@@ -972,9 +972,11 @@ export function ConsoleApp() {
           refreshJoin.current.beginPass();
           const epoch = workspaceEpoch.current;
           const originAtStart = currentApiOrigin();
-          const detailed = navRef.current === "engine";
+          const page = navRef.current;
+          const detailed = page === "engine";
           const pulse = await fetchRuntimePulse({
             detailed,
+            catalog: page === "plugins",
             current: engineRef.current,
           });
           if (
@@ -1309,7 +1311,7 @@ export function ConsoleApp() {
   }, [listView, refresh]);
 
   useEffect(() => {
-    if (nav === "engine") {
+    if (nav === "engine" || nav === "plugins") {
       void refresh();
     }
   }, [nav, refresh]);

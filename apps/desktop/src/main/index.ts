@@ -49,6 +49,7 @@ import {
   type ResolvedDataPaths,
 } from "./data-directory";
 import { openDownloadName } from "./download-name";
+import { openTerminalScript } from "./open-terminal";
 import {
   extensionNodeBinary,
   extensionSummary,
@@ -63,6 +64,7 @@ import {
   setExtensionBounds,
   showExtension,
   stopExtensionHost,
+  syncManagedExtensions,
 } from "./extension-host";
 import {
   applyStoreRelocation,
@@ -1409,6 +1411,7 @@ app.whenReady().then(async () => {
     getOrigin: () => apiOrigin,
     getPersonalKey: () => personalApiKey,
     getDataRoot: () => currentDataPaths().dataRoot,
+    getPluginDir: () => join(currentDataPaths().dataRoot, "plugins"),
     getLocale: () => loadDesktopPreference(settingsFile()).locale,
     nodeBinary,
     localKernel: () => {
@@ -1417,6 +1420,10 @@ app.whenReady().then(async () => {
     },
   });
   ipcMain.handle("regenic:extensions-list", () => listExtensions());
+  ipcMain.handle("regenic:extensions-sync", async () => {
+    await syncManagedExtensions();
+    return listExtensions();
+  });
   ipcMain.handle("regenic:extension-show", async (_event, input: { extensionId?: string; pageId?: string; query?: string }) => {
     if (input?.extensionId && input.pageId) await showExtension(input.extensionId, input.pageId, input.query);
   });
@@ -1601,6 +1608,10 @@ app.whenReady().then(async () => {
   ipcMain.handle("regenic:open-path", async (_event, target: unknown) => {
     if (typeof target !== "string" || !isAbsolute(target)) return "invalid path";
     return shell.openPath(target);
+  });
+  ipcMain.handle("regenic:open-terminal", async (_event, script: unknown) => {
+    if (typeof script !== "string") throw new Error("invalid terminal script");
+    await openTerminalScript(script);
   });
   ipcMain.handle("regenic:pick-directory", async () => {
     const options = {

@@ -7,6 +7,7 @@ const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
 const {
   backfillInstallationPlugins,
   installationSyncAllowed,
+  ownersFromInventory,
   pluginIdForNewInstallation,
   publishConnectorOwners,
 } = require("../dist/plugin-installation-owner.js");
@@ -76,6 +77,31 @@ describe("installation plugin owner", () => {
       assert.equal(orphan.status, "enabled");
       assert.deepEqual(orphan.config, { room: "orphan" });
       assert.equal(installationSyncAllowed(orphan), false);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  it("内置连接器没有 package_name 时仍属于那个插件", async () => {
+    const owners = ownersFromInventory([{
+      package_name: null,
+      spec: "@regenicapi/feishu-connector",
+      origin: "first_party",
+      status: "loaded",
+      drivers: ["feishu-chat"],
+    }]);
+    assert.deepEqual(owners, [{ id: "@regenicapi/feishu-connector", types: ["feishu-chat"] }]);
+    const opened = await openStore();
+    try {
+      await opened.store.createInstallation(installation("feishu", "feishu-chat"));
+      await backfillInstallationPlugins(opened.store, ORG, [], "2026-12-11T01:00:00.000Z");
+      assert.equal((await opened.store.findInstallation("feishu")).plugin_mark, "插件缺失");
+      await backfillInstallationPlugins(opened.store, ORG, owners, "2026-12-11T02:00:00.000Z");
+      const repaired = await opened.store.findInstallation("feishu");
+      assert.equal(repaired.plugin_id, "@regenicapi/feishu-connector");
+      assert.equal(repaired.plugin_mark, undefined);
+      assert.equal(installationSyncAllowed(repaired), true);
+      assert.deepEqual(repaired.config, { room: "feishu" });
     } finally {
       await opened.close();
     }

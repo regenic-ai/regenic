@@ -21,6 +21,7 @@ import {
 } from "./channel-plugins";
 import { loadEnv } from "@regenic/config";
 import {
+  PluginError,
   PluginSystem,
   deploymentMode,
   localRequestRejection,
@@ -101,8 +102,17 @@ export class PersonalPluginService implements OnModuleDestroy {
     this.reload();
   }
 
-  async rollbackManaged(id: string) {
-    await this.requireManaged().rollback(id);
+  async rollbackManaged(id: string, confirmed = false) {
+    try {
+      await this.requireManaged().rollback(id, confirmed);
+    } catch (error) {
+      if (error instanceof PluginError) {
+        throw new ConflictException({
+          error: { code: error.code, message: error.message },
+        });
+      }
+      throw error;
+    }
     this.reload();
   }
 
@@ -253,17 +263,13 @@ export class PersonalPluginService implements OnModuleDestroy {
 
   /** Writes loaded connector_type ids onto plugin state so the traffic gate can match installations. */
   private async rememberInstanceTypes(): Promise<void> {
+    const owners = ownersFromInventory(listPluginInventory());
+    publishConnectorOwners(owners);
     const system = this.managed;
     if (!system) return;
     const records: Record<string, string[]> = {};
-    for (const item of listPluginInventory()) {
-      const id = item.package_name;
-      if (!id || item.drivers.length === 0) continue;
-      const types = records[id] ?? [];
-      for (const type of item.drivers) {
-        if (!types.includes(type)) types.push(type);
-      }
-      records[id] = types;
+    for (const owner of owners) {
+      records[owner.id] = [...owner.types];
     }
     try {
       await system.noteInstanceTypes(records);

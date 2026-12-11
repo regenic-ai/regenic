@@ -1,3 +1,4 @@
+import { managedAppDirectoriesSync } from "@regenic/plugin-manager";
 import { forwardExtensionRequest } from "@regenic/plugin-manager/access";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -46,6 +47,7 @@ interface RunningExtension {
   failures: number;
   page: ExtensionPage | null;
   partition: string;
+  managed: boolean;
 }
 
 export interface ExtensionHostDeps {
@@ -53,6 +55,7 @@ export interface ExtensionHostDeps {
   getOrigin: () => string;
   getPersonalKey: () => string | null;
   getDataRoot: () => string;
+  getPluginDir: () => string;
   getLocale: () => "en" | "zh";
   nodeBinary: () => string;
   localKernel: () => boolean;
@@ -170,14 +173,39 @@ export async function removeExtension(id: string): Promise<void> {
   publish();
 }
 
+/** Pick up app plugins installed, enabled, disabled, or removed through the plugin manager. */
+export async function syncManagedExtensions(): Promise<void> {
+  if (!deps?.localKernel() || !kernelUp) return;
+  const run = registration.then(async () => {
+    if (!kernelUp) return;
+    const wanted = new Set(managedAppDirectoriesSync(deps!.getPluginDir()).map((item) => item.directory));
+    for (const [id, extension] of extensions) {
+      if (!extension.managed || wanted.has(extension.directory)) continue;
+      await retire(extension, false);
+      extensions.delete(id);
+    }
+    await discover();
+    if (!kernelUp) return;
+    await attachAll();
+  });
+  registration = run.then(() => undefined, () => undefined);
+  await run;
+}
+
 async function discover(): Promise<void> {
   duplicates = [];
+  const candidates: Array<{ directory: string; managed: boolean }> = [];
   const root = process.env.REGENIC_EXTENSION_DIR;
-  if (!root || !existsSync(root)) return;
-  const { readdirSync } = await import("node:fs");
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const directory = join(root, entry.name);
+  if (root && existsSync(root)) {
+    const { readdirSync } = await import("node:fs");
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (entry.isDirectory()) candidates.push({ directory: join(root, entry.name), managed: false });
+    }
+  }
+  for (const app of managedAppDirectoriesSync(deps!.getPluginDir())) {
+    candidates.push({ directory: app.directory, managed: true });
+  }
+  for (const { directory, managed } of candidates) {
     const manifestPath = join(directory, "regenic-extension.json");
     if (!existsSync(manifestPath)) continue;
     let manifest: Manifest;
@@ -186,13 +214,14 @@ async function discover(): Promise<void> {
     } catch {
       continue;
     }
-    if (!manifest.id || !manifest.start?.command || removed.has(manifest.id)) continue;
+    if (!manifest.id || !manifest.start?.command || (!managed && removed.has(manifest.id))) continue;
+    if (extensions.get(manifest.id)?.directory === directory) continue;
     if (!extensionProtocolSupported(manifest.protocol)) {
-      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.protocol"));
+      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.protocol", managed));
       continue;
     }
     if (!manifest.name || !Array.isArray(manifest.subscribe) || manifest.subscribe.length === 0) {
-      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.manifest"));
+      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.manifest", managed));
       continue;
     }
     if (extensions.has(manifest.id)) {
@@ -215,6 +244,7 @@ async function discover(): Promise<void> {
       failures: 0,
       page: null,
       partition: `extension-${manifest.id}`,
+      managed,
     });
   }
 }
@@ -389,8 +419,9 @@ function navigationPages(pages: Manifest["pages"]): ExtensionPageNav[] {
   });
 }
 
-function failed(manifest: Manifest, directory: string, reason: string): RunningExtension {
+function failed(manifest: Manifest, directory: string, reason: string, managed: boolean): RunningExtension {
   return {
+    managed,
     manifest,
     directory,
     port: 0,

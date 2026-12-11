@@ -172,10 +172,11 @@ export class PluginAdminController {
     @Req() request: Request,
     @Param("id") id: string,
     @Headers() headers: HeaderMap,
-    @Headers("host") host?: string,
+    @Headers("host") host: string | undefined,
+    @Body() body: { confirmed?: unknown } | undefined,
   ) {
     await this.writeGate(request, headers, host);
-    await this.plugins.rollbackManaged(decodeURIComponent(id));
+    await this.plugins.rollbackManaged(decodeURIComponent(id), body?.confirmed === true);
     return { id: decodeURIComponent(id), rolled_back: true };
   }
 

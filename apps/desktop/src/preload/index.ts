@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld("regenic", {
   pickDirectory: () => ipcRenderer.invoke("regenic:pick-directory"),
   restartKernel: () => ipcRenderer.invoke("regenic:restart-kernel"),
   openPath: (target: string) => ipcRenderer.invoke("regenic:open-path", target),
+  openTerminal: (script: string) => ipcRenderer.invoke("regenic:open-terminal", script),
   pickDataDirectory: () => ipcRenderer.invoke("regenic:pick-data-directory"),
   setDataDirectory: (input: {
     path: string;
@@ -89,6 +90,7 @@ contextBridge.exposeInMainWorld("regenic", {
     ipcRenderer.send("regenic:report-page-visibility", state);
   },
   listExtensions: () => ipcRenderer.invoke("regenic:extensions-list"),
+  syncExtensions: () => ipcRenderer.invoke("regenic:extensions-sync"),
   onExtensionsChanged: (listener: (items: unknown) => void) => {
     const wrapped = (_event: unknown, items: unknown) => listener(items);
     ipcRenderer.on("regenic:extensions", wrapped);

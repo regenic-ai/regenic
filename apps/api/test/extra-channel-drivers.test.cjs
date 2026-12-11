@@ -422,13 +422,16 @@ describe("first-party channel plugins", () => {
 
   it("assembles registries without Nest importing driver symbols", () => {
     const drivers = createChannelDriverRegistry({}).list().map((item) => item.connector_type);
-    assert.deepEqual(drivers, [
+    assert.deepEqual(drivers, []);
+    assert.equal(createExecutorPluginRegistry({}).default(), undefined);
+    const legacy = createChannelDriverRegistry({ REGENIC_LEGACY_PLUGINS: "on" }).list().map((item) => item.connector_type);
+    assert.deepEqual(legacy, [
       "dsh-session",
       "feishu-chat",
       "cursor-agent",
       "server-app",
     ]);
-    assert.equal(createExecutorPluginRegistry({}).default()?.executor_type, "dsh");
+    assert.equal(createExecutorPluginRegistry({ REGENIC_LEGACY_PLUGINS: "on" }).default()?.executor_type, "dsh");
     const appModule = readFileSync(join(__dirname, "../src/app.module.ts"), "utf8");
     assert.equal(/from "@regenic\/(?:slack|dsh|feishu|cursor|whatsapp)/.test(appModule), false);
     const firstParty = listPluginInventory().filter((item) => item.origin === "first_party");

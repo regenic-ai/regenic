@@ -167,6 +167,68 @@ describe("connector market index generator", () => {
     );
   });
 
+  it("lists app plugins with their own engines, pages, and hot restart", async () => {
+    const app = {
+      name: "@regenicapi/insights",
+      versions: {
+        "0.1.0": {
+          name: "@regenicapi/insights",
+          version: "0.1.0",
+          description: "统计",
+          regenic: {
+            plugin: true,
+            kind: "app",
+            displayName: "观测统计",
+            categories: ["analytics"],
+            legacyIds: ["bioby.insights"],
+            engines: { regenic: "1.0", extension_protocol: "1" },
+            data_version: 1,
+            permissions: ["events:read"],
+            contributes: { pages: [{ id: "main", nav_label: "统计", path: "/" }, { id: "bad" }] },
+            runtime: { start: { command: "node", args: ["src/main.mjs"] } },
+          },
+          dist: { integrity: integrityOne },
+        },
+        "0.0.1": {
+          name: "@regenicapi/insights",
+          version: "0.0.1",
+          regenic: { plugin: true, kind: "app", engines: { regenic: "1.0" }, contributes: { pages: [] } },
+          dist: { integrity: integrityOne },
+        },
+      },
+      time: { "0.1.0": "2026-04-01T00:00:00.000Z", "0.0.1": "2026-03-01T00:00:00.000Z" },
+    };
+    const index = await generateMarketIndex({
+      packages: ["@regenicapi/insights"],
+      title: "Demo",
+      changelogs: { "@regenicapi/insights": "## 0.1.0\n\n首个版本。\n" },
+      fetchImpl: async () => Response.json(app),
+    });
+    assert.deepEqual(index.plugins, [{
+      id: "@regenicapi/insights",
+      kind: "app",
+      name: "观测统计",
+      publisher: { id: "regenic", name: "Regenic", official: true },
+      summary: "统计",
+      categories: ["analytics"],
+      legacy_ids: ["bioby.insights"],
+      keywords: [],
+      versions: [{
+        version: "0.1.0",
+        published_at: "2026-04-01T00:00:00.000Z",
+        channel: "stable",
+        engines: { regenic: "1.0", extension_protocol: "1" },
+        restart: "none",
+        changelog_md: "首个版本。",
+        permissions: ["events:read"],
+        data_version: 1,
+        integrity: integrityOne,
+        registry: "npm",
+        contributes: { pages: [{ id: "main", nav_label: "统计", path: "/" }] },
+      }],
+    }]);
+  });
+
   it("does not request npm's abbreviated metadata representation", async () => {
     const index = await generateMarketIndex({
       packages: ["@regenic/connector-demo"],
