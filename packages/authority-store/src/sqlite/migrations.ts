@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 102;
+export const LATEST_SCHEMA_VERSION = 103;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2361,5 +2361,13 @@ export const MIGRATIONS = [
   {
     version: 102,
     sql: `ALTER TABLE thread_heads ADD COLUMN attributes_observed_at TEXT`,
+  },
+  {
+    version: 103,
+    sql: `
+      ALTER TABLE connector_installations ADD COLUMN plugin_id TEXT;
+      ALTER TABLE connector_installations ADD COLUMN plugin_mark TEXT
+        CHECK (plugin_mark IS NULL OR plugin_mark = '插件缺失');
+    `,
   },
 ] as const;

@@ -261,13 +261,30 @@ async function assertNotInstalled(plugin, pattern) {
   assert.equal(seen.methods.includes("POST"), false);
 }
 
+function catalogEntry(plugin) {
+  return {
+    id: plugin.id,
+    version: plugin.version,
+    kind: plugin.kind,
+    releases: [{
+      version: plugin.version,
+      restart: plugin.restart,
+      data_version: plugin.data_version,
+      rollback: plugin.rollback,
+      permissions: plugin.permissions,
+      registry: plugin.registry,
+      plugin_dependencies: plugin.plugin_dependencies,
+    }],
+  };
+}
+
 function catalogServer(plugin) {
   const seen = { methods: [], port: 0 };
   const server = createServer((request, response) => {
     seen.methods.push(request.method);
     response.setHeader("content-type", "application/json");
     if (request.url === "/v1/me/plugins/catalog") {
-      response.end(JSON.stringify({ plugins: [plugin] }));
+      response.end(JSON.stringify({ plugins: [catalogEntry(plugin)] }));
       return;
     }
     response.end(JSON.stringify({

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { connectorTrafficAllowed } from "@regenic/plugin-manager";
+import { installationSyncAllowed } from "./plugin-installation-owner";
 import {
   PushIngestBackpressureError,
   PushIngestRejectedError,
@@ -244,7 +245,7 @@ export async function runPushReconcileTick(
   const store = state.runtime.requireHost().get("authority");
   const candidates = (await store.listInstallations(state.runtime.orgId()))
     .filter((installation) => {
-      if (!connectorTrafficAllowed(installation)) {
+      if (!installationSyncAllowed(installation) || !connectorTrafficAllowed(installation)) {
         return false;
       }
       const driver = state.drivers.get(installation.connector_type);
@@ -347,14 +348,20 @@ export async function ensureConnectorLivePush(
     asConnectorHost(state.runtime.requireHost()).livePush?.stop(installationId);
     return;
   }
+  const host = asConnectorHost(state.runtime.requireHost());
   const store = state.runtime.requireHost().get("authority");
   const installation = await store.findInstallation(installationId);
-  if (!installation || installation.org_id !== state.runtime.orgId() || !connectorTrafficAllowed(installation)) {
-    asConnectorHost(state.runtime.requireHost()).livePush?.stop(installationId);
+  if (
+    !installation
+    || installation.org_id !== state.runtime.orgId()
+    || !installationSyncAllowed(installation)
+    || !connectorTrafficAllowed(installation)
+    || state.drivers.isRetired(installation.connector_type)
+  ) {
+    host.livePush?.stop(installationId);
     return;
   }
   const driver = state.drivers.get(installation.connector_type);
-  const host = asConnectorHost(state.runtime.requireHost());
   if (!host.push) {
     return;
   }

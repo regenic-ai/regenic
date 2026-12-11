@@ -31,6 +31,7 @@ import {
   wrapDriverError,
 } from "./personal-connector-poll";
 import { prepareConnectorForm } from "./personal-connector-form";
+import { pluginIdForNewInstallation } from "./plugin-installation-owner";
 import { forgetPushInstallation } from "./personal-connector-push";
 import { retainInstallationAgentScope } from "./search-app-class";
 
@@ -59,8 +60,10 @@ export async function install(
   }
   const now = new Date().toISOString();
   const { drafted, catalog, credentialChanges } = await buildInstallation(state, input, now);
+  const plugin_id = pluginIdForNewInstallation(drafted.connector_type);
   const created = await store.createInstallation({
     ...drafted,
+    ...(plugin_id ? { plugin_id } : {}),
     config: persistInstallSecrets({
       connector_type: drafted.connector_type,
       installation_id: drafted.id,

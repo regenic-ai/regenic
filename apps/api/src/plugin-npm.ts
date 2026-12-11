@@ -27,6 +27,10 @@ export interface StagePluginPackageInput {
   version: string;
   integrity: string;
   registries: NpmRegistry[];
+  /** When set, the package and its dependencies are fetched only from this registry. */
+  lockedRegistryUrl?: string;
+  /** npm package-lock.json text. Present locks transitive versions with npm ci. */
+  dependencyLock?: string;
   credentials?: CredentialSources;
   stagingRoot: string;
   fetchImpl?: typeof fetch;
@@ -78,7 +82,7 @@ export function registryFor(packageName: string, registries: NpmRegistry[]): Npm
     const claimed = registries.find((registry) => registry.scopes.includes(scope));
     if (claimed) return claimed;
   }
-  return registries.find((registry) => registry.id === PUBLIC_REGISTRY.id) ?? PUBLIC_REGISTRY;
+  return registries.find((registry) => registry.id === PUBLIC_REGISTRY.id) ?? registries[0] ?? PUBLIC_REGISTRY;
 }
 
 /** `//host/path/:_authToken=…` for exactly this registry URL. Routing lines are ignored. */
@@ -114,7 +118,10 @@ export async function readUserNpmrc(env: NodeJS.ProcessEnv = process.env): Promi
  */
 export async function stagePluginPackage(input: StagePluginPackageInput): Promise<StagedPluginPackage> {
   const fetchImpl = input.fetchImpl ?? fetch;
-  const registry = registryFor(input.name, input.registries);
+  const registry = input.lockedRegistryUrl
+    ? registryLockedTo(input.name, input.lockedRegistryUrl, input.registries)
+    : registryFor(input.name, input.registries);
+  const installRegistries = input.lockedRegistryUrl ? [registry] : input.registries;
   const token = credentialFor(registry, input.credentials);
   const secrets = token ? [token] : [];
   await mkdir(input.stagingRoot, { recursive: true });
@@ -179,10 +186,16 @@ export async function stagePluginPackage(input: StagePluginPackageInput): Promis
     if (unbundledDependencies(manifest).length > 0) {
       const npmrc = path.join(staging, ".npmrc");
       const globalNpmrc = path.join(staging, "global.npmrc");
-      await writeFile(npmrc, temporaryNpmrc(input.registries, input.credentials), { mode: 0o600 });
+      await writeFile(npmrc, temporaryNpmrc(installRegistries, input.credentials), { mode: 0o600 });
       await writeFile(globalNpmrc, "", { mode: 0o600 });
+      if (input.dependencyLock) {
+        await writeFile(path.join(packageDir, "package-lock.json"), input.dependencyLock);
+      }
+      const npmArgs = input.dependencyLock
+        ? ["ci", "--omit=dev", "--omit=peer", "--ignore-scripts", "--no-audit", "--no-fund", `--userconfig=${npmrc}`]
+        : ["install", "--omit=dev", "--omit=peer", "--legacy-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", `--userconfig=${npmrc}`];
       await (input.runNpm ?? runNpm)(
-        ["install", "--omit=dev", "--omit=peer", "--legacy-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", `--userconfig=${npmrc}`],
+        npmArgs,
         {
           cwd: packageDir,
           env: {
@@ -222,6 +235,19 @@ export function temporaryNpmrc(registries: NpmRegistry[], credentials?: Credenti
 
 export function redact(text: string, secrets: string[]): string {
   return secrets.filter(Boolean).reduce((result, secret) => result.split(secret).join("***"), text);
+}
+
+/** A locked registry is the only place the package and its dependencies are requested. */
+export function registryLockedTo(packageName: string, registryUrl: string, known: NpmRegistry[]): NpmRegistry {
+  const url = normalizeRegistryUrl(registryUrl);
+  const match = known.find((item) => normalizeRegistryUrl(item.url) === url);
+  const scope = packageName.startsWith("@") ? packageName.split("/")[0] ?? "" : "";
+  return {
+    id: match?.id ?? "locked",
+    url,
+    scopes: scope ? [scope] : [],
+    ...(match?.auth ? { auth: match.auth } : {}),
+  };
 }
 
 function normalizeRegistryUrl(url: string): string {

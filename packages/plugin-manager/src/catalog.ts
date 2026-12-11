@@ -17,6 +17,7 @@ export interface CatalogVersion {
   restart: string | null;
   changelog_md: string;
   permissions: string[];
+  plugin_dependencies: string[];
   requirements: unknown[];
   data_version: number | null;
   rollback: "safe" | "backup_required" | "blocked";
@@ -152,6 +153,7 @@ function parseVersion(value: unknown, id: string): CatalogVersion {
     restart: text(value.restart) || null,
     changelog_md: text(value.changelog_md) || NO_CHANGELOG,
     permissions: strings(value.permissions),
+    plugin_dependencies: strings(value.plugin_dependencies),
     requirements: list(value.requirements),
     data_version: typeof value.data_version === "number" ? value.data_version : null,
     rollback,
@@ -182,6 +184,7 @@ function adaptFormat1(data: Record<string, unknown>, source: CatalogSource): Cat
         restart: "restart_kernel",
         changelog_md: NO_CHANGELOG,
         permissions: [],
+        plugin_dependencies: [],
         requirements: [],
         data_version: null,
         rollback: "safe" as const,

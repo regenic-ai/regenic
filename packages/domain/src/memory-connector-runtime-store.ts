@@ -12,6 +12,7 @@ import type {
   ResetConnectorCursor,
   ReleaseConnectorLease,
   RenewConnectorLease,
+  AssignInstallationPlugin,
   SetConnectorInstallationConfig,
   SetConnectorInstallationStatus,
   SettleIngestAttempt,
@@ -172,6 +173,26 @@ export class MemoryConnectorRuntimeStore implements ConnectorRuntimeStore {
     const updated = {
       ...installation,
       config: { ...input.config },
+      updated_at: input.updated_at,
+    };
+    this.installations.set(updated.id, updated);
+    return this.copyInstallation(updated);
+  }
+
+  async assignInstallationPlugin(
+    input: AssignInstallationPlugin,
+  ): Promise<ConnectorInstallation | null> {
+    const installation = this.installations.get(input.id);
+    if (!installation || installation.org_id !== input.org_id) {
+      return null;
+    }
+    if (installation.plugin_id || installation.plugin_mark) {
+      return this.copyInstallation(installation);
+    }
+    const updated: ConnectorInstallation = {
+      ...installation,
+      ...(input.plugin_id ? { plugin_id: input.plugin_id } : {}),
+      ...(input.plugin_mark ? { plugin_mark: input.plugin_mark } : {}),
       updated_at: input.updated_at,
     };
     this.installations.set(updated.id, updated);

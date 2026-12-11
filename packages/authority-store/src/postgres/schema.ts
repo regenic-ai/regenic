@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 99;
+export const PG_SCHEMA_VERSION = 100;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1191,6 +1191,16 @@ ON CONFLICT DO NOTHING;
     version: 99,
     sql: `ALTER TABLE thread_heads ADD COLUMN IF NOT EXISTS attributes_observed_at TIMESTAMPTZ`,
   },
+  {
+    version: 100,
+    sql: `
+      ALTER TABLE connector_installations ADD COLUMN IF NOT EXISTS plugin_id TEXT;
+      ALTER TABLE connector_installations ADD COLUMN IF NOT EXISTS plugin_mark TEXT;
+      ALTER TABLE connector_installations DROP CONSTRAINT IF EXISTS connector_installations_plugin_mark_check;
+      ALTER TABLE connector_installations ADD CONSTRAINT connector_installations_plugin_mark_check
+        CHECK (plugin_mark IS NULL OR plugin_mark = '插件缺失')
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1281,6 +1291,8 @@ CREATE TABLE connector_installations (
   ),
   config_json JSONB NOT NULL,
   credentials_ref TEXT,
+  plugin_id TEXT,
+  plugin_mark TEXT CHECK (plugin_mark IS NULL OR plugin_mark = '插件缺失'),
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL
 );

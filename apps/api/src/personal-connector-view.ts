@@ -17,6 +17,7 @@ import {
   matchesCatalogFieldWhen,
   type SyncProgressView,
 } from "@regenic/domain";
+import { installationSyncAllowed } from "./plugin-installation-owner";
 import {
   CONNECTOR_INSTALL_DOCS,
   type CatalogDocRef,
@@ -345,6 +346,8 @@ export interface EngineInstallationView {
   id: string;
   connector_type: string;
   status: ConnectorInstallationStatus;
+  plugin_id?: string;
+  plugin_mark?: ConnectorInstallation["plugin_mark"];
   label: string;
   detail: string | null;
   settings: Record<string, string | number | boolean | string[]>;
@@ -490,13 +493,15 @@ export function toInstallationView(
     id: installation.id,
     connector_type: installation.connector_type,
     status: installation.status,
+    ...(installation.plugin_id ? { plugin_id: installation.plugin_id } : {}),
+    ...(installation.plugin_mark ? { plugin_mark: installation.plugin_mark } : {}),
     label,
     detail,
     settings: installationSettings(
       installation.config,
       driver?.installCatalog?.({ env: process.env }),
     ),
-    syncable: enabled && capabilities.sync,
+    syncable: enabled && capabilities.sync && installationSyncAllowed(installation),
     can_reply: enabled && capabilities.reply,
     can_create: enabled && capabilities.create,
     create_with_task: enabled && capabilities.create === true && capabilities.create_with_task === true,

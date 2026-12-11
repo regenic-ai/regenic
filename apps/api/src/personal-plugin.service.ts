@@ -27,6 +27,7 @@ import {
   resolvePluginDataRoot,
   type DeploymentMode,
 } from "@regenic/plugin-manager";
+import { ownersFromInventory, publishConnectorOwners } from "./plugin-installation-owner";
 
 const WATCH_DEBOUNCE_MS = 400;
 
@@ -132,33 +133,39 @@ export class PersonalPluginService implements OnModuleDestroy {
   }
 
   private async startManaged(env: NodeJS.ProcessEnv): Promise<void> {
-    const pluginDir = resolvePluginDirectory(env);
-    if (!pluginDir) {
-      return;
-    }
-    const booted = bootedPluginSystem();
-    if (booted.system) {
-      this.managed = booted.system;
-      this.managedError = undefined;
-      return;
-    }
-    if (booted.error) {
-      this.managedError = booted.error;
-      return;
-    }
-    const system = new PluginSystem({
-      pluginDir,
-      dataRoot: resolvePluginDataRoot(env, pluginDir),
-      databasePath: pluginDataVersionsPath(env, pluginDir),
-    });
     try {
-      await system.start("kernel");
-      this.managed = system;
-      this.managedError = undefined;
-    } catch (error) {
-      system.close();
-      this.managedError = error instanceof Error ? error.message : String(error);
-      console.warn("regenic plugins: manager did not start", this.managedError);
+      const pluginDir = resolvePluginDirectory(env);
+      if (!pluginDir) {
+        return;
+      }
+      const booted = bootedPluginSystem();
+      if (booted.system) {
+        this.managed = booted.system;
+        this.managedError = undefined;
+        await this.rememberInstanceTypes();
+        return;
+      }
+      if (booted.error) {
+        this.managedError = booted.error;
+        return;
+      }
+      const system = new PluginSystem({
+        pluginDir,
+        dataRoot: resolvePluginDataRoot(env, pluginDir),
+        databasePath: pluginDataVersionsPath(env, pluginDir),
+      });
+      try {
+        await system.start("kernel");
+        this.managed = system;
+        this.managedError = undefined;
+        await this.rememberInstanceTypes();
+      } catch (error) {
+        system.close();
+        this.managedError = error instanceof Error ? error.message : String(error);
+        console.warn("regenic plugins: manager did not start", this.managedError);
+      }
+    } finally {
+      publishConnectorOwners(ownersFromInventory(listPluginInventory()));
     }
   }
 
@@ -244,6 +251,27 @@ export class PersonalPluginService implements OnModuleDestroy {
     }
   }
 
+  /** Writes loaded connector_type ids onto plugin state so the traffic gate can match installations. */
+  private async rememberInstanceTypes(): Promise<void> {
+    const system = this.managed;
+    if (!system) return;
+    const records: Record<string, string[]> = {};
+    for (const item of listPluginInventory()) {
+      const id = item.package_name;
+      if (!id || item.drivers.length === 0) continue;
+      const types = records[id] ?? [];
+      for (const type of item.drivers) {
+        if (!types.includes(type)) types.push(type);
+      }
+      records[id] = types;
+    }
+    try {
+      await system.noteInstanceTypes(records);
+    } catch (error) {
+      console.warn("regenic plugins: did not record connector types", error);
+    }
+  }
+
   reload(env: NodeJS.ProcessEnv = process.env) {
     try {
       ensurePluginDirectory(env);
@@ -260,6 +288,7 @@ export class PersonalPluginService implements OnModuleDestroy {
     if (loaded.retiredDrivers.length > 0) {
       console.info(`regenic extra connector: ${UNLOADED_CONNECTOR_REGISTRATION} (${loaded.retiredDrivers.join(", ")})`);
     }
+    void this.rememberInstanceTypes();
     return {
       loaded_drivers: loaded.drivers,
       registered_drivers: loaded.registeredDrivers,

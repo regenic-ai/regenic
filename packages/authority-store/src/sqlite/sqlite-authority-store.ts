@@ -118,6 +118,7 @@ import type {
   ConversationIntakeCommit,
   EventRevision,
   TombstoneEvent,
+  AssignInstallationPlugin,
   NewConnectorInstallation,
   ConnectorInstallation,
   SetConnectorInstallationStatus,
@@ -390,6 +391,7 @@ import {
   commandSyncRun,
   commitSyncPageUnlocked,
   repairDispositionUnlocked,
+  assignInstallationPlugin,
   createInstallation,
   createSyncRun,
   deleteInstallation,
@@ -1960,6 +1962,13 @@ export class SqliteAuthorityStore
     return createInstallation(this.database, input);
   }
 
+  async assignInstallationPlugin(
+    input: AssignInstallationPlugin,
+  ): Promise<ConnectorInstallation | null> {
+    this.assertWritable();
+    return assignInstallationPlugin(this.database, input);
+  }
+
   async findInstallation(id: string): Promise<ConnectorInstallation | null> {
     return findInstallation(this.database, id);
   }
@@ -2389,6 +2398,10 @@ export class SqliteAuthorityStore
           }
         } else if (migration.version === 102) {
           if (!this.columnExists("thread_heads", "attributes_observed_at")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 103) {
+          if (!this.columnExists("connector_installations", "plugin_id")) {
             this.database.exec(migration.sql);
           }
         } else if (migration.version === 97) {

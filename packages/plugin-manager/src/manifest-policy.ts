@@ -106,6 +106,39 @@ export function noteLocalDivergence(manifest: ManifestModeFile): ManifestModeFil
   return { ...manifest, diverged: true };
 }
 
+export interface InstalledReleaseRecord {
+  id: string;
+  version: string;
+  integrity: string;
+  registry: string | null;
+  deps_integrity?: string | null;
+}
+
+/** Record mode remembers the installed version, registry, and integrity. */
+export function recordInstalledRelease(manifest: ManifestModeFile, install: InstalledReleaseRecord): ManifestModeFile {
+  if (manifest.mode === "authoritative") return manifest;
+  const plugins = { ...(manifest.plugins ?? {}) };
+  const previous = plugins[install.id];
+  const enabled = previous !== null && typeof previous === "object" && "enabled" in previous
+    ? (previous as { enabled?: boolean }).enabled !== false
+    : true;
+  plugins[install.id] = { version: install.version, enabled };
+  const lock = { ...(manifest.lock ?? {}) };
+  lock[install.id] = {
+    version: install.version,
+    registry: install.registry,
+    integrity: install.integrity,
+    deps_integrity: install.deps_integrity ?? null,
+  };
+  return {
+    ...manifest,
+    format: manifest.format ?? 1,
+    mode: manifest.mode ?? "record",
+    plugins,
+    lock,
+  };
+}
+
 export const DIVERGENCE_NOTICE = "本机与清单来源不一致，请同步回清单来源";
 
 /** A manual update lists new permissions and keeps the current version until confirmed. */

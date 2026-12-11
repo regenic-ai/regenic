@@ -15,6 +15,29 @@ import { safeMcpBaseUrl } from "./mcp-runtime";
 
 const OFFLINE_HINT = "内核未响应；确认内核已停止后可加 --offline";
 
+interface CatalogUpdateRelease {
+  version?: string;
+  data_version?: number | null;
+  rollback?: "safe" | "backup_required" | "blocked";
+  restart?: string | null;
+  permissions?: string[];
+  registry?: string | null;
+  plugin_dependencies?: string[];
+}
+
+interface CatalogUpdatePlugin {
+  id: string;
+  version?: string;
+  kind?: string;
+  releases?: CatalogUpdateRelease[];
+}
+
+/** Policy fields live on the release that matches the offered version. */
+function releaseForUpdate(plugin: CatalogUpdatePlugin): CatalogUpdateRelease | undefined {
+  const releases = plugin.releases ?? [];
+  return releases.find((item) => item.version === plugin.version) ?? releases[0];
+}
+
 export interface InstalledPluginView {
   version?: string;
   enabled?: boolean;
@@ -209,7 +232,7 @@ async function runOnline(
       const catalog = await kernelRequest(base, "GET", "/v1/me/plugins/catalog", headers);
       const state = await kernelRequest(base, "GET", "/v1/me/plugins/state", headers);
       const installed = asRecord(asRecord(state).plugins) as Record<string, InstalledPluginView>;
-      const listed = Array.isArray(asRecord(catalog).plugins) ? asRecord(catalog).plugins as Array<{ id: string; version?: string }> : [];
+      const listed = Array.isArray(asRecord(catalog).plugins) ? asRecord(catalog).plugins as CatalogUpdatePlugin[] : [];
       const policyFile = env.REGENIC_PLUGIN_DIR?.trim();
       const policyManifest = policyFile
         ? await readFile(join(policyFile, "regenic-plugins.json"), "utf8").then((text) => JSON.parse(text) as PluginManifestFile).catch(() => null)
@@ -218,7 +241,7 @@ async function runOnline(
       for (const plugin of listed) {
         const current = installed[plugin.id];
         if (!current || current.uninstalled || !plugin.version || plugin.version === current.version) continue;
-        const release = plugin as { id: string; version?: string; data_version?: number; rollback?: "safe" | "blocked"; restart?: string; permissions?: string[]; kind?: string; registry?: string; plugin_dependencies?: string[] };
+        const release = releaseForUpdate(plugin);
         const decision = autoUpdateDecision(
           {
             version: current.version ?? "",
@@ -229,19 +252,19 @@ async function runOnline(
             restart: "restart_kernel",
           },
           {
-            version: release.version ?? "",
-            data_version: release.data_version,
-            rollback: release.rollback,
-            restart: release.restart,
-            permissions: release.permissions,
-            kind: release.kind,
-            registry: release.registry,
-            plugin_dependencies: release.plugin_dependencies,
+            version: release?.version ?? plugin.version ?? "",
+            data_version: release?.data_version,
+            rollback: release?.rollback,
+            restart: release?.restart ?? undefined,
+            permissions: release?.permissions,
+            kind: plugin.kind,
+            registry: release?.registry,
+            plugin_dependencies: release?.plugin_dependencies,
           },
           { policy: authoritative ? "prompt" : "no_restart", authoritative },
         );
         if (!decision.install) {
-          stdout.write(`${plugin.id} ${release.version ?? ""} ${decision.reason}\n`);
+          stdout.write(`${plugin.id} ${release?.version ?? plugin.version ?? ""} ${decision.reason}\n`);
           continue;
         }
         await kernelRequest(base, "POST", "/v1/admin/plugins/install", headers, { id: plugin.id, version: plugin.version });

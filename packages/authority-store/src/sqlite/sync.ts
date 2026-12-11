@@ -7,6 +7,7 @@ import type {
   IngestAttempt,
   IngestQuarantine,
   NewConnectorInstallation,
+  AssignInstallationPlugin,
   SetConnectorInstallationStatus,
   SetConnectorInstallationConfig,
   ConnectorLease,
@@ -86,9 +87,16 @@ interface InstallationRow {
   status: ConnectorInstallation["status"];
   config_json: string;
   credentials_ref: string | null;
+  plugin_id: string | null;
+  plugin_mark: ConnectorInstallation["plugin_mark"] | null;
   created_at: string;
   updated_at: string;
 }
+
+const INSTALLATION_COLUMNS = `
+  id, org_id, connector_type, status, config_json, credentials_ref,
+  plugin_id, plugin_mark, created_at, updated_at
+`;
 
 interface CursorRow {
   installation_id: string;
@@ -207,8 +215,8 @@ export async function createInstallation(db: Database.Database, input: NewConnec
         `
           INSERT INTO connector_installations (
             id, org_id, connector_type, status, config_json, credentials_ref,
-            created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            plugin_id, plugin_mark, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
       )
       .run(
@@ -218,6 +226,8 @@ export async function createInstallation(db: Database.Database, input: NewConnec
         installation.status,
         JSON.stringify(installation.config),
         installation.credentials_ref ?? null,
+        installation.plugin_id ?? null,
+        null,
         installation.created_at,
         installation.updated_at,
       );
@@ -228,8 +238,7 @@ export async function findInstallation(db: Database.Database, id: string): Promi
     const row = db
       .prepare(
         `
-          SELECT id, org_id, connector_type, status, config_json, credentials_ref,
-                 created_at, updated_at
+          SELECT ${INSTALLATION_COLUMNS}
           FROM connector_installations WHERE id = ?
         `,
       )
@@ -241,8 +250,7 @@ export async function listInstallations(db: Database.Database, orgId: string): P
     const rows = db
       .prepare(
         `
-          SELECT id, org_id, connector_type, status, config_json, credentials_ref,
-                 created_at, updated_at
+          SELECT ${INSTALLATION_COLUMNS}
           FROM connector_installations WHERE org_id = ? ORDER BY created_at DESC
         `,
       )
@@ -2108,6 +2116,28 @@ function findAttempt(db: Database.Database, id: string): IngestAttempt | null {
     return row ? toAttempt(db, row) : null;
   }
 
+export async function assignInstallationPlugin(
+  db: Database.Database,
+  input: AssignInstallationPlugin,
+): Promise<ConnectorInstallation | null> {
+  const updated = db
+    .prepare(
+      `
+        UPDATE connector_installations
+        SET plugin_id = ?, plugin_mark = ?, updated_at = ?
+        WHERE id = ? AND org_id = ? AND plugin_id IS NULL AND plugin_mark IS NULL
+      `,
+    )
+    .run(
+      input.plugin_id,
+      input.plugin_mark,
+      input.updated_at,
+      input.id,
+      input.org_id,
+    );
+  return updated.changes === 1 ? findInstallation(db, input.id) : findInstallation(db, input.id);
+}
+
 function toInstallation(db: Database.Database, row: InstallationRow): ConnectorInstallation {
     return {
       id: row.id,
@@ -2116,6 +2146,8 @@ function toInstallation(db: Database.Database, row: InstallationRow): ConnectorI
       status: row.status,
       config: JSON.parse(row.config_json) as ConnectorInstallation["config"],
       credentials_ref: row.credentials_ref ?? undefined,
+      ...(row.plugin_id ? { plugin_id: row.plugin_id } : {}),
+      ...(row.plugin_mark ? { plugin_mark: row.plugin_mark } : {}),
       created_at: row.created_at,
       updated_at: row.updated_at,
     };

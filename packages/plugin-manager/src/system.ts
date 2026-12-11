@@ -51,7 +51,10 @@ export interface PluginEntry {
   };
   status?: string;
   uninstalled?: boolean;
+  /** Export names from contributes.drivers. */
   connector_types?: string[];
+  /** connector_type values of the loaded drivers. The traffic gate matches these. */
+  instance_types?: string[];
   dev?: boolean;
   activation?: string[];
   requirement_results?: RequirementResult[];
@@ -439,14 +442,27 @@ export class PluginSystem {
         phase: "staged",
         from_version: current.version,
         to_version: manifest.version,
-        from_data_version: this.versions.get(manifest.id),
+        from_data_version: recorded,
         to_data_version: manifest.dataVersion,
         rollback: manifest.rollback,
       });
       if (hot) {
+        const advanced = await this.advanceHotData(manifest.id, current, manifest.dataVersion);
+        if (!advanced) {
+          await this.writeState(state);
+          return current;
+        }
         try {
           await this.invokeLoad(manifest.id, current, manifest.version);
         } catch {
+          if (recorded !== null && manifest.dataVersion > recorded) {
+            await this.restoreSnapshot(manifest.id, current.version);
+            const failed = await this.readJournal(manifest.id);
+            if (failed) {
+              failed.phase = "staged";
+              await this.writeJournal(failed);
+            }
+          }
           await this.writeState(state);
           return current;
         }
@@ -533,6 +549,24 @@ export class PluginSystem {
 
   async list(): Promise<Record<string, PluginEntry>> {
     return (await this.readState()).plugins;
+  }
+
+  /** Records the loaded drivers' connector_type values for the traffic gate. */
+  async noteInstanceTypes(records: Record<string, string[]>): Promise<void> {
+    await this.withCommit(async () => {
+      const state = await this.readState();
+      let changed = false;
+      for (const [id, types] of Object.entries(records)) {
+        const entry = state.plugins[id];
+        if (!entry) continue;
+        const next = [...new Set(types)].sort();
+        const current = entry.instance_types ?? [];
+        if (current.length === next.length && current.every((type, index) => type === next[index])) continue;
+        entry.instance_types = next;
+        changed = true;
+      }
+      if (changed) await this.writeState(state);
+    });
   }
 
   async cliToken(): Promise<string | null> {
@@ -968,6 +1002,40 @@ export class PluginSystem {
     if (await containsNativeModule(source) && !(manifest.platforms && manifest.platforms.length > 0)) {
       throw new PluginError("native_undeclared", "包内有 .node 但未声明平台");
     }
+  }
+
+  /** Runs up once and records the sqlite data version before a hot load. */
+  private async advanceHotData(id: string, entry: PluginEntry, next: number): Promise<boolean> {
+    const recorded = this.versions.get(id);
+    if (recorded !== null && next > recorded) {
+      await this.snapshot(id, entry.version, recorded);
+      const journal = await this.readJournal(id);
+      if (journal) {
+        journal.phase = "snapshotted";
+        await this.writeJournal(journal);
+      }
+      try {
+        await this.migrate?.(id, recorded, next, this.pluginDataDir(id));
+      } catch {
+        await this.restoreSnapshot(id, entry.version);
+        if (journal) {
+          journal.phase = "staged";
+          await this.writeJournal(journal);
+        }
+        entry.status = "迁移失败";
+        return false;
+      }
+      this.versions.set(id, next, this.now().toISOString());
+      if (journal) {
+        journal.phase = "migrated";
+        await this.writeJournal(journal);
+      }
+      return true;
+    }
+    if (recorded === null) {
+      this.versions.set(id, next, this.now().toISOString());
+    }
+    return true;
   }
 
   private async invokeLoad(id: string, entry: PluginEntry, version: string): Promise<void> {
@@ -1486,7 +1554,7 @@ export class PluginSystem {
     for (const id of Object.keys(state.plugins).sort()) {
       const entry = state.plugins[id];
       if (!entry.enabled || entry.uninstalled) continue;
-      for (const type of entry.connector_types ?? []) {
+      for (const type of entry.instance_types ?? entry.connector_types ?? []) {
         const first = owner.get(type);
         if (first) {
           entry.enabled = false;

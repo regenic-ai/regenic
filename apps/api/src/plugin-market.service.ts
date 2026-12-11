@@ -13,9 +13,11 @@ import { CONNECTOR_PROTOCOL } from "@regenic/domain";
 import { BUILTIN_CONNECTOR_SPECS } from "@regenic/connector-host";
 import {
   DIVERGENCE_NOTICE,
+  hashText,
   mergeCatalogs,
   noteLocalDivergence,
   parseCatalog,
+  recordInstalledRelease,
   type Catalog,
   type CatalogPlugin,
   type CatalogSource,
@@ -44,6 +46,8 @@ export interface MarketRelease {
   data_version: number | null;
   rollback: "safe" | "backup_required" | "blocked";
   channel: "stable" | "beta";
+  permissions: string[];
+  plugin_dependencies: string[];
 }
 
 export interface MarketChange {
@@ -240,11 +244,16 @@ export class PluginMarketService {
         error: { code: "plugin_dir_unavailable", message: "插件目录不可用。" },
       });
     }
+    const sources = await this.readSources(env);
+    const locked = lockEntry(sources.lock, id);
+    const dependencyLock = await this.dependencyLock(id, env);
     const staged = await stagePluginPackage({
       name: id,
       version: release.version,
       integrity: release.integrity,
-      registries: (await this.readSources(env)).registries ?? parseRegistries(env.REGENIC_NPM_REGISTRIES),
+      registries: sources.registries ?? parseRegistries(env.REGENIC_NPM_REGISTRIES),
+      ...(locked?.registry ? { lockedRegistryUrl: locked.registry } : {}),
+      ...(dependencyLock ? { dependencyLock } : {}),
       credentials: { npmrc: await readUserNpmrc(env) },
       stagingRoot: path.join(pluginDir, ".staging"),
     }).catch((error: unknown) => {
@@ -258,6 +267,13 @@ export class PluginMarketService {
         registry: staged.registry,
       });
       await this.markLocalDivergence(env);
+      await this.recordMarketInstall(env, {
+        id,
+        version: installed.pending?.to ?? installed.version,
+        integrity: release.integrity,
+        registry: locked?.registry ?? registryUrlOf(sources.registries, staged.registry),
+        deps_integrity: dependencyLock ? hashText(dependencyLock) : null,
+      });
       return this.finish(id, installed.pending?.to ?? installed.version, before, []);
     } finally {
       await rm(path.dirname(staged.directory), { recursive: true, force: true });
@@ -397,6 +413,8 @@ export class PluginMarketService {
         data_version: null,
         rollback: "safe",
         channel: "stable",
+        permissions: [],
+        plugin_dependencies: [],
       }],
       changes,
       behind,
@@ -437,6 +455,38 @@ export class PluginMarketService {
     return file.directories.filter((item) => existsSync(item));
   }
 
+  private async dependencyLock(id: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+    const dir = this.plugins.managedPluginDirectory(env);
+    if (!dir) return null;
+    try {
+      const parsed = JSON.parse(await readFile(path.join(dir, "regenic-plugins.lock.json"), "utf8")) as Record<string, unknown>;
+      const entry = parsed[id];
+      if (typeof entry === "string") return entry;
+      return entry && typeof entry === "object" ? JSON.stringify(entry) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async recordMarketInstall(
+    env: NodeJS.ProcessEnv,
+    install: { id: string; version: string; integrity: string; registry: string | null; deps_integrity: string | null },
+  ): Promise<void> {
+    const file = this.sourcesPath(env);
+    if (!file) return;
+    await this.importLegacySources(file);
+    let parsed: Parameters<typeof recordInstalledRelease>[0] = { format: 1, mode: "record", plugins: {}, lock: {} };
+    if (existsSync(file)) {
+      parsed = JSON.parse(await readFile(file, "utf8")) as Parameters<typeof recordInstalledRelease>[0];
+    }
+    const next = recordInstalledRelease(parsed, install);
+    if (next === parsed) return;
+    await mkdir(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`);
+    await rename(temp, file);
+  }
+
   private async markLocalDivergence(env: NodeJS.ProcessEnv): Promise<void> {
     const file = this.sourcesPath(env);
     if (!file || !existsSync(file)) return;
@@ -452,10 +502,10 @@ export class PluginMarketService {
     return dir ? path.join(dir, "regenic-plugins.json") : null;
   }
 
-  private async readSources(env: NodeJS.ProcessEnv): Promise<SourcesFile & { removed?: string[]; registries?: ReturnType<typeof parseRegistries> }> {
+  private async readSources(env: NodeJS.ProcessEnv): Promise<SourcesFile & { removed?: string[]; registries?: ReturnType<typeof parseRegistries>; lock?: Record<string, unknown> }> {
     const file = this.sourcesPath(env);
     if (!file) {
-      return { directories: [] };
+      return { directories: [], lock: {} };
     }
     await this.importLegacySources(file);
     try {
@@ -473,9 +523,10 @@ export class PluginMarketService {
           ? parsed.moved_to_market.filter((item): item is string => typeof item === "string")
           : [],
         registries: registriesFrom(parsed.registries, env),
+        lock: isRecord(parsed.lock) ? parsed.lock : {},
       };
     } catch {
-      return { directories: [], registries: parseRegistries(env.REGENIC_NPM_REGISTRIES) };
+      return { directories: [], registries: parseRegistries(env.REGENIC_NPM_REGISTRIES), lock: {} };
     }
   }
 
@@ -634,12 +685,25 @@ function catalogPlugin(entry: CatalogPlugin): MarketPlugin {
         data_version: release.data_version,
         rollback: release.rollback,
         channel: release.channel,
+        permissions: release.permissions,
+        plugin_dependencies: release.plugin_dependencies,
       };
     }),
     changes: [],
     behind: 0,
     homepage: entry.homepage,
   };
+}
+
+function lockEntry(lock: Record<string, unknown> | undefined, id: string): { registry?: string } | null {
+  const entry = lock?.[id];
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const registry = (entry as { registry?: unknown }).registry;
+  return { registry: typeof registry === "string" ? registry : undefined };
+}
+
+function registryUrlOf(registries: Array<{ id: string; url: string }> | undefined, id: string): string | null {
+  return registries?.find((item) => item.id === id)?.url ?? null;
 }
 
 function publisherOf(manifest: PackageJson): string {

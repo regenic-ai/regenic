@@ -670,6 +670,8 @@ export interface CatalogPlugin {
     data_version?: number | null;
     rollback?: "safe" | "backup_required" | "blocked";
     channel?: "stable" | "beta";
+    permissions?: string[];
+    plugin_dependencies?: string[];
   }>;
   changes: Array<{ commit: string; date: string; subject: string }>;
   behind: number;

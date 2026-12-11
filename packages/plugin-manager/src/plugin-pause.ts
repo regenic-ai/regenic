@@ -17,12 +17,13 @@ export function pluginScheduleAllowed(connectorType: string, env: NodeJS.Process
   if (!existsSync(file)) return true;
   try {
     const state = JSON.parse(readFileSync(file, "utf8")) as {
-      plugins?: Record<string, { enabled?: boolean; connector_types?: string[] }>;
+      plugins?: Record<string, { enabled?: boolean; connector_types?: string[]; instance_types?: string[] }>;
     };
     let mentioned = false;
     let enabledOwner = false;
     for (const entry of Object.values(state.plugins ?? {})) {
-      if (!(entry.connector_types ?? []).includes(connectorType)) continue;
+      const types = entry.instance_types ?? entry.connector_types ?? [];
+      if (!types.includes(connectorType)) continue;
       mentioned = true;
       if (entry.enabled !== false) enabledOwner = true;
     }

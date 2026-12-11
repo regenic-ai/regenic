@@ -10,6 +10,7 @@ const {
   manualUpdate,
   noteLocalDivergence,
   permissionEnforcementLabel,
+  recordInstalledRelease,
 } = require("../dist/index.js");
 
 async function open(options = {}) {
@@ -203,6 +204,22 @@ describe("legacy plugin layout", () => {
     await again.start();
     await expectSingleLayout(pluginDir);
     await again.close();
+  });
+
+  it("M3-2.01 「本机记录」下从市场安装", () => {
+    const next = recordInstalledRelease({ format: 1, mode: "record", plugins: {}, lock: {} }, {
+      id: "@acme/demo",
+      version: "1.2.0",
+      integrity: "sha512-abc",
+      registry: "https://registry.npmjs.org/",
+    });
+    assert.deepEqual(next.plugins["@acme/demo"], { version: "1.2.0", enabled: true });
+    assert.deepEqual(next.lock["@acme/demo"], {
+      version: "1.2.0",
+      registry: "https://registry.npmjs.org/",
+      integrity: "sha512-abc",
+      deps_integrity: null,
+    });
   });
 
   it("M3-2.07 「以清单为准」下在界面里安装另一个插件", () => {

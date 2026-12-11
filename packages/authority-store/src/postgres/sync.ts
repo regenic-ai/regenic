@@ -7,6 +7,7 @@ import type {
   IngestAttempt,
   IngestQuarantine,
   NewConnectorInstallation,
+  AssignInstallationPlugin,
   SetConnectorInstallationStatus,
   SetConnectorInstallationConfig,
   ConnectorLease,
@@ -86,9 +87,16 @@ interface InstallationRow {
   status: ConnectorInstallation["status"];
   config_json: unknown;
   credentials_ref: string | null;
+  plugin_id: string | null;
+  plugin_mark: ConnectorInstallation["plugin_mark"] | null;
   created_at: unknown;
   updated_at: unknown;
 }
+
+const INSTALLATION_COLUMNS = `
+  id, org_id, connector_type, status, config_json, credentials_ref,
+  plugin_id, plugin_mark, created_at, updated_at
+`;
 
 interface CursorRow {
   installation_id: string;
@@ -210,8 +218,8 @@ export async function createInstallation(db: PgSql, input: NewConnectorInstallat
       `
         INSERT INTO connector_installations (
           id, org_id, connector_type, status, config_json, credentials_ref,
-          created_at, updated_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          plugin_id, plugin_mark, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
       `,
       [
         installation.id,
@@ -220,6 +228,8 @@ export async function createInstallation(db: PgSql, input: NewConnectorInstallat
         installation.status,
         jsonb(installation.config),
         installation.credentials_ref ?? null,
+        installation.plugin_id ?? null,
+        null,
         installation.created_at,
         installation.updated_at,
       ],
@@ -230,8 +240,7 @@ export async function createInstallation(db: PgSql, input: NewConnectorInstallat
 export async function findInstallation(db: PgSql, id: string): Promise<ConnectorInstallation | null> {
     const row = await db.queryOne<InstallationRow>(
       `
-        SELECT id, org_id, connector_type, status, config_json, credentials_ref,
-               created_at, updated_at
+        SELECT ${INSTALLATION_COLUMNS}
         FROM connector_installations WHERE id = $1
       `,
       [id],
@@ -242,8 +251,7 @@ export async function findInstallation(db: PgSql, id: string): Promise<Connector
 export async function listInstallations(db: PgSql, orgId: string): Promise<ConnectorInstallation[]> {
     const rows = await db.query<InstallationRow>(
       `
-        SELECT id, org_id, connector_type, status, config_json, credentials_ref,
-               created_at, updated_at
+        SELECT ${INSTALLATION_COLUMNS}
         FROM connector_installations WHERE org_id = $1 ORDER BY created_at DESC
       `,
       [orgId],
@@ -1986,6 +1994,21 @@ async function findAttempt(db: PgSql, id: string, client?: PoolClient, forUpdate
     return row ? toAttempt(db, row) : null;
   }
 
+export async function assignInstallationPlugin(
+  db: PgSql,
+  input: AssignInstallationPlugin,
+): Promise<ConnectorInstallation | null> {
+  await db.execute(
+    `
+      UPDATE connector_installations
+      SET plugin_id = $1, plugin_mark = $2, updated_at = $3
+      WHERE id = $4 AND org_id = $5 AND plugin_id IS NULL AND plugin_mark IS NULL
+    `,
+    [input.plugin_id, input.plugin_mark, input.updated_at, input.id, input.org_id],
+  );
+  return findInstallation(db, input.id);
+}
+
 function toInstallation(db: PgSql, row: InstallationRow): ConnectorInstallation {
     return {
       id: row.id,
@@ -1994,6 +2017,8 @@ function toInstallation(db: PgSql, row: InstallationRow): ConnectorInstallation 
       status: row.status,
       config: asJson<ConnectorInstallation["config"]>(row.config_json),
       credentials_ref: row.credentials_ref ?? undefined,
+      ...(row.plugin_id ? { plugin_id: row.plugin_id } : {}),
+      ...(row.plugin_mark ? { plugin_mark: row.plugin_mark } : {}),
       created_at: toIso(row.created_at),
       updated_at: toIso(row.updated_at),
     };

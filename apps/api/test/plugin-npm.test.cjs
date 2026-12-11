@@ -265,4 +265,61 @@ describe("plugin npm sources", () => {
     assert.deepEqual(await readdir(ctx.stagingRoot), []);
     assert.ok(!insecure.requests.some((item) => item.url.startsWith("http:")));
   });
+
+  it("M3-2.09 安装 connector-deps 后导出，假仓库随后发布了传递依赖的更高版本，再对空目录对齐", async () => {
+    const ctx = await staging();
+    const built = await packageArchive(ctx.root, "connector-deps", "1.0.0", {
+      dependencies: { "@acme/lib": "^1.0.0" },
+    });
+    const lock = JSON.stringify({
+      lockfileVersion: 3,
+      packages: { "node_modules/@acme/lib": { version: "1.0.0" } },
+    });
+    const { fetchImpl } = registries({
+      "https://registry.npmjs.org": { packages: { demo: hosted("connector-deps", "1.0.0", built) } },
+    });
+    let command = "";
+    const staged = await stagePluginPackage({
+      name: "connector-deps",
+      version: "1.0.0",
+      integrity: built.integrity,
+      registries: parseRegistries(undefined),
+      dependencyLock: lock,
+      stagingRoot: ctx.stagingRoot,
+      fetchImpl,
+      async runNpm(args, options) {
+        command = args[0];
+        const saved = JSON.parse(await readFile(join(options.cwd, "package-lock.json"), "utf8"));
+        const version = args[0] === "ci" ? saved.packages["node_modules/@acme/lib"].version : "2.0.0";
+        await mkdir(join(options.cwd, "node_modules", "@acme", "lib"), { recursive: true });
+        await writeFile(
+          join(options.cwd, "node_modules", "@acme", "lib", "package.json"),
+          JSON.stringify({ name: "@acme/lib", version }),
+        );
+      },
+    });
+    const installed = JSON.parse(await readFile(join(staged.directory, "node_modules", "@acme", "lib", "package.json"), "utf8"));
+    assert.equal(command, "ci");
+    assert.equal(installed.version, "1.0.0");
+  });
+
+  it("M3-2.11 锁定的 registry 是私有源，公共源也有同名同版本", async () => {
+    const ctx = await staging();
+    const built = await packageArchive(ctx.root, "connector-ok", "1.0.0");
+    const { fetchImpl, requests } = registries({
+      "https://npm.acme.test": { packages: { demo: hosted("connector-ok", "1.0.0", built) } },
+      "https://registry.npmjs.org": { packages: { demo: hosted("connector-ok", "1.0.0", built) } },
+    });
+    await stagePluginPackage({
+      name: "connector-ok",
+      version: "1.0.0",
+      integrity: built.integrity,
+      registries: parseRegistries(PRIVATE),
+      lockedRegistryUrl: "https://npm.acme.test/",
+      stagingRoot: ctx.stagingRoot,
+      fetchImpl,
+    });
+    assert.ok(requests.length > 0);
+    assert.ok(requests.every((item) => item.url.startsWith("https://npm.acme.test/")));
+  });
 });

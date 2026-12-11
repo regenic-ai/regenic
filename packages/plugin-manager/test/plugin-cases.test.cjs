@@ -14,6 +14,7 @@ const {
   lockKey,
   managedLoadPathsSync,
   pluginAccessError,
+  pluginScheduleAllowed,
   pluginWriteIsRemote,
   runRequirements,
 } = require("../dist/index.js");
@@ -1047,5 +1048,75 @@ describe("plugin cases", () => {
     await system.start();
     assert.deepEqual(seen, [1, false]);
     system.close();
+  });
+
+  it("禁用后按已加载的 connector_type 挡住发送", async () => {
+    const { root, pluginDir, system } = await open();
+    await system.installFromDirectory(await tree(root, "@acme/early", "1.0.0", {
+      contributes: { drivers: ["feishuChatDriver"] },
+    }), "copy");
+    await system.installFromDirectory(await tree(root, "@acme/late", "1.0.0", {
+      contributes: { drivers: ["otherDriver"] },
+    }), "copy");
+    await system.noteInstanceTypes({
+      "@acme/early": ["feishu-chat"],
+      "@acme/late": ["feishu-chat"],
+    });
+    const env = { REGENIC_PLUGIN_DIR: pluginDir };
+    await system.setEnabled("@acme/late", false);
+    assert.equal(pluginScheduleAllowed("feishu-chat", env), true);
+    await system.setEnabled("@acme/early", false);
+    assert.equal(pluginScheduleAllowed("feishu-chat", env), false);
+    assert.equal(pluginScheduleAllowed("feishuChatDriver", env), true);
+    system.close();
+  });
+
+  it("同一个实例类型只留给先启用的插件", async () => {
+    const { root, system } = await open();
+    await system.installFromDirectory(await tree(root, "@acme/early", "1.0.0", {
+      contributes: { drivers: ["exportA"] },
+    }), "link");
+    await system.installFromDirectory(await tree(root, "@acme/late", "1.0.0", {
+      contributes: { drivers: ["exportB"] },
+    }), "link");
+    await system.noteInstanceTypes({
+      "@acme/early": ["feishu-chat"],
+      "@acme/late": ["feishu-chat"],
+    });
+    await system.start();
+    const state = await system.list();
+    assert.equal(state["@acme/early"].enabled, true);
+    assert.equal(state["@acme/late"].enabled, false);
+    assert.match(state["@acme/late"].status, /类型 feishu-chat 已由 @acme\/early 注册/);
+    system.close();
+  });
+
+  it("应用热更新先迁移数据，下次启动不再跑 up", async () => {
+    const migrated = [];
+    const { root, pluginDir, dataRoot, system } = await open({
+      migrate(id, from, to) { migrated.push([id, from, to]); },
+    });
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.0.0", {
+      kind: "app", data_version: 1,
+    }), "copy");
+    await system.start();
+    await system.noteStable();
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.1.0", {
+      kind: "app", data_version: 2,
+    }), "copy");
+    assert.deepEqual(migrated, [["@acme/app", 1, 2]]);
+    await system.noteStable();
+    assert.equal((await system.list())["@acme/app"].version, "1.1.0");
+    assert.equal((await system.list())["@acme/app"].data_version, 2);
+    await system.close();
+    const again = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+      migrate(id, from, to) { migrated.push([id, from, to]); },
+    });
+    await again.start();
+    assert.deepEqual(migrated, [["@acme/app", 1, 2]]);
+    again.close();
   });
 });

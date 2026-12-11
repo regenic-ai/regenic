@@ -72,6 +72,7 @@ export {
   lockedRegistry,
   manualUpdate,
   noteLocalDivergence,
+  recordInstalledRelease,
   permissionAdditions,
   permissionLabel,
 } from "./manifest-policy";

@@ -1,4 +1,5 @@
 import { connectorTrafficAllowed } from "@regenic/plugin-manager";
+import { installationSyncAllowed } from "./plugin-installation-owner";
 import {
   DeadlineExceededError,
   isBlobReservationConflict,
@@ -160,6 +161,7 @@ async function planDueWorkForInstallations(
   for (const installation of installations) {
     const driver = state.drivers.get(installation.connector_type);
     if (
+      !installationSyncAllowed(installation) ||
       !connectorTrafficAllowed(installation) ||
       !driver ||
       !driverPolls(driver)
@@ -390,7 +392,7 @@ async function pollClaimedDueWorkStreams(
   const host = state.runtime.requireHost();
   const installation = await state.requireInstallation(store, installationId);
   const driver = state.drivers.get(installation.connector_type);
-  if (!driver || !connectorTrafficAllowed(installation)) {
+  if (!installationSyncAllowed(installation) || !driver || !connectorTrafficAllowed(installation)) {
     const now = new Date().toISOString();
     for (const item of streamWork) {
       await settleDueWork(state, store, item, {
@@ -1134,6 +1136,7 @@ export async function runCatalogTick(state: ConnectorState): Promise<void> {
     }
     const driver = state.drivers.get(installation.connector_type);
     if (
+      !installationSyncAllowed(installation) ||
       !connectorTrafficAllowed(installation) ||
       !driver?.bindSyncSource ||
       !driverPolls(driver)
