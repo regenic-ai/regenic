@@ -951,6 +951,7 @@ export class PluginSystem {
           if (!entry.source.mode || entry.source.mode !== "link") {
             entry.status = "加载失败";
           }
+          await this.discardPendingCopy(id, entry);
           entry.pending = undefined;
           await this.removeJournal(id);
           await this.writeState(state);
@@ -970,6 +971,7 @@ export class PluginSystem {
           if (restoredLink && entry.pending?.to) {
             await rm(this.versionDir(id, entry.pending.to), { recursive: true, force: true });
           }
+          await this.discardPendingCopy(id, entry);
           delete entry.pending;
           entry.status = "已退回上一版本";
           if (!restoredLink) {
@@ -982,6 +984,7 @@ export class PluginSystem {
           await this.restoreSnapshot(id, entry.version);
           entry.enabled = false;
           entry.status = "加载失败";
+          await this.discardPendingCopy(id, entry);
           entry.pending = undefined;
           await this.removeJournal(id);
           await this.writeState(state);
@@ -1216,6 +1219,11 @@ export class PluginSystem {
       delete entry.pending;
       await this.removeJournal(id);
       return;
+    }
+    // A same-version copy moved the live tree aside. Put those files back
+    // before pending is dropped, or the next start keeps the failed copy.
+    if (entry.pending?.to) {
+      await this.discardPendingCopy(id, entry);
     }
     if (journal?.from_version) {
       await this.restoreSnapshot(id, journal.from_version);

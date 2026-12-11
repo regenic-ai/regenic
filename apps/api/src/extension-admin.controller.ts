@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Inject,
   Param,
+  Post,
   Put,
   Body,
   Query,
@@ -16,6 +17,7 @@ import { PersonalApiGuard } from "./personal-api.guard";
 import { AppHostService } from "./app-host.service";
 import { ExtensionRegistry, type ExtensionRegistration } from "./extension-registry";
 import { ExtensionFeedService } from "./extension-feed.service";
+import { PersonalPluginService } from "./personal-plugin.service";
 
 @Controller("v1/me")
 @UseGuards(PersonalApiGuard)
@@ -24,11 +26,29 @@ export class ExtensionAdminController {
     @Inject(ExtensionRegistry) private readonly registry: ExtensionRegistry,
     @Inject(ExtensionFeedService) private readonly feed: ExtensionFeedService,
     @Inject(AppHostService) private readonly apps: AppHostService,
+    @Inject(PersonalPluginService) private readonly plugins: PersonalPluginService,
   ) {}
 
   @Get("extensions")
   list() {
     return this.apps.snapshot();
+  }
+
+  /** Desktop fallback host: the page process is healthy, or it never stayed up. */
+  @Post("extensions/hosted")
+  @HttpCode(204)
+  async hosted(@Body() body: { id?: string; status?: string }): Promise<void> {
+    if (!body?.id || (body.status !== "ready" && body.status !== "failed")) {
+      throw new HttpException(
+        { error: { code: "invalid_hosted", message: "Hosted status needs an id and ready or failed" } },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (body.status === "ready") {
+      await this.plugins.noteHostedReady(body.id);
+      return;
+    }
+    await this.plugins.noteHostedFailed(body.id);
   }
 
   @Put("extensions/:id")

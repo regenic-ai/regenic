@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { existsSync } = require("node:fs");
 const { mkdtemp, mkdir, readFile, writeFile, utimes } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -1294,6 +1295,28 @@ describe("plugin cases", () => {
     const entry = (await system.list())["@acme/app"];
     assert.equal(entry.version, "1.0.0");
     assert.equal(entry.data_version, 1);
+    assert.equal(entry.pending, undefined);
+    system.close();
+  });
+
+  it("同版本重装失败后换回上一份代码", async () => {
+    const { root, pluginDir, system } = await open();
+    const source = await tree(root, "@acme/app", "1.0.0", { kind: "app" }, {
+      files: { "build.txt": "good" },
+    });
+    await system.installFromDirectory(source, "copy");
+    await system.start();
+    await system.noteStable();
+    await writeFile(join(source, "build.txt"), "bad");
+    await system.installFromDirectory(source, "copy");
+    const versionDir = join(pluginDir, "@acme__app", "1.0.0");
+    assert.equal(await readFile(join(versionDir, "build.txt"), "utf8"), "bad");
+    assert.equal(existsSync(`${versionDir}.previous`), true);
+    await system.noteHostedFailed("@acme/app");
+    assert.equal(await readFile(join(versionDir, "build.txt"), "utf8"), "good");
+    assert.equal(existsSync(`${versionDir}.previous`), false);
+    const entry = (await system.list())["@acme/app"];
+    assert.equal(entry.version, "1.0.0");
     assert.equal(entry.pending, undefined);
     system.close();
   });

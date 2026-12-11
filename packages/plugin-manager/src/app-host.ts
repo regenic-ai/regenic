@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { forwardExtensionRequest } from "./app-access";
-import { encodePluginId, managedAppDirectoriesSync } from "./layout";
+import { encodePluginId, managedAppDirectoriesSync, pendingAppUpdateToken } from "./layout";
 
 export type AppHostStatus = "starting" | "ready" | "unavailable";
 
@@ -164,25 +164,40 @@ export class AppProcessHost {
       if (!manifest) continue;
       const existing = this.apps.get(manifest.id);
       const pendingToken = candidate.pluginId
-        ? pendingUpdateToken(this.options.pluginDir, candidate.pluginId)
+        ? pendingAppUpdateToken(this.options.pluginDir, candidate.pluginId)
         : null;
       if (existing?.directory === candidate.directory) {
-        // A link or same-version copy keeps the directory, so the old process
-        // would never report ready and the update would stay uncommitted.
-        if (!pendingToken || existing.updateToken === pendingToken) continue;
+        // A link or same-version copy keeps the directory. Restart when that
+        // update is still pending, and again after a failed update is rolled
+        // back so the restored files actually start.
+        const updateChanged = Boolean(pendingToken) && existing.updateToken !== pendingToken;
+        const rolledBack = Boolean(existing.updateToken) && !pendingToken && existing.status !== "ready";
+        if (!updateChanged && !rolledBack) continue;
         await this.retire(existing);
         this.apps.delete(manifest.id);
       } else if (existing) {
         continue;
       }
       if (!appProtocolSupported(manifest.protocol)) {
-        this.apps.set(manifest.id, failed(manifest, candidate.directory, "extension.reason.protocol", candidate.managed));
-        if (candidate.pluginId) this.options.onFailed?.(candidate.pluginId);
+        this.giveUp(this.remember(failed(
+          manifest,
+          candidate.directory,
+          "extension.reason.protocol",
+          candidate.managed,
+          pendingToken,
+          candidate.pluginId,
+        )));
         continue;
       }
       if (!manifest.name || !Array.isArray(manifest.subscribe) || manifest.subscribe.length === 0) {
-        this.apps.set(manifest.id, failed(manifest, candidate.directory, "extension.reason.manifest", candidate.managed));
-        if (candidate.pluginId) this.options.onFailed?.(candidate.pluginId);
+        this.giveUp(this.remember(failed(
+          manifest,
+          candidate.directory,
+          "extension.reason.manifest",
+          candidate.managed,
+          pendingToken,
+          candidate.pluginId,
+        )));
         continue;
       }
       const port = await freePort();
@@ -302,6 +317,11 @@ export class AppProcessHost {
     child.kill();
   }
 
+  private remember(app: RunningApp): RunningApp {
+    this.apps.set(app.manifest.id, app);
+    return app;
+  }
+
   private giveUp(app: RunningApp): void {
     if (app.pluginId) this.options.onFailed?.(app.pluginId);
   }
@@ -311,18 +331,6 @@ export class AppProcessHost {
     app.status = "unavailable";
     app.child?.kill();
     app.child = null;
-  }
-}
-
-/** Identifies an app update that is on disk but not committed yet. Null once it is loaded. */
-function pendingUpdateToken(pluginDir: string, pluginId: string): string | null {
-  const file = join(pluginDir, "journal", `${encodeURIComponent(pluginId)}.json`);
-  try {
-    const journal = JSON.parse(readFileSync(file, "utf8")) as { phase?: string; to_version?: string };
-    if (journal.phase !== "migrated") return null;
-    return `${journal.to_version ?? ""}:${statSync(file).mtimeMs}`;
-  } catch {
-    return null;
   }
 }
 
@@ -348,10 +356,13 @@ function failed(
   directory: string,
   reason: string,
   managed: boolean,
+  updateToken: string | null,
+  pluginId?: string,
 ): RunningApp {
   return {
     managed,
     manifest,
+    pluginId,
     directory,
     port: 0,
     token: "",
@@ -361,7 +372,7 @@ function failed(
     status: "unavailable",
     reason,
     failures: 0,
-    updateToken: null,
+    updateToken,
   };
 }
 

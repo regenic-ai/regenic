@@ -152,4 +152,57 @@ describe("AppProcessHost", () => {
       await system.close();
     }
   });
+
+  it("puts the previous copy back and starts it when a same-version update never stays up", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-app-host-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    let failed = Promise.resolve();
+    const host = new AppProcessHost({
+      pluginDir,
+      dataRoot,
+      origin: "http://127.0.0.1:9",
+      nodeBinary: process.execPath,
+      onFailed: (pluginId) => {
+        failed = (async () => {
+          await system.noteHostedFailed(pluginId);
+          await host.sync();
+        })();
+      },
+    });
+    try {
+      const source = await appPackage(root);
+      await writeFile(join(source, "build.txt"), "good");
+      await system.start();
+      await system.installFromDirectory(source, "copy");
+      await system.noteStable();
+      await host.sync();
+      await waitUntilReady(host, "bioby.insights");
+
+      const broken = await appPackage(join(root, "broken"));
+      const extension = JSON.parse(await readFile(join(broken, "regenic-extension.json"), "utf8"));
+      extension.subscribe = [];
+      await writeFile(join(broken, "regenic-extension.json"), JSON.stringify(extension));
+      await writeFile(join(broken, "build.txt"), "bad");
+      await system.installFromDirectory(broken, "copy");
+      const versionDir = join(pluginDir, "@regenicapi__regenic-insights", "1.0.0");
+      assert.equal(await readFile(join(versionDir, "build.txt"), "utf8"), "bad");
+      await host.sync();
+      await failed;
+      await waitUntilReady(host, "bioby.insights");
+      assert.equal(await readFile(join(versionDir, "build.txt"), "utf8"), "good");
+      assert.equal(existsSync(`${versionDir}.previous`), false);
+      assert.equal((await system.list())["@regenicapi/regenic-insights"].version, "1.0.0");
+    } finally {
+      await host.stop();
+      await system.close();
+    }
+  });
 });

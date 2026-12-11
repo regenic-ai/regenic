@@ -1,4 +1,4 @@
-import { managedAppDirectoriesSync } from "@regenic/plugin-manager";
+import { encodePluginId, managedAppDirectoriesSync, pendingAppUpdateToken } from "@regenic/plugin-manager";
 import { forwardExtensionRequest } from "@regenic/plugin-manager/access";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -38,6 +38,10 @@ interface Manifest {
 
 interface RunningExtension {
   manifest: Manifest;
+  /** Plugin-manager id when this process came from an installed app plugin. */
+  pluginId?: string;
+  /** Set when this process was started for an uncommitted app update. */
+  updateToken?: string | null;
   directory: string;
   port: number;
   token: string;
@@ -314,7 +318,7 @@ async function applyKernelApps(apps: KernelApp[]): Promise<void> {
 
 async function discover(): Promise<void> {
   duplicates = [];
-  const candidates: Array<{ directory: string; managed: boolean }> = [];
+  const candidates: Array<{ directory: string; managed: boolean; pluginId?: string; dataId?: string }> = [];
   const root = process.env.REGENIC_EXTENSION_DIR;
   if (root && existsSync(root)) {
     const { readdirSync } = await import("node:fs");
@@ -323,9 +327,14 @@ async function discover(): Promise<void> {
     }
   }
   for (const app of managedAppDirectoriesSync(deps!.getPluginDir())) {
-    candidates.push({ directory: app.directory, managed: true });
+    candidates.push({
+      directory: app.directory,
+      managed: true,
+      pluginId: app.id,
+      dataId: app.dataId,
+    });
   }
-  for (const { directory, managed } of candidates) {
+  for (const { directory, managed, pluginId, dataId } of candidates) {
     const manifestPath = join(directory, "regenic-extension.json");
     if (!existsSync(manifestPath)) continue;
     let manifest: Manifest;
@@ -335,25 +344,42 @@ async function discover(): Promise<void> {
       continue;
     }
     if (!manifest.id || !manifest.start?.command || (!managed && removed.has(manifest.id))) continue;
-    if (extensions.get(manifest.id)?.directory === directory) continue;
+    const pendingToken = managed && pluginId
+      ? pendingAppUpdateToken(deps!.getPluginDir(), pluginId)
+      : null;
+    const existing = extensions.get(manifest.id);
+    if (existing?.directory === directory) {
+      const updateChanged = Boolean(pendingToken) && existing.updateToken !== pendingToken;
+      const rolledBack = Boolean(existing.updateToken) && !pendingToken && existing.status !== "ready";
+      if (!updateChanged && !rolledBack) continue;
+      await retire(existing, false);
+      extensions.delete(manifest.id);
+    } else if (existing) {
+      if (existing.directory !== directory) noteDuplicate(manifest);
+      continue;
+    }
     if (!extensionProtocolSupported(manifest.protocol)) {
-      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.protocol", managed));
+      noteProcessOutcome(remember(failed(
+        manifest, directory, "extension.reason.protocol", managed, pendingToken, pluginId,
+      )), "failed");
       continue;
     }
     if (!manifest.name || !Array.isArray(manifest.subscribe) || manifest.subscribe.length === 0) {
-      extensions.set(manifest.id, failed(manifest, directory, "extension.reason.manifest", managed));
-      continue;
-    }
-    if (extensions.has(manifest.id)) {
-      const existing = extensions.get(manifest.id);
-      if (existing && existing.directory !== directory) noteDuplicate(manifest);
+      noteProcessOutcome(remember(failed(
+        manifest, directory, "extension.reason.manifest", managed, pendingToken, pluginId,
+      )), "failed");
       continue;
     }
     const port = await freePort();
-    const dataDir = join(deps!.getDataRoot(), "extensions", manifest.id);
+    const dataKey = managed
+      ? encodePluginId(dataId ?? pluginId ?? manifest.id)
+      : manifest.id;
+    const dataDir = join(deps!.getDataRoot(), "extensions", dataKey);
     mkdirSync(dataDir, { recursive: true });
     extensions.set(manifest.id, {
       manifest,
+      pluginId,
+      updateToken: pendingToken,
       directory,
       port,
       token: randomBytes(32).toString("base64url"),
@@ -396,6 +422,7 @@ function startProcess(extension: RunningExtension): void {
     extension.status = "unavailable";
     extension.reason = "extension.reason.spawn";
     publish();
+    noteProcessOutcome(extension, "failed");
   });
   child.on("exit", () => {
     if (extension.child === child) extension.child = null;
@@ -408,6 +435,7 @@ function startProcess(extension: RunningExtension): void {
       extension.status = "unavailable";
       extension.reason ??= "extension.reason.restart";
       publish();
+      noteProcessOutcome(extension, "failed");
       return;
     }
     const delay = Math.min(30_000, 1000 * 2 ** (extension.failures - 1));
@@ -437,6 +465,7 @@ async function waitUntilHealthy(extension: RunningExtension): Promise<void> {
       extension.status = "ready";
       extension.failures = 0;
       publish();
+      noteProcessOutcome(extension, "ready");
       return;
     }
     await delay(250);
@@ -542,10 +571,43 @@ function navigationPages(pages: Manifest["pages"]): ExtensionPageNav[] {
   });
 }
 
-function failed(manifest: Manifest, directory: string, reason: string, managed: boolean): RunningExtension {
+function remember(extension: RunningExtension): RunningExtension {
+  extensions.set(extension.manifest.id, extension);
+  return extension;
+}
+
+/** Tell the kernel the fallback process is up, or that it never stayed up. */
+function noteProcessOutcome(extension: RunningExtension, status: "ready" | "failed"): void {
+  if (!extension.managed || !extension.pluginId || !deps) return;
+  const pluginId = extension.pluginId;
+  void (async () => {
+    const key = deps?.getPersonalKey();
+    if (!deps || !key) return;
+    await fetch(`${deps.getOrigin()}/v1/me/extensions/hosted`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-regenic-personal-key": key,
+      },
+      body: JSON.stringify({ id: pluginId, status }),
+    }).catch(() => undefined);
+    if (status === "failed") await syncManagedExtensions();
+  })();
+}
+
+function failed(
+  manifest: Manifest,
+  directory: string,
+  reason: string,
+  managed: boolean,
+  updateToken: string | null = null,
+  pluginId?: string,
+): RunningExtension {
   return {
     managed,
     manifest,
+    pluginId,
+    updateToken,
     directory,
     port: 0,
     token: "",

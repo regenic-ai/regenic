@@ -43,6 +43,7 @@ export {
   encodePluginId,
   installedPackageDirectory,
   managedAppDirectoriesSync,
+  pendingAppUpdateToken,
   managedLoadPaths,
   managedLoadPathsSync,
   resolvePluginDataRoot,

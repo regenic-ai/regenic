@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -224,6 +225,72 @@ describe("plugin main flows", () => {
       await new Promise<void>((resolve, reject) =>
         server.close((error) => error ? reject(error) : resolve())
       );
+    }
+  });
+
+  it("兜底宿主使用和内核相同的数据目录，就绪后通知内核", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-flow-data-"));
+    const store = join(root, "store");
+    const pluginDir = join(store, "plugins");
+    const dataRoot = join(store, "extensions");
+    await mkdir(pluginDir, { recursive: true });
+    await mkdir(dataRoot, { recursive: true });
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    const hosted: Array<{ id?: string; status?: string }> = [];
+    const server = createServer((request, response) => {
+      if (request.method === "PUT" && request.url?.startsWith("/v1/me/extensions/")) {
+        response.writeHead(204);
+        response.end();
+        return;
+      }
+      if (request.method === "POST" && request.url === "/v1/me/extensions/hosted") {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", () => {
+          hosted.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: string; status?: string });
+          response.writeHead(204);
+          response.end();
+        });
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      await system.installFromDirectory(await insightsPackage(root), "copy");
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => `http://127.0.0.1:${port}`,
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => store,
+        getPluginDir: () => pluginDir,
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      await waitUntilReady("bioby.insights");
+      const encoded = join(store, "extensions", "@regenicapi__regenic-insights");
+      assert.equal(existsSync(encoded), true);
+      assert.equal(existsSync(join(store, "extensions", "bioby.insights")), false);
+      const deadline = Date.now() + 2_000;
+      while (!hosted.some((item) => item.status === "ready") && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.deepEqual(hosted, [{ id: "@regenicapi/regenic-insights", status: "ready" }]);
+    } finally {
+      await stopExtensionHost();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+      system.close();
     }
   });
 });

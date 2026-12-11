@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { readJson } from "./json-file";
@@ -137,6 +137,18 @@ export function managedLoadPathsSync(pluginDir: string): string[] {
     }
   }
   return paths;
+}
+
+/** Identifies an app update that is on disk but not committed yet. Null once it is loaded or gone. */
+export function pendingAppUpdateToken(pluginDir: string, pluginId: string): string | null {
+  const file = join(pluginDir, "journal", `${encodeURIComponent(pluginId)}.json`);
+  try {
+    const journal = JSON.parse(readFileSync(file, "utf8")) as { phase?: string; to_version?: string };
+    if (journal.phase !== "migrated") return null;
+    return `${journal.to_version ?? ""}:${statSync(file).mtimeMs}`;
+  } catch {
+    return null;
+  }
 }
 
 /** Enabled `app` plugins; the kernel App Host starts these as separate processes. */
