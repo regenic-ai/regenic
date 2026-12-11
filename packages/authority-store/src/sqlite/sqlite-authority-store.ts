@@ -497,6 +497,8 @@ export class SqliteAuthorityStore
   readonly atomicSyncPage = true;
   private readonly database: Database.Database;
   private readonly path: string;
+  /** Writes that start after a clear is announced, until the caller releases it. */
+  private operationalClear = 0;
 
   readonly readonly: boolean;
 
@@ -541,10 +543,27 @@ export class SqliteAuthorityStore
     }
   }
 
-  private assertWritable(): void {
+  private assertOpen(): void {
     if (this.readonly) {
       throw new Error("Authority database is open read-only");
     }
+  }
+
+  private assertWritable(): void {
+    this.assertOpen();
+    if (this.operationalClear > 0) {
+      throw new Error("Store clear is in progress");
+    }
+  }
+
+  async beginOperationalClear(): Promise<void> {
+    this.assertOpen();
+    this.operationalClear += 1;
+  }
+
+  async endOperationalClear(): Promise<void> {
+    this.assertOpen();
+    this.operationalClear = Math.max(0, this.operationalClear - 1);
   }
 
   async findBySourceIdentity(
@@ -1314,7 +1333,7 @@ export class SqliteAuthorityStore
     orgId: string,
     now: string,
   ): Promise<StoreClearResult> {
-    this.assertWritable();
+    this.assertOpen();
     const transaction = this.database.transaction(() => {
       this.database.pragma("defer_foreign_keys = ON");
       const before = this.storeFootprint(orgId);

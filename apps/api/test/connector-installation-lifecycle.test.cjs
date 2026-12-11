@@ -41,6 +41,8 @@ function fixture(overrides = {}) {
       return structuredClone(current);
     },
     deleteInstallation: async () => { calls.push("delete"); current = null; },
+    beginOperationalClear: async () => { calls.push("begin-clear"); },
+    endOperationalClear: async () => { calls.push("end-clear"); },
     clearOperationalData: async () => { calls.push("clear"); return { cleared: true }; },
     summarizePushWatermarks: async () => ({ stream_count: 0 }),
   };
@@ -279,7 +281,7 @@ test("clear stops before data reset, keeps config, and leaves connectors disable
   assert.equal(f.current.status, "disabled");
   assert.equal(f.current.config.endpoint, "old");
   assert.deepEqual(f.calls, [
-    "start", "stop:clear:old", "disabled", "clear", "blobs", "cache", "index", "snapshots",
+    "start", "stop:clear:old", "disabled", "begin-clear", "clear", "blobs", "cache", "index", "snapshots", "end-clear",
   ]);
   await assert.rejects(f.activate(), /stopped/);
   await f.service.setStatus("installation", "enabled");

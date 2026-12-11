@@ -1427,35 +1427,40 @@ export class PersonalInboxService implements OnModuleDestroy {
         throw new Error(`Connector installation disappeared while clearing: ${installation.id}`);
       }
     }
-    const result = await authority.clearOperationalData(
-      this.runtime.orgId(),
-      new Date().toISOString(),
-    );
+    await authority.beginOperationalClear();
     try {
-      await host.get("blobs").clear();
-    } catch (error) {
-      console.error("blob store clear leftover files", error);
-    }
-    await this.drivers.clearOperationalState(installations, host);
-    try {
-      await host.get("context-lexical-index").clearOrganization(this.runtime.orgId());
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.startsWith("Service is not available:")
-      ) {
-        console.error("lexical index clear leftover files", error);
+      const result = await authority.clearOperationalData(
+        this.runtime.orgId(),
+        new Date().toISOString(),
+      );
+      try {
+        await host.get("blobs").clear();
+      } catch (error) {
+        console.error("blob store clear leftover files", error);
       }
+      await this.drivers.clearOperationalState(installations, host);
+      try {
+        await host.get("context-lexical-index").clearOrganization(this.runtime.orgId());
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !error.message.startsWith("Service is not available:")
+        ) {
+          console.error("lexical index clear leftover files", error);
+        }
+      }
+      try {
+        await this.runtime.clearEmbeddingProjection();
+      } catch (error) {
+        console.error("vector index clear leftover data", error);
+      }
+      this.kernelRuntime.inboxSummary.clear(this.runtime.orgId());
+      this.kernelRuntime.clearInstallationSnapshots();
+      this.touchInboxDigest({ immediate: true });
+      return result;
+    } finally {
+      await authority.endOperationalClear();
     }
-    try {
-      await this.runtime.clearEmbeddingProjection();
-    } catch (error) {
-      console.error("vector index clear leftover data", error);
-    }
-    this.kernelRuntime.inboxSummary.clear(this.runtime.orgId());
-    this.kernelRuntime.clearInstallationSnapshots();
-    this.touchInboxDigest({ immediate: true });
-    return result;
   }
 
   private async loadChangedInboxHeads(

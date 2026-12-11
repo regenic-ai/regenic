@@ -456,7 +456,10 @@ export class PostgresAuthorityStore
 {
   readonly atomicSyncPage = true;
   private readonly sql: PgSql;
-
+  /** Writes that start after a clear is announced, until the caller releases it. */
+  private operationalClear = 0;
+  /** Lets the clear transaction itself pass the fence. */
+  private clearWriteBypass = 0;
 
   readonly readonly: boolean;
 
@@ -1268,11 +1271,27 @@ export class PostgresAuthorityStore
     return this.storeFootprint(orgId);
   }
 
+  async beginOperationalClear(): Promise<void> {
+    this.operationalClear += 1;
+  }
+
+  async endOperationalClear(): Promise<void> {
+    this.operationalClear = Math.max(0, this.operationalClear - 1);
+  }
+
+  private assertAcceptingWrites(): void {
+    if (this.operationalClear > 0 && this.clearWriteBypass === 0) {
+      throw new Error("Store clear is in progress");
+    }
+  }
+
   async clearOperationalData(
     orgId: string,
     now: string,
   ): Promise<StoreClearResult> {
-    return this.withTx(async (client) => {
+    this.clearWriteBypass += 1;
+    try {
+      return await this.withTx(async (client) => {
       const before = await this.storeFootprint(orgId, client);
       await this.execute(
         `DELETE FROM blob_references WHERE owner_org_id = $1`,
@@ -1447,6 +1466,9 @@ export class PostgresAuthorityStore
         },
       } satisfies StoreClearResult;
     });
+    } finally {
+      this.clearWriteBypass -= 1;
+    }
   }
 
   private async storeFootprint(
@@ -1831,6 +1853,7 @@ export class PostgresAuthorityStore
   }
 
   async reserveBlobWrites(input: ReserveBlobWritesInput): Promise<BlobReservation[]> {
+    this.assertAcceptingWrites();
     return reserveBlobWrites(this.sql, input);
   }
 
@@ -1839,6 +1862,7 @@ export class PostgresAuthorityStore
   }
 
   async append(input: NewEvent): Promise<EventRecord> {
+    this.assertAcceptingWrites();
     return append(this.sql, input);
   }
 
@@ -1950,10 +1974,12 @@ export class PostgresAuthorityStore
   }
 
   async appendRevision(input: EventRevision): Promise<EventRecord> {
+    this.assertAcceptingWrites();
     return appendRevision(this.sql, input);
   }
 
   async markTombstone(input: TombstoneEvent): Promise<EventRecord> {
+    this.assertAcceptingWrites();
     return markTombstone(this.sql, input);
   }
 
@@ -2312,6 +2338,7 @@ export class PostgresAuthorityStore
     fn: (client: PoolClient) => Promise<T>,
     isolation?: "REPEATABLE READ",
   ): Promise<T> {
+    this.assertAcceptingWrites();
     const client = await this.pool.connect();
     try {
       await client.query(

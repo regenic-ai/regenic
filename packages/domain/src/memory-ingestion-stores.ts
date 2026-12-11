@@ -268,6 +268,8 @@ export class MemoryAuthorityStore
   extends MemoryWorkStore
   implements AuthorityStore, WorkStore
 {
+  /** Writes that start after a clear is announced, until the caller releases it. */
+  private operationalClear = 0;
   private readonly currentBySource = new Map<string, EventRecord>();
   private readonly events: EventRecord[] = [];
   private readonly blobs = new Map<string, BlobRecord>();
@@ -1648,6 +1650,20 @@ export class MemoryAuthorityStore
     });
   }
 
+  async beginOperationalClear(): Promise<void> {
+    this.operationalClear += 1;
+  }
+
+  async endOperationalClear(): Promise<void> {
+    this.operationalClear = Math.max(0, this.operationalClear - 1);
+  }
+
+  private assertAcceptingWrites(): void {
+    if (this.operationalClear > 0) {
+      throw new Error("Store clear is in progress");
+    }
+  }
+
   async clearOperationalData(
     orgId: string,
     _now: string,
@@ -1763,10 +1779,12 @@ export class MemoryAuthorityStore
   }
 
   async append(input: NewEvent): Promise<EventRecord> {
+    this.assertAcceptingWrites();
     return this.addContentEvent(input, "create");
   }
 
   async commitIngest(request: IngestCommitRequest): Promise<EventRecord[]> {
+    this.assertAcceptingWrites();
     const prepared = structuredClone(request);
     return this.withIngestRollback(prepared, [], () => this.commitIngestWithinTurn(prepared));
   }
@@ -1774,6 +1792,7 @@ export class MemoryAuthorityStore
   async commitConversationIntake(
     request: ConversationIntakeCommit,
   ): Promise<EventRecord[]> {
+    this.assertAcceptingWrites();
     const prepared = structuredClone(request);
     const repairs = prepared.disposition_repairs ?? [];
     assertDispositionRepairs(repairs);
@@ -2011,6 +2030,7 @@ export class MemoryAuthorityStore
   }
 
   async commitSyncPage(input: CommitSyncPage): Promise<CommitSyncPageResult> {
+    this.assertAcceptingWrites();
     const page = structuredClone(input);
     assertSyncPageAttemptBinding(page);
     assertDispositionRepairs(page.disposition_repairs ?? [], page.attempt.org_id);

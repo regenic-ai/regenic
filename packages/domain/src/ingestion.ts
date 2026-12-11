@@ -923,6 +923,14 @@ export interface AuthorityStore {
     input: ConversationPolicyVisibility,
   ): Promise<ConversationPolicyFoldResult>;
   summarizeStore(orgId: string): Promise<StoreFootprint>;
+  /**
+   * Reject later operational writes until `endOperationalClear`.
+   * A commit already queued ahead of this call still lands, and the following
+   * `clearOperationalData` removes it. Commits queued after it must fail
+   * instead of inserting a partial page once the delete has committed.
+   */
+  beginOperationalClear(): Promise<void>;
+  endOperationalClear(): Promise<void>;
   clearOperationalData(orgId: string, now: string): Promise<StoreClearResult>;
 }
 
