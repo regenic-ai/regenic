@@ -140,21 +140,21 @@ export function managedLoadPathsSync(pluginDir: string): string[] {
 }
 
 /** Enabled `app` plugins; the kernel App Host starts these as separate processes. */
-export function managedAppDirectoriesSync(pluginDir: string): Array<{ id: string; directory: string }> {
+export function managedAppDirectoriesSync(pluginDir: string): Array<{ id: string; directory: string; dataId: string }> {
   let state: StateFile;
   try {
     state = JSON.parse(readFileSync(join(pluginDir, "state.json"), "utf8")) as StateFile;
   } catch {
     return [];
   }
-  const apps: Array<{ id: string; directory: string }> = [];
+  const apps: Array<{ id: string; directory: string; dataId: string }> = [];
   for (const [id, entry] of Object.entries(state.plugins ?? {})) {
     if (entry.kind !== "app" || !entry.enabled || entry.uninstalled) {
       continue;
     }
     const directory = entryDirectory(pluginDir, id, entry);
     if (directory) {
-      apps.push({ id, directory });
+      apps.push({ id, directory, dataId: entry.data_id ?? id });
     }
   }
   return apps;

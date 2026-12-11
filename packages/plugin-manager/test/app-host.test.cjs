@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
-const { mkdir, mkdtemp, writeFile } = require("node:fs/promises");
+const { existsSync, readFileSync } = require("node:fs");
+const { mkdir, mkdtemp, readFile, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { describe, it } = require("node:test");
@@ -87,6 +88,8 @@ describe("AppProcessHost", () => {
       assert.equal(ready.managed, true);
       assert.deepEqual(registered, ["bioby.insights"]);
       assert.deepEqual(readyPlugins, ["@regenicapi/regenic-insights"]);
+      assert.equal(existsSync(join(dataRoot, "@regenicapi__regenic-insights")), true);
+      assert.equal(existsSync(join(dataRoot, "extensions", "bioby.insights")), false);
       const pageUrl = appLoopbackUrl(ready.port, "/");
       assert.ok(pageUrl);
       const page = await fetch(pageUrl);
@@ -96,6 +99,54 @@ describe("AppProcessHost", () => {
       await system.uninstall("@regenicapi/regenic-insights", false);
       await host.sync();
       assert.equal(host.get("bioby.insights"), null);
+    } finally {
+      await host.stop();
+      await system.close();
+    }
+  });
+
+  it("uses an existing legacy data directory and restarts a link update in place", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-app-host-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(join(dataRoot, "bioby.insights"), { recursive: true });
+    await writeFile(join(dataRoot, "bioby.insights", "marker.txt"), "kept");
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    const readyPlugins = [];
+    const host = new AppProcessHost({
+      pluginDir,
+      dataRoot,
+      origin: "http://127.0.0.1:9",
+      nodeBinary: process.execPath,
+      onReady: (pluginId) => readyPlugins.push(pluginId),
+    });
+    try {
+      const source = await appPackage(root);
+      await system.start();
+      await system.installFromDirectory(source, "link");
+      assert.equal((await system.list())["@regenicapi/regenic-insights"].data_id, "bioby.insights");
+      await host.sync();
+      await waitUntilReady(host, "bioby.insights");
+      assert.equal(readFileSync(join(dataRoot, "bioby.insights", "marker.txt"), "utf8"), "kept");
+      assert.equal(existsSync(join(dataRoot, "extensions", "bioby.insights")), false);
+      const pkgPath = join(source, "package.json");
+      const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
+      pkg.version = "1.1.0";
+      await writeFile(pkgPath, JSON.stringify(pkg));
+      await system.installFromDirectory(source, "link");
+      await host.sync();
+      await waitUntilReady(host, "bioby.insights");
+      assert.deepEqual(readyPlugins, ["@regenicapi/regenic-insights", "@regenicapi/regenic-insights"]);
+      const journal = JSON.parse(await readFile(
+        join(pluginDir, "journal", `${encodeURIComponent("@regenicapi/regenic-insights")}.json`),
+        "utf8",
+      ));
+      assert.equal(journal.phase, "migrated");
     } finally {
       await host.stop();
       await system.close();

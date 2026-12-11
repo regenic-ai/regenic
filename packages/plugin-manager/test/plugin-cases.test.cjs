@@ -142,8 +142,8 @@ describe("plugin cases", () => {
       await system.installFromDirectory(await tree(root, "@acme/stats", "1.0.0", { kind: "app" }), "copy");
       await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.0"), "copy");
       assert.deepEqual(managedAppDirectoriesSync(pluginDir), [
-        { id: "@acme/app", directory: linked },
-        { id: "@acme/stats", directory: join(pluginDir, "@acme__stats", "1.0.0") },
+        { id: "@acme/app", directory: linked, dataId: "@acme/app" },
+        { id: "@acme/stats", directory: join(pluginDir, "@acme__stats", "1.0.0"), dataId: "@acme/stats" },
       ]);
       await system.setEnabled("@acme/app", false);
       assert.deepEqual(managedAppDirectoriesSync(pluginDir).map((item) => item.id), ["@acme/stats"]);

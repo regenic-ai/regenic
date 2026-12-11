@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { forwardExtensionRequest } from "./app-access";
-import { managedAppDirectoriesSync } from "./layout";
+import { encodePluginId, managedAppDirectoriesSync } from "./layout";
 
 export type AppHostStatus = "starting" | "ready" | "unavailable";
 
@@ -51,6 +51,8 @@ export interface AppHostOptions {
 interface RunningApp {
   manifest: AppHostManifest;
   pluginId?: string;
+  /** Set when this process was started for an uncommitted app update. */
+  updateToken: string | null;
   directory: string;
   port: number;
   token: string;
@@ -131,9 +133,14 @@ export class AppProcessHost {
   }
 
   private async reconcile(): Promise<void> {
-    const wanted = new Map<string, { directory: string; managed: boolean; pluginId?: string }>();
+    const wanted = new Map<string, { directory: string; managed: boolean; pluginId?: string; dataId?: string }>();
     for (const app of managedAppDirectoriesSync(this.options.pluginDir)) {
-      wanted.set(app.directory, { directory: app.directory, managed: true, pluginId: app.id });
+      wanted.set(app.directory, {
+        directory: app.directory,
+        managed: true,
+        pluginId: app.id,
+        dataId: app.dataId,
+      });
     }
     for (const directory of this.options.extraDirectories ?? []) {
       if (!existsSync(directory)) continue;
@@ -156,8 +163,18 @@ export class AppProcessHost {
       const manifest = readExtensionManifest(candidate.directory);
       if (!manifest) continue;
       const existing = this.apps.get(manifest.id);
-      if (existing?.directory === candidate.directory) continue;
-      if (existing) continue;
+      const pendingToken = candidate.pluginId
+        ? pendingUpdateToken(this.options.pluginDir, candidate.pluginId)
+        : null;
+      if (existing?.directory === candidate.directory) {
+        // A link or same-version copy keeps the directory, so the old process
+        // would never report ready and the update would stay uncommitted.
+        if (!pendingToken || existing.updateToken === pendingToken) continue;
+        await this.retire(existing);
+        this.apps.delete(manifest.id);
+      } else if (existing) {
+        continue;
+      }
       if (!appProtocolSupported(manifest.protocol)) {
         this.apps.set(manifest.id, failed(manifest, candidate.directory, "extension.reason.protocol", candidate.managed));
         if (candidate.pluginId) this.options.onFailed?.(candidate.pluginId);
@@ -169,11 +186,15 @@ export class AppProcessHost {
         continue;
       }
       const port = await freePort();
-      const dataDir = join(this.options.dataRoot, "extensions", manifest.id);
+      const dataDir = join(
+        this.options.dataRoot,
+        encodePluginId(candidate.dataId ?? candidate.pluginId ?? manifest.id),
+      );
       mkdirSync(dataDir, { recursive: true });
       const app: RunningApp = {
         manifest,
         pluginId: candidate.pluginId,
+        updateToken: pendingToken,
         directory: candidate.directory,
         port,
         token: randomBytes(32).toString("base64url"),
@@ -287,8 +308,21 @@ export class AppProcessHost {
 
   private async retire(app: RunningApp): Promise<void> {
     this.options.onRetire?.(app.manifest.id);
+    app.status = "unavailable";
     app.child?.kill();
     app.child = null;
+  }
+}
+
+/** Identifies an app update that is on disk but not committed yet. Null once it is loaded. */
+function pendingUpdateToken(pluginDir: string, pluginId: string): string | null {
+  const file = join(pluginDir, "journal", `${encodeURIComponent(pluginId)}.json`);
+  try {
+    const journal = JSON.parse(readFileSync(file, "utf8")) as { phase?: string; to_version?: string };
+    if (journal.phase !== "migrated") return null;
+    return `${journal.to_version ?? ""}:${statSync(file).mtimeMs}`;
+  } catch {
+    return null;
   }
 }
 
@@ -327,6 +361,7 @@ function failed(
     status: "unavailable",
     reason,
     failures: 0,
+    updateToken: null,
   };
 }
 
