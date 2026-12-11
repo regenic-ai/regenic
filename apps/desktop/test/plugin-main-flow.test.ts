@@ -157,8 +157,15 @@ describe("plugin main flows", () => {
 
   it("内核已托管后，再装上的应用插件同步进侧栏", async () => {
     let apps: unknown[] = [];
+    let failNext = false;
     const server = createServer((request, response) => {
       if (request.method === "GET" && request.url === "/v1/me/extensions") {
+        if (failNext) {
+          failNext = false;
+          response.writeHead(500);
+          response.end();
+          return;
+        }
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ host: "kernel", apps }));
         return;
@@ -208,6 +215,10 @@ describe("plugin main flows", () => {
         extensionNavLabel(listed?.pages[0]?.label, listed?.pages[0]?.labels, "zh"),
         "统计",
       );
+
+      failNext = true;
+      await syncManagedExtensions();
+      assert.equal(listExtensions().some((item) => item.id === "bioby.insights"), true);
     } finally {
       await stopExtensionHost();
       await new Promise<void>((resolve, reject) =>
