@@ -170,6 +170,8 @@ export const AUTHORITY_WRITE_METHODS = [
   "setConversationVisibility",
   "setConversationPolicyHidden",
   "setConversationPolicyVisibility",
+  "beginOperationalClear",
+  "endOperationalClear",
   "clearOperationalData",
   "putRecipe",
   "putRecipeIfUnchanged",

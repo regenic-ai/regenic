@@ -11,7 +11,7 @@ const {
   INGEST_SCHEMA_VERSION,
   IngestionService,
 } = require("@regenic/domain");
-const { SqliteAuthorityStore } = require("../dist/sqlite");
+const { SqliteAuthorityStore, SqliteSplitAuthorityStore } = require("../dist/sqlite");
 const { LATEST_SCHEMA_VERSION, MIGRATIONS } = require("../dist/sqlite/migrations");
 
 const roots = [];
@@ -2131,6 +2131,60 @@ describe("local ingestion persistence", () => {
     assert.equal(syncCatalog.catalog, null);
     assert.equal(syncState, null);
     authorityStore.close();
+  });
+
+  it("drops an ingest that arrives after a clear has been announced", async () => {
+    const root = await createRoot();
+    const harness = await createHarness(root);
+    try {
+      await harness.service.ingest(createBatch());
+      await harness.authorityStore.beginOperationalClear();
+      const during = createBatch({ external_id: "during-clear" });
+      during.delivery_id = "delivery-during-clear";
+      await assert.rejects(
+        harness.service.ingest(during),
+        /Store clear is in progress/,
+      );
+      const cleared = await harness.authorityStore.clearOperationalData(
+        "local-owner",
+        "2026-08-26T00:01:00.000Z",
+      );
+      assert.equal(cleared.cleared.events, 1);
+      assert.equal((await harness.authorityStore.summarizeStore("local-owner")).events, 0);
+      await harness.authorityStore.endOperationalClear();
+      const after = createBatch({ external_id: "after-clear" });
+      after.delivery_id = "delivery-after-clear";
+      await harness.service.ingest(after);
+      assert.equal((await harness.authorityStore.summarizeStore("local-owner")).events, 1);
+    } finally {
+      harness.authorityStore.close();
+    }
+  });
+
+  it("rejects a write worker call queued after clear is announced", async () => {
+    const root = await createRoot();
+    const store = await SqliteSplitAuthorityStore.open(join(root, "authority.db"));
+    try {
+      await store.beginOperationalClear();
+      await assert.rejects(
+        store.putConversationPref({
+          org_id: "local-owner",
+          thread_id: "thread",
+          updated_at: "2026-08-26T00:00:00.000Z",
+        }),
+        /Store clear is in progress/,
+      );
+      await store.clearOperationalData("local-owner", "2026-08-26T00:01:00.000Z");
+      await store.endOperationalClear();
+      const pref = await store.putConversationPref({
+        org_id: "local-owner",
+        thread_id: "thread",
+        updated_at: "2026-08-26T00:02:00.000Z",
+      });
+      assert.equal(pref.thread_id, "thread");
+    } finally {
+      await store.close();
+    }
   });
 
   it("audits and replays inbox disposition commands while fencing stale snapshots", async () => {

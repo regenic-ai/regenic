@@ -1013,6 +1013,14 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("summarizeStore", [orgId]);
   }
 
+  async beginOperationalClear(): Promise<void> {
+    await this.writer.call("beginOperationalClear", []);
+  }
+
+  async endOperationalClear(): Promise<void> {
+    await this.writer.call("endOperationalClear", []);
+  }
+
   async clearOperationalData(
     orgId: string,
     now: string,
