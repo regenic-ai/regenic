@@ -1359,6 +1359,60 @@ describe("plugin cases", () => {
     again.close();
   });
 
+  it("回滚尚未提交的复制更新时留在当前版本", async () => {
+    const { root, pluginDir, system } = await open();
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.0"), "copy");
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.1.0"), "copy");
+    assert.equal((await system.list())["@acme/demo"].version, "1.0.0");
+    assert.equal((await system.list())["@acme/demo"].pending.to, "1.1.0");
+    await system.rollback("@acme/demo");
+    const entry = (await system.list())["@acme/demo"];
+    assert.equal(entry.version, "1.0.0");
+    assert.equal(entry.pending, undefined);
+    assert.match(await readFile(join(pluginDir, "@acme__demo", "1.0.0", "index.js"), "utf8"), /1\.0\.0/);
+    await assert.rejects(readFile(join(pluginDir, "@acme__demo", "1.1.0", "index.js"), "utf8"));
+    system.close();
+  });
+
+  it("回滚尚未提交的热更新时留在当前版本，数据也退回", async () => {
+    const { root, pluginDir, dataRoot, system } = await open({
+      migrate(_id, _from, _to, dataDir) {
+        return writeFile(join(dataDir, "value.txt"), "new");
+      },
+    });
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.0.0", {
+      kind: "app", data_version: 1,
+    }), "copy");
+    await system.start();
+    await system.noteStable();
+    const dataDir = join(dataRoot, "@acme__app");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, "value.txt"), "old");
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.1.0", {
+      kind: "app", data_version: 2,
+    }), "copy");
+    assert.equal(system.dataVersion("@acme/app"), 2);
+    await system.rollback("@acme/app");
+    assert.equal(system.dataVersion("@acme/app"), 1);
+    assert.equal(await readFile(join(dataDir, "value.txt"), "utf8"), "old");
+    const entry = (await system.list())["@acme/app"];
+    assert.equal(entry.version, "1.0.0");
+    assert.equal(entry.data_version, 1);
+    assert.equal(entry.pending, undefined);
+    await assert.rejects(readFile(join(pluginDir, "@acme__app", "1.1.0", "index.js"), "utf8"));
+    system.close();
+    const again = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    await again.start();
+    assert.equal((await again.list())["@acme/app"].version, "1.0.0");
+    assert.equal((await again.list())["@acme/app"].enabled, true);
+    assert.equal(again.dataVersion("@acme/app"), 1);
+    again.close();
+  });
+
   it("回滚同版本热更新时，已迁移的数据也退回", async () => {
     const { root, pluginDir, dataRoot, system } = await open({
       migrate(_id, _from, _to, dataDir) {

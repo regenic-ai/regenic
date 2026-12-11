@@ -789,13 +789,9 @@ export class PluginSystem {
         "回滚会恢复到升级前的备份，之后新产生的数据会丢失",
       );
     }
-    const versionDir = entry.pending?.to ? this.versionDir(id, entry.pending.to) : "";
-    const stagedOverLive = Boolean(
-      entry.pending?.previous_source?.mode === "link"
-      || (entry.source.mode === "link" && entry.pending?.previous_source?.mode === "copy")
-      || (entry.pending?.to === entry.version && versionDir && await this.pathExists(`${versionDir}.previous`)),
-    );
-    if (stagedOverLive) {
+    // The committed version is still entry.version. The other directory is the
+    // staged release, so rolling back has to drop that update, not adopt it.
+    if (entry.pending?.to) {
       await this.rewindUncommittedData(id, entry);
       await this.discardPendingCopy(id, entry);
       delete entry.pending;
