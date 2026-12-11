@@ -1,0 +1,228 @@
+{
+  "package": "@regenic/automation-perf",
+  "benches": [
+    {
+      "id": "recipe-match",
+      "script": "bench:recipe-match",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.match_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "match.p50_ms",
+          "size": "recipes",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-trigger",
+      "script": "bench:trigger",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.trigger_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "trigger.p50_ms",
+          "size": "recipes",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-schedule",
+      "script": "bench:schedule",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.scan_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "scan.p50_ms",
+          "size": "recipes",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-executor-start",
+      "script": "bench:executor-start",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.start_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "start.p50_ms",
+          "size": "items",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-delivery",
+      "script": "bench:delivery",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.delivery_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "delivery.p50_ms",
+          "size": "items",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-concurrency",
+      "script": "bench:concurrency",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.admit_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "admit.p50_ms",
+          "size": "items",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-cancel",
+      "script": "bench:cancel",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.cancel_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "cancel.p50_ms",
+          "size": "items",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-http-rpc",
+      "script": "bench:http-rpc",
+      "tolerance": 0.2,
+      "samples": 8,
+      "confirm": 2,
+      "track": [
+        {
+          "path": "measurements.start_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "start.p50_ms",
+          "size": "items",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-pinned-dispatch",
+      "script": "bench:pinned-dispatch",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.dispatch_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "dispatch.p50_ms",
+          "size": "items",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-pipeline",
+      "script": "bench:pipeline",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.pipeline_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "pipeline.p50_ms",
+          "size": "items",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "automation-wait",
+      "script": "bench:wait",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.wait_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "wait.p50_ms",
+          "size": "items",
+          "limit": 4
+        }
+      ]
+    },
+    {
+      "id": "automation-attribute-candidates",
+      "script": "bench:attribute-candidates",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.scan_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "scan.p50_ms",
+          "size": "recipes",
+          "limit": 2
+        },
+        {
+          "path": "measurements.control_candidates",
+          "kind": "exact",
+          "limit": 0
+        }
+      ]
+    }
+  ]
+}

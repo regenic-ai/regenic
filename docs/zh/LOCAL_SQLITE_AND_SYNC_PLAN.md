@@ -79,7 +79,7 @@
 - **会话头增量维护。** 新消息只和 `thread_heads` 里现有门面比较 `occurred_at` 与 `id`，较新的一条成为门面，这一步是主键读取。门面被撤回或修订时才回落查询，而且改成两段：先按 `events_org_thread_occurred_idx` 倒序找第一条现行消息，找不到再找非现行消息，两段都走索引，不再 `USE TEMP B-TREE`。`has_current_work` 同样增量维护。
 - **历史页不刷新门面。** 历史页里的消息都比现有门面更旧。历史平面提交时跳过 `refreshThreadHeadWithinTransaction`。只有实时尾提交才做那一次比较。
 - **页批量保持，单事务行数加顶。** `commitSyncPage` 现有的 8 页 / 20 毫秒合并可以留。合并后的一个事务还要有行数上限，避免 8 页叠成一次长持锁。
-- **检查点只在写连接上、写事务之外做。** 打开时已有 `wal_checkpoint(PASSIVE)`。运行中在写事务提交之后，若 `-wal` 超过 32MB，再做一次 `PASSIVE`。看返回的 `(busy, log, checkpointed)`：`busy != 0` 说明有读事务钉住检查点，记 `wal_blocked_by_reader`，带上钉住它的连接和正在执行的方法。不用 `RESTART` / `TRUNCATE`，那两种要等所有读者结束。
+- **检查点只在写连接上、写事务之外做。** 打开时已有 `wal_checkpoint(PASSIVE)`。运行中在写事务提交之后，若 `-wal` 超过 32MB，再做一次 `PASSIVE`。看返回的 `(busy, log, checkpointed)`：`PASSIVE` 在读者把复制截短时仍返回 `busy = 0`，以 `log > checkpointed` 记 `wal_blocked_by_reader`，带上钉住它的连接和正在执行的方法。不用 `RESTART` / `TRUNCATE`，那两种要等所有读者结束。
 
 ### 4.2 读：多个连接，调度按连接分，不按线程分
 

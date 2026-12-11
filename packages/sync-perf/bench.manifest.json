@@ -1,0 +1,648 @@
+{
+  "package": "@regenic/sync-perf",
+  "benches": [
+    {
+      "id": "sync-planner",
+      "script": "bench:planner",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.plan_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "plan.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-catalog",
+      "script": "bench:catalog",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.refresh_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "refresh.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-ingest",
+      "script": "bench:ingest",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.ingest_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "ingest.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-recovery",
+      "script": "bench:recovery",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.cursor_advances_without_settle",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.cursor_advances_after_settle",
+          "kind": "min",
+          "limit": 1
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "reclaim.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-durable-recovery",
+      "script": "bench:durable-recovery",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.cursors_lost",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.held_lease_stolen",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.control_present",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "reopen.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-sqlite-ingest",
+      "script": "bench:sqlite-ingest",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.ingest_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.replay_accepted",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.replay_shortfall",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.invalid",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "ingest.p50_ms",
+          "size": "records",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-freshness",
+      "script": "bench:freshness",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.scan_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "scan.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-wal-blocked",
+      "script": "bench:wal-blocked",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.wal_blocked_by_reader",
+          "kind": "min",
+          "limit": 1
+        },
+        {
+          "path": "measurements.control_blocked",
+          "kind": "exact",
+          "limit": 0
+        }
+      ]
+    },
+    {
+      "id": "sync-push-reconcile",
+      "script": "bench:push-reconcile",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.unpushed",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.gaps_left",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.control_repushed",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "reconcile.p50_ms",
+          "size": "watermarks",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-host-boundary",
+      "script": "bench:host-boundary",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.protocol_rejected",
+          "kind": "exact",
+          "limit": 1
+        },
+        {
+          "path": "measurements.protocol_missed",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.timeouts",
+          "kind": "exact",
+          "limit": 1
+        },
+        {
+          "path": "measurements.tail_errors",
+          "kind": "min",
+          "limit": 1
+        },
+        {
+          "path": "measurements.control_tail_errors",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "round.p50_ms",
+          "size": "checks",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-connector-boundary",
+      "script": "bench:connector-boundary",
+      "tolerance": 0.2,
+      "samples": 8,
+      "confirm": 2,
+      "track": [
+        {
+          "path": "measurements.subprocess_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "subprocess.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-live-freshness",
+      "script": "bench:live-freshness",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.scan_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "scan.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-api-load",
+      "script": "bench:api-load",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.api_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "api.p50_ms",
+          "size": "records",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-quick-start",
+      "script": "bench:quick-start",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.start_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "start.p50_ms",
+          "size": "streams",
+          "limit": 3
+        }
+      ]
+    },
+    {
+      "id": "sync-steady",
+      "script": "bench:steady",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.tick_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "tick.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-throttled",
+      "script": "bench:throttled",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.ingest_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "ingest.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-interactive",
+      "script": "bench:interactive",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.refresh_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "refresh.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-source",
+      "script": "bench:source",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.poll_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.errors",
+          "kind": "min",
+          "limit": 1
+        },
+        {
+          "path": "measurements.control_errors",
+          "kind": "exact",
+          "limit": 0
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "poll.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-slot-wait",
+      "script": "bench:slot-wait",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.wait_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "wait.p50_ms",
+          "size": "streams",
+          "limit": 4
+        }
+      ]
+    },
+    {
+      "id": "sync-queue",
+      "script": "bench:queue",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.claim_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "claim.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-quarantine",
+      "script": "bench:quarantine",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.ingest_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "ingest.p50_ms",
+          "size": "records",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-source-lognormal",
+      "script": "bench:source-lognormal",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.poll_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "poll.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-push",
+      "script": "bench:push",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.ack_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "ack.p50_ms",
+          "size": "batches",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-backfill",
+      "script": "bench:backfill",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.backfill_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "backfill.p50_ms",
+          "size": "records",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-renew",
+      "script": "bench:renew",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.renew_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "renew.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-run",
+      "script": "bench:sync-run",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.command_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "command.p50_ms",
+          "size": "work",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-progress",
+      "script": "bench:progress",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.scan_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "scan.p50_ms",
+          "size": "streams",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-retry",
+      "script": "bench:retry",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.ingest_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "ingest.p50_ms",
+          "size": "records",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-connection-wait",
+      "script": "bench:connection-wait",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.api_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.connection_wait_ms",
+          "kind": "max",
+          "limit": 5
+        },
+        {
+          "path": "measurements.writer_wait_ms",
+          "kind": "max",
+          "limit": 5
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "api.p50_ms",
+          "size": "records",
+          "limit": 4
+        }
+      ]
+    },
+    {
+      "id": "sync-runner",
+      "script": "bench:runner",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.poll_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "poll.p50_ms",
+          "size": "pages",
+          "limit": 2
+        }
+      ]
+    },
+    {
+      "id": "sync-timeout",
+      "script": "bench:timeout",
+      "tolerance": 0.2,
+      "track": [
+        {
+          "path": "measurements.timeout_p50_growth",
+          "kind": "latency"
+        },
+        {
+          "path": "measurements.points",
+          "kind": "curve",
+          "latency": "timeout.p50_ms",
+          "size": "pages",
+          "limit": 2
+        }
+      ]
+    }
+  ]
+}

@@ -93,13 +93,13 @@ class SearchObservation {
 
   finish(): SearchTiming {
     return {
-      total_ms: Math.max(0, Math.round(performance.now() - this.started)),
+      total_ms: roundThousandth(performance.now() - this.started),
       stages: SEARCH_STAGE_IDS.flatMap((id) => {
         const stage = this.stages.get(id);
         if (!stage) return [];
         const row: SearchStageTiming = {
           id,
-          elapsed_ms: Math.max(0, Math.round(stage.elapsed_ms)),
+          elapsed_ms: roundThousandth(stage.elapsed_ms),
         };
         if (stage.cache) row.cache = stage.cache;
         return [row];
@@ -113,6 +113,10 @@ class SearchObservation {
     if (cache) current.cache = cache;
     this.stages.set(id, current);
   }
+}
+
+function roundThousandth(value: number): number {
+  return Math.round(Math.max(0, value) * 1000) / 1000;
 }
 
 const observations = new AsyncLocalStorage<SearchObservation>();

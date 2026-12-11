@@ -1,0 +1,63 @@
+{
+  "name": "@regenic/sync-perf",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated measurements for sync planning, catalog refresh, progress/ETA, quick-start, archive backfill, steady ticks, throttled ingest, interactive refresh, injected source latency (fixed and log-normal), slot wait, SQLite persist, split-store connection wait, ConnectorRunner poll (ingest_ms/settle_ms) and poll deadline, lease recovery and renew, SQLite reopen after close, archive run pause/resume/cancel, work-queue lag, quarantine revise, retryable ingest, push ingest, freshness, inbox reads during ingest, stdio connector overhead, invocation-protocol checks, live-push poll timeout, WAL blocked by a reader, and push watermark reconcile. Not used by production code.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm --filter @regenic/sync-perf... build && node --test --test-concurrency=1 test/*.test.cjs",
+    "bench:planner": "pnpm --filter @regenic/sync-perf... build && node bench/planner.bench.cjs",
+    "bench:catalog": "pnpm --filter @regenic/sync-perf... build && node bench/catalog.bench.cjs",
+    "bench:ingest": "pnpm --filter @regenic/sync-perf... build && node bench/ingest.bench.cjs",
+    "bench:sqlite-ingest": "pnpm --filter @regenic/sync-perf... build && node bench/sqlite-ingest.bench.cjs",
+    "bench:recovery": "pnpm --filter @regenic/sync-perf... build && node bench/recovery.bench.cjs",
+    "bench:durable-recovery": "pnpm --filter @regenic/sync-perf... build && node bench/durable-recovery.bench.cjs",
+    "bench:freshness": "pnpm --filter @regenic/sync-perf... build && node bench/freshness.bench.cjs",
+    "bench:connector-boundary": "pnpm --filter @regenic/sync-perf... build && node bench/connector-boundary.bench.cjs",
+    "bench:live-freshness": "pnpm --filter @regenic/sync-perf... build && node bench/live-freshness.bench.cjs",
+    "bench:api-load": "pnpm --filter @regenic/sync-perf... build && node bench/api-load.bench.cjs",
+    "bench:quick-start": "pnpm --filter @regenic/sync-perf... build && node bench/quick-start.bench.cjs",
+    "bench:steady": "pnpm --filter @regenic/sync-perf... build && node bench/steady.bench.cjs",
+    "bench:throttled": "pnpm --filter @regenic/sync-perf... build && node bench/throttled.bench.cjs",
+    "bench:interactive": "pnpm --filter @regenic/sync-perf... build && node bench/interactive.bench.cjs",
+    "bench:source": "pnpm --filter @regenic/sync-perf... build && node bench/source-poll.bench.cjs",
+    "bench:slot-wait": "pnpm --filter @regenic/sync-perf... build && node bench/slot-wait.bench.cjs",
+    "bench:queue": "pnpm --filter @regenic/sync-perf... build && node bench/queue.bench.cjs",
+    "bench:quarantine": "pnpm --filter @regenic/sync-perf... build && node bench/quarantine.bench.cjs",
+    "bench:source-lognormal": "pnpm --filter @regenic/sync-perf... build && node bench/source-lognormal.bench.cjs",
+    "bench:push": "pnpm --filter @regenic/sync-perf... build && node bench/push.bench.cjs",
+    "bench:backfill": "pnpm --filter @regenic/sync-perf... build && node bench/backfill.bench.cjs",
+    "bench:renew": "pnpm --filter @regenic/sync-perf... build && node bench/renew.bench.cjs",
+    "bench:sync-run": "pnpm --filter @regenic/sync-perf... build && node bench/sync-run.bench.cjs",
+    "bench:progress": "pnpm --filter @regenic/sync-perf... build && node bench/progress.bench.cjs",
+    "bench:retry": "pnpm --filter @regenic/sync-perf... build && node bench/retry.bench.cjs",
+    "bench:connection-wait": "pnpm --filter @regenic/sync-perf... build && node bench/connection-wait.bench.cjs",
+    "bench:runner": "pnpm --filter @regenic/sync-perf... build && node bench/runner.bench.cjs",
+    "bench:timeout": "pnpm --filter @regenic/sync-perf... build && node bench/timeout.bench.cjs",
+    "bench:host-boundary": "pnpm --filter @regenic/sync-perf... build && node bench/host-boundary.bench.cjs",
+    "bench:wal-blocked": "pnpm --filter @regenic/sync-perf... build && node bench/wal-blocked.bench.cjs",
+    "bench:push-reconcile": "pnpm --filter @regenic/sync-perf... build && node bench/push-reconcile.bench.cjs"
+  },
+  "dependencies": {
+    "@regenic/authority-store": "workspace:*",
+    "better-sqlite3": "13.1.1",
+    "@regenic/bench-kit": "workspace:*",
+    "@regenic/blob-store": "workspace:*",
+    "@regenic/connector-contract": "workspace:*",
+    "@regenic/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

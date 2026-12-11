@@ -1,8 +1,7 @@
 import Database from "better-sqlite3";
+import { measureSamples, peakRss, type LatencyStats } from "@regenic/bench-kit";
 import type { SearchCorpus } from "./corpus";
 import { queryVector } from "./corpus";
-import { peakRss } from "./environment";
-import { latencyStats, type LatencyStats } from "./statistics";
 
 export interface MeasureOptions {
   samples: number;
@@ -26,6 +25,8 @@ export interface RankedScopeIdentity {
   native_chunk_count: number;
 }
 
+export const NO_MATCH_QUERY = "zzzz_no_match_7f3a";
+
 export interface RankedScopeMeasurement {
   warmup: number;
   samples: number;
@@ -36,6 +37,7 @@ export interface RankedScopeMeasurement {
   unscoped: { lexical: TimedRankedQuery; vector: TimedRankedQuery };
   thread: { thread_id: string; lexical: TimedRankedQuery; vector: TimedRankedQuery };
   switched_thread: { thread_id: string; lexical: TimedRankedQuery; vector: TimedRankedQuery };
+  control: TimedRankedQuery;
   broad_time?: { lexical: TimedRankedQuery; vector: TimedRankedQuery };
   common_term?: { unscoped: TimedRankedQuery; thread: TimedRankedQuery };
 }
@@ -74,6 +76,7 @@ export async function measureRankedScope(
       vector: await timeVector(corpus, options, { occurred_after: "2020-01-01T00:00:00.000Z" }),
     }
     : undefined;
+  const control = await timeLexical(corpus, options, undefined, NO_MATCH_QUERY);
   rss = peakRss(rss);
   return {
     warmup: options.warmup,
@@ -85,6 +88,7 @@ export async function measureRankedScope(
     unscoped,
     thread,
     switched_thread: switched,
+    control,
     ...(broad ? { broad_time: broad } : {}),
     ...(common ? { common_term: common } : {}),
   };
@@ -106,18 +110,11 @@ async function timeLexical(
     limit: options.limit,
     ...(filters ? { filters } : {}),
   });
-  let last = await run();
-  for (let index = 1; index < options.warmup; index += 1) last = await run();
-  const samples: number[] = [];
-  for (let index = 0; index < options.samples; index += 1) {
-    const started = performance.now();
-    last = await run();
-    samples.push(performance.now() - started);
-  }
+  const measured = await measureSamples(run, options);
   return {
-    latency: latencyStats(samples),
-    authorized_count: last.authorized_count,
-    matched: last.matched.map((key) => key.event_id),
+    latency: measured.latency,
+    authorized_count: measured.last.authorized_count,
+    matched: measured.last.matched.map((key) => key.event_id),
   };
 }
 
@@ -137,18 +134,11 @@ async function timeVector(
     limit: options.limit,
     ...(filters ? { filters } : {}),
   });
-  let last = await run();
-  for (let index = 1; index < options.warmup; index += 1) last = await run();
-  const samples: number[] = [];
-  for (let index = 0; index < options.samples; index += 1) {
-    const started = performance.now();
-    last = await run();
-    samples.push(performance.now() - started);
-  }
+  const measured = await measureSamples(run, options);
   return {
-    latency: latencyStats(samples),
-    authorized_count: last.authorized_count,
-    matched: last.matched.map((hit) => hit.event_id),
+    latency: measured.latency,
+    authorized_count: measured.last.authorized_count,
+    matched: measured.last.matched.map((hit) => hit.event_id),
   };
 }
 
