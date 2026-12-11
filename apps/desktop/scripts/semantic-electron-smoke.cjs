@@ -232,6 +232,22 @@ async function main() {
       outboundId(thread, receipt) { return thread.target + ":" + receipt.rpc_id; },
     };
   `);
+  // Desktop turns the legacy env loader off. The kernel still loads an enabled
+  // managed connector, including one linked at a local path.
+  const pluginDir = join(root, ".regenic", "plugins");
+  mkdirSync(pluginDir, { recursive: true });
+  writeFileSync(join(pluginDir, "state.json"), JSON.stringify({
+    plugins: {
+      "lifecycle-smoke-sender": {
+        version: "0.0.0",
+        enabled: true,
+        kind: "connector",
+        source: { type: "directory", mode: "link", path: pluginRoot },
+        installed_at: "2026-12-11T00:00:00.000Z",
+        data_version: 1,
+      },
+    },
+  }));
   env.REGENIC_CHANNEL_PLUGIN = pluginRoot;
   const sqliteModulePath = createRequire(apiRequire.resolve("@regenic/authority-store/sqlite"))
     .resolve("better-sqlite3");

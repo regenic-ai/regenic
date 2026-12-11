@@ -152,6 +152,48 @@ describe("extraChannelDrivers", () => {
     assert.equal(extra?.status, "loaded");
   });
 
+  it("loads an enabled managed link when the legacy env loader is off", () => {
+    const root = mkdtempSync(join(tmpdir(), "regenic-plugin-"));
+    const packageDir = join(root, "sender");
+    mkdirSync(packageDir);
+    writeFileSync(
+      join(packageDir, "package.json"),
+      extraManifest("lifecycle-smoke-sender", { drivers: ["sender"] }),
+    );
+    writeFileSync(join(packageDir, "index.cjs"), `
+      exports.sender = {
+        connector_type: "lifecycle-smoke-sender",
+        source: "lifecycle-smoke",
+        install() {
+          return { id: "1", org_id: "o", connector_type: "lifecycle-smoke-sender", status: "enabled", config: {}, created_at: "" };
+        },
+      };
+    `);
+    const pluginDir = join(root, "plugins");
+    mkdirSync(pluginDir);
+    writeFileSync(join(pluginDir, "state.json"), JSON.stringify({
+      plugins: {
+        "lifecycle-smoke-sender": {
+          version: "0.0.0",
+          enabled: true,
+          kind: "connector",
+          source: { type: "directory", mode: "link", path: packageDir },
+          installed_at: "2026-12-11T00:00:00.000Z",
+          data_version: 1,
+        },
+      },
+    }));
+    const drivers = extraChannelDrivers({
+      REGENIC_LEGACY_PLUGINS: "off",
+      REGENIC_PLUGIN_DIR: pluginDir,
+    });
+    assert.equal(
+      drivers.some((driver) => driver.connector_type === "lifecycle-smoke-sender"),
+      true,
+    );
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it("does not duck-type an extra package without contributes", () => {
     const root = mkdtempSync(join(tmpdir(), "regenic-plugin-"));
     writeFileSync(
