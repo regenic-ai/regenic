@@ -67,6 +67,7 @@ export * from "./sync-steady-capacity";
 export * from "./sync-engine";
 export * from "./sync-progress";
 export * from "./sync-progress-snapshot";
+export * from "./latency-histogram";
 export * from "./sync-observability";
 export * from "./sync-readiness";
 export * from "./kernel-pressure";

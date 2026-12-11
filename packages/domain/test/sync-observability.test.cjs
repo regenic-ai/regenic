@@ -46,6 +46,24 @@ describe("sync observability", () => {
     assert.equal(aggregate.sum, 32);
     assert.equal(aggregate.max, 20);
     assert.equal(aggregate.last, 20);
+    assert.equal(aggregate.p50, 20);
+    assert.equal(aggregate.p95, 20);
+  });
+
+  it("exposes histogram percentiles only on duration series", () => {
+    const metrics = new SyncMetricsRegistry();
+    for (let index = 0; index < 4; index += 1) {
+      metrics.record({ name: "source_poll_ms", value: 1 });
+    }
+    metrics.record({ name: "source_poll_ms", value: 500 });
+    metrics.record({ name: "accepted_records", value: 3 });
+    const duration = metrics.snapshot().find((row) => row.name === "source_poll_ms");
+    const counter = metrics.snapshot().find((row) => row.name === "accepted_records");
+    assert.equal(duration.p50, 1);
+    assert.equal(duration.p95, 500);
+    assert.equal(duration.p99, 500);
+    assert.equal(counter.p50, undefined);
+    assert.equal(counter.p95, undefined);
   });
 
   it("drops non-finite values", () => {

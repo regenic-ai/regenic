@@ -1,0 +1,39 @@
+{
+  "name": "@regenic/automation-perf",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated measurements for recipe matching, attribute-change candidate scans, trigger opening (match and open stages), pull schedules, executor start, HTTP child start, pinned local dispatch, inbound-to-delivery pipeline, write-back, dead letters, admission wait, concurrency, and cancel. Not used by production code.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm --filter @regenic/automation-perf... build && node --test --test-concurrency=1 test/*.test.cjs",
+    "bench:recipe-match": "pnpm --filter @regenic/automation-perf... build && node bench/recipe-match.bench.cjs",
+    "bench:trigger": "pnpm --filter @regenic/automation-perf... build && node bench/trigger.bench.cjs",
+    "bench:schedule": "pnpm --filter @regenic/automation-perf... build && node bench/schedule.bench.cjs",
+    "bench:executor-start": "pnpm --filter @regenic/automation-perf... build && node bench/executor-start.bench.cjs",
+    "bench:delivery": "pnpm --filter @regenic/automation-perf... build && node bench/delivery.bench.cjs",
+    "bench:concurrency": "pnpm --filter @regenic/automation-perf... build && node bench/concurrency.bench.cjs",
+    "bench:cancel": "pnpm --filter @regenic/automation-perf... build && node bench/cancel.bench.cjs",
+    "bench:http-rpc": "pnpm --filter @regenic/automation-perf... build && node bench/http-rpc.bench.cjs",
+    "bench:pinned-dispatch": "pnpm --filter @regenic/automation-perf... build && node bench/pinned-dispatch.bench.cjs",
+    "bench:pipeline": "pnpm --filter @regenic/automation-perf... build && node bench/pipeline.bench.cjs",
+    "bench:wait": "pnpm --filter @regenic/automation-perf... build && node bench/wait.bench.cjs",
+    "bench:attribute-candidates": "pnpm --filter @regenic/automation-perf... build && node bench/attribute-candidates.bench.cjs"
+  },
+  "dependencies": {
+    "@regenic/bench-kit": "workspace:*",
+    "@regenic/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

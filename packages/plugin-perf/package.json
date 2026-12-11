@@ -1,0 +1,34 @@
+{
+  "name": "@regenic/plugin-perf",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated measurements for plugin-host mount, dispose, churn (RSS/heap/resources/listeners), in-process hot reload, metadata-only cold load (RSS per plugin), tarball unpack, directory watch, and inventory listing. Not used by production code.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm --filter @regenic/plugin-perf... build && node --test test/*.test.cjs",
+    "bench:mount": "pnpm --filter @regenic/plugin-perf... build && node bench/mount.bench.cjs",
+    "bench:churn": "pnpm --filter @regenic/plugin-perf... build && node bench/churn.bench.cjs",
+    "bench:hot-reload": "pnpm --filter @regenic/plugin-perf... build && node bench/hot-reload.bench.cjs",
+    "bench:cold-load": "pnpm --filter @regenic/plugin-perf... build && node bench/cold-load.bench.cjs",
+    "bench:tarball": "pnpm --filter @regenic/plugin-perf... build && node bench/tarball.bench.cjs",
+    "bench:watch": "pnpm --filter @regenic/plugin-perf... build && node bench/watch.bench.cjs",
+    "bench:inventory": "pnpm --filter @regenic/plugin-perf... build && node bench/inventory.bench.cjs"
+  },
+  "dependencies": {
+    "@regenic/bench-kit": "workspace:*",
+    "@regenic/plugin-host": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

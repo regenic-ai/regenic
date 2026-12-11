@@ -6,11 +6,12 @@ import {
 
 requireRuntime();
 const lane = process.argv[2];
-if (!["pr", "host", "soak", "desktop"].includes(lane)) {
-  throw new Error("Usage: node scripts/testing/run.mjs pr|host|soak|desktop");
+if (!["pr", "host", "soak", "desktop", "bench"].includes(lane)) {
+  throw new Error("Usage: node scripts/testing/run.mjs pr|host|soak|desktop|bench");
 }
 const root = temporaryRoot(lane);
 const env = isolatedEnvironment(root);
+if (process.env.REGENIC_TEST_OUTPUT) env.REGENIC_TEST_OUTPUT = process.env.REGENIC_TEST_OUTPUT;
 const metadata = { ...provenance(), lane, status: "failed" };
 const command = (args) => run(pnpm, args, { env });
 const host = () => run(process.execPath, ["--test",
@@ -34,6 +35,16 @@ try {
     command(["--filter", "@regenic/desktop", "build"]);
     run(pnpm, ["--filter", "@regenic/desktop", "test:semantic:electron"], { env });
     command(["--filter", "@regenic/desktop", "test:database-settings:electron"]);
+  } else if (lane === "bench") {
+    env.REGENIC_BENCH_PROFILE = process.env.REGENIC_BENCH_PROFILE ?? "ci";
+    if (process.env.REGENIC_BENCH_PACKAGE) {
+      env.REGENIC_BENCH_PACKAGE = process.env.REGENIC_BENCH_PACKAGE;
+    }
+    if (process.env.REGENIC_BENCH_SAMPLES) env.REGENIC_BENCH_SAMPLES = process.env.REGENIC_BENCH_SAMPLES;
+    if (process.env.REGENIC_BENCH_WARMUP) env.REGENIC_BENCH_WARMUP = process.env.REGENIC_BENCH_WARMUP;
+    env.REGENIC_SOURCE_SHA = metadata.source_sha;
+    run(process.execPath, ["scripts/testing/bench.mjs"], { env });
+    metadata.profile = env.REGENIC_BENCH_PROFILE;
   } else {
     command(["--filter", "@regenic/api...", "build"]);
     const iterations = lane === "soak" ? Number(process.env.REGENIC_SOAK_ITERATIONS ?? 10) : 1;

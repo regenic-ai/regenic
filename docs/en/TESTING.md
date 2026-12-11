@@ -26,6 +26,8 @@ Useful focused commands:
 ```sh
 pnpm test:host
 REGENIC_SOAK_ITERATIONS=25 pnpm test:soak
+pnpm test:bench
+REGENIC_BENCH_PROFILE=nightly pnpm test:bench
 pnpm test:consumer
 pnpm test:desktop
 pnpm test:report

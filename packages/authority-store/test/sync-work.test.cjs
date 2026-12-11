@@ -732,6 +732,88 @@ describePg("postgres concurrent sync work claim", () => {
     assert.equal(ids.length, 1);
     assert.equal(ids[0], "work-1");
   });
+
+  it("claims a batch once and rejects the other owner's settle", async () => {
+    const count = 32;
+    const connectionString = await isolatedUrl();
+    const writer = await PostgresAuthorityStore.open(connectionString);
+    const first = await PostgresAuthorityStore.open(connectionString);
+    const second = await PostgresAuthorityStore.open(connectionString);
+    stores.push(writer, first, second);
+    await writer.createInstallation(installation);
+    await writer.createSyncRun({
+      id: "run-batch",
+      org_id: installation.org_id,
+      installation_id: installation.id,
+      mode: "quick_start",
+      now: "2026-09-21T00:00:00.000Z",
+    });
+    const now = "2026-09-21T00:00:01.000Z";
+    assert.equal(await writer.enqueueSyncWorkMany(Array.from({ length: count }, (_, index) => ({
+      id: `work-${index}`,
+      run_id: "run-batch",
+      installation_id: installation.id,
+      stream_key: `s-${index}`,
+      lane: "live",
+      next_due_at: "2026-09-21T00:00:00.000Z",
+      generation: 1,
+      now: "2026-09-21T00:00:00.000Z",
+    }))), count);
+    const [left, right] = await Promise.all([
+      first.claimSyncWork({
+        owner: "worker-a",
+        now,
+        lease_ms: 60_000,
+        limit: count,
+      }),
+      second.claimSyncWork({
+        owner: "worker-b",
+        now,
+        lease_ms: 60_000,
+        limit: count,
+      }),
+    ]);
+    const claimed = [...left, ...right];
+    const ids = claimed.map((work) => work.id);
+    assert.equal(new Set(ids).size, count);
+    assert.equal(ids.length, count);
+    let settled = 0;
+    let rejected = 0;
+    for (const work of left) {
+      assert.ok(await first.settleSyncWork({
+        id: work.id,
+        owner: "worker-a",
+        now,
+        outcome: "succeeded",
+      }));
+      assert.equal(await second.settleSyncWork({
+        id: work.id,
+        owner: "worker-b",
+        now,
+        outcome: "succeeded",
+      }), null);
+      settled += 1;
+      rejected += 1;
+    }
+    for (const work of right) {
+      assert.ok(await second.settleSyncWork({
+        id: work.id,
+        owner: "worker-b",
+        now,
+        outcome: "succeeded",
+      }));
+      assert.equal(await first.settleSyncWork({
+        id: work.id,
+        owner: "worker-a",
+        now,
+        outcome: "succeeded",
+      }), null);
+      settled += 1;
+      rejected += 1;
+    }
+    assert.equal(settled, count);
+    assert.equal(rejected, count);
+  });
 });
 
 describe("phase writes owe their lanes", () => {

@@ -114,9 +114,6 @@ describe("10k due-work soak", () => {
       }),
       true,
     );
-    assert.ok(planMs < 500, `planDueSyncWork took ${planMs}ms`);
-    assert.ok(enqueueMs < 1_000, `enqueueSyncWorkMany took ${enqueueMs}ms`);
-    assert.ok(claimMs < 100, `claimSyncWork took ${claimMs}ms`);
     assert.equal(report.metrics.work_queue_lag_ms > 0, true);
     assert.equal(report.metrics.freshness_ms, 60_000);
     assert.ok(report.readiness.eta);

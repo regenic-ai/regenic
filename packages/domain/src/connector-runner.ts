@@ -223,7 +223,7 @@ export class ConnectorRunner {
     };
 
     let pollResult;
-    const pollStartedAt = Date.now();
+    const pollStartedAt = performance.now();
     const timeoutMs = input.timeout_ms ?? 0;
     const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
     const signal = timeoutSignal
@@ -286,6 +286,7 @@ export class ConnectorRunner {
         "source_poll_ms",
         pollStartedAt,
         labels,
+        performance.now(),
       );
     }
     const afterPoll = this.now();
@@ -343,7 +344,7 @@ export class ConnectorRunner {
       if (!(await heartbeat.renewBeforeCommit())) {
         return expireLease(this.now());
       }
-      const settleStartedAt = Date.now();
+      const settleStartedAt = performance.now();
       try {
         await this.applyConversationUpdates(pollResult);
         await this.commitPage({
@@ -368,7 +369,7 @@ export class ConnectorRunner {
           stream_key: input.stream_key,
         };
       }
-      recordSyncDuration(this.metrics, "settle_ms", settleStartedAt, labels);
+      recordSyncDuration(this.metrics, "settle_ms", settleStartedAt, labels, performance.now());
       return {
         status: "completed",
         installation_id: input.installation_id,
@@ -387,7 +388,7 @@ export class ConnectorRunner {
     }
 
     let result: IngestBatchResult;
-    const ingestStartedAt = Date.now();
+    const ingestStartedAt = performance.now();
     try {
       const finishedAt = this.now();
       const page: SyncPageCommit = {
@@ -407,12 +408,12 @@ export class ConnectorRunner {
         if (!(await heartbeat.renewBeforeCommit())) {
           return expireLease(this.now());
         }
-        const settleStartedAt = Date.now();
+        const settleStartedAt = performance.now();
         await this.commitPage({
           attempt,
           settle: this.settleFromResult(settleBase, result.records, page.settle),
         });
-        recordSyncDuration(this.metrics, "settle_ms", settleStartedAt, labels);
+        recordSyncDuration(this.metrics, "settle_ms", settleStartedAt, labels, performance.now());
       }
     } catch (error) {
       if (isLostLease(error)) {
@@ -483,7 +484,7 @@ export class ConnectorRunner {
       }
       throw reportedError;
     } finally {
-      recordSyncDuration(this.metrics, "ingest_ms", ingestStartedAt, labels);
+      recordSyncDuration(this.metrics, "ingest_ms", ingestStartedAt, labels, performance.now());
     }
     const summary = ingestAttemptSummary(result.records);
     this.recordSummary(summary, labels);
