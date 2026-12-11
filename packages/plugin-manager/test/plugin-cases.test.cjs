@@ -1321,6 +1321,84 @@ describe("plugin cases", () => {
     system.close();
   });
 
+  it("撤销已迁移的热更新时，数据版本也退回", async () => {
+    const { root, pluginDir, dataRoot, system } = await open({
+      migrate(_id, _from, _to, dataDir) {
+        return writeFile(join(dataDir, "value.txt"), "new");
+      },
+    });
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.0.0", {
+      kind: "app", data_version: 1,
+    }), "copy");
+    await system.start();
+    await system.noteStable();
+    const dataDir = join(dataRoot, "@acme__app");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, "value.txt"), "old");
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.1.0", {
+      kind: "app", data_version: 2,
+    }), "copy");
+    assert.equal(system.dataVersion("@acme/app"), 2);
+    assert.equal(await readFile(join(dataDir, "value.txt"), "utf8"), "new");
+    await system.cancel("@acme/app");
+    assert.equal(system.dataVersion("@acme/app"), 1);
+    assert.equal(await readFile(join(dataDir, "value.txt"), "utf8"), "old");
+    const entry = (await system.list())["@acme/app"];
+    assert.equal(entry.version, "1.0.0");
+    assert.equal(entry.data_version, 1);
+    assert.equal(entry.pending, undefined);
+    system.close();
+    const again = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    await again.start();
+    assert.equal((await again.list())["@acme/app"].enabled, true);
+    assert.equal(again.dataVersion("@acme/app"), 1);
+    again.close();
+  });
+
+  it("回滚同版本热更新时，已迁移的数据也退回", async () => {
+    const { root, pluginDir, dataRoot, system } = await open({
+      migrate(_id, _from, _to, dataDir) {
+        return writeFile(join(dataDir, "value.txt"), "new");
+      },
+    });
+    const source = await tree(root, "@acme/app", "1.0.0", {
+      kind: "app", data_version: 1,
+    });
+    await system.installFromDirectory(source, "copy");
+    await system.start();
+    await system.noteStable();
+    const dataDir = join(dataRoot, "@acme__app");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, "value.txt"), "old");
+    const pkgPath = join(source, "package.json");
+    const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
+    pkg.regenic.data_version = 2;
+    await writeFile(pkgPath, JSON.stringify(pkg));
+    await system.installFromDirectory(source, "copy");
+    assert.equal(system.dataVersion("@acme/app"), 2);
+    await system.rollback("@acme/app");
+    assert.equal(system.dataVersion("@acme/app"), 1);
+    assert.equal(await readFile(join(dataDir, "value.txt"), "utf8"), "old");
+    const entry = (await system.list())["@acme/app"];
+    assert.equal(entry.version, "1.0.0");
+    assert.equal(entry.data_version, 1);
+    assert.equal(entry.pending, undefined);
+    system.close();
+    const again = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    await again.start();
+    assert.equal((await again.list())["@acme/app"].enabled, true);
+    assert.equal(again.dataVersion("@acme/app"), 1);
+    again.close();
+  });
+
   it("回滚按正式版本排序，预发布标记不再把比较结果变成 NaN", async () => {
     const { root, system } = await open();
     await system.start();

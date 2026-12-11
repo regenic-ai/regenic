@@ -496,6 +496,7 @@ export class PluginSystem {
       if (!found.entry.pending?.to) {
         return;
       }
+      await this.rewindUncommittedData(found.id, found.entry);
       await this.discardPendingCopy(found.id, found.entry);
       delete found.entry.pending;
       await this.removeJournal(found.id);
@@ -795,6 +796,7 @@ export class PluginSystem {
       || (entry.pending?.to === entry.version && versionDir && await this.pathExists(`${versionDir}.previous`)),
     );
     if (stagedOverLive) {
+      await this.rewindUncommittedData(id, entry);
       await this.discardPendingCopy(id, entry);
       delete entry.pending;
       await this.removeJournal(id);
@@ -1030,6 +1032,27 @@ export class PluginSystem {
     if (await containsNativeModule(source) && !(manifest.platforms && manifest.platforms.length > 0)) {
       throw new PluginError("native_undeclared", "包内有 .node 但未声明平台");
     }
+  }
+
+  /**
+   * A hot update migrates before it is committed. Cancel and an in-place
+   * rollback put the code back, so the recorded data version has to follow
+   * or the next start disables the plugin as too old for its data.
+   */
+  private async rewindUncommittedData(id: string, entry: PluginEntry): Promise<void> {
+    const journal = await this.readJournal(id);
+    if (!journal?.from_version) return;
+    const current = this.versions.get(id);
+    if (journal.from_data_version === null) {
+      if (current !== null && current === journal.to_data_version) {
+        this.versions.delete(id);
+      }
+      return;
+    }
+    if (current === null || current === journal.from_data_version) return;
+    await this.restoreSnapshot(id, journal.from_version);
+    entry.data_version = journal.from_data_version;
+    this.versions.set(id, journal.from_data_version, this.now().toISOString());
   }
 
   /** Runs up once and records the sqlite data version before a hot load. */
