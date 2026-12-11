@@ -166,6 +166,19 @@ export class PluginAdminController {
     return this.market.removeSource(requiredString(body?.path, "invalid_path", "A directory path is required."));
   }
 
+  @Post(":id/rollback")
+  @HttpCode(200)
+  async rollback(
+    @Req() request: Request,
+    @Param("id") id: string,
+    @Headers() headers: HeaderMap,
+    @Headers("host") host?: string,
+  ) {
+    await this.writeGate(request, headers, host);
+    await this.plugins.rollbackManaged(decodeURIComponent(id));
+    return { id: decodeURIComponent(id), rolled_back: true };
+  }
+
   @Post(":id/cancel")
   @HttpCode(200)
   async cancel(

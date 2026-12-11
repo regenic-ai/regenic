@@ -12,6 +12,7 @@ const {
   deploymentMode,
   isLoopbackAddress,
   lockKey,
+  managedLoadPathsSync,
   pluginAccessError,
   pluginWriteIsRemote,
   runRequirements,
@@ -71,6 +72,24 @@ async function open(options = {}) {
 }
 
 describe("plugin cases", () => {
+  it("M1-1.01 复制安装一个连接器", async () => {
+    const { root, pluginDir, system } = await open();
+    try {
+      const source = await tree(root, "@acme/demo", "1.0.0");
+      const entry = await system.installFromDirectory(source, "copy");
+      assert.equal(entry.source.type, "directory");
+      assert.equal(entry.source.mode, "copy");
+      assert.match(entry.integrity ?? "", /^sha512-/);
+      const state = JSON.parse(await readFile(join(pluginDir, "state.json"), "utf8"));
+      const stored = state.plugins["@acme/demo"];
+      assert.equal(stored.source.type, "directory");
+      assert.equal(stored.source.mode, "copy");
+      assert.match(stored.integrity, /^sha512-/);
+    } finally {
+      system.close();
+    }
+  });
+
   it("M1-2.02 改原目录后重新加载", async () => {
     const seen = [];
     const { root, system } = await open({
@@ -287,6 +306,22 @@ describe("plugin cases", () => {
     system.close();
   });
 
+  it("M1-3.13d 把复制安装换成目录链接后，取消仍加载原来的文件", async () => {
+    const { root, pluginDir, system } = await open();
+    await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.0"), "copy");
+    const link = await tree(root, "@acme/demo", "1.1.0");
+    await system.installFromDirectory(link, "link");
+    assert.equal((await system.list())["@acme/demo"].version, "1.0.0");
+    assert.deepEqual(await system.loadPaths(), [join(pluginDir, "@acme__demo", "1.0.0")]);
+    assert.deepEqual(managedLoadPathsSync(pluginDir), [join(pluginDir, "@acme__demo", "1.0.0")]);
+    await system.cancel("@acme/demo");
+    const entry = (await system.list())["@acme/demo"];
+    assert.equal(entry.pending, undefined);
+    assert.equal(entry.source.mode, "copy");
+    assert.deepEqual(await system.loadPaths(), [join(pluginDir, "@acme__demo", "1.0.0")]);
+    system.close();
+  });
+
   it("M1-3.13c 回滚尚未生效的目录迁移回到链接目录", async () => {
     const { root, system } = await open();
     const link = await tree(root, "@acme/demo", "1.0.0");
@@ -424,7 +459,33 @@ describe("plugin cases", () => {
     const current = JSON.parse(await readFile(join(pluginDir, "@acme__demo", "current.json"), "utf8"));
     assert.equal(current.version, "1.0.0");
     assert.deepEqual(await system.loadPaths(), [join(pluginDir, "@acme__demo", "1.0.0")]);
+    assert.deepEqual(managedLoadPathsSync(pluginDir), [join(pluginDir, "@acme__demo", "1.0.0")]);
     assert.deepEqual(loaded, []);
+    system.close();
+  });
+
+  it("M1-6.09b 已经运行很久的内核，热更新从这次变更重新计算稳定期", async () => {
+    let now = 1_000_000;
+    const loaded = [];
+    const { root, pluginDir, system } = await open({
+      now: () => new Date(now),
+      load(_id, directory) { loaded.push(directory); },
+    });
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.0.0", { kind: "app" }), "copy");
+    await system.start();
+    await system.noteStable();
+    now += 120_000;
+    await system.installFromDirectory(await tree(root, "@acme/app", "1.1.0", { kind: "app" }), "copy");
+    const boot = JSON.parse(await readFile(join(pluginDir, "boot.json"), "utf8"));
+    assert.equal(boot.ready_at_ms, now);
+    assert.deepEqual(boot.recent, [{ id: "@acme/app", from: "1.0.0", to: "1.1.0" }]);
+    assert.equal(loaded.at(-1), join(pluginDir, "@acme__app", "1.1.0"));
+    const journal = JSON.parse(await readFile(join(pluginDir, "journal", `${encodeURIComponent("@acme/app")}.json`), "utf8"));
+    assert.equal(journal.phase, "loaded");
+    await system.tick(now + 59_000);
+    assert.equal((await system.list())["@acme/app"].version, "1.0.0");
+    await system.tick(now + 61_000);
+    assert.equal((await system.list())["@acme/app"].version, "1.1.0");
     system.close();
   });
 

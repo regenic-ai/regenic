@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
+import { BUILTIN_CONNECTOR_SPECS } from "@regenic/connector-host";
+
+const BUILTIN_MARKET_IDS = new Set<string>(BUILTIN_CONNECTOR_SPECS);
 
 const INDEX_TIMEOUT_MS = 8_000;
 const MAX_INDEX_BYTES = 2 * 1024 * 1024;
@@ -47,12 +50,13 @@ export interface ConnectorMarketView {
 interface CacheEntry {
   url: string;
   expiresAt: number;
-  view: ConnectorMarketView;
+  document: unknown;
 }
 
 @Injectable()
 export class ConnectorMarketService {
   private cache: CacheEntry | undefined;
+  private fetchedUrl: string | null = null;
 
   async getMarket(
     refresh = false,
@@ -63,21 +67,48 @@ export class ConnectorMarketService {
     if (configuredUrl?.toLowerCase() === "off") {
       return { configured: false, title: null, connectors: [] };
     }
+    try {
+      const document = await this.readIndexDocument(refresh, env, fetchImpl);
+      const index = parseMarketIndex(document);
+      if (this.fetchedUrl) {
+        this.cache = {
+          url: this.fetchedUrl,
+          document,
+          expiresAt: Date.now() + CACHE_TTL_MS,
+        };
+        this.fetchedUrl = null;
+      }
+      return { configured: true, title: index.title, connectors: index.connectors };
+    } catch (error) {
+      this.fetchedUrl = null;
+      if (error instanceof ServiceUnavailableException) throw error;
+      console.warn("regenic connector market: index request failed", error);
+      throw new ServiceUnavailableException({
+        error: {
+          code: "connector_market_unavailable",
+          message: "The connector market is temporarily unavailable.",
+        },
+      });
+    }
+  }
+
+  /** Raw index JSON, including format 2 changelogs. The plugin catalog parses this directly. */
+  async readIndexDocument(
+    refresh = false,
+    env: NodeJS.ProcessEnv = process.env,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<unknown> {
+    const configuredUrl = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim();
     const repoIndex = configuredUrl ? null : repoMarketIndex(env);
     if (repoIndex) {
-      const index = parseMarketIndex(JSON.parse(await readFile(repoIndex, "utf8")));
-      return { configured: true, title: index.title, connectors: index.connectors };
+      this.fetchedUrl = null;
+      return JSON.parse(await readFile(repoIndex, "utf8"));
     }
-
     const url = parseIndexUrl(configuredUrl || OFFICIAL_CONNECTOR_MARKET_INDEX_URL);
-    if (
-      !refresh &&
-      this.cache?.url === url.href &&
-      this.cache.expiresAt > Date.now()
-    ) {
-      return this.cache.view;
+    if (!refresh && this.cache?.url === url.href && this.cache.expiresAt > Date.now()) {
+      this.fetchedUrl = null;
+      return this.cache.document;
     }
-
     try {
       const response = await fetchImpl(url, {
         headers: { accept: "application/json" },
@@ -87,19 +118,14 @@ export class ConnectorMarketService {
       if (!response.ok) {
         throw new Error(`Market index returned HTTP ${response.status}`);
       }
-      const index = parseMarketIndex(await readIndex(response));
-      const view: ConnectorMarketView = {
-        configured: true,
-        title: index.title,
-        connectors: index.connectors,
-      };
-      this.cache = { url: url.href, expiresAt: Date.now() + CACHE_TTL_MS, view };
-      return view;
+      const document = await readIndex(response);
+      this.fetchedUrl = url.href;
+      return document;
     } catch (error) {
       console.warn("regenic connector market: index request failed", error);
       if (this.cache?.url === url.href) {
         console.warn("regenic connector market: serving stale index");
-        return this.cache.view;
+        return this.cache.document;
       }
       throw new ServiceUnavailableException({
         error: {
@@ -179,15 +205,16 @@ function parseMarketIndex(value: unknown): {
   title: string;
   connectors: ConnectorMarketItem[];
 } {
-  if (!isRecord(value) || value.format !== 1) {
+  const document = format1Document(value);
+  if (!isRecord(document) || document.format !== 1) {
     throw new Error("Unsupported market index format");
   }
-  const title = boundedText(value.title, 200);
-  if (!title || !Array.isArray(value.connectors) || value.connectors.length > MAX_CONNECTORS) {
+  const title = boundedText(document.title, 200);
+  if (!title || !Array.isArray(document.connectors) || document.connectors.length > MAX_CONNECTORS) {
     throw new Error("Invalid market index");
   }
   const seen = new Set<string>();
-  const connectors = value.connectors.map((item) => {
+  const connectors = document.connectors.map((item) => {
     if (
       !isRecord(item) ||
       typeof item.name !== "string" ||
@@ -228,7 +255,39 @@ function parseMarketIndex(value: unknown): {
       versions,
     };
   });
-  return { title, connectors };
+  return {
+    title,
+    connectors: connectors.filter((connector) => !BUILTIN_MARKET_IDS.has(connector.name)),
+  };
+}
+
+/** Format 2 indexes use the plugin catalog shape. The connector installer still wants package name and driver exports. */
+function format1Document(value: unknown): unknown {
+  if (!isRecord(value) || value.format !== 2 || !Array.isArray(value.plugins)) return value;
+  return {
+    format: 1,
+    title: value.title,
+    connectors: value.plugins.filter(isRecord).map((plugin) => ({
+      name: plugin.id,
+      title: plugin.name,
+      description: plugin.summary,
+      publisher: plugin.publisher,
+      homepage: plugin.homepage,
+      keywords: plugin.keywords,
+      versions: (Array.isArray(plugin.versions) ? plugin.versions : []).filter(isRecord).map((release) => {
+        const engines = isRecord(release.engines) ? release.engines : {};
+        const contributes = isRecord(release.contributes) ? release.contributes : {};
+        return {
+          version: release.version,
+          published_at: release.published_at,
+          engines_regenic: engines.connector_protocol,
+          integrity: release.integrity,
+          driver_exports: contributes.drivers,
+          executor_exports: contributes.executors,
+        };
+      }),
+    })),
+  };
 }
 
 function parseRelease(value: unknown): ConnectorMarketRelease {

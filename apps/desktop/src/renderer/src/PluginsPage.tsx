@@ -12,6 +12,7 @@ import {
   installPlugin,
   installPluginDirectory,
   openLocalPath,
+  rollbackPlugin,
   pickDirectory,
   removePluginSource,
   restartKernel,
@@ -205,9 +206,9 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
     }
   }
 
-  async function install(row: Row): Promise<void> {
+  async function install(row: Row, version?: string): Promise<void> {
     await run(`install:${row.id}`, async () => {
-      const result = await installPlugin(row.id);
+      const result = await installPlugin(row.id, version);
       setRestartDismissed(false);
       const runtimeTypes = (await fetchPluginState()).plugins[row.id]?.runtime?.connector_types ?? [];
       const lines = [
@@ -229,6 +230,56 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
     await run(`toggle:${row.id}`, async () => {
       await setPluginEnabled(row.id, enabled);
       setRestartDismissed(false);
+    });
+  }
+
+  async function updateAll(): Promise<void> {
+    const targets = visible.filter((row) => row.hasUpdate);
+    await run("updateAll", async () => {
+      for (const row of targets) {
+        await installPlugin(row.id, row.catalog?.version);
+      }
+      setRestartDismissed(false);
+      setNotice({ tone: "ok", text: t("plugins.updateAllDone", { count: targets.length }) });
+    });
+  }
+
+  function exportManifest(): void {
+    if (!state) return;
+    const plugins: Record<string, unknown> = {};
+    const lock: Record<string, unknown> = {};
+    for (const [id, entry] of Object.entries(state.plugins)) {
+      if (entry.uninstalled) continue;
+      plugins[id] = entry.source.mode === "link" && entry.source.path
+        ? { dir: entry.source.path, mode: "link", enabled: entry.enabled }
+        : { version: entry.version, enabled: entry.enabled };
+      lock[id] = {
+        version: entry.version,
+        registry: entry.source.registry ?? null,
+        integrity: null,
+        deps_integrity: null,
+      };
+    }
+    const blob = new Blob([JSON.stringify({
+      format: 1,
+      mode: "record",
+      source: null,
+      plugins,
+      lock,
+    }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "regenic-plugins.json";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function rollback(row: Row): Promise<void> {
+    await run(`rollback:${row.id}`, async () => {
+      await rollbackPlugin(row.id);
+      setRestartDismissed(false);
+      setNotice({ tone: "ok", text: t("plugins.rolledBack", { name: row.name }) });
     });
   }
 
@@ -255,8 +306,12 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
     }
   }
 
-  async function gear(action: "dir" | "source" | "updates" | "open" | "disableAll"): Promise<void> {
+  async function gear(action: "dir" | "source" | "updates" | "open" | "disableAll" | "export"): Promise<void> {
     setGearOpen(false);
+    if (action === "export") {
+      exportManifest();
+      return;
+    }
     if (action === "open") {
       if (state?.plugin_dir) await openLocalPath(state.plugin_dir);
       return;
@@ -317,6 +372,7 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
               <button type="button" role="menuitem" onClick={() => void gear("dir")}>{t("plugins.gearInstallDir")}</button>
               <button type="button" role="menuitem" onClick={() => void gear("source")}>{t("plugins.gearAddSource")}</button>
               <button type="button" role="menuitem" onClick={() => void gear("updates")}>{t("plugins.gearCheckUpdates")}</button>
+              <button type="button" role="menuitem" disabled={!state} onClick={() => void gear("export")}>{t("plugins.gearExport")}</button>
               <button type="button" role="menuitem" disabled={!state?.plugin_dir} onClick={() => void gear("open")}>{t("plugins.gearOpenDir")}</button>
               <div className="plugins-menu-sep" />
               <button type="button" role="menuitem" className="danger" onClick={() => void gear("disableAll")}>{t("plugins.gearDisableAll")}</button>
@@ -415,6 +471,13 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
           </div>
           <div className="plugins-list">
             {loading && rows.length === 0 ? <p className="plugins-empty">{t("plugins.loading")}</p> : null}
+            {tab === "updates" && visible.length > 0 ? (
+              <div className="plugins-update-all">
+                <button type="button" className="primary" disabled={busy === "updateAll"} onClick={() => void updateAll()}>
+                  {busy === "updateAll" ? t("plugins.updatingAll") : t("plugins.updateAll")}
+                </button>
+              </div>
+            ) : null}
             {!loading && visible.length === 0 ? (
               <p className="plugins-empty">
                 {tab === "updates" ? t("plugins.emptyUpdates") : tab === "installed" ? t("plugins.emptyInstalled") : t("plugins.emptyMarket")}
@@ -465,9 +528,10 @@ export function PluginsPage({ engine, kindFilter, focus, onChanged, onOpenConnec
               onConfirm={setConfirming}
               connectionCount={connections.length}
               restartPending={restartIds.includes(selected.id)}
-              onInstall={() => void install(selected)}
+              onInstall={(version) => void install(selected, version)}
               onToggle={(enabled) => void toggle(selected, enabled)}
               onUninstall={() => void uninstall(selected)}
+              onRollback={() => void rollback(selected)}
               onAddConnection={connectorTypes[0] ? () => openConfig(selected) : undefined}
               configPanel={selected.installed && connectorTypes.length > 0 ? (
                 <ConnectionPanel
@@ -510,6 +574,7 @@ function PluginDetail({
   onInstall,
   onToggle,
   onUninstall,
+  onRollback,
   onAddConnection,
   onRemoveSource,
   configPanel,
@@ -522,9 +587,10 @@ function PluginDetail({
   onConfirm: (value: "install" | "disable" | "uninstall" | null) => void;
   connectionCount: number;
   restartPending: boolean;
-  onInstall: () => void;
+  onInstall: (version?: string) => void;
   onToggle: (enabled: boolean) => void;
   onUninstall: () => void;
+  onRollback?: () => void;
   onAddConnection?: () => void;
   onRemoveSource?: () => void;
   configPanel?: ReactNode;
@@ -535,8 +601,15 @@ function PluginDetail({
   const installing = busy === `install:${row.id}`;
   const toggling = busy === `toggle:${row.id}`;
   const removing = busy === `uninstall:${row.id}`;
-  const compatible = !catalog || catalog.releases.some((release) => release.compatible);
-  const version = entry && !entry.uninstalled ? entry.version : catalog?.version ?? "";
+  const releases = catalog?.releases ?? [];
+  const compatibleRelease = releases.find((release) => release.compatible);
+  const compatible = !catalog || Boolean(compatibleRelease);
+  const [chosen, setChosen] = useState(catalog?.version ?? "");
+  useEffect(() => {
+    setChosen(catalog?.version ?? entry?.version ?? "");
+  }, [row.id, catalog?.version, entry?.version]);
+  const version = chosen || (entry && !entry.uninstalled ? entry.version : catalog?.version ?? "");
+  const incompatibleNote = releases.find((release) => !release.compatible)?.note;
 
   return (
     <>
@@ -550,6 +623,17 @@ function PluginDetail({
             {` · ${kindLabel(row.kind, t)}`}
             {version ? ` · ${version}` : ""}
           </p>
+          {releases.length > 1 ? (
+            <label className="plugins-version-picker">
+              <select aria-label={t("plugins.colVersion")} value={version} onChange={(event) => setChosen(event.target.value)}>
+                {releases.map((release) => (
+                  <option key={release.version} value={release.version} disabled={!release.compatible}>
+                    {release.version}{release.channel === "beta" ? ` (${t("plugins.beta")})` : ""}{release.compatible ? "" : ` · ${release.note ?? t("plugins.incompatible")}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <div className="plugins-detail-actions">
             {!row.installed && !entry?.enabled ? (
               row.entry && !row.entry.uninstalled ? null : (
@@ -559,7 +643,7 @@ function PluginDetail({
                   disabled={!catalog || !compatible || installing}
                   onClick={() => onConfirm("install")}
                 >
-                  {installing ? t("plugins.installing") : compatible ? t("plugins.install") : t("plugins.incompatible")}
+                  {installing ? t("plugins.installing") : compatible ? t("plugins.install") : (incompatibleNote || t("plugins.incompatible"))}
                 </button>
               )
             ) : null}
@@ -584,6 +668,16 @@ function PluginDetail({
                 </button>
               )
             ) : null}
+            {entry && !entry.uninstalled && onRollback ? (
+              <button type="button" className="ghost" onClick={onRollback}>{t("plugins.rollback")}</button>
+            ) : null}
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => void navigator.clipboard?.writeText(row.id)}
+            >
+              {t("plugins.copyId")}
+            </button>
             {entry && !entry.uninstalled && entry.source.type !== "env" && entry.source.type !== "builtin" ? (
               <button type="button" className="ghost danger" disabled={removing} onClick={() => onConfirm("uninstall")}>
                 {t("plugins.uninstall")}
@@ -600,13 +694,13 @@ function PluginDetail({
               <p>
                 {t("plugins.confirmInstall", {
                   name: row.name,
-                  version: catalog?.version ?? "",
+                  version,
                   publisher: `${row.publisher || "—"}${row.official ? `（${t("plugins.official")}）` : ""}`,
                 })}
               </p>
               {catalog?.source.type === "directory" ? <p className="muted">{t("plugins.confirmPull")}</p> : null}
               <div className="plugins-confirm-actions">
-                <button type="button" className="primary" disabled={installing} onClick={onInstall}>
+                <button type="button" className="primary" disabled={installing} onClick={() => onInstall(version)}>
                   {installing ? t("plugins.installing") : row.hasUpdate ? t("plugins.update") : t("plugins.install")}
                 </button>
                 <button type="button" className="ghost" onClick={() => onConfirm(null)}>{t("plugins.cancel")}</button>
@@ -712,7 +806,20 @@ function PluginDetail({
         ) : null}
 
         {tab === "changes" ? (
-          catalog && catalog.changes.length > 0 ? (
+          releases.some((release) => release.changelog) ? (
+            <ol className="plugins-changes">
+              {releases.map((release) => (
+                <li key={release.version}>
+                  <span className="plugins-change-date">{release.version}</span>
+                  <span>
+                    {release.changelog}
+                    {release.restart === "restart_kernel" ? ` · ${t("plugins.needsRestart")}` : ""}
+                    {release.data_version != null ? ` · ${t("plugins.migratesData")}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          ) : catalog && catalog.changes.length > 0 ? (
             <ol className="plugins-changes">
               {catalog.changes.map((change) => (
                 <li key={change.commit}>
@@ -828,8 +935,11 @@ function groupRows(
   };
   for (const row of rows) {
     if (tab === "installed") {
-      if (row.entry?.uninstalled) add(t("plugins.groupRetained"), row);
-      else if (row.entry?.enabled) add(t("plugins.groupEnabled"), row);
+      if (row.entry?.source.type === "builtin") add(t("plugins.groupBuiltin"), row);
+      else if (row.entry?.uninstalled) add(t("plugins.groupRetained"), row);
+      else if (row.entry?.source.mode === "link" || row.entry?.source.type === "directory" || row.entry?.source.type === "env") {
+        add(t("plugins.groupDirectory"), row);
+      } else if (row.entry?.enabled) add(t("plugins.groupEnabled"), row);
       else add(t("plugins.groupDisabled"), row);
       continue;
     }
@@ -882,6 +992,9 @@ function rowState(row: Row): string {
   if (row.hasUpdate) return "update";
   if (row.entry && !row.entry.uninstalled && !row.entry.enabled) return "disabled";
   if (row.installed) return "installed";
+  if (row.catalog && row.catalog.releases.length > 0 && !row.catalog.releases.some((release) => release.compatible)) {
+    return "incompatible";
+  }
   return "available";
 }
 
@@ -890,6 +1003,7 @@ function rowStateLabel(row: Row, t: (key: MessageKey) => string): string {
     case "update": return t("plugins.update");
     case "disabled": return t("plugins.statusDisabled");
     case "installed": return t("plugins.installedAction");
+    case "incompatible": return row.catalog?.releases.find((release) => release.note)?.note ?? t("plugins.incompatible");
     default: return t("plugins.install");
   }
 }

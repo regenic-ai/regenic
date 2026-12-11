@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@regenic/connector-contract": "workspace:*",
+    "@regenic/plugin-manager": "workspace:*",
     "pg": "^8.13.1"
   },
   "devDependencies": {

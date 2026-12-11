@@ -271,9 +271,19 @@
   color: var(--on-accent);
 }
 
-.plugins-row-state.disabled {
+.plugins-row-state.disabled,
+.plugins-row-state.incompatible {
   background: var(--wash-6);
   color: var(--subtle);
+}
+
+.plugins-version-picker select,
+.plugins-update-all {
+  margin: 8px 0;
+}
+
+.plugins-update-all {
+  padding: 0 12px;
 }
 
 .plugins-icon {

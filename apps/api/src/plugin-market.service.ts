@@ -10,20 +10,23 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
+import { BUILTIN_CONNECTOR_SPECS } from "@regenic/connector-host";
 import {
+  DIVERGENCE_NOTICE,
   mergeCatalogs,
+  noteLocalDivergence,
   parseCatalog,
   type Catalog,
   type CatalogPlugin,
   type CatalogSource,
 } from "@regenic/plugin-manager";
-import {
-  ConnectorMarketService,
-  type ConnectorMarketItem,
-} from "./connector-market.service";
-import { NPM_REGISTRY_ORIGIN } from "./connector-market-installer";
+
+import { ConnectorMarketService } from "./connector-market.service";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
+
+const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
+const BUILTIN_MARKET_IDS = new Set<string>(BUILTIN_CONNECTOR_SPECS);
 
 const GIT_TIMEOUT_MS = 20_000;
 const BUILD_TIMEOUT_MS = 180_000;
@@ -36,6 +39,11 @@ export interface MarketRelease {
   published_at: string | null;
   compatible: boolean;
   note: string | null;
+  changelog: string | null;
+  restart: string | null;
+  data_version: number | null;
+  rollback: "safe" | "backup_required" | "blocked";
+  channel: "stable" | "beta";
 }
 
 export interface MarketChange {
@@ -71,7 +79,7 @@ interface SourcesFile {
   directories: string[];
   /** User-added market JSON sources, in the order they were added. */
   markets?: MarketSourceConfig[];
-  /** Linked installs already moved to their market release; never moved twice. */
+  /** Older files recorded a one-time move. Opening the catalog no longer replaces a directory link. */
   moved_to_market?: string[];
 }
 
@@ -103,9 +111,6 @@ export class PluginMarketService {
   private readonly restartNeeded = new Set<string>();
   private readonly history = new Map<string, { at: number; changes: MarketChange[]; behind: number }>();
   private readonly marketEntries = new Map<string, CatalogPlugin>();
-  private migrated = false;
-  private movingLinks = false;
-
   constructor(
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
@@ -117,7 +122,6 @@ export class PluginMarketService {
     plugins: MarketPlugin[];
     sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string }>;
   }> {
-    await this.migrateLegacyMarketDirs(env);
     const seen = new Set<string>();
     const plugins: MarketPlugin[] = [];
     const sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string }> = [];
@@ -129,19 +133,23 @@ export class PluginMarketService {
     for (const config of (await this.readSources(env)).markets ?? []) {
       await this.loadMarket(config, "user", catalogs, sources);
     }
-    try {
-      const market = await this.npmMarket.getMarket(refresh, env);
-      if (market.configured) {
-        const source: CatalogSource = { id: "official", label: market.title ?? "npm", rank: "official" };
-        catalogs.push(parseCatalog(format1Of(market.title ?? "npm", market.connectors), source));
+    if (env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() !== "off") {
+      try {
+        const document = await this.npmMarket.readIndexDocument(refresh, env);
+        const source: CatalogSource = {
+          id: "official",
+          label: catalogTitle(document) ?? "npm",
+          rank: "official",
+        };
+        catalogs.push(officialPluginCatalog(document, source));
         sources.push({ type: "npm", label: source.label });
+      } catch (error) {
+        sources.push({
+          type: "npm",
+          label: "npm",
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
-    } catch (error) {
-      sources.push({
-        type: "npm",
-        label: "npm",
-        error: error instanceof Error ? error.message : String(error),
-      });
     }
     this.marketEntries.clear();
     for (const entry of mergeCatalogs(catalogs)) {
@@ -162,9 +170,6 @@ export class PluginMarketService {
         }
       }
     }
-    void this.moveLinkedToMarket(env).catch((error: unknown) => {
-      console.warn("regenic plugins: moving linked installs to the market failed", error);
-    });
     return { plugins, sources };
   }
 
@@ -204,6 +209,7 @@ export class PluginMarketService {
     const notes = [await pullLatest(directory), await buildPackage(directory)];
     this.history.delete(directory);
     const entry = await this.plugins.installDirectory(directory, "link");
+    await this.markLocalDivergence(env);
     return this.finish(id, entry.version, before, notes.filter(Boolean));
   }
 
@@ -238,7 +244,7 @@ export class PluginMarketService {
       name: id,
       version: release.version,
       integrity: release.integrity,
-      registries: parseRegistries(env.REGENIC_NPM_REGISTRIES),
+      registries: (await this.readSources(env)).registries ?? parseRegistries(env.REGENIC_NPM_REGISTRIES),
       credentials: { npmrc: await readUserNpmrc(env) },
       stagingRoot: path.join(pluginDir, ".staging"),
     }).catch((error: unknown) => {
@@ -251,51 +257,10 @@ export class PluginMarketService {
         type: "npm",
         registry: staged.registry,
       });
+      await this.markLocalDivergence(env);
       return this.finish(id, installed.pending?.to ?? installed.version, before, []);
     } finally {
       await rm(path.dirname(staged.directory), { recursive: true, force: true });
-    }
-  }
-
-  /**
-   * Plugins that were linked to a source checkout before they were published
-   * move once to the market release, like any other market install. Later
-   * links made on purpose (development mode) are left alone.
-   */
-  private async moveLinkedToMarket(env: NodeJS.ProcessEnv): Promise<void> {
-    if (this.movingLinks) {
-      return;
-    }
-    this.movingLinks = true;
-    try {
-      const file = await this.readSources(env);
-      const moved = new Set(file.moved_to_market ?? []);
-      const state = await this.plugins.managedState();
-      const entries = state.plugins as Record<string, {
-        version?: string;
-        source?: { type?: string; mode?: string };
-        uninstalled?: boolean;
-      }>;
-      for (const [id, entry] of Object.entries(entries)) {
-        if (moved.has(id) || entry.uninstalled || entry.source?.type !== "directory" || entry.source.mode !== "link") {
-          continue;
-        }
-        const market = this.marketEntries.get(id);
-        if (!market || market.source.rank !== "official" || !market.publisher.official) {
-          continue;
-        }
-        try {
-          await this.installFromMarket(id, undefined, entry, env);
-          moved.add(id);
-        } catch (error) {
-          console.warn(`regenic plugins: cannot move ${id} to its market release`, error);
-        }
-      }
-      if (moved.size !== (file.moved_to_market ?? []).length) {
-        await this.writeSources({ ...file, moved_to_market: [...moved].sort() }, env);
-      }
-    } finally {
-      this.movingLinks = false;
     }
   }
 
@@ -427,6 +392,11 @@ export class PluginMarketService {
         published_at: changes[0]?.date ?? null,
         compatible: true,
         note: null,
+        changelog: null,
+        restart: null,
+        data_version: null,
+        rollback: "safe",
+        channel: "stable",
       }],
       changes,
       behind,
@@ -467,32 +437,67 @@ export class PluginMarketService {
     return file.directories.filter((item) => existsSync(item));
   }
 
-  private sourcesPath(env: NodeJS.ProcessEnv): string | null {
-    const dir = this.plugins.managedPluginDirectory(env);
-    return dir ? path.join(dir, "sources.json") : null;
+  private async markLocalDivergence(env: NodeJS.ProcessEnv): Promise<void> {
+    const file = this.sourcesPath(env);
+    if (!file || !existsSync(file)) return;
+    const parsed = JSON.parse(await readFile(file, "utf8")) as Parameters<typeof noteLocalDivergence>[0];
+    if (parsed.mode !== "authoritative") return;
+    const next = noteLocalDivergence(parsed);
+    next.plugins = parsed.plugins;
+    await writeFile(file, `${JSON.stringify({ ...next, divergence_notice: DIVERGENCE_NOTICE }, null, 2)}\n`);
   }
 
-  private async readSources(env: NodeJS.ProcessEnv): Promise<SourcesFile & { removed?: string[] }> {
+  private sourcesPath(env: NodeJS.ProcessEnv): string | null {
+    const dir = this.plugins.managedPluginDirectory(env);
+    return dir ? path.join(dir, "regenic-plugins.json") : null;
+  }
+
+  private async readSources(env: NodeJS.ProcessEnv): Promise<SourcesFile & { removed?: string[]; registries?: ReturnType<typeof parseRegistries> }> {
     const file = this.sourcesPath(env);
     if (!file) {
       return { directories: [] };
     }
+    await this.importLegacySources(file);
     try {
-      const parsed = JSON.parse(await readFile(file, "utf8")) as Partial<SourcesFile & { removed: string[] }>;
+      const parsed = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+      const catalogs = Array.isArray(parsed.catalogs) ? parsed.catalogs.filter((item): item is string => typeof item === "string") : [];
+      const markets = Array.isArray(parsed.markets)
+        ? parsed.markets.filter((item): item is MarketSourceConfig =>
+            Boolean(item) && typeof item === "object" && typeof (item as MarketSourceConfig).id === "string" && typeof (item as MarketSourceConfig).url === "string")
+        : catalogs.map((url, index) => ({ id: `catalog-${index + 1}`, url }));
       return {
-        directories: Array.isArray(parsed.directories) ? parsed.directories.filter((item) => typeof item === "string") : [],
-        removed: Array.isArray(parsed.removed) ? parsed.removed.filter((item) => typeof item === "string") : [],
-        markets: Array.isArray(parsed.markets)
-          ? parsed.markets.filter((item): item is MarketSourceConfig =>
-              Boolean(item) && typeof item.id === "string" && typeof item.url === "string")
-          : [],
+        directories: Array.isArray(parsed.directories) ? parsed.directories.filter((item): item is string => typeof item === "string") : [],
+        removed: Array.isArray(parsed.removed) ? parsed.removed.filter((item): item is string => typeof item === "string") : [],
+        markets,
         moved_to_market: Array.isArray(parsed.moved_to_market)
-          ? parsed.moved_to_market.filter((item) => typeof item === "string")
+          ? parsed.moved_to_market.filter((item): item is string => typeof item === "string")
           : [],
+        registries: registriesFrom(parsed.registries, env),
       };
     } catch {
-      return { directories: [] };
+      return { directories: [], registries: parseRegistries(env.REGENIC_NPM_REGISTRIES) };
     }
+  }
+
+  private async importLegacySources(manifestPath: string): Promise<void> {
+    const legacy = path.join(path.dirname(manifestPath), "sources.json");
+    if (existsSync(manifestPath) || !existsSync(legacy)) return;
+    const parsed = JSON.parse(await readFile(legacy, "utf8")) as SourcesFile & { removed?: string[] };
+    const document = {
+      format: 1,
+      mode: "record",
+      source: null,
+      registries: { npm: { url: NPM_REGISTRY_ORIGIN, scopes: [] } },
+      catalogs: (parsed.markets ?? []).map((item) => item.url),
+      directories: Array.isArray(parsed.directories) ? parsed.directories : [],
+      removed: parsed.removed ?? [],
+      moved_to_market: parsed.moved_to_market ?? [],
+      plugins: {},
+      lock: {},
+    };
+    await mkdir(path.dirname(manifestPath), { recursive: true });
+    await writeFile(manifestPath, `${JSON.stringify(document, null, 2)}\n`);
+    await rm(legacy, { force: true });
   }
 
   private async writeSources(value: SourcesFile & { removed?: string[] }, env: NodeJS.ProcessEnv): Promise<void> {
@@ -500,40 +505,33 @@ export class PluginMarketService {
     if (!file) {
       return;
     }
+    let previous: Record<string, unknown> = {};
+    try {
+      previous = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    } catch {
+      previous = {};
+    }
+    const catalogs = (value.markets ?? []).map((item) => item.url);
+    const document = {
+      format: 1,
+      mode: previous.mode === "authoritative" ? "authoritative" : "record",
+      source: previous.source ?? null,
+      diverged: previous.diverged === true,
+      divergence_notice: typeof previous.divergence_notice === "string" ? previous.divergence_notice : undefined,
+      registries: isRecord(previous.registries) ? previous.registries : registriesDocument(env),
+      catalogs,
+      directories: value.directories,
+      removed: value.removed ?? [],
+      moved_to_market: value.moved_to_market ?? [],
+      plugins: isRecord(previous.plugins) ? previous.plugins : {},
+      lock: isRecord(previous.lock) ? previous.lock : {},
+    };
     await mkdir(path.dirname(file), { recursive: true });
     const temp = `${file}.${process.pid}.tmp`;
-    await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`);
+    await writeFile(temp, `${JSON.stringify(document, null, 2)}\n`);
     await rename(temp, file);
   }
 
-  /** Old `market-*` installs move once into the new versioned layout. */
-  private async migrateLegacyMarketDirs(env: NodeJS.ProcessEnv): Promise<void> {
-    if (this.migrated) {
-      return;
-    }
-    const dir = this.plugins.managedPluginDirectory(env);
-    const state = await this.plugins.managedState();
-    if (!dir || !state.available || !existsSync(dir)) {
-      return;
-    }
-    this.migrated = true;
-    for (const name of readdirSync(dir)) {
-      if (!/^market-[0-9a-f]{24}$/u.test(name)) {
-        continue;
-      }
-      const legacy = path.join(dir, name);
-      const marker = path.join(legacy, ".regenic-market-install.json");
-      if (!existsSync(marker)) {
-        continue;
-      }
-      try {
-        await this.plugins.installDirectory(legacy, "copy", { type: "npm", registry: NPM_REGISTRY_ORIGIN });
-        await rename(legacy, path.join(dir, `.migrated-${name}`));
-      } catch (error) {
-        console.warn(`regenic plugins: cannot migrate ${name}`, error);
-      }
-    }
-  }
 }
 
 /** Reads one locked or user market JSON (https URL or local file). */
@@ -568,26 +566,48 @@ function lockedMarkets(env: NodeJS.ProcessEnv): MarketSourceConfig[] {
   }
 }
 
-function format1Of(title: string, connectors: ConnectorMarketItem[]): Record<string, unknown> {
-  return {
-    format: 1,
-    title,
-    connectors: connectors.map((connector) => ({
-      ...connector,
-      versions: connector.versions.map((release) => ({
-        version: release.version,
-        published_at: release.published_at,
-        engines_regenic: release.engines_regenic,
-        integrity: release.integrity,
-        driver_exports: release.driver_exports,
-        executor_exports: release.executor_exports,
-      })),
-    })),
-  };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function registriesDocument(env: NodeJS.ProcessEnv): Record<string, { url: string; scopes: string[] }> {
+  const parsed = parseRegistries(env.REGENIC_NPM_REGISTRIES);
+  return Object.fromEntries(parsed.map((item) => [item.id, { url: item.url, scopes: item.scopes }]));
+}
+
+function registriesFrom(value: unknown, env: NodeJS.ProcessEnv): ReturnType<typeof parseRegistries> {
+  if (!isRecord(value) || Object.keys(value).length === 0) {
+    return parseRegistries(env.REGENIC_NPM_REGISTRIES);
+  }
+  return parseRegistries(JSON.stringify(value));
+}
+
+function catalogTitle(document: unknown): string | null {
+  if (!document || typeof document !== "object" || Array.isArray(document)) return null;
+  const title = (document as { title?: unknown }).title;
+  return typeof title === "string" && title.trim() ? title : null;
+}
+
+/** The plugin page reads format 2 directly. Packages compiled into the kernel are not offered again. */
+export function officialPluginCatalog(document: unknown, source: CatalogSource): Catalog {
+  const catalog = parseCatalog(document, source);
+  catalog.plugins = catalog.plugins.filter((plugin) => !BUILTIN_MARKET_IDS.has(plugin.id));
+  return catalog;
 }
 
 function versionCompatible(engines: Record<string, string>): boolean {
   return !engines.connector_protocol || engines.connector_protocol === CONNECTOR_PROTOCOL;
+}
+
+function incompatibilityNote(release: { engines: Record<string, string> }): string {
+  const protocol = release.engines.connector_protocol;
+  if (protocol && protocol !== CONNECTOR_PROTOCOL) {
+    return `需要连接器协议 ${protocol}`;
+  }
+  if (release.engines.regenic) {
+    return `需要 Regenic ${release.engines.regenic}`;
+  }
+  return "不支持这台机器的系统";
 }
 
 function catalogPlugin(entry: CatalogPlugin): MarketPlugin {
@@ -602,14 +622,20 @@ function catalogPlugin(entry: CatalogPlugin): MarketPlugin {
     keywords: entry.keywords,
     version: latest?.version ?? "",
     source: { type: "npm", label: entry.source.label },
-    releases: entry.versions.map((release) => ({
-      version: release.version,
-      published_at: release.published_at,
-      compatible: versionCompatible(release.engines),
-      note: versionCompatible(release.engines)
-        ? release.changelog_md
-        : `需要连接器协议 ${release.engines.connector_protocol}`,
-    })),
+    releases: entry.versions.map((release) => {
+      const compatible = versionCompatible(release.engines);
+      return {
+        version: release.version,
+        published_at: release.published_at,
+        compatible,
+        note: compatible ? null : incompatibilityNote(release),
+        changelog: release.changelog_md,
+        restart: release.restart,
+        data_version: release.data_version,
+        rollback: release.rollback,
+        channel: release.channel,
+      };
+    }),
     changes: [],
     behind: 0,
     homepage: entry.homepage,

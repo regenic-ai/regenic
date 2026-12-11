@@ -1,4 +1,5 @@
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import { connectorTrafficAllowed } from "@regenic/plugin-manager";
 import {
   ChannelDriverRegistry,
   DueWorkClaimLimiter,
@@ -304,7 +305,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     const installations = await this.runtime.requireHost().get("authority")
       .listInstallations(this.runtime.orgId());
     for (const installation of installations) {
-      if (installation.status !== "enabled") {
+      if (!connectorTrafficAllowed(installation)) {
         continue;
       }
       try {
@@ -1018,7 +1019,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       if (path === "/v1/me/engine") {
         const installations = await store.listInstallations(this.runtime.orgId());
         for (const installation of installations) {
-          if (installation.status !== "enabled") {
+          if (!connectorTrafficAllowed(installation)) {
             continue;
           }
           const driver = this.drivers.get(installation.connector_type);
@@ -1050,7 +1051,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       if (
         !installation ||
         installation.org_id !== this.runtime.orgId() ||
-        installation.status !== "enabled"
+        !connectorTrafficAllowed(installation)
       ) {
         return false;
       }

@@ -13,15 +13,11 @@ import {
 } from "@regenic/domain";
 import {
   ensurePluginDirectory,
-  beginMarketVersionChange,
   listPluginInventory,
   loadNewExtraPlugins,
-  marketVersionHistory,
-  markMarketVersionChangePending,
-  markMarketPluginRemovalPending,
+  UNLOADED_CONNECTOR_REGISTRATION,
   resolvePluginDirectory,
   retryMarketPluginRegistration as retryPluginRegistration,
-  type MarketVersionChange,
 } from "./channel-plugins";
 import { loadEnv } from "@regenic/config";
 import {
@@ -104,6 +100,11 @@ export class PersonalPluginService implements OnModuleDestroy {
     this.reload();
   }
 
+  async rollbackManaged(id: string) {
+    await this.requireManaged().rollback(id);
+    this.reload();
+  }
+
   async uninstallManaged(id: string, purge: boolean) {
     const runtime = this.runtime(id);
     await this.requireManaged().uninstall(id, purge);
@@ -113,10 +114,10 @@ export class PersonalPluginService implements OnModuleDestroy {
   async setManagedEnabled(id: string, enabled: boolean) {
     const runtime = this.runtime(id);
     const entry = await this.requireManaged().setEnabled(id, enabled);
-    if (!enabled) {
-      this.retireDrivers(runtime?.connector_types ?? []);
-    } else {
+    if (enabled) {
       this.reload();
+    } else {
+      this.retireDrivers(runtime?.connector_types ?? []);
     }
     return entry;
   }
@@ -212,7 +213,9 @@ export class PersonalPluginService implements OnModuleDestroy {
     const registeredDriverTypes = result?.registeredDriverTypes ?? [];
     const executorSources = result?.executorSources ?? [];
     const registeredExecutorSources = result?.registeredExecutorSources ?? [];
-    const registered = plugin?.status === "loaded" &&
+    const needsRestart = driverTypes.some((type) => this.drivers.isRetired(type));
+    const registered = !needsRestart &&
+      plugin?.status === "loaded" &&
       !plugin.error &&
       driverTypes.length > 0 &&
       registeredDriverTypes.length === driverTypes.length &&
@@ -228,8 +231,10 @@ export class PersonalPluginService implements OnModuleDestroy {
       registered_executor_sources: registeredExecutorSources,
       error: registered
         ? null
-        : plugin?.error ??
-          "One or more connector types or executor sources are already registered by another plugin.",
+        : needsRestart
+          ? UNLOADED_CONNECTOR_REGISTRATION
+          : plugin?.error ??
+            "One or more connector types or executor sources are already registered by another plugin.",
     };
   }
 
@@ -237,32 +242,6 @@ export class PersonalPluginService implements OnModuleDestroy {
     for (const connectorType of connectorTypes) {
       this.drivers.retire(connectorType);
     }
-  }
-
-  markMarketRemovalPending(
-    packageName: string,
-    env: NodeJS.ProcessEnv = process.env,
-  ): string[] {
-    const connectorTypes = markMarketPluginRemovalPending(packageName, env);
-    this.retireDrivers(connectorTypes);
-    return connectorTypes;
-  }
-
-  marketVersionHistory(packageName: string, env: NodeJS.ProcessEnv = process.env) {
-    const directory = ensurePluginDirectory(env);
-    return directory ? marketVersionHistory(packageName, directory) : [];
-  }
-
-  beginMarketVersionChange(
-    change: MarketVersionChange,
-    env: NodeJS.ProcessEnv = process.env,
-  ): void {
-    beginMarketVersionChange(change, env);
-    markMarketVersionChangePending(
-      change.package_name,
-      change.to_version,
-      change.operation,
-    );
   }
 
   reload(env: NodeJS.ProcessEnv = process.env) {
@@ -277,6 +256,9 @@ export class PersonalPluginService implements OnModuleDestroy {
       console.info(
         `regenic extra connector: loaded ${loaded.drivers.join(", ") || "—"} / ${loaded.executors.join(", ") || "—"}`,
       );
+    }
+    if (loaded.retiredDrivers.length > 0) {
+      console.info(`regenic extra connector: ${UNLOADED_CONNECTOR_REGISTRATION} (${loaded.retiredDrivers.join(", ")})`);
     }
     return {
       loaded_drivers: loaded.drivers,

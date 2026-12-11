@@ -53,3 +53,29 @@ export {
   type SourceRank,
 } from "./catalog";
 export { MarketBuildError, buildMarket, extractChangelog, type MarketBuildConfig } from "./market-build";
+export {
+  authorizeAppWrite,
+  forwardExtensionRequest,
+  issuePageToken,
+  pageTokenUsable,
+  permissionEnforcementLabel,
+  pluginPageOrigin,
+  proxyHeaders,
+  verifyAssertion,
+} from "./app-access";
+export {
+  DIVERGENCE_NOTICE,
+  authoritativeManifest,
+  autoUpdateDecision,
+  dependencyLockMatches,
+  hashText,
+  lockedRegistry,
+  manualUpdate,
+  noteLocalDivergence,
+  permissionAdditions,
+  permissionLabel,
+} from "./manifest-policy";
+export {
+  connectorTrafficAllowed,
+  pluginScheduleAllowed,
+} from "./plugin-pause";

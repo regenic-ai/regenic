@@ -226,6 +226,9 @@ export function extraPlugins(
  * Registers only new connector_type / executor source values.
  * Does not unload or replace a driver that is already in the registry.
  */
+export const UNLOADED_CONNECTOR_REGISTRATION =
+  "This connector was unloaded. Restart Regenic before it can be registered again.";
+
 export function loadNewExtraPlugins(
   drivers: ChannelDriverRegistry,
   executors: LocalExecutorPluginRegistry,
@@ -235,15 +238,21 @@ export function loadNewExtraPlugins(
   executors: string[];
   registeredDrivers: string[];
   registeredExecutors: string[];
+  retiredDrivers: string[];
 } {
   const addedDrivers: string[] = [];
   const addedExecutors: string[] = [];
   const registeredDrivers: string[] = [];
   const registeredExecutors: string[] = [];
+  const retiredDrivers: string[] = [];
   const extra = extraPlugins(env);
   for (const driver of extra.drivers) {
     const spec = extraDriverSpecByObject.get(driver);
     if (!spec) continue;
+    if (drivers.isRetired(driver.connector_type)) {
+      retiredDrivers.push(driver.connector_type);
+      continue;
+    }
     if (drivers.has(driver.connector_type)) {
       if (extraDriverOwnerByType.get(driver.connector_type) === spec) {
         registeredDrivers.push(driver.connector_type);
@@ -251,6 +260,10 @@ export function loadNewExtraPlugins(
       continue;
     }
     drivers.register(driver);
+    if (!drivers.has(driver.connector_type)) {
+      retiredDrivers.push(driver.connector_type);
+      continue;
+    }
     extraDriverOwnerByType.set(driver.connector_type, spec);
     addedDrivers.push(driver.connector_type);
     registeredDrivers.push(driver.connector_type);
@@ -277,6 +290,7 @@ export function loadNewExtraPlugins(
     executors: addedExecutors,
     registeredDrivers,
     registeredExecutors,
+    retiredDrivers,
   };
 }
 
@@ -307,6 +321,7 @@ export function retryMarketPluginRegistration(
   const registeredExecutorSources: string[] = [];
   for (const driver of loaded.drivers) {
     extraDriverSpecByObject.set(driver, spec);
+    if (drivers.isRetired(driver.connector_type)) continue;
     if (drivers.has(driver.connector_type)) {
       if (extraDriverOwnerByType.get(driver.connector_type) === spec) {
         registeredDriverTypes.push(driver.connector_type);
@@ -314,6 +329,7 @@ export function retryMarketPluginRegistration(
       continue;
     }
     drivers.register(driver);
+    if (!drivers.has(driver.connector_type)) continue;
     extraDriverOwnerByType.set(driver.connector_type, spec);
     registeredDriverTypes.push(driver.connector_type);
   }

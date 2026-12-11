@@ -11,6 +11,19 @@ import {
 
 const integrityOne = `sha512-${Buffer.alloc(64, 1).toString("base64")}`;
 const integrityTwo = `sha512-${Buffer.alloc(64, 2).toString("base64")}`;
+const CHANGELOG = [
+  "# Changelog",
+  "",
+  "## [1.1.0-beta.1] - 2026-02-01",
+  "",
+  "预览版本。",
+  "",
+  "## [1.0.0] - 2026-01-01",
+  "",
+  "首个版本。",
+  "",
+].join("\n");
+const changelogs = { "@regenic/connector-demo": CHANGELOG };
 
 const packument = {
   name: "@regenic/connector-demo",
@@ -81,6 +94,7 @@ describe("connector market index generator", () => {
     const index = await generateMarketIndex({
       packages: ["@regenic/connector-demo"],
       title: "Regenic connectors",
+      changelogs,
       fetchImpl: async (url, options) => {
         assert.equal(url.href, "https://registry.npmjs.org/%40regenic%2Fconnector-demo");
         assert.equal(options.headers.accept, "application/json");
@@ -89,33 +103,44 @@ describe("connector market index generator", () => {
     });
 
     assert.deepEqual(index, {
-      format: 1,
+      format: 2,
       title: "Regenic connectors",
-      connectors: [{
-        name: "@regenic/connector-demo",
-        title: "Demo",
-        description: "Demo connector",
+      registries: { npm: "https://registry.npmjs.org/" },
+      featured: [],
+      categories: [],
+      plugins: [{
+        id: "@regenic/connector-demo",
+        kind: "connector",
+        name: "Demo",
         publisher: { id: "regenic", name: "Regenic", official: true },
-        author: "Regenic",
-        homepage: "https://example.com/demo",
-        repository: "https://github.com/regenic-ai/demo",
+        summary: "Demo connector",
+        categories: [],
         keywords: ["chat", "regenic-connector"],
+        homepage: "https://example.com/demo",
         versions: [
           {
             version: "1.1.0-beta.1",
             published_at: "2026-02-01T00:00:00.000Z",
-            engines_regenic: "1.0",
+            channel: "beta",
+            engines: { connector_protocol: "1.0" },
+            restart: "restart_kernel",
+            changelog_md: "预览版本。",
+            permissions: [],
             integrity: integrityTwo,
-            driver_exports: ["demoDriver"],
-            executor_exports: [],
+            registry: "npm",
+            contributes: { drivers: ["demoDriver"], executors: [] },
           },
           {
             version: "1.0.0",
             published_at: "2026-01-01T00:00:00.000Z",
-            engines_regenic: "1.0",
+            channel: "stable",
+            engines: { connector_protocol: "1.0" },
+            restart: "restart_kernel",
+            changelog_md: "首个版本。",
+            permissions: [],
             integrity: integrityOne,
-            driver_exports: ["demoDriver"],
-            executor_exports: [],
+            registry: "npm",
+            contributes: { drivers: ["demoDriver"], executors: [] },
           },
         ],
       }],
@@ -128,6 +153,7 @@ describe("connector market index generator", () => {
     const index = await generateMarketIndex({
       packages: ["@regenic/connector-demo"],
       title: "Demo",
+      changelogs,
       fetchImpl: async (_url, options) => {
         assert.equal(options.headers.accept, "application/json");
         return Response.json(combined);
@@ -135,8 +161,8 @@ describe("connector market index generator", () => {
     });
 
     assert.deepEqual(
-      index.connectors[0].versions.find((item) => item.version === "1.0.0")
-        ?.executor_exports,
+      index.plugins[0].versions.find((item) => item.version === "1.0.0")
+        ?.contributes.executors,
       ["demoExecutor"],
     );
   });
@@ -145,6 +171,7 @@ describe("connector market index generator", () => {
     const index = await generateMarketIndex({
       packages: ["@regenic/connector-demo"],
       title: "Demo",
+      changelogs,
       fetchImpl: async (_url, options) =>
         options.headers.accept === "application/json"
           ? Response.json(packument)
@@ -159,7 +186,7 @@ describe("connector market index generator", () => {
               },
             }),
     });
-    assert.equal(index.connectors[0].versions.length, 2);
+    assert.equal(index.plugins[0].versions.length, 2);
   });
 
   it("fails closed when npm metadata is unavailable or malformed", async () => {
@@ -202,6 +229,14 @@ describe("connector market index generator", () => {
         fetchImpl: async () => Response.json(mismatchedPackage),
       }),
       /mismatched package identity/u,
+    );
+    await assert.rejects(
+      generateMarketIndex({
+        packages: ["@regenic/connector-demo"],
+        title: "Demo",
+        fetchImpl: async () => Response.json(packument),
+      }),
+      /CHANGELOG has no section for 1\.0\.0/u,
     );
   });
 

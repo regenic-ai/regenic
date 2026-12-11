@@ -159,6 +159,7 @@ export class PluginSystem {
   private readonly deleteCredentials?: (id: string) => void;
   private readonly loadTimeoutMs: number;
   private runLock: HeldLock | null = null;
+  private readonly deferredPending = new Set<string>();
   private boot: BootFile = EMPTY_BOOT();
   private kernelAlive = true;
 
@@ -183,6 +184,8 @@ export class PluginSystem {
 
   async start(role: "kernel" | "offline" = "kernel"): Promise<void> {
     await mkdir(this.pluginDir, { recursive: true });
+    await this.finishPendingUninstalls(await this.readState());
+    await this.migrateLegacyLayout();
     this.runLock = await acquireLock(lockKey(this.pluginDir, "kernel"), role);
     this.boot = await this.readBoot();
     await this.recoverJournals();
@@ -191,6 +194,8 @@ export class PluginSystem {
       await this.applyFailurePolicy(this.boot);
     }
     const state = await this.readState();
+    this.claimConnectorTypes(state);
+    await this.writeState(state);
     const pending = Object.entries(state.plugins).filter(([, entry]) => entry.pending);
     this.boot.stop = null;
     this.boot.stuck = null;
@@ -207,6 +212,7 @@ export class PluginSystem {
       await writeFile(join(this.pluginDir, ".kernel.lock"), role);
     }
     await this.activatePending(state);
+    this.deferredPending.clear();
     if (this.boot.stop) {
       return;
     }
@@ -336,6 +342,10 @@ export class PluginSystem {
     return this.withCommit(async () => {
       const state = await this.readState();
       const current = state.plugins[manifest.id];
+      const dropped = (current?.connector_types ?? []).filter((type) => !manifest.connectorTypes.includes(type));
+      if (current && !current.uninstalled && dropped.length > 0 && (this.installations?.(manifest.id) ?? 0) > 0) {
+        throw new PluginError("type_in_use", "新版本去掉了一个仍有实例的类型");
+      }
       const installedAt = this.now().toISOString();
       if (mode === "copy") {
         const replacingLiveCopy = Boolean(
@@ -377,6 +387,7 @@ export class PluginSystem {
         }
         state.plugins[manifest.id] = entry;
         if (mode === "copy") {
+          entry.integrity = await contentIntegrity(this.versionDir(manifest.id, manifest.version));
           await this.pointCurrent(manifest.id, manifest.version);
         }
         if (manifest.kind === "connector" || manifest.kind === "executor") {
@@ -385,7 +396,7 @@ export class PluginSystem {
           if (this.runLock) {
             this.boot.attempt_open = true;
             this.boot.phase = "ready";
-            this.boot.ready_at_ms = this.boot.ready_at_ms ?? this.now().getTime();
+            this.boot.ready_at_ms = this.now().getTime();
           }
           await this.writeBoot(this.boot);
         }
@@ -397,7 +408,11 @@ export class PluginSystem {
         await this.writeState(state);
         return current;
       }
-      if (current.version === manifest.version && mode === "link") {
+      if (
+        current.version === manifest.version
+        && mode === "link"
+        && current.source.mode === "link"
+      ) {
         current.source = sourceRecord;
         await this.writeState(state);
         return current;
@@ -406,21 +421,22 @@ export class PluginSystem {
         await this.discardPendingCopy(manifest.id, current);
         delete current.pending;
       }
-      const previousSource = current.source.mode === "link"
-        ? { ...current.source }
-        : current.pending?.previous_source;
+      const previousSource = current.pending?.previous_source ?? { ...current.source };
       current.pending = {
         action: "update",
         to: manifest.version,
         restart: effectiveRestart(manifest.kind, manifest.restart),
-        ...(previousSource ? { previous_source: previousSource } : {}),
+        previous_source: previousSource,
       };
       current.rollback = manifest.rollback;
       current.source = sourceRecord;
+      if (mode === "copy") {
+        current.integrity = await contentIntegrity(this.versionDir(manifest.id, manifest.version));
+      }
       const hot = current.pending.restart === "none" && this.runLock !== null;
       await this.writeJournal({
         plugin_id: manifest.id,
-        phase: hot ? "loaded" : "staged",
+        phase: "staged",
         from_version: current.version,
         to_version: manifest.version,
         from_data_version: this.versions.get(manifest.id),
@@ -428,12 +444,23 @@ export class PluginSystem {
         rollback: manifest.rollback,
       });
       if (hot) {
+        try {
+          await this.invokeLoad(manifest.id, current, manifest.version);
+        } catch {
+          await this.writeState(state);
+          return current;
+        }
+        const journal = await this.readJournal(manifest.id);
+        if (journal) {
+          journal.phase = "loaded";
+          await this.writeJournal(journal);
+        }
         this.boot.recent = this.boot.recent.filter((item) => item.id !== manifest.id);
         this.boot.recent.push({ id: manifest.id, from: current.version, to: manifest.version });
         this.boot.round_had_pending = true;
         this.boot.attempt_open = true;
         this.boot.phase = "ready";
-        this.boot.ready_at_ms = this.boot.ready_at_ms ?? this.now().getTime();
+        this.boot.ready_at_ms = this.now().getTime();
         await this.writeBoot(this.boot);
       }
       await this.writeState(state);
@@ -523,12 +550,10 @@ export class PluginSystem {
       if (entry.kind !== "connector" && entry.kind !== "executor") {
         continue;
       }
-      if (entry.source.mode === "link" && entry.source.path) {
-        paths.push(entry.source.path);
-        continue;
+      const directory = runningPluginDirectory(this.pluginDir, id, entry);
+      if (directory) {
+        paths.push(directory);
       }
-      const version = entry.version;
-      paths.push(this.versionDir(id, version));
     }
     return paths;
   }
@@ -707,6 +732,7 @@ export class PluginSystem {
     const versionDir = entry.pending?.to ? this.versionDir(id, entry.pending.to) : "";
     const stagedOverLive = Boolean(
       entry.pending?.previous_source?.mode === "link"
+      || (entry.source.mode === "link" && entry.pending?.previous_source?.mode === "copy")
       || (entry.pending?.to === entry.version && versionDir && await this.pathExists(`${versionDir}.previous`)),
     );
     if (stagedOverLive) {
@@ -766,10 +792,11 @@ export class PluginSystem {
     return { installable: true };
   }
 
-  close(): void {
+  close(): Promise<void> {
     this.versions.close();
-    void this.runLock?.release();
+    const pending = this.runLock?.release() ?? Promise.resolve();
     this.runLock = null;
+    return pending;
   }
 
   private async activatePending(state: StateFile): Promise<void> {
@@ -782,7 +809,7 @@ export class PluginSystem {
         continue;
       }
       const journal = await this.readJournal(id);
-      const target = entry.pending?.to ?? entry.version;
+      const target = this.deferredPending.has(id) ? entry.version : (entry.pending?.to ?? entry.version);
       const manifest = await this.manifestOf(id, entry, target);
       if (!manifest) {
         continue;
@@ -1343,6 +1370,134 @@ export class PluginSystem {
     return Boolean(entry && !entry.uninstalled);
   }
 
+  private async migrateLegacyLayout(): Promise<void> {
+    await this.moveInsightsData();
+    await this.finishMarketTransactions();
+    const names = await readdir(this.pluginDir).catch(() => [] as string[]);
+    for (const name of names) {
+      if (!/^market-[0-9a-f]{24}$/u.test(name)) continue;
+      await this.adoptMarketDirectory(join(this.pluginDir, name));
+    }
+  }
+
+  private async moveInsightsData(): Promise<void> {
+    const encoded = encodePluginId("@bioby/regenic-insights");
+    const pairs: Array<[string, string]> = [
+      [join(this.dataRoot, "extensions", "bioby.insights"), join(this.dataRoot, "extensions", encoded)],
+      [join(this.dataRoot, "bioby.insights"), join(this.dataRoot, encoded)],
+    ];
+    for (const [source, destination] of pairs) {
+      if (!(await directoryExists(source)) || source === destination) continue;
+      if (!(await directoryExists(destination))) {
+        await mkdir(dirname(destination), { recursive: true });
+        await rename(source, destination);
+      }
+    }
+  }
+
+  private async finishMarketTransactions(): Promise<void> {
+    const names = await readdir(this.pluginDir).catch(() => [] as string[]);
+    for (const name of names) {
+      if (!name.startsWith(".regenic-market-transaction-") || !name.endsWith(".json")) continue;
+      const transactionPath = join(this.pluginDir, name);
+      const raw = JSON.parse(await readFile(transactionPath, "utf8")) as { to_version?: string };
+      const stage = join(this.pluginDir, name.replace(".regenic-market-transaction-", ".regenic-market-stage-").replace(/\.json$/u, ""));
+      const stagedVersion = await packageVersion(stage);
+      if (stagedVersion && stagedVersion === raw.to_version) {
+        await this.adoptMarketDirectory(stage);
+      } else {
+        await rm(stage, { recursive: true, force: true });
+      }
+      await rm(transactionPath, { force: true });
+    }
+    for (const name of await readdir(this.pluginDir).catch(() => [] as string[])) {
+      if (name.startsWith(".regenic-market-stage-")) {
+        await rm(join(this.pluginDir, name), { recursive: true, force: true });
+      }
+    }
+  }
+
+  private async adoptMarketDirectory(directory: string, extra: { pendingTo?: string } = {}): Promise<void> {
+    const manifest = await readManifest(directory).catch(() => null);
+    if (!manifest) return;
+    const statusPath = join(directory, ".regenic-legacy.json");
+    const status = await readFile(statusPath, "utf8")
+      .then((text) => JSON.parse(text) as { status?: string; to_version?: string })
+      .catch(() => null);
+    const pendingTo = extra.pendingTo ?? (status?.status === "update_pending" || status?.status === "rollback_pending" ? status.to_version : undefined);
+    const stagedPath = join(directory, "staged");
+    if (pendingTo && await directoryExists(stagedPath)) {
+      const stagedDest = this.versionDir(manifest.id, pendingTo);
+      if (!(await directoryExists(stagedDest))) {
+        await mkdir(dirname(stagedDest), { recursive: true });
+        await rename(stagedPath, stagedDest);
+      } else {
+        await rm(stagedPath, { recursive: true, force: true });
+      }
+    }
+    const versionDir = this.versionDir(manifest.id, manifest.version);
+    if (!(await directoryExists(versionDir))) {
+      await mkdir(dirname(versionDir), { recursive: true });
+      await rename(directory, versionDir);
+    } else {
+      await rm(directory, { recursive: true, force: true });
+    }
+    const state = await this.readState();
+    const existing = state.plugins[manifest.id];
+    const entry: PluginEntry = existing ?? {
+      version: manifest.version,
+      enabled: true,
+      kind: manifest.kind,
+      source: { type: "npm", mode: "copy" },
+      installed_at: this.now().toISOString(),
+      data_version: manifest.dataVersion,
+      rollback: manifest.rollback,
+      connector_types: manifest.connectorTypes,
+    };
+    if (status?.status === "uninstall_pending") {
+      entry.pending = { action: "uninstall", restart: "restart_kernel" };
+      this.deferredPending.add(manifest.id);
+    } else if (pendingTo && pendingTo !== entry.version) {
+      entry.pending = { action: "update", to: pendingTo, restart: "restart_kernel" };
+      entry.version = manifest.version;
+      this.deferredPending.add(manifest.id);
+    } else if (!existing) {
+      entry.version = manifest.version;
+    }
+    state.plugins[manifest.id] = entry;
+    await this.writeState(state);
+    await this.pointCurrent(manifest.id, entry.version);
+  }
+
+  private async finishPendingUninstalls(state: StateFile): Promise<void> {
+    for (const [id, entry] of Object.entries(state.plugins)) {
+      if (entry.pending?.action !== "uninstall") continue;
+      await rm(this.pluginCodeDir(id), { recursive: true, force: true });
+      entry.uninstalled = true;
+      entry.enabled = false;
+      entry.status = "已卸载但保留数据";
+      delete entry.pending;
+    }
+    await this.writeState(state);
+  }
+
+  private claimConnectorTypes(state: StateFile): void {
+    const owner = new Map<string, string>();
+    for (const id of Object.keys(state.plugins).sort()) {
+      const entry = state.plugins[id];
+      if (!entry.enabled || entry.uninstalled) continue;
+      for (const type of entry.connector_types ?? []) {
+        const first = owner.get(type);
+        if (first) {
+          entry.enabled = false;
+          entry.status = `类型 ${type} 已由 ${first} 注册`;
+        } else {
+          owner.set(type, id);
+        }
+      }
+    }
+  }
+
   private pluginCodeDir(id: string): string {
     return join(this.pluginDir, encodePluginId(id));
   }
@@ -1489,6 +1644,20 @@ async function containsNativeModule(directory: string): Promise<boolean> {
   return false;
 }
 
+async function directoryExists(directory: string): Promise<boolean> {
+  const stat = await lstat(directory).catch(() => null);
+  return Boolean(stat && !stat.isSymbolicLink() && stat.isDirectory());
+}
+
+async function packageVersion(directory: string): Promise<string | null> {
+  try {
+    const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as { version?: string };
+    return typeof manifest.version === "string" ? manifest.version : null;
+  } catch {
+    return null;
+  }
+}
+
 export function encodePluginId(id: string): string {
   return id.replace(/\//g, "__");
 }
@@ -1504,6 +1673,36 @@ export function resolvePluginDataRoot(env: NodeJS.ProcessEnv, pluginDir: string)
     return join(dirname(database), "extensions");
   }
   return join(pluginDir, "..", "extensions");
+}
+
+export async function contentIntegrity(directory: string): Promise<string> {
+  const files: string[] = [];
+  await collectFiles(directory, directory, files);
+  files.sort();
+  const hash = createHash("sha512");
+  for (const rel of files) {
+    hash.update(rel);
+    hash.update("\0");
+    hash.update(await readFile(join(directory, rel)));
+    hash.update("\0");
+  }
+  return `sha512-${hash.digest("base64")}`;
+}
+
+async function collectFiles(root: string, directory: string, files: string[]): Promise<void> {
+  for (const name of await readdir(directory)) {
+    if (name === "node_modules" || name === ".git" || name.endsWith(".previous") || name.endsWith(".incoming")) {
+      continue;
+    }
+    const full = join(directory, name);
+    const stat = await lstat(full);
+    if (stat.isSymbolicLink()) continue;
+    if (stat.isDirectory()) {
+      await collectFiles(root, full, files);
+      continue;
+    }
+    files.push(relative(root, full));
+  }
 }
 
 export async function directoryFingerprint(directory: string): Promise<string> {
@@ -1532,6 +1731,40 @@ async function walk(root: string, directory: string, files: string[]): Promise<v
   }
 }
 
+/** Code the running kernel should load. A restart-required update stays on the committed copy until boot marks the journal loaded. */
+export function runningPluginDirectory(pluginDir: string, id: string, entry: PluginEntry): string | null {
+  if (!entry.enabled || entry.uninstalled) {
+    return null;
+  }
+  if (entry.kind !== "connector" && entry.kind !== "executor") {
+    return null;
+  }
+  const pending = entry.pending;
+  const phase = journalPhaseSync(pluginDir, id);
+  const activated = phase === "loaded" || phase === "migrated" || phase === "committing";
+  const source = pending && !activated && pending.previous_source ? pending.previous_source : entry.source;
+  if (source?.mode === "link" && source.path) {
+    return source.path;
+  }
+  const version = pending?.action === "update" && pending.to && activated ? pending.to : entry.version;
+  if (!version) {
+    return null;
+  }
+  return join(pluginDir, encodePluginId(id), version);
+}
+
+function journalPhaseSync(pluginDir: string, id: string): string | null {
+  try {
+    const parsed = JSON.parse(readFileSync(
+      join(pluginDir, "journal", `${encodeURIComponent(id)}.json`),
+      "utf8",
+    )) as { phase?: unknown };
+    return typeof parsed.phase === "string" ? parsed.phase : null;
+  } catch {
+    return null;
+  }
+}
+
 export function managedLoadPathsSync(pluginDir: string): string[] {
   let state: StateFile;
   try {
@@ -1541,17 +1774,9 @@ export function managedLoadPathsSync(pluginDir: string): string[] {
   }
   const paths: string[] = [];
   for (const [id, entry] of Object.entries(state.plugins ?? {})) {
-    if (!entry.enabled || entry.uninstalled) {
-      continue;
-    }
-    if (entry.kind !== "connector" && entry.kind !== "executor") {
-      continue;
-    }
-    if (entry.source?.mode === "link" && entry.source.path) {
-      paths.push(entry.source.path);
-    } else if (entry.version) {
-      const version = entry.pending?.action === "update" && entry.pending.to ? entry.pending.to : entry.version;
-      paths.push(join(pluginDir, encodePluginId(id), version));
+    const directory = runningPluginDirectory(pluginDir, id, entry);
+    if (directory) {
+      paths.push(directory);
     }
   }
   return paths;
@@ -1561,16 +1786,9 @@ export async function managedLoadPaths(pluginDir: string): Promise<string[]> {
   const state = await readJson<StateFile>(join(pluginDir, "state.json"), { plugins: {} });
   const paths: string[] = [];
   for (const [id, entry] of Object.entries(state.plugins)) {
-    if (!entry.enabled || entry.uninstalled) {
-      continue;
-    }
-    if (entry.kind !== "connector" && entry.kind !== "executor") {
-      continue;
-    }
-    if (entry.source.mode === "link" && entry.source.path) {
-      paths.push(entry.source.path);
-    } else {
-      paths.push(join(pluginDir, encodePluginId(id), entry.version));
+    const directory = runningPluginDirectory(pluginDir, id, entry);
+    if (directory) {
+      paths.push(directory);
     }
   }
   return paths;

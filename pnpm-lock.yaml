@@ -256,6 +256,9 @@ importers:
       '@regenic/connector-contract':
         specifier: workspace:*
         version: link:../../packages/connector-contract
+      '@regenic/plugin-manager':
+        specifier: workspace:*
+        version: link:../../packages/plugin-manager
       pg:
         specifier: ^8.13.1
         version: 8.22.0

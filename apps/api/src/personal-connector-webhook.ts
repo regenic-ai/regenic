@@ -1,3 +1,4 @@
+import { connectorTrafficAllowed } from "@regenic/plugin-manager";
 import {
   ConnectorRunner,
   InProcessConnectorInvoker,
@@ -35,7 +36,7 @@ export async function ingestWebhook(
   const host = state.runtime.requireHost();
   const store = host.get("authority");
   const installation = await state.requireInstallation(store, installationId);
-  if (installation.status !== "enabled") {
+  if (!connectorTrafficAllowed(installation)) {
     throw new PersonalConnectorError(
       "disabled",
       "Connector installation is disabled",

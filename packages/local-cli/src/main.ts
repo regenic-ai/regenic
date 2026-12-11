@@ -115,7 +115,8 @@ export async function runLocalCli(
 ): Promise<void> {
   const [command, ...rest] = args;
   if (command === "plugins") {
-    await pluginsCommand(rest, options.env ?? process.env, options.stdout ?? process.stdout);
+    const code = await pluginsCommand(rest, options.env ?? process.env, options.stdout ?? process.stdout);
+    if (code !== 0) process.exitCode = code;
     return;
   }
   const commandOptions = parseOptions(rest);

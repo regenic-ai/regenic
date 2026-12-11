@@ -321,6 +321,46 @@ describe("first-party channel plugins", () => {
     }
   });
 
+  it("does not report a retired connector type as registered", () => {
+    const pluginDir = mkdtempSync(join(tmpdir(), "regenic-market-retired-"));
+    const packageName = `retired-market-${Date.now()}`;
+    const packageHash = createHash("sha256").update(packageName).digest("hex").slice(0, 24);
+    const packageDir = join(pluginDir, `market-${packageHash}`);
+    mkdirSync(packageDir);
+    writeFileSync(
+      join(packageDir, "package.json"),
+      extraManifest(packageName, { drivers: ["retiredDriver"] }),
+    );
+    writeFileSync(
+      join(packageDir, ".regenic-market-install.json"),
+      JSON.stringify({ package_name: packageName, version: "1.0.0" }),
+    );
+    writeFileSync(
+      join(packageDir, "index.cjs"),
+      `exports.retiredDriver = {
+        connector_type: "retired-market-driver",
+        source: "retired-market-driver",
+        install() { return { id: "1", org_id: "o", connector_type: "retired-market-driver", status: "enabled", config: {}, created_at: "" }; },
+      };`,
+    );
+    const env = { REGENIC_PLUGIN_DIR: pluginDir };
+    const drivers = createChannelDriverRegistry(env);
+    drivers.retire("retired-market-driver");
+    const plugins = new PersonalPluginService(drivers, new LocalExecutorPluginRegistry());
+    try {
+      const result = plugins.retryMarketRegistration(packageName, env);
+      assert.equal(result.registered, false);
+      assert.deepEqual(result.registered_driver_types, []);
+      assert.match(result.error, /Restart Regenic/);
+      assert.equal(drivers.has("retired-market-driver"), false);
+      const reloaded = loadNewExtraPlugins(drivers, new LocalExecutorPluginRegistry(), env);
+      assert.deepEqual(reloaded.retiredDrivers, ["retired-market-driver"]);
+      assert.equal(reloaded.registeredDrivers.includes("retired-market-driver"), false);
+    } finally {
+      rmSync(pluginDir, { recursive: true, force: true });
+    }
+  });
+
   it("reports an executor source collision during market registration", () => {
     const pluginDir = mkdtempSync(join(tmpdir(), "regenic-market-executor-conflict-"));
     const packageName = `retry-market-executor-${Date.now()}`;

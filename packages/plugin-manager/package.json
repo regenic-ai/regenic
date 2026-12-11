@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./access": {
+      "types": "./dist/app-access.d.ts",
+      "default": "./dist/app-access.js"
     }
   },
   "files": ["dist"],

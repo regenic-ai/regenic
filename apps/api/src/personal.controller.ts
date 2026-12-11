@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -63,7 +62,6 @@ import {
 import { PersonalWorkService } from "./personal-work.service";
 import { PersonalEventsService } from "./personal-events.service";
 import { ConnectorMarketService } from "./connector-market.service";
-import { ConnectorMarketInstaller } from "./connector-market-installer";
 import { PersonalApiKeyService } from "./personal-api-key.service";
 import { INGEST_TOKEN_HEADER } from "./personal-ingest-token";
 
@@ -93,8 +91,6 @@ export class PersonalController {
     private readonly events: PersonalEventsService,
     @Inject(ConnectorMarketService)
     private readonly connectorMarket: ConnectorMarketService,
-    @Inject(ConnectorMarketInstaller)
-    private readonly connectorMarketInstaller: ConnectorMarketInstaller,
     @Inject(PersonalApiKeyService)
     private readonly keys: PersonalApiKeyService,
   ) {}
@@ -426,55 +422,6 @@ export class PersonalController {
   @Get("connector-market")
   getConnectorMarket(@Query("refresh") refresh?: string) {
     return this.connectorMarket.getMarket(refresh === "1");
-  }
-
-  @Post("connector-market/install")
-  @HttpCode(HttpStatus.ACCEPTED)
-  installMarketConnector(
-    @Body() body: { package_name?: unknown; version?: unknown; confirmed?: unknown } | undefined,
-  ) {
-    return this.connectorMarketInstaller.startInstall(body ?? {});
-  }
-
-  @Post("connector-market/update")
-  @HttpCode(HttpStatus.ACCEPTED)
-  updateMarketConnector(
-    @Body() body: { package_name?: unknown; version?: unknown; confirmed?: unknown } | undefined,
-  ) {
-    return this.connectorMarketInstaller.startUpdate(body ?? {});
-  }
-
-  @Post("connector-market/register")
-  retryMarketConnectorRegistration(
-    @Body() body: { package_name?: unknown } | undefined,
-  ) {
-    const packageName = typeof body?.package_name === "string"
-      ? body.package_name.trim()
-      : "";
-    if (!packageName) {
-      throw new BadRequestException({
-        error: { code: "invalid_package_name", message: "A package name is required." },
-      });
-    }
-    return this.plugins.retryMarketRegistration(packageName);
-  }
-
-  @Post("connector-market/:packageName/rollback")
-  rollbackMarketConnector(
-    @Param("packageName") packageName: string,
-    @Body() body: { confirmed?: unknown } | undefined,
-  ) {
-    return this.connectorMarketInstaller.rollback(packageName, body?.confirmed);
-  }
-
-  @Get("connector-market/install/:installationId")
-  getMarketConnectorInstall(@Param("installationId") installationId: string) {
-    return this.connectorMarketInstaller.getInstall(installationId);
-  }
-
-  @Delete("connector-market/install/:packageName")
-  uninstallMarketConnector(@Param("packageName") packageName: string) {
-    return this.connectorMarketInstaller.uninstall(packageName);
   }
 
   @Get("store")

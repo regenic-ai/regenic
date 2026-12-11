@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { connectorTrafficAllowed } from "@regenic/plugin-manager";
 import {
   PushIngestBackpressureError,
   PushIngestRejectedError,
@@ -243,7 +244,7 @@ export async function runPushReconcileTick(
   const store = state.runtime.requireHost().get("authority");
   const candidates = (await store.listInstallations(state.runtime.orgId()))
     .filter((installation) => {
-      if (installation.status !== "enabled") {
+      if (!connectorTrafficAllowed(installation)) {
         return false;
       }
       const driver = state.drivers.get(installation.connector_type);
@@ -348,7 +349,7 @@ export async function ensureConnectorLivePush(
   }
   const store = state.runtime.requireHost().get("authority");
   const installation = await store.findInstallation(installationId);
-  if (!installation || installation.org_id !== state.runtime.orgId() || installation.status !== "enabled") {
+  if (!installation || installation.org_id !== state.runtime.orgId() || !connectorTrafficAllowed(installation)) {
     asConnectorHost(state.runtime.requireHost()).livePush?.stop(installationId);
     return;
   }
@@ -525,7 +526,7 @@ async function requirePushInstallation(
   }
   const store = state.runtime.requireHost().get("authority");
   const installation = await state.requireInstallation(store, installationId);
-  if (options.requireEnabled !== false && installation.status !== "enabled") {
+  if (options.requireEnabled !== false && !connectorTrafficAllowed(installation)) {
     throw new PersonalConnectorError(
       "disabled",
       "Connector installation is disabled",

@@ -1,3 +1,4 @@
+import { forwardExtensionRequest } from "@regenic/plugin-manager/access";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -138,12 +139,15 @@ export async function extensionSummary(recipeId: string): Promise<{
     new URLSearchParams({ recipe_id: recipeId, timezone }).toString(),
   );
   if (!url) return null;
-  const response = await fetch(url, {
-    headers: { "X-Regenic-Page-Secret": extension.pageSecret },
+  const response = await forwardExtensionRequest(url, {
+    pluginId: extension.manifest.id,
+    targetPluginId: extension.manifest.id,
+    extensionProtocol: extension.manifest.protocol,
+    pageSecret: extension.pageSecret,
     signal: AbortSignal.timeout(2000),
   }).catch(() => null);
-  if (!response?.ok) return null;
-  const body = await response.json() as {
+  if (!response || response.status !== 200) return null;
+  const body = JSON.parse(response.body) as {
     items: Array<{ label: string; value: string; hint?: string }>;
     page?: { page_id: string; query?: string };
   };
@@ -273,10 +277,13 @@ async function waitUntilHealthy(extension: RunningExtension): Promise<void> {
   const child = extension.child;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (extension.child !== child || child == null) return;
-    const response = await fetch(`http://127.0.0.1:${extension.port}/health`, {
-      headers: { "X-Regenic-Page-Secret": extension.pageSecret },
+    const response = await forwardExtensionRequest(`http://127.0.0.1:${extension.port}/health`, {
+      pluginId: extension.manifest.id,
+      targetPluginId: extension.manifest.id,
+      extensionProtocol: extension.manifest.protocol,
+      pageSecret: extension.pageSecret,
     }).catch(() => null);
-    if (response?.ok) {
+    if (response?.status === 200) {
       extension.status = "ready";
       extension.failures = 0;
       publish();

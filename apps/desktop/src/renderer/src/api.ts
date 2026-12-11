@@ -43,8 +43,6 @@ import type {
   ThreadPrompt,
   UiPrefsView,
   ConnectorImportView,
-  ConnectorMarketView,
-  ConnectorInstallJob,
   CancellationJobView,
   WorkIdentityDiagnosticView,
   WorkRunDetail,
@@ -662,7 +660,17 @@ export interface CatalogPlugin {
   keywords: string[];
   version: string;
   source: { type: "official" | "directory" | "npm"; label: string; path?: string };
-  releases: Array<{ version: string; published_at: string | null; compatible: boolean; note: string | null }>;
+  releases: Array<{
+    version: string;
+    published_at: string | null;
+    compatible: boolean;
+    note: string | null;
+    changelog?: string | null;
+    restart?: string | null;
+    data_version?: number | null;
+    rollback?: "safe" | "backup_required" | "blocked";
+    channel?: "stable" | "beta";
+  }>;
   changes: Array<{ commit: string; date: string; subject: string }>;
   behind: number;
   homepage: string | null;
@@ -714,6 +722,10 @@ export async function fetchPluginCatalog(refresh = false): Promise<PluginCatalog
   };
 }
 
+export function rollbackPlugin(id: string): Promise<unknown> {
+  return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/rollback`, {});
+}
+
 export function installPlugin(id: string, version?: string): Promise<PluginInstallResult> {
   return pluginRequest("/v1/admin/plugins/install", { id, version });
 }
@@ -759,153 +771,6 @@ export async function restartKernel(): Promise<void> {
 
 export async function openLocalPath(target: string): Promise<void> {
   await window.regenic?.openPath?.(target);
-}
-
-export async function fetchConnectorMarket(
-  refresh = false,
-): Promise<ConnectorMarketView> {
-  const response = await kernelFetch(
-    `/v1/me/connector-market${refresh ? "?refresh=1" : ""}`,
-    { signal: AbortSignal.timeout(ENGINE_FETCH_MS) },
-  );
-  if (!response.ok) {
-    throw new Error(`connector market ${response.status}`);
-  }
-  const market = (await response.json()) as ConnectorMarketView;
-  return {
-    configured: market.configured === true,
-    title: typeof market.title === "string" ? market.title : null,
-    connectors: Array.isArray(market.connectors)
-      ? market.connectors.map((item) => ({
-          ...item,
-          versions: Array.isArray(item.versions)
-            ? item.versions.map((release) => ({
-                ...release,
-                driver_exports: stringList(release.driver_exports),
-                executor_exports: stringList(release.executor_exports),
-              }))
-            : [],
-        }))
-      : [],
-  };
-}
-
-export async function installConnectorFromMarket(
-  packageName: string,
-  version: string,
-): Promise<ConnectorInstallJob> {
-  const response = await kernelFetch("/v1/me/connector-market/install", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      package_name: packageName,
-      version,
-      confirmed: true,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) {
-    throw new Error(`connector market install ${response.status}`);
-  }
-  return await response.json() as ConnectorInstallJob;
-}
-
-export interface ConnectorMarketRegistrationResult {
-  package_name: string;
-  registered: boolean;
-  plugin_status: string;
-  driver_types: string[];
-  registered_driver_types: string[];
-  executor_sources: string[];
-  registered_executor_sources: string[];
-  error: string | null;
-}
-
-export async function retryConnectorMarketRegistration(
-  packageName: string,
-): Promise<ConnectorMarketRegistrationResult> {
-  const response = await kernelFetch("/v1/me/connector-market/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ package_name: packageName }),
-    signal: AbortSignal.timeout(ENGINE_FETCH_MS),
-  });
-  if (!response.ok) {
-    throw new Error(`connector market registration ${response.status}`);
-  }
-  return await response.json() as ConnectorMarketRegistrationResult;
-}
-
-export async function updateConnectorFromMarket(
-  packageName: string,
-  version: string,
-): Promise<ConnectorInstallJob> {
-  const response = await kernelFetch("/v1/me/connector-market/update", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      package_name: packageName,
-      version,
-      confirmed: true,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) {
-    throw new Error(`connector market update ${response.status}`);
-  }
-  return await response.json() as ConnectorInstallJob;
-}
-
-export async function rollbackConnectorFromMarket(
-  packageName: string,
-): Promise<{ package_name: string; version: string; pending_restart: boolean }> {
-  const response = await kernelFetch(
-    `/v1/me/connector-market/${encodeURIComponent(packageName)}/rollback`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ confirmed: true }),
-      signal: AbortSignal.timeout(ENGINE_FETCH_MS),
-    },
-  );
-  if (!response.ok) {
-    throw new Error(`connector market rollback ${response.status}`);
-  }
-  return await response.json() as {
-    package_name: string;
-    version: string;
-    pending_restart: boolean;
-  };
-}
-
-export async function fetchConnectorMarketInstall(
-  installationId: string,
-): Promise<ConnectorInstallJob> {
-  const response = await kernelFetch(
-    `/v1/me/connector-market/install/${encodeURIComponent(installationId)}`,
-    { signal: AbortSignal.timeout(ENGINE_FETCH_MS) },
-  );
-  if (!response.ok) {
-    throw new Error(`connector market install status ${response.status}`);
-  }
-  return await response.json() as ConnectorInstallJob;
-}
-
-export async function uninstallConnectorFromMarket(
-  packageName: string,
-): Promise<{ package_name: string; pending_restart: boolean; removed: boolean }> {
-  const response = await kernelFetch(
-    `/v1/me/connector-market/install/${encodeURIComponent(packageName)}`,
-    { method: "DELETE", signal: AbortSignal.timeout(ENGINE_FETCH_MS) },
-  );
-  if (!response.ok) {
-    throw new Error(`connector market uninstall ${response.status}`);
-  }
-  return await response.json() as {
-    package_name: string;
-    pending_restart: boolean;
-    removed: boolean;
-  };
 }
 
 export async function fetchHeartbeat(): Promise<PersonalHeartbeatView> {
