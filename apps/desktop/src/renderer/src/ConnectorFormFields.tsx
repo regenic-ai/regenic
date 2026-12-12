@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { pickDirectory } from "./api";
+import { openExternal } from "./CatalogDocs";
 import { splitValues } from "./connector-config";
 import { connectorFieldInvalid, type ConnectorFormValues } from "./connector-form";
 import { useLocale } from "./LocaleContext";
@@ -10,7 +11,7 @@ import { useConnectorFieldOptions } from "./useConnectorFieldOptions";
 
 export function ConnectorFormFields({
   connectorType, fields, values, credentials, busy, loading, optionsEnabled,
-  onChange, onOptions,
+  guide = false, findHref, onChange, onOptions,
 }: {
   connectorType: string;
   fields: ConnectorField[];
@@ -19,6 +20,8 @@ export function ConnectorFormFields({
   busy: boolean;
   loading: boolean;
   optionsEnabled: boolean;
+  guide?: boolean;
+  findHref?: string;
   onChange: (key: string, value: unknown) => void;
   onOptions: (key: string, options: ConnectorFieldOption[]) => void;
 }) {
@@ -38,7 +41,8 @@ export function ConnectorFormFields({
       const body = group.fields.map((field) => <ConnectorFormField
         key={field.key} field={field} value={values[field.key]}
         connectorType={connectorType} values={values} saved={credentials[field.key] === true}
-        loading={loading} enabled={!busy && optionsEnabled} onChange={onChange} onOptions={onOptions}
+        loading={loading} enabled={!busy && optionsEnabled} guide={guide} findHref={findHref}
+        onChange={onChange} onOptions={onOptions}
       />);
       return group.advanced ? <details key={`advanced:${group.label ?? ""}`} className="connector-field-group">
         <summary>{group.label ?? t("connector.advanced")}</summary>{body}
@@ -50,11 +54,13 @@ export function ConnectorFormFields({
 }
 
 function ConnectorFormField({
-  field, value, saved, connectorType, values, loading, enabled, onChange, onOptions,
+  field, value, saved, connectorType, values, loading, enabled, guide, findHref, onChange, onOptions,
 }: {
   field: ConnectorField; value: unknown; saved: boolean;
   connectorType: string; values: ConnectorFormValues; loading: boolean;
   enabled: boolean;
+  guide?: boolean;
+  findHref?: string;
   onChange: (key: string, value: unknown) => void;
   onOptions: (key: string, options: ConnectorFieldOption[]) => void;
 }) {
@@ -112,9 +118,15 @@ function ConnectorFormField({
     <span className="settings-label">
       {multiple || field.dynamic_options ? <span>{field.label}{field.required ? " *" : ""}</span>
         : <label htmlFor={id}>{field.label}{field.required ? " *" : ""}</label>}
-      {field.description ? <InfoTip label={field.label} id={helpId}>{field.description}</InfoTip> : null}
+      {field.description && !guide ? <InfoTip label={field.label} id={helpId}>{field.description}</InfoTip> : null}
     </span>
     {body}
+    {guide && field.description ? <p className="field-find" id={helpId}>{field.description}</p> : null}
+    {guide && findHref ? (
+      <button type="button" className="link field-find-link" onClick={() => openExternal(findHref)}>
+        {t("plugins.findWhere")}
+      </button>
+    ) : null}
     {secret ? <div className="credential-actions">
       <span className="muted">{t(value === null ? "connector.credentialClearing"
         : saved ? "connector.credentialSaved" : "connector.credentialNotSet")}</span>

@@ -70,6 +70,7 @@ export interface MarketPlugin {
   official: boolean;
   kind: string;
   keywords: string[];
+  icon_url: string | null;
   version: string;
   source: { type: MarketSourceType; label: string; path?: string };
   releases: MarketRelease[];
@@ -442,6 +443,7 @@ export class PluginMarketService {
       official: false,
       kind,
       keywords: Array.isArray(manifest.keywords) ? manifest.keywords.filter((item): item is string => typeof item === "string") : [],
+      icon_url: null,
       version: manifest.version ?? "0.0.0",
       source: {
         type: "directory",
@@ -728,6 +730,7 @@ function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local")
     official: entry.publisher.official,
     kind: entry.kind,
     keywords: entry.keywords,
+    icon_url: entry.icon_url,
     version: latest?.version ?? "",
     source: { type: "npm", label: entry.source.label },
     legacy_ids: entry.legacy_ids,

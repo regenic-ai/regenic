@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchConnectorPairingCode, fetchCatalogFieldOptions, fetchConnectorCredentials, importConnectorFile, openSetupTerminal } from "./api";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { fetchConnectorPairingCode, fetchCatalogFieldOptions, fetchConnectorCredentials, importConnectorFile } from "./api";
 import { ConnectorFormFields } from "./ConnectorFormFields";
 import { InfoTip } from "./InfoTip";
 import {
@@ -21,7 +21,8 @@ import {
   catalogInstallConfirm,
   matchesCatalogFieldWhen,
 } from "./connector-install-guard";
-import { cliPhase, setupTerminalScript, visibleSetupSteps } from "./connector-setup";
+import { setupTerminalScript, visibleSetupSteps } from "./connector-setup";
+import { pickSetupFields } from "./plugin-market-ui";
 import {
   attemptSummary,
   connectorActionError,
@@ -381,6 +382,7 @@ export function ConnectorSettingsForm({
   submitLabel,
   busyLabel,
   showSetup = false,
+  simple = false,
   onSubmit,
 }: {
   kind: ConnectorCatalogItem;
@@ -391,9 +393,10 @@ export function ConnectorSettingsForm({
   submitLabel: string;
   busyLabel: string;
   showSetup?: boolean;
+  simple?: boolean;
   onSubmit: (config: ConnectorFormValues) => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [values, setValues] = useState<ConnectorFormValues>(() =>
     initialConnectorValues(kind.fields, initialValues),
   );
@@ -475,14 +478,19 @@ export function ConnectorSettingsForm({
         values,
       ),
     }));
-  const fields = resolvedFields.filter((field) =>
+  const visibleFields = resolvedFields.filter((field) =>
     matchesCatalogFieldWhen(field.visible_when, values),
   );
+  const split = simple ? pickSetupFields(visibleFields) : { shown: visibleFields, extra: [] as typeof visibleFields };
+  const fields = split.shown;
+  const extraFields = split.extra;
+  const lookupHref = (kind.setup_steps ?? []).find((step) => step.href)?.href
+    ?? (locale === "zh" ? kind.docs[0]?.href_zh || kind.docs[0]?.href : kind.docs[0]?.href);
   const blocked = prerequisites.some((item) => item.required && !item.ready);
-  const missingRequired = fields.some(
+  const missingRequired = visibleFields.some(
     (field) => connectorFieldMissing(field, values[field.key], credentials[field.key]),
   );
-  const invalid = fields.some((field) => connectorFieldInvalid(field, values[field.key]));
+  const invalid = visibleFields.some((field) => connectorFieldInvalid(field, values[field.key]));
   const guardBlocked = installConfirm !== undefined && !installConfirmed;
   return (
     <form
@@ -496,15 +504,15 @@ export function ConnectorSettingsForm({
         onSubmit(connectorFormPayload(resolvedFields, values));
       }}
     >
-      {showSetup ? (
+      {simple && kind.credential_hint ? <p className="muted">{kind.credential_hint}</p> : null}
+      {showSetup && !simple ? (
         <SetupStepList
           steps={kind.setup_steps ?? []}
           values={values}
           prerequisites={prerequisites}
-          collapsible={kind.setup_ready}
         />
       ) : null}
-      <PrerequisiteList items={prerequisites} />
+      {simple ? null : <PrerequisiteList items={prerequisites} />}
       {optionsError && needsRemote ? (
         <div className="action-error" role="alert">
           {t("connector.optionsFailed")}{" "}
@@ -520,10 +528,27 @@ export function ConnectorSettingsForm({
       </div> : null}
       <ConnectorFormFields connectorType={kind.connector_type} fields={fields} values={values}
         credentials={credentials} busy={busy || credentialsPending} loading={loadingOptions}
-        optionsEnabled={prerequisitesReady}
+        optionsEnabled={prerequisitesReady} guide={simple} findHref={simple ? lookupHref : undefined}
         onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
         onOptions={rememberOptions}
       />
+      {simple ? (
+        <SetupStepList
+          steps={kind.setup_steps ?? []}
+          values={values}
+          prerequisites={prerequisites}
+          extra={(
+            extraFields.length > 0 ? (
+              <ConnectorFormFields connectorType={kind.connector_type} fields={extraFields} values={values}
+                credentials={credentials} busy={busy || credentialsPending} loading={loadingOptions}
+                optionsEnabled={prerequisitesReady} guide findHref={lookupHref}
+                onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
+                onOptions={rememberOptions}
+              />
+            ) : null
+          )}
+        />
+      ) : null}
       {installConfirm ? (
         <div className="install-guard">
           <p className="action-error">{installConfirm.warning}</p>
@@ -570,44 +595,23 @@ function SetupStepList({
   steps,
   values,
   prerequisites,
-  collapsible,
+  extra,
 }: {
   steps: ConnectorSetupStep[];
   values: ConnectorFormValues;
   prerequisites: ConnectorCatalogItem["prerequisites"];
-  collapsible: boolean;
+  extra?: ReactNode;
 }) {
   const { t } = useLocale();
   const [copied, setCopied] = useState<string | null>(null);
-  const [terminalError, setTerminalError] = useState<string | null>(null);
-  // React 19 DetailsHTMLAttributes only has `open` (no defaultOpen).
-  const [stepsOpen, setStepsOpen] = useState(true);
-  const phase = cliPhase(prerequisites);
   const visible = visibleSetupSteps(steps, values, prerequisites);
-  const startedInstall = useRef(false);
-  const installCommand = visible.find((step) => step.command && /\b(?:npm|npx|pnpm|yarn|brew)\b/.test(step.command) && /\binstall\b/.test(step.command))?.command;
-  useEffect(() => {
-    if (phase !== "missing" || !installCommand || startedInstall.current) return;
-    startedInstall.current = true;
-    const body = setupTerminalScript([{ title: "", command: installCommand }], t("connector.terminalDone"));
-    if (!body) return;
-    setTerminalError(null);
-    void openSetupTerminal(body).catch(() => setTerminalError(t("connector.terminalFailed")));
-  }, [installCommand, phase, t]);
-  if (visible.length === 0) {
+  const needsHelp = visible.some((step) => step.when_phase === "missing" || step.when_phase === "signed_out")
+    || prerequisites.some((item) => item.required && !item.ready);
+  const [stepsOpen, setStepsOpen] = useState(needsHelp);
+  if (visible.length === 0 && !extra) {
     return null;
   }
   const script = setupTerminalScript(visible, t("connector.terminalDone"));
-  async function openTerminal(source: typeof visible): Promise<void> {
-    const body = setupTerminalScript(source, t("connector.terminalDone"));
-    if (!body) return;
-    setTerminalError(null);
-    try {
-      await openSetupTerminal(body);
-    } catch {
-      setTerminalError(t("connector.terminalFailed"));
-    }
-  }
   const list = (
     <ol className="setup-step-list">
       {visible.map((step, index) => {
@@ -657,10 +661,7 @@ function SetupStepList({
                   >
                     {copied === copyKey
                       ? t("connector.copied")
-                      : t("connector.copy")}
-                  </button>
-                  <button type="button" className="ghost" onClick={() => void openTerminal([step])}>
-                    {t("connector.openTerminal")}
+                      : t("connector.copyCommand")}
                   </button>
                 </div>
               </div>
@@ -670,32 +671,19 @@ function SetupStepList({
       })}
     </ol>
   );
-  const guide = script ? (
-    <button type="button" className="ghost" onClick={() => void openTerminal(visible)}>
-      {t("connector.openTerminal")}
-    </button>
-  ) : null;
-  const failure = terminalError ? <p className="action-error">{terminalError}</p> : null;
-  if (!collapsible) {
-    return (
-      <div className="setup-steps">
-        <h3>{t("connector.setupSteps")}</h3>
-        {guide}
-        {failure}
-        {list}
-      </div>
-    );
-  }
   return (
     <details
       className="setup-steps"
       open={stepsOpen}
       onToggle={(event) => setStepsOpen(event.currentTarget.open)}
     >
-      <summary>{t("connector.setupSteps")}</summary>
-      {guide}
-      {failure}
-      {list}
+      <summary>{t("connector.trouble")}</summary>
+      {script ? (
+        <p className="muted">{t("connector.copyCommandHint")}</p>
+      ) : null}
+      <PrerequisiteList items={prerequisites} />
+      {extra}
+      {visible.length > 0 ? list : null}
     </details>
   );
 }

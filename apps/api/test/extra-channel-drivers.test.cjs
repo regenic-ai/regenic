@@ -319,6 +319,61 @@ describe("first-party channel plugins", () => {
     assert.equal(drivers.has("extra-replaced"), false);
   });
 
+  it("replaces a loaded extra driver when the package version changes", () => {
+    const pluginDir = mkdtempSync(join(tmpdir(), "regenic-hot-replace-"));
+    const firstDir = join(pluginDir, "one");
+    mkdirSync(firstDir);
+    writeFileSync(
+      join(firstDir, "package.json"),
+      JSON.stringify({
+        name: "extra-one",
+        version: "1.0.0",
+        main: "index.cjs",
+        regenic: { plugin: true, contributes: { drivers: ["one"] } },
+      }),
+    );
+    writeFileSync(
+      join(firstDir, "index.cjs"),
+      `
+        exports.one = {
+          connector_type: "extra-one",
+          source: "extra-one",
+          install() { return { id: "1", org_id: "o", connector_type: "extra-one", status: "enabled", config: {}, created_at: "" }; },
+        };
+      `,
+    );
+    const env = { REGENIC_PLUGIN_DIR: pluginDir };
+    const drivers = createChannelDriverRegistry(env);
+    const executors = createExecutorPluginRegistry(env);
+    assert.equal(drivers.get("extra-one")?.source, "extra-one");
+
+    writeFileSync(
+      join(firstDir, "package.json"),
+      JSON.stringify({
+        name: "extra-one",
+        version: "1.0.1",
+        main: "index.cjs",
+        regenic: { plugin: true, contributes: { drivers: ["one"] } },
+      }),
+    );
+    writeFileSync(
+      join(firstDir, "index.cjs"),
+      `
+        exports.one = {
+          connector_type: "extra-one",
+          source: "extra-one-v2",
+          install() { return { id: "1", org_id: "o", connector_type: "extra-one", status: "enabled", config: {}, created_at: "" }; },
+        };
+      `,
+    );
+    const loaded = loadNewExtraPlugins(drivers, executors, env);
+    assert.deepEqual(loaded.drivers, []);
+    assert.equal(loaded.registeredDrivers.includes("extra-one"), true);
+    assert.equal(drivers.has("extra-one"), true);
+    assert.equal(drivers.get("extra-one")?.source, "extra-one-v2");
+    rmSync(pluginDir, { recursive: true, force: true });
+  });
+
   it("can retry registration of an installed market package after a load failure", () => {
     const pluginDir = mkdtempSync(join(tmpdir(), "regenic-market-retry-"));
     const packageName = `retry-market-${Date.now()}`;

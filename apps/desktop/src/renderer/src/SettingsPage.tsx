@@ -15,6 +15,7 @@ import { isMessageKey, type MessageKey } from "../../shared/messages.ts";
 import { SemanticSettings } from "./SemanticSettings";
 import { SyncSettings } from "./SyncSettings";
 import { DatabaseSettings } from "./DatabaseSettings";
+import { PluginDeveloperSettings } from "./PluginDeveloperSettings";
 import { InfoTip } from "./InfoTip";
 import { useLocale } from "./LocaleContext";
 import type {
@@ -70,12 +71,10 @@ export function SettingsPage({
   onChanged,
   onStoreCleared,
   onKernelChanged,
-  onOpenPlugins,
 }: {
   onChanged: () => Promise<void>;
   onStoreCleared: () => Promise<void>;
   onKernelChanged: () => Promise<void>;
-  onOpenPlugins: () => void;
 }) {
   const { locale, setLocale, t } = useLocale();
   const [mode, setMode] = useState<KernelMode>("local");
@@ -127,7 +126,7 @@ export function SettingsPage({
       if (node.getBoundingClientRect().top <= top) current = node.id;
     }
     if (page.scrollTop + page.clientHeight >= page.scrollHeight - 4) {
-      current = "settings-danger";
+      current = "settings-developer";
     }
     setActiveSection(current);
   };
@@ -430,6 +429,9 @@ export function SettingsPage({
       ["settings-data", t("settings.store")],
       ["settings-danger", t("settings.danger")],
     ]],
+    [t("settings.groupDeveloper"), [
+      ["settings-developer", t("settings.developer")],
+    ]],
   ] as const;
 
   return (
@@ -450,10 +452,6 @@ export function SettingsPage({
               ))}
             </div>
           ))}
-          <div className="settings-nav-group">
-            <span className="settings-nav-label">{t("plugins.nav")}</span>
-            <button type="button" onClick={onOpenPlugins}>{t("plugins.nav")}</button>
-          </div>
         </nav>
 
         <div className="settings-sections">
@@ -934,6 +932,8 @@ export function SettingsPage({
             {storeDone ? <p className="action-ok">{storeDone}</p> : null}
             {storeError ? <p className="action-error">{storeError}</p> : null}
           </section>
+
+          <PluginDeveloperSettings onChanged={onChanged} />
         </div>
       </div>
     </div>

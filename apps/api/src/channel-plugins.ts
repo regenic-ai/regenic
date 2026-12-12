@@ -23,6 +23,8 @@ const DEFAULT_CATALOG_ORDER = 1_000;
 const MARKET_PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
 const MARKET_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 const successfulExtraSpecs = new Set<string>();
+const extraSpecVersion = new Map<string, string>();
+const extraSpecsPendingReplace = new Set<string>();
 const inventoryBySpec = new Map<string, PluginInventoryItem>();
 const extraDriverOwnerByType = new Map<string, string>();
 const extraDriverSpecByObject = new WeakMap<ChannelDriver, string>();
@@ -99,7 +101,8 @@ export interface PluginInventoryItem {
  *
  * Extra packages still load from env. New extra types can appear later via
  * `loadNewExtraPlugins` (watch + POST /v1/me/plugins/reload). Already
- * registered connector_type / executor source stay as first loaded.
+ * registered connector_type / executor source stay as first loaded unless
+ * that extra package's version changed.
  *
  * - REGENIC_CHANNEL_PLUGIN: module id or absolute path to one package
  * - REGENIC_CRM_CONNECTOR: same, kept for existing deploys
@@ -201,14 +204,19 @@ export function extraPlugins(
   const drivers: ChannelDriver[] = [];
   const executors: TaskExecutor[] = [];
   for (const spec of specs) {
-    if (!successfulExtraSpecs.has(spec)) {
+    const version = extraPackageVersion(spec);
+    const previous = extraSpecVersion.get(spec);
+    const versionChanged = previous !== undefined && previous !== version;
+    if (!successfulExtraSpecs.has(spec) || versionChanged) {
       forgetResolvedModule(spec);
+      if (versionChanged) extraSpecsPendingReplace.add(spec);
     }
     const loaded = loadPlugin(spec, {
       warnIfEmpty: false,
       required: false,
       origin: "extra",
     });
+    extraSpecVersion.set(spec, version);
     if (loaded.drivers.length > 0 || loaded.executors.length > 0) {
       successfulExtraSpecs.add(spec);
     }
@@ -229,8 +237,8 @@ export function extraPlugins(
 
 /**
  * Discover extra packages that appeared after process start.
- * Registers only new connector_type / executor source values.
- * Does not unload or replace a driver that is already in the registry.
+ * Registers new connector_type / executor source values. Replaces an
+ * extra-owned driver or executor only when that package version changed.
  */
 export const UNLOADED_CONNECTOR_REGISTRATION =
   "This connector was unloaded. Restart Regenic before it can be registered again.";
@@ -261,6 +269,9 @@ export function loadNewExtraPlugins(
     }
     if (drivers.has(driver.connector_type)) {
       if (extraDriverOwnerByType.get(driver.connector_type) === spec) {
+        if (extraSpecsPendingReplace.has(spec)) {
+          drivers.replace(driver);
+        }
         registeredDrivers.push(driver.connector_type);
       }
       continue;
@@ -282,6 +293,9 @@ export function loadNewExtraPlugins(
     }
     if (executors.forSource(source)) {
       if (extraExecutorOwnerBySource.get(source) === spec) {
+        if (extraSpecsPendingReplace.has(spec)) {
+          executors.replace(plugin);
+        }
         registeredExecutors.push(source);
       }
       continue;
@@ -291,6 +305,7 @@ export function loadNewExtraPlugins(
     addedExecutors.push(source);
     registeredExecutors.push(source);
   }
+  extraSpecsPendingReplace.clear();
   return {
     drivers: addedDrivers,
     executors: addedExecutors,
@@ -1141,16 +1156,37 @@ function removePendingMarketInstall(directory: string): boolean {
   }
 }
 
+function extraPackageVersion(spec: string): string {
+  try {
+    const pkgPath = existsSync(path.join(spec, "package.json"))
+      ? path.join(spec, "package.json")
+      : path.join(path.dirname(nodeRequire.resolve(spec)), "package.json");
+    if (!existsSync(pkgPath)) return "";
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: unknown };
+    return typeof pkg.version === "string" ? pkg.version.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 function forgetResolvedModule(spec: string): void {
   try {
     const resolved = resolveSpec(spec);
-    if (!resolved) {
-      return;
+    if (resolved) {
+      delete nodeRequire.cache[nodeRequire.resolve(resolved)];
     }
-    const id = nodeRequire.resolve(resolved);
-    delete nodeRequire.cache[id];
   } catch {
     // Spec is not in the require cache yet.
+  }
+  try {
+    const pkgPath = existsSync(path.join(spec, "package.json"))
+      ? path.join(spec, "package.json")
+      : undefined;
+    if (pkgPath) {
+      delete nodeRequire.cache[nodeRequire.resolve(pkgPath)];
+    }
+  } catch {
+    // package.json is not in the require cache yet.
   }
 }
 

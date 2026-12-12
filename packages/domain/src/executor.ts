@@ -127,6 +127,21 @@ export class LocalExecutorPluginRegistry {
     return this;
   }
 
+  /** Swap a live extra executor after its package version changed. */
+  replace(plugin: TaskExecutor): this {
+    const source = plugin.catalog().source?.trim();
+    if (!source) {
+      throw new Error("Local executor plugin must declare catalog.source");
+    }
+    const index = this.plugins.findIndex((item) => item.catalog().source === source);
+    if (index >= 0) {
+      this.plugins[index] = plugin;
+      return this;
+    }
+    this.plugins.push(plugin);
+    return this;
+  }
+
   forSource(source: string): TaskExecutor | undefined {
     const key = source.trim();
     if (!key) {

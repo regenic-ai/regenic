@@ -666,6 +666,7 @@ export interface CatalogPlugin {
   official: boolean;
   kind: string;
   keywords: string[];
+  icon_url?: string | null;
   version: string;
   legacy_ids?: string[];
   local_only?: boolean;
@@ -746,6 +747,10 @@ export function rollbackPlugin(id: string, confirmed = false): Promise<unknown> 
 
 export function installPlugin(id: string, version?: string): Promise<PluginInstallResult> {
   return pluginRequest("/v1/admin/plugins/install", { id, version });
+}
+
+export function reloadPlugins(): Promise<unknown> {
+  return pluginRequest("/v1/me/plugins/reload", {});
 }
 
 export function installPluginDirectory(path: string): Promise<unknown> {

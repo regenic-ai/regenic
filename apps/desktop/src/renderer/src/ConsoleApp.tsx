@@ -159,7 +159,6 @@ const SIDEBAR_COLLAPSED_KEY = "regenic.sidebar.collapsed";
 export function ConsoleApp() {
   const { t, locale } = useLocale();
   const [nav, setNav] = useState<NavId>("inbox");
-  const [pluginKind, setPluginKind] = useState<"connector" | null>(null);
   const [pluginFocus, setPluginFocus] = useState<(PluginFocus & { at: number }) | null>(null);
   const [extensions, setExtensions] = useState<Array<{
     id: string;
@@ -1984,7 +1983,6 @@ export function ConsoleApp() {
         onNav={(next) => {
           setExtensionPage(null);
           if (next === "plugins") {
-            setPluginKind(null);
             setPluginFocus(null);
           }
           setNav(next);
@@ -2139,7 +2137,6 @@ export function ConsoleApp() {
             onSeedConsumed={consumeRecipeSeed}
             onBound={() => setNav("inbox")}
             onGoEngine={() => {
-              setPluginKind(null);
               setPluginFocus(null);
               setNav("plugins");
             }}
@@ -2159,7 +2156,6 @@ export function ConsoleApp() {
             error={error}
             onChanged={refresh}
             onOpenPlugins={(focus) => {
-              setPluginKind("connector");
               setPluginFocus(focus ? { ...focus, at: Date.now() } : null);
               setNav("plugins");
             }}
@@ -2191,10 +2187,9 @@ export function ConsoleApp() {
         {!extensionPage && nav === "plugins" ? (
           <PluginsPage
             engine={engine}
-            kindFilter={pluginKind}
             focus={pluginFocus}
             onChanged={refresh}
-            onOpenConnections={() => setNav("engine")}
+            onOpenInbox={() => setNav("inbox")}
             onOpenExtension={(page) => {
               setExtensionNotice(null);
               setExtensionPage(page);
@@ -2206,11 +2201,6 @@ export function ConsoleApp() {
             onChanged={refresh}
             onStoreCleared={resetWorkspace}
             onKernelChanged={resetWorkspace}
-            onOpenPlugins={() => {
-              setPluginKind(null);
-              setPluginFocus(null);
-              setNav("plugins");
-            }}
           />
         ) : null}
       </div>
