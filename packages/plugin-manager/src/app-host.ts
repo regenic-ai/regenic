@@ -150,8 +150,14 @@ export class AppProcessHost {
       const manifest = readExtensionManifest(candidate.directory);
       if (!manifest) continue;
       const existing = this.apps.get(manifest.id);
-      if (existing?.directory === candidate.directory) continue;
-      if (existing) continue;
+      const running = existing?.directory === candidate.directory
+        && existing.child
+        && existing.status !== "unavailable";
+      if (running) continue;
+      if (existing) {
+        await this.retire(existing);
+        this.apps.delete(manifest.id);
+      }
       if (!appProtocolSupported(manifest.protocol)) {
         this.apps.set(manifest.id, failed(manifest, candidate.directory, "extension.reason.protocol", candidate.managed));
         continue;

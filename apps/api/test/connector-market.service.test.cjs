@@ -95,6 +95,8 @@ describe("ConnectorMarketService", () => {
     const catalog = officialPluginCatalog(document, { id: "official", label: "npm", rank: "official" });
     const copilot = catalog.plugins.find((plugin) => plugin.id === "@regenic/connector-github-copilot");
     assert.ok(copilot.versions.some((version) => /GitHub Copilot/.test(version.changelog_md)));
+    const insights = catalog.plugins.find((plugin) => plugin.id === "@regenicapi/regenic-insights");
+    assert.equal(insights.versions[0].engines.regenic, "1.0");
     assert.equal(catalog.plugins.some((plugin) => plugin.id === "@regenicapi/dsh-connector"), true);
   });
 

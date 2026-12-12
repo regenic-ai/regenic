@@ -50,6 +50,13 @@ export const cursorAgentDriver: ChannelDriver = {
   install(input): NewConnectorInstallation {
     const config = cursorInstallConfig(input.config);
     const pasted = configString(input.config, "api_key");
+    const fromEnv = process.env[CURSOR_API_KEY_ENV]?.trim() ?? "";
+    if (!pasted && !fromEnv) {
+      throw new ChannelDriverError(
+        "missing_credentials",
+        "Cursor API key is missing. Paste it when installing, or set CURSOR_API_KEY.",
+      );
+    }
     if (pasted) {
       try {
         writeCursorApiKey(input.id, pasted);
@@ -246,7 +253,7 @@ export const cursorAgentDriver: ChannelDriver = {
           kind: "env" as const,
           key: CURSOR_API_KEY_ENV,
           label: "prereq.apiKey",
-          required: false,
+          required: true,
           hint: "prereq.apiKey.hint",
         },
       ],

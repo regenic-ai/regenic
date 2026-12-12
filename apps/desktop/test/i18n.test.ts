@@ -38,7 +38,7 @@ describe("desktop locale", () => {
     assert.equal(translate("zh", "nav.recipes"), "自动化");
     assert.equal(translate("en", "nav.engine"), "Connected Apps");
     assert.equal(translate("zh", "nav.engine"), "连接应用");
-    assert.equal(translate("en", "recipes.goEngine"), "Add an Agent in App Market");
+    assert.equal(translate("en", "recipes.goEngine"), "Add an Agent in Apps");
     assert.equal(translate("zh", "recipes.startersTitle"), "从模板开始");
     assert.equal(translate("en", "recipes.scopeTasksConfirm"), "This watches every task across all apps. Continue?");
     assert.equal(translate("zh", "recipes.scopeSource"), "一个应用");

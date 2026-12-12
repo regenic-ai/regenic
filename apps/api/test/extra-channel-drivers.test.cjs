@@ -48,6 +48,13 @@ describe("extraChannelDrivers", () => {
       resolvePluginDirectory({ HOME: "/tmp/regenic-home" }),
       "/tmp/regenic-home/.regenic/plugins",
     );
+    assert.equal(
+      resolvePluginDirectory({
+        HOME: "/tmp/regenic-home",
+        REGENIC_PLUGIN_DIR: "/tmp/data/plugins",
+      }),
+      "/tmp/data/plugins",
+    );
     assert.deepEqual(resolvePluginSpecs({}), []);
     assert.deepEqual(
       resolvePluginSpecs({ REGENIC_CHANNEL_PLUGIN: " /tmp/extra-connector " }),
@@ -191,6 +198,19 @@ describe("extraChannelDrivers", () => {
       drivers.some((driver) => driver.connector_type === "lifecycle-smoke-sender"),
       true,
     );
+    const homePlugins = join(root, "unused-home", ".regenic", "plugins");
+    mkdirSync(homePlugins, { recursive: true });
+    writeFileSync(join(homePlugins, "state.json"), readFileSync(join(pluginDir, "state.json")));
+    mkdirSync(join(root, "empty-plugins"));
+    const ignoredHome = extraChannelDrivers({
+      REGENIC_LEGACY_PLUGINS: "off",
+      HOME: join(root, "unused-home"),
+      REGENIC_PLUGIN_DIR: join(root, "empty-plugins"),
+    });
+    assert.equal(
+      ignoredHome.some((driver) => driver.connector_type === "lifecycle-smoke-sender"),
+      false,
+    );
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -317,6 +337,61 @@ describe("first-party channel plugins", () => {
     assert.equal(drivers.has("extra-one"), true);
     assert.equal(drivers.has("extra-two"), true);
     assert.equal(drivers.has("extra-replaced"), false);
+  });
+
+  it("does not replace a loaded extra driver when the package version changes", () => {
+    const pluginDir = mkdtempSync(join(tmpdir(), "regenic-hot-replace-"));
+    const firstDir = join(pluginDir, "one");
+    mkdirSync(firstDir);
+    writeFileSync(
+      join(firstDir, "package.json"),
+      JSON.stringify({
+        name: "extra-one",
+        version: "1.0.0",
+        main: "index.cjs",
+        regenic: { plugin: true, contributes: { drivers: ["one"] } },
+      }),
+    );
+    writeFileSync(
+      join(firstDir, "index.cjs"),
+      `
+        exports.one = {
+          connector_type: "extra-one",
+          source: "extra-one",
+          install() { return { id: "1", org_id: "o", connector_type: "extra-one", status: "enabled", config: {}, created_at: "" }; },
+        };
+      `,
+    );
+    const env = { REGENIC_PLUGIN_DIR: pluginDir };
+    const drivers = createChannelDriverRegistry(env);
+    const executors = createExecutorPluginRegistry(env);
+    assert.equal(drivers.get("extra-one")?.source, "extra-one");
+
+    writeFileSync(
+      join(firstDir, "package.json"),
+      JSON.stringify({
+        name: "extra-one",
+        version: "1.0.1",
+        main: "index.cjs",
+        regenic: { plugin: true, contributes: { drivers: ["one"] } },
+      }),
+    );
+    writeFileSync(
+      join(firstDir, "index.cjs"),
+      `
+        exports.one = {
+          connector_type: "extra-one",
+          source: "extra-one-v2",
+          install() { return { id: "1", org_id: "o", connector_type: "extra-one", status: "enabled", config: {}, created_at: "" }; },
+        };
+      `,
+    );
+    const loaded = loadNewExtraPlugins(drivers, executors, env);
+    assert.deepEqual(loaded.drivers, []);
+    assert.equal(loaded.registeredDrivers.includes("extra-one"), true);
+    assert.equal(drivers.has("extra-one"), true);
+    assert.equal(drivers.get("extra-one")?.source, "extra-one");
+    rmSync(pluginDir, { recursive: true, force: true });
   });
 
   it("can retry registration of an installed market package after a load failure", () => {

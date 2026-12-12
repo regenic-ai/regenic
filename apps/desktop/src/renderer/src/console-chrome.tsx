@@ -85,12 +85,14 @@ function StatusMenu({
   status,
   collapsed,
   active,
+  embeddedPageActive,
   onOpenStatus,
   onOpenConnections,
 }: {
   status: ShellStatus;
   collapsed: boolean;
   active: boolean;
+  embeddedPageActive: boolean;
   onOpenStatus: () => void;
   onOpenConnections: () => void;
 }) {
@@ -113,6 +115,7 @@ function StatusMenu({
     };
   }, [open]);
   const summary = statusSummary(status, t);
+  const attentionRows = status.rows.filter((row) => row.tone).slice(0, 4);
   return (
     <div className="status-menu" ref={rootRef}>
       <button
@@ -122,7 +125,14 @@ function StatusMenu({
         aria-expanded={open}
         aria-label={t("shell.status.title")}
         title={collapsed ? summary : undefined}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (embeddedPageActive) {
+            setOpen(false);
+            onOpenStatus();
+            return;
+          }
+          setOpen((value) => !value);
+        }}
       >
         <span className="nav-icon">
           <span className="status-dot" />
@@ -138,7 +148,7 @@ function StatusMenu({
             <span className="status-dot" />
             <strong>{t("chrome.kernel", { state: chipLabel(status.chip, t) })}</strong>
           </div>
-          <StatusRows rows={status.rows} className="status-pop-rows" />
+          <StatusRows rows={attentionRows} className="status-pop-rows" />
           {status.errors.length > 0 || status.hints.length > 0 ? (
             <div className="status-pop-notes">
               {status.errors.map((text) => (
@@ -202,6 +212,7 @@ export function Sidebar({
   width,
   workCount,
   status,
+  embeddedPageActive = false,
   onNav,
   onSearch,
   onToggle,
@@ -215,6 +226,7 @@ export function Sidebar({
   width: number;
   workCount: number;
   status: ShellStatus;
+  embeddedPageActive?: boolean;
   onNav: (nav: NavId) => void;
   onSearch: () => void;
   onToggle: () => void;
@@ -295,6 +307,7 @@ export function Sidebar({
           status={status}
           collapsed={collapsed}
           active={nav === "status"}
+          embeddedPageActive={embeddedPageActive}
           onOpenStatus={() => onNav("status")}
           onOpenConnections={() => onNav("engine")}
         />

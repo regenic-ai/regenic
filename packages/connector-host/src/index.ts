@@ -47,6 +47,11 @@ export interface BuiltinDriverBinding {
   driver: ChannelDriver;
 }
 
+export interface BuiltinExecutorBinding {
+  spec: string;
+  executor: TaskExecutor;
+}
+
 /** Official drivers. Feishu / Cursor / Server App load only when this is called, not at kernel import. */
 export function builtinDriverBindings(): BuiltinDriverBinding[] {
   const bindings: Array<{ spec: string; driver: ChannelDriver | null }> = [
@@ -64,7 +69,11 @@ export function builtinChannelDrivers(): ChannelDriver[] {
 }
 
 export function builtinTaskExecutors(): TaskExecutor[] {
-  return [dshTaskExecutor];
+  return builtinExecutorBindings().map((item) => item.executor);
+}
+
+export function builtinExecutorBindings(): BuiltinExecutorBinding[] {
+  return [{ spec: "@regenicapi/dsh-connector", executor: dshTaskExecutor }];
 }
 
 /**

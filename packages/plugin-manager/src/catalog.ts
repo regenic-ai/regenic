@@ -18,6 +18,7 @@ export interface CatalogVersion {
   platforms: string[] | null;
   restart: string | null;
   changelog_md: string;
+  summaries?: Record<string, string>;
   permissions: string[];
   plugin_dependencies: string[];
   requirements: unknown[];
@@ -31,6 +32,9 @@ export interface CatalogVersion {
 export interface CatalogPlugin {
   id: string;
   kind: string;
+  purpose: "chat" | "tasks" | "board" | "tools";
+  connection_mode: "none" | "any" | "all";
+  primary_connector_type: string | null;
   name: string;
   publisher: { id: string; name: string; official: boolean };
   summary: string;
@@ -42,6 +46,10 @@ export interface CatalogPlugin {
   legacy_ids: string[];
   /** Locale-specific titles. `name` stays the default when a locale is missing. */
   names?: Record<string, string>;
+  /** Publisher-authored card summaries, capability bullets, and data-use copy. */
+  summaries?: Record<string, string>;
+  capabilities?: Record<string, string[]>;
+  data_use?: Record<string, string>;
   versions: CatalogVersion[];
   source: CatalogSource;
 }
@@ -122,6 +130,9 @@ function parsePlugin(value: unknown, source: CatalogSource): CatalogPlugin {
   return {
     id,
     kind: text(value.kind) || "connector",
+    purpose: catalogPurpose(value.purpose),
+    connection_mode: connectionMode(value.connection_mode, text(value.kind) || "connector"),
+    primary_connector_type: text(value.primary_connector_type) || null,
     name: text(value.name) || id,
     publisher: {
       id: text(publisher.id),
@@ -136,6 +147,9 @@ function parsePlugin(value: unknown, source: CatalogSource): CatalogPlugin {
     homepage: text(value.homepage) || null,
     legacy_ids: [...new Set([...strings(value.legacy_ids), ...strings(value.legacyIds)])].filter((item) => item !== id),
     ...localizedNames(value.names),
+    ...localizedText(value.summaries, "summaries"),
+    ...localizedLists(value.capabilities, "capabilities"),
+    ...localizedText(value.data_use, "data_use"),
     versions: sortVersions(versions),
     source,
   };
@@ -157,6 +171,7 @@ function parseVersion(value: unknown, id: string): CatalogVersion {
     platforms: Array.isArray(value.platforms) ? strings(value.platforms) : null,
     restart: text(value.restart) || null,
     changelog_md: text(value.changelog_md) || NO_CHANGELOG,
+    ...localizedText(value.summaries, "summaries"),
     permissions: strings(value.permissions),
     plugin_dependencies: strings(value.plugin_dependencies),
     requirements: list(value.requirements),
@@ -206,6 +221,9 @@ function adaptFormat1(data: Record<string, unknown>, source: CatalogSource): Cat
     return {
       id,
       kind: "connector",
+      purpose: "tools" as const,
+      connection_mode: "any" as const,
+      primary_connector_type: null,
       name: text(item.title) || id,
       publisher: {
         id: text(publisher.id) || author,
@@ -294,7 +312,18 @@ export function searchCatalog(plugins: CatalogPlugin[], query: CatalogQuery): Ca
     if (query.category && !plugin.categories.includes(query.category)) return false;
     if (query.source && plugin.source.id !== query.source) return false;
     if (!needle) return true;
-    const haystack = [plugin.id, plugin.name, plugin.summary, plugin.publisher.name, ...plugin.legacy_ids, ...plugin.keywords]
+    const haystack = [
+      plugin.id,
+      plugin.name,
+      plugin.summary,
+      plugin.publisher.name,
+      ...Object.values(plugin.names ?? {}),
+      ...Object.values(plugin.summaries ?? {}),
+      ...Object.values(plugin.capabilities ?? {}).flat(),
+      ...Object.values(plugin.data_use ?? {}),
+      ...plugin.legacy_ids,
+      ...plugin.keywords,
+    ]
       .join("\n")
       .toLowerCase();
     return needle.split(/\s+/).every((word) => haystack.includes(word));
@@ -371,11 +400,33 @@ function list(value: unknown): unknown[] {
 }
 
 function localizedNames(value: unknown): { names?: Record<string, string> } {
+  return localizedText(value, "names");
+}
+
+function localizedText<K extends string>(
+  value: unknown,
+  key: K,
+): { [P in K]?: Record<string, string> } {
   if (!isRecord(value)) return {};
-  const names = Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== ""),
+  const entries = Object.fromEntries(
+    Object.entries(value)
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== "")
+      .map(([locale, copy]) => [locale, copy.trim()]),
   );
-  return Object.keys(names).length > 0 ? { names } : {};
+  return Object.keys(entries).length > 0 ? { [key]: entries } as { [P in K]?: Record<string, string> } : {};
+}
+
+function localizedLists<K extends string>(
+  value: unknown,
+  key: K,
+): { [P in K]?: Record<string, string[]> } {
+  if (!isRecord(value)) return {};
+  const entries = Object.fromEntries(
+    Object.entries(value)
+      .map(([locale, items]) => [locale, strings(items)] as const)
+      .filter(([, items]) => items.length > 0),
+  );
+  return Object.keys(entries).length > 0 ? { [key]: entries } as { [P in K]?: Record<string, string[]> } : {};
 }
 
 function text(value: unknown): string {
@@ -384,4 +435,15 @@ function text(value: unknown): string {
 
 function strings(value: unknown): string[] {
   return list(value).filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim());
+}
+
+function catalogPurpose(value: unknown): CatalogPlugin["purpose"] {
+  return value === "chat" || value === "tasks" || value === "board" || value === "tools"
+    ? value
+    : "tools";
+}
+
+function connectionMode(value: unknown, kind: string): CatalogPlugin["connection_mode"] {
+  if (value === "none" || value === "any" || value === "all") return value;
+  return kind === "app" ? "none" : "any";
 }

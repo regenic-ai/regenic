@@ -1,0 +1,200 @@
+export type AppPurpose = "chat" | "tasks" | "board" | "tools";
+export type ConnectionMode = "none" | "any" | "all";
+
+export type PrimaryAction =
+  | "add"
+  | "adding"
+  | "setup"
+  | "open"
+  | "fix"
+  | "restart"
+  | "incompatible"
+  | "blocked";
+
+export function appPurpose(input: {
+  purpose?: AppPurpose;
+}): AppPurpose {
+  return input.purpose ?? "tools";
+}
+
+export const PURPOSE_ORDER: AppPurpose[] = ["chat", "tasks", "board", "tools"];
+
+export function localizedAppText(
+  values: Record<string, string> | undefined,
+  locale: string,
+  fallback = "",
+): string {
+  return localizedValue(values, locale)?.trim() || fallback.trim();
+}
+
+export function localizedAppList(
+  values: Record<string, string[]> | undefined,
+  locale: string,
+): string[] {
+  return (localizedValue(values, locale) ?? [])
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+}
+
+function localizedValue<T>(values: Record<string, T> | undefined, locale: string): T | undefined {
+  if (!values) return undefined;
+  return values[locale] ?? values[locale.split("-")[0]] ?? values.en ?? Object.values(values)[0];
+}
+
+export function connectionReady(input: {
+  mode: ConnectionMode;
+  connectorTypes: string[];
+  installedTypes: string[];
+}): boolean {
+  if (input.mode === "none") return true;
+  if (input.connectorTypes.length === 0) return false;
+  const installed = new Set(input.installedTypes);
+  return input.mode === "all"
+    ? input.connectorTypes.every((type) => installed.has(type))
+    : input.connectorTypes.some((type) => installed.has(type));
+}
+
+export function orderedConnectorTypes(
+  connectorTypes: string[],
+  primaryConnectorType?: string | null,
+): string[] {
+  const unique = [...new Set(connectorTypes)];
+  if (!primaryConnectorType || !unique.includes(primaryConnectorType)) return unique;
+  return [primaryConnectorType, ...unique.filter((type) => type !== primaryConnectorType)];
+}
+
+export function directSetupType(
+  connectorTypes: string[],
+  primaryConnectorType?: string | null,
+): string | null {
+  const ordered = orderedConnectorTypes(connectorTypes, primaryConnectorType);
+  return primaryConnectorType && ordered.includes(primaryConnectorType)
+    ? primaryConnectorType
+    : ordered.length === 1 ? ordered[0] : null;
+}
+
+export function isJargonCopy(line: string): boolean {
+  return /内核|插件|npm|plugin|kernel|@[\w.-]+\/[\w.-]+|connector[_\s]?type|完整性|摘要|ECONN|ENOENT|TypeError|status \d+/i.test(line);
+}
+
+export function friendlyActionError(text: string | null | undefined, fallback: string): string {
+  const trimmed = text?.trim() ?? "";
+  if (!trimmed || isJargonCopy(trimmed) || /^(Error|error):/.test(trimmed)) return fallback;
+  return trimmed;
+}
+
+export function showAppInTab(
+  tab: "discover" | "mine",
+  added: boolean,
+  searching: boolean,
+): boolean {
+  if (tab === "mine") return added;
+  return !added || searching;
+}
+
+export function shouldRestartAfterAdd(input: {
+  wasAdded: boolean;
+  restartRequired: boolean;
+  runtimeReady: boolean;
+}): boolean {
+  if (input.wasAdded) return input.restartRequired;
+  return !input.runtimeReady;
+}
+
+export function isDevLinked(source?: {
+  type?: string;
+  mode?: string;
+} | null): boolean {
+  if (!source) return false;
+  return source.mode === "link" || source.type === "directory" || source.type === "env";
+}
+
+export function isAdded(entry?: { uninstalled?: boolean } | null): boolean {
+  return Boolean(entry && !entry.uninstalled);
+}
+
+export function primaryAction(input: {
+  added: boolean;
+  enabled: boolean;
+  compatible: boolean;
+  blocked?: string | null;
+  busy?: boolean;
+  restartPending?: boolean;
+  runtimeFailed?: boolean;
+  needsSetup?: boolean;
+  needsAttention?: boolean;
+}): PrimaryAction {
+  if (input.busy) return "adding";
+  if (input.blocked) return "blocked";
+  if (!input.compatible) return "incompatible";
+  if (!input.added) return "add";
+  if (input.restartPending) return "restart";
+  if (!input.enabled || input.runtimeFailed || input.needsAttention) return "fix";
+  if (input.needsSetup) return "setup";
+  return "open";
+}
+
+export type FixKind = "enable" | "reload" | "setup" | "retry" | "restart";
+
+export function fixKind(input: {
+  enabled: boolean;
+  runtimeFailed?: boolean;
+  restartPending?: boolean;
+  needsSetup?: boolean;
+  needsAttention?: boolean;
+}): FixKind {
+  if (input.restartPending) return "restart";
+  if (!input.enabled) return "enable";
+  if (input.runtimeFailed) return "reload";
+  if (input.needsSetup) return "setup";
+  if (input.needsAttention) return "retry";
+  return "reload";
+}
+
+export function pickSetupFields<T extends { advanced?: boolean }>(
+  fields: T[],
+  limit = 3,
+): { shown: T[]; extra: T[] } {
+  const basic = fields.filter((field) => !field.advanced);
+  const advanced = fields.filter((field) => field.advanced);
+  return {
+    shown: basic.slice(0, limit),
+    extra: [...basic.slice(limit), ...advanced],
+  };
+}
+
+export async function waitUntil(
+  check: () => Promise<boolean>,
+  options: { timeoutMs?: number; intervalMs?: number } = {},
+): Promise<boolean> {
+  const timeoutMs = options.timeoutMs ?? 12_000;
+  const intervalMs = options.intervalMs ?? 400;
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (await check()) return true;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return check();
+}
+
+export function latestReleaseSummary(
+  releases: Array<{ summaries?: Record<string, string>; version: string }>,
+  locale: string,
+): string | null {
+  for (const release of releases) {
+    const line = localizedAppText(release.summaries, locale);
+    if (line) return line;
+  }
+  return null;
+}
+
+export function localizedReleaseSummaries(
+  releases: Array<{ summaries?: Record<string, string>; version: string }>,
+  locale: string,
+): string[] {
+  return releases.flatMap((release) => {
+    const line = localizedAppText(release.summaries, locale);
+    return line ? [line] : [];
+  });
+}

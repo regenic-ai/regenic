@@ -44,6 +44,12 @@ export interface MarketBuildConfig {
     dir: string;
     name?: string;
     summary?: string;
+    purpose?: "chat" | "tasks" | "board" | "tools";
+    connection_mode?: "none" | "any" | "all";
+    primary_connector_type?: string;
+    summaries?: Record<string, string>;
+    capabilities?: Record<string, string[]>;
+    data_use?: Record<string, string>;
     publisher: { id: string; name: string; official?: boolean };
     categories?: string[];
     registry?: string;
@@ -69,7 +75,18 @@ export async function buildMarket(config: MarketBuildConfig, baseDir = process.c
       description?: string;
       keywords?: string[];
       homepage?: string;
-      regenic?: { changelog?: string; permissions?: string[]; contributes?: Record<string, unknown> };
+      regenic?: {
+        changelog?: string;
+        permissions?: string[];
+        summaries?: Record<string, string>;
+        capabilities?: Record<string, string[]>;
+        dataUse?: Record<string, string>;
+        releaseSummaries?: Record<string, string>;
+        purpose?: "chat" | "tasks" | "board" | "tools";
+        connectionMode?: "none" | "any" | "all";
+        primaryConnectorType?: string;
+        contributes?: Record<string, unknown>;
+      };
     };
     let changelog = item.changelog_md?.trim() || null;
     if (!changelog) {
@@ -86,9 +103,27 @@ export async function buildMarket(config: MarketBuildConfig, baseDir = process.c
     plugins.push({
       id: manifest.id,
       kind: manifest.kind,
+      ...(item.purpose ?? pkg.regenic?.purpose
+        ? { purpose: item.purpose ?? pkg.regenic?.purpose }
+        : {}),
+      ...(item.connection_mode ?? pkg.regenic?.connectionMode
+        ? { connection_mode: item.connection_mode ?? pkg.regenic?.connectionMode }
+        : {}),
+      ...(item.primary_connector_type ?? pkg.regenic?.primaryConnectorType
+        ? { primary_connector_type: item.primary_connector_type ?? pkg.regenic?.primaryConnectorType }
+        : {}),
       name: item.name ?? manifest.id,
       publisher: { official: false, ...item.publisher },
       summary: item.summary ?? pkg.description ?? "",
+      ...(item.summaries ?? pkg.regenic?.summaries
+        ? { summaries: item.summaries ?? pkg.regenic?.summaries }
+        : {}),
+      ...(item.capabilities ?? pkg.regenic?.capabilities
+        ? { capabilities: item.capabilities ?? pkg.regenic?.capabilities }
+        : {}),
+      ...(item.data_use ?? pkg.regenic?.dataUse
+        ? { data_use: item.data_use ?? pkg.regenic?.dataUse }
+        : {}),
       categories: item.categories ?? [],
       keywords: pkg.keywords ?? [],
       ...(pkg.homepage ? { homepage: pkg.homepage } : {}),
@@ -100,6 +135,7 @@ export async function buildMarket(config: MarketBuildConfig, baseDir = process.c
         platforms: manifest.platforms ?? null,
         restart: manifest.restart ?? null,
         changelog_md: changelog,
+        ...(pkg.regenic?.releaseSummaries ? { summaries: pkg.regenic.releaseSummaries } : {}),
         permissions: pkg.regenic?.permissions ?? [],
         requirements: Array.isArray(manifest.requirements) ? manifest.requirements : [],
         data_version: manifest.dataVersion,
