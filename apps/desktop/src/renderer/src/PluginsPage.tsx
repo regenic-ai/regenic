@@ -32,6 +32,7 @@ import {
   directSetupType,
   fixKind,
   friendlyActionError,
+  hasMarketUpdate,
   isAdded,
   isDevLinked,
   latestReleaseSummary,
@@ -1559,9 +1560,13 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
       catalog: plugin,
       entry,
       added,
-      hasUpdate: Boolean(added && (
-        compareVersions(plugin.version, entry!.version) > 0 || plugin.behind > 0
-      )),
+      hasUpdate: hasMarketUpdate({
+        added,
+        catalogVersion: plugin.version,
+        installedVersion: entry?.version ?? "",
+        stagedVersion: entry?.pending?.action === "update" ? entry.pending.to : null,
+        behind: plugin.behind,
+      }),
       developing: isDevLinked(entry?.source ?? plugin.source),
       capabilities: localizedAppList(plugin.capabilities, locale),
       dataUse: localizedAppText(plugin.data_use, locale),
@@ -1596,16 +1601,6 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
     });
   }
   return rows;
-}
-
-function compareVersions(left: string, right: string): number {
-  const a = left.split(/[.-]/).map((part) => Number(part) || 0);
-  const b = right.split(/[.-]/).map((part) => Number(part) || 0);
-  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-    const diff = (a[index] ?? 0) - (b[index] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
 }
 
 function searchableText(row: Row): string {
