@@ -372,7 +372,8 @@ export function PluginsPage({
     setConfirming(null);
     setPendingRow(null);
     setAddFlow({ step: "working", row, message: t("plugins.installing") });
-    await run(`install:${row.id}`, async () => {
+    let next: AddFlow | "failed" | null = null;
+    const ok = await run(`install:${row.id}`, async () => {
       const wasAdded = row.added;
       const result = await installPlugin(row.id, version);
       await reloadPlugins().catch(() => undefined);
@@ -397,23 +398,15 @@ export function PluginsPage({
       }
       const settled = row.kind === "app" ? null : await settleInstalledPlugin(types);
       if (settled?.guided && settled.guideType) {
-        setTab("mine");
-        setAddFlow({ step: "setup", row, connectorType: settled.guideType });
+        next = { step: "setup", row, connectorType: settled.guideType };
         return;
       }
       if (row.kind !== "app" && !settled?.created) {
         if (types[0]) {
-          setTab("mine");
-          setAddFlow({ step: "setup", row, connectorType: types[0] });
+          next = { step: "setup", row, connectorType: types[0] };
           return;
         }
-        setTab("mine");
-        setAddFlow(null);
-        setNotice({
-          tone: "error",
-          text: t("plugins.addFailed"),
-          retry: () => install(row),
-        });
+        next = "failed";
         return;
       }
       const text = settled?.created
@@ -421,15 +414,26 @@ export function PluginsPage({
         : row.added
           ? t("plugins.updatedNotice", { name: row.name, version: result.version })
           : t("plugins.installedAppNotice", { name: row.name });
-      setTab("mine");
-      setAddFlow({
+      next = {
         step: "done",
         row,
         text,
         openPage: appPage ?? undefined,
         openInbox: row.kind !== "app" && Boolean(settled?.created),
-      });
+      };
     });
+    if (!ok) return;
+    setTab("mine");
+    if (next === "failed") {
+      setAddFlow(null);
+      setNotice({
+        tone: "error",
+        text: t("plugins.addFailed"),
+        retry: () => install(row),
+      });
+      return;
+    }
+    if (next) setAddFlow(next);
   }
 
   async function settleInstalledPlugin(types: string[]): Promise<{

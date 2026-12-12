@@ -233,8 +233,9 @@ async function main() {
     };
   `);
   // Desktop turns the legacy env loader off. The kernel still loads an enabled
-  // managed connector, including one linked at a local path.
-  const pluginDir = join(root, ".regenic", "plugins");
+  // managed connector from dataRoot/plugins — dirname(REGENIC_DATABASE) here,
+  // not HOME/.regenic.
+  const pluginDir = join(data, "plugins");
   mkdirSync(pluginDir, { recursive: true });
   writeFileSync(join(pluginDir, "state.json"), JSON.stringify({
     plugins: {

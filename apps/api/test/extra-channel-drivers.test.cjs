@@ -48,6 +48,13 @@ describe("extraChannelDrivers", () => {
       resolvePluginDirectory({ HOME: "/tmp/regenic-home" }),
       "/tmp/regenic-home/.regenic/plugins",
     );
+    assert.equal(
+      resolvePluginDirectory({
+        HOME: "/tmp/regenic-home",
+        REGENIC_PLUGIN_DIR: "/tmp/data/plugins",
+      }),
+      "/tmp/data/plugins",
+    );
     assert.deepEqual(resolvePluginSpecs({}), []);
     assert.deepEqual(
       resolvePluginSpecs({ REGENIC_CHANNEL_PLUGIN: " /tmp/extra-connector " }),
@@ -190,6 +197,19 @@ describe("extraChannelDrivers", () => {
     assert.equal(
       drivers.some((driver) => driver.connector_type === "lifecycle-smoke-sender"),
       true,
+    );
+    const homePlugins = join(root, "unused-home", ".regenic", "plugins");
+    mkdirSync(homePlugins, { recursive: true });
+    writeFileSync(join(homePlugins, "state.json"), readFileSync(join(pluginDir, "state.json")));
+    mkdirSync(join(root, "empty-plugins"));
+    const ignoredHome = extraChannelDrivers({
+      REGENIC_LEGACY_PLUGINS: "off",
+      HOME: join(root, "unused-home"),
+      REGENIC_PLUGIN_DIR: join(root, "empty-plugins"),
+    });
+    assert.equal(
+      ignoredHome.some((driver) => driver.connector_type === "lifecycle-smoke-sender"),
+      false,
     );
     rmSync(root, { recursive: true, force: true });
   });
