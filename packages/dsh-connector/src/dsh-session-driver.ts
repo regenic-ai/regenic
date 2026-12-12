@@ -387,6 +387,7 @@ export const dshSessionDriver: ChannelDriver = {
         },
         {
           title: "setup.web.title",
+          body: "setup.web.body",
           command: DSH_WEB_START_COMMAND,
           when_service: "dsh-web",
           visible_when: { field: "transport", value: "web" },

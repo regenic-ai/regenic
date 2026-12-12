@@ -36,6 +36,8 @@ export const dshLocaleTables = defineLocaleTables({
     "setup.install.body":
       "This connector needs @deepseek-ai/dsh@0.2.2-rc.5. A missing or different dsh is installed with that version.",
     "setup.web.title": "Start the local web server",
+    "setup.web.body":
+      "Starts dsh web on port 3080. When DSH is already listening there, including while it waits for a token, the command finishes.",
     "setup.token.title": "Configure a token if the server requires one",
     "setup.token.body":
       "If dsh web requires a token, enter its token value in the DSH web token field below. Do not paste the full browser URL; the token is stored securely for this installation.",
@@ -105,6 +107,8 @@ export const dshLocaleTables = defineLocaleTables({
     "setup.install.body":
       "这个连接器需要 @deepseek-ai/dsh@0.2.2-rc.5。没有安装，或版本不一样时，会装这个版本。",
     "setup.web.title": "启动本机 web 服务",
+    "setup.web.body":
+      "在 3080 上启动 dsh web。这里已经是 dsh web 时，包括还在等 token，命令会直接结束。",
     "setup.token.title": "如果服务器要求，在此配置 token",
     "setup.token.body":
       "如果 dsh web 要求 token，请在下方的 DSH Web token 栏填写 token 值。不要粘贴完整浏览器 URL；token 会按此安装安全保存。",
