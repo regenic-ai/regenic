@@ -6,6 +6,7 @@ import {
   directSetupType,
   fixKind,
   friendlyActionError,
+  hasMarketUpdate,
   isAdded,
   isDevLinked,
   latestReleaseSummary,
@@ -17,6 +18,33 @@ import {
   showAppInTab,
   waitUntil,
 } from "../src/renderer/src/plugin-market-ui.ts";
+
+describe("market updates", () => {
+  it("keeps a newer catalog release visible", () => {
+    assert.equal(hasMarketUpdate({
+      added: true,
+      catalogVersion: "0.1.3",
+      installedVersion: "0.1.2",
+    }), true);
+  });
+
+  it("hides the update after it is staged, before the recorded version catches up", () => {
+    assert.equal(hasMarketUpdate({
+      added: true,
+      catalogVersion: "0.1.3",
+      installedVersion: "0.1.2",
+      stagedVersion: "0.1.3",
+    }), false);
+  });
+
+  it("does not offer an update for an app that is not added", () => {
+    assert.equal(hasMarketUpdate({
+      added: false,
+      catalogVersion: "0.1.3",
+      installedVersion: "0.1.0",
+    }), false);
+  });
+});
 
 describe("appPurpose", () => {
   it("uses the publisher-declared purpose without inspecting app copy", () => {
