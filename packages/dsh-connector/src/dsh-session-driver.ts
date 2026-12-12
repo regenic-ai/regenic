@@ -34,7 +34,7 @@ import {
 import { dshLiveHubFor } from "./dsh-session-live";
 import { loopbackHttpUrl, resolveOperatorDshBaseUrl } from "./dsh-url";
 import { dshLocaleTables } from "./locales";
-import { DSH_CLI_INSTALL_COMMAND, probeDshCatalog } from "./probe";
+import { DSH_CLI_INSTALL_COMMAND, DSH_WEB_START_COMMAND, probeDshCatalog } from "./probe";
 import {
   createDshSessionSyncSource,
   createDshWebSyncSource,
@@ -387,7 +387,9 @@ export const dshSessionDriver: ChannelDriver = {
         },
         {
           title: "setup.web.title",
-          command: "dsh web --port 3080",
+          body: "setup.web.body",
+          command: DSH_WEB_START_COMMAND,
+          when_service: "dsh-web",
           visible_when: { field: "transport", value: "web" },
         },
         {

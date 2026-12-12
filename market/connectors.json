@@ -569,6 +569,38 @@
       "homepage": "https://github.com/regenic-ai/regenic-insights#readme",
       "versions": [
         {
+          "version": "0.1.2",
+          "published_at": "2026-12-12T03:58:47.725Z",
+          "channel": "stable",
+          "engines": {
+            "regenic": "1.0",
+            "page_bridge": "1",
+            "extension_protocol": "1"
+          },
+          "restart": "none",
+          "changelog_md": "- 重建中断后，本地库只剩半张表时仍能打开，不再因为表已经存在而退出。",
+          "permissions": [
+            "events:read",
+            "network:loopback"
+          ],
+          "data_version": 1,
+          "integrity": "sha512-aIakQh+rZvsZLCaSSEzqmspYCX3e0VOg4EMEGjhi5LH7BC+KLMS024wTC0AgXUQugaI+xtC0Z35U0puex4yNUQ==",
+          "registry": "npm",
+          "contributes": {
+            "pages": [
+              {
+                "id": "main",
+                "nav_label": "统计",
+                "path": "/"
+              }
+            ]
+          },
+          "summaries": {
+            "en": "Dashboards stay visible while data is rebuilt.",
+            "zh": "重建数据时仍会显示看板标签和筛选。"
+          }
+        },
+        {
           "version": "0.1.1",
           "published_at": "2026-12-11T10:20:00.358Z",
           "channel": "stable",
@@ -594,10 +626,6 @@
                 "path": "/"
               }
             ]
-          },
-          "summaries": {
-            "en": "Dashboards stay visible while data is rebuilt.",
-            "zh": "重建数据时仍会显示看板标签和筛选。"
           }
         },
         {

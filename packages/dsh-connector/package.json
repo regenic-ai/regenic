@@ -1,6 +1,6 @@
 {
   "name": "@regenicapi/dsh-connector",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "description": "Bring DSH sessions into Regenic and hand work to DSH.",
   "license": "MIT",
   "repository": {

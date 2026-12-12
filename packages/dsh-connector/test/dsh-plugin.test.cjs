@@ -548,7 +548,12 @@ describe("dshSessionPlugin", () => {
 
   it("advertises local and hosted setup steps on the Engine catalog", () => {
     const local = dshSessionDriver.installCatalog({ env: {} });
-    assert.equal(local.setup_steps[1].command, "dsh web --port 3080");
+    assert.match(local.setup_steps[1].command, /dsh web --port 3080/);
+    assert.match(local.setup_steps[1].command, /--noproxy '\*'/);
+    assert.match(local.setup_steps[1].command, /\[ "\$code" = 200 \] \|\| \[ "\$code" = 401 \]/);
+    assert.equal(local.setup_steps[1].command.includes("\n"), false);
+    assert.equal(local.setup_steps[1].body, "setup.web.body");
+    assert.equal(local.setup_steps[1].when_service, "dsh-web");
     assert.equal(local.setup_steps.at(-1).visible_when.value, "cli");
     assert.equal(local.fields.find((field) => field.key === "token").secret, true);
     const hosted = dshSessionDriver.installCatalog({

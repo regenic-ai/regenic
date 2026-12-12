@@ -66,7 +66,9 @@ describe("connector catalog hints", () => {
     const dsh = catalog.find((item) => item.connector_type === "dsh-session");
     const feishu = catalog.find((item) => item.connector_type === "feishu-chat");
     const cursor = catalog.find((item) => item.connector_type === "cursor-agent");
-    assert.equal(dsh.setup_steps[1].command, "dsh web --port 3080");
+    assert.match(dsh.setup_steps[1].command, /dsh web --port 3080/);
+    assert.match(dsh.setup_steps[1].command, /--noproxy '\*'/);
+    assert.match(dsh.setup_steps[1].command, /\[ "\$code" = 401 \]/);
     assert.equal(dsh.setup_steps[1].visible_when.value, "web");
     assert.equal(dsh.setup_steps.at(-1).visible_when.value, "cli");
     assert.equal(

@@ -33,6 +33,41 @@ export const DSH_CLI_VERSION = "0.2.2-rc.5";
 export const DSH_CLI_PACKAGE = `@deepseek-ai/dsh@${DSH_CLI_VERSION}`;
 export const DSH_CLI_INSTALL_COMMAND = `npm install -g ${DSH_CLI_PACKAGE}`;
 
+const DSH_WEB_PORT = 3080;
+/** Same request DshWebRpcClient uses for an empty session/list page. */
+const DSH_WEB_PROBE_BODY = JSON.stringify({
+  type: "client-request",
+  rpcId: "setup",
+  method: "session/list",
+  payload: { args: { _request: {} } },
+});
+
+/**
+ * Start dsh web only when its port refuses a connection.
+ * 200 and 401 mean this connector's session API is already up; 401 is the
+ * server waiting for a token. Any other HTTP answer means something else owns
+ * the port. Curl skips the shell proxy, and the probe sits inside `if` so the
+ * terminal script's `set -e` does not abort it.
+ */
+export function dshWebStartCommand(port = DSH_WEB_PORT, timeoutSeconds = 2): string {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`invalid dsh web port: ${port}`);
+  }
+  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 30) {
+    throw new Error(`invalid dsh web probe timeout: ${timeoutSeconds}`);
+  }
+  const url = `http://127.0.0.1:${port}/api/session/list`;
+  return [
+    `if code=$(curl -s -o /dev/null --noproxy '*' --max-time ${timeoutSeconds} -w '%{http_code}' -X POST -H 'content-type: application/json' --data '${DSH_WEB_PROBE_BODY}' ${url}); then status=0; else status=$?; fi`,
+    `if [ "$code" = 200 ] || [ "$code" = 401 ]; then printf '%s\\n' 'dsh web is already running on 127.0.0.1:${port}'`,
+    `elif [ "$status" -eq 7 ]; then dsh web --port ${port}`,
+    `elif [ "$code" = 000 ]; then printf '%s\\n' 'Could not reach 127.0.0.1:${port}, so dsh web was not started.' >&2; exit 1`,
+    `else printf '%s\\n' "127.0.0.1:${port} is in use (HTTP $code). Not starting another dsh web." >&2; exit 1; fi`,
+  ].join("; ");
+}
+
+export const DSH_WEB_START_COMMAND = dshWebStartCommand();
+
 export interface DshWebProbe {
   hosted: boolean;
   up: boolean;

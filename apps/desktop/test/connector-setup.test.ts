@@ -197,6 +197,25 @@ describe("connection setup", () => {
     assert.deepEqual(visibleSetupSteps(declared, {}, dws("signed_out")).map((step) => step.title), ["Sign in"]);
     assert.deepEqual(visibleSetupSteps(declared, {}, dsh("missing")).map((step) => step.title), ["Install dsh"]);
     assert.deepEqual(visibleSetupSteps(declared, {}, dsh("ready")).map((step) => step.title), []);
+    const start = [{
+      title: "Start web",
+      command: "dsh web --port 3080",
+      when_service: "dsh-web",
+      visible_when: { field: "transport", value: "web" },
+    }];
+    const web = (ready: boolean, phase?: "missing" | "signed_out" | "ready") => [{
+      kind: "local_service" as const,
+      key: "dsh-web",
+      label: "web",
+      required: false,
+      ready,
+      phase,
+      visible_when: { field: "transport", value: "web" },
+    }];
+    const values = { transport: "web" };
+    assert.deepEqual(visibleSetupSteps(start, values, web(false)).map((step) => step.title), ["Start web"]);
+    assert.deepEqual(visibleSetupSteps(start, values, web(true, "ready")).map((step) => step.title), []);
+    assert.deepEqual(visibleSetupSteps(start, values, web(false, "signed_out")).map((step) => step.title), []);
   });
 
   it("quotes the setup file for Terminal", () => {

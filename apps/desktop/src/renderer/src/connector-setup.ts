@@ -56,7 +56,11 @@ export function visibleSetupSteps(
     if (step.when_service) {
       const item = prerequisites.find((entry) => entry.key === step.when_service);
       if (!item) return false;
-      if (!step.when_phase) return true;
+      if (!step.when_phase) {
+        // A start step tied to a service stays hidden once that service is up,
+        // including when it is up but still waiting for a token.
+        return item.ready !== true && item.phase !== "signed_out";
+      }
       return !item.phase || item.phase === step.when_phase;
     }
     const phase = fallback;
