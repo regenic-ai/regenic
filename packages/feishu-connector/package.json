@@ -1,7 +1,7 @@
 {
   "name": "@regenicapi/feishu-connector",
   "version": "0.1.1",
-  "description": "Regenic connector for Feishu (Lark): sync chats as the signed-in user through lark-cli and send replies back.",
+  "description": "Sync Feishu chats to Regenic and reply from the inbox.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +14,37 @@
     "catalogOrder": 30,
     "id": "@regenicapi/feishu-connector",
     "displayName": "Feishu",
+    "displayNames": {
+      "en": "Feishu",
+      "zh": "飞书"
+    },
+    "summaries": {
+      "en": "Sync Feishu chats to Regenic and reply from the inbox.",
+      "zh": "同步飞书聊天，并直接在收件箱中回复。"
+    },
+    "capabilities": {
+      "en": [
+        "Sync chats you can access",
+        "Reply from the inbox"
+      ],
+      "zh": [
+        "同步你有权访问的聊天",
+        "直接在收件箱中回复"
+      ]
+    },
+    "dataUse": {
+      "en": "Uses the Feishu chats and account information you authorize.",
+      "zh": "会使用你授权的飞书聊天和账号信息。"
+    },
+    "releaseSummaries": {
+      "en": "Setup now guides installation and sign-in only when needed.",
+      "zh": "设置过程只会在需要时引导安装或登录。"
+    },
+    "purpose": "chat",
+    "connectionMode": "any",
+    "categories": [
+      "chat"
+    ],
     "engines": {
       "regenic": "1.0"
     },

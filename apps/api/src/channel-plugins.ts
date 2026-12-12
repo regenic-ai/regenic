@@ -13,7 +13,7 @@ import {
 import {
   BUILTIN_CONNECTOR_SPECS,
   builtinDriverBindings,
-  builtinTaskExecutors,
+  builtinExecutorBindings,
 } from "@regenic/connector-host";
 import { managedLoadPathsSync } from "@regenic/plugin-manager";
 import { shareHostModules } from "./plugin-host-modules";
@@ -369,20 +369,24 @@ export function firstPartyPlugins(
   if (!kernelPackageJson) {
     const bindings = builtinDriverBindings();
     const drivers = bindings.map((item) => item.driver);
-    const executors = builtinTaskExecutors();
+    const executorBindings = builtinExecutorBindings();
+    const executors = executorBindings.map((item) => item.executor);
     const driverBySpec = new Map(bindings.map((item) => [item.spec, item.driver]));
+    const executorsBySpec = new Map<string, TaskExecutor[]>();
+    for (const binding of executorBindings) {
+      const current = executorsBySpec.get(binding.spec) ?? [];
+      current.push(binding.executor);
+      executorsBySpec.set(binding.spec, current);
+    }
     for (const spec of BUILTIN_CONNECTOR_SPECS) {
       const driver = driverBySpec.get(spec);
       recordInventory(spec, undefined, "first_party", {
         status: "loaded",
         drivers: driver ? [driver.connector_type] : [],
-        executors:
-          spec === "@regenicapi/dsh-connector"
-            ? executors.flatMap((executor) => {
-                const source = executor.catalog().source?.trim();
-                return source ? [source] : [];
-              })
-            : [],
+        executors: (executorsBySpec.get(spec) ?? []).flatMap((executor) => {
+          const source = executor.catalog().source?.trim();
+          return source ? [source] : [];
+        }),
       });
     }
     return { drivers, executors };
@@ -1141,14 +1145,34 @@ function removePendingMarketInstall(directory: string): boolean {
   }
 }
 
+function pluginPackageRoot(spec: string): string | undefined {
+  if (existsSync(path.join(spec, "package.json"))) return spec;
+  try {
+    let dir = path.dirname(nodeRequire.resolve(spec));
+    for (let hop = 0; hop < 6; hop += 1) {
+      if (existsSync(path.join(dir, "package.json"))) return dir;
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 function forgetResolvedModule(spec: string): void {
+  const root = pluginPackageRoot(spec);
+  if (root) {
+    const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+    for (const id of Object.keys(nodeRequire.cache)) {
+      if (id === root || id.startsWith(prefix)) delete nodeRequire.cache[id];
+    }
+    return;
+  }
   try {
     const resolved = resolveSpec(spec);
-    if (!resolved) {
-      return;
-    }
-    const id = nodeRequire.resolve(resolved);
-    delete nodeRequire.cache[id];
+    if (resolved) delete nodeRequire.cache[nodeRequire.resolve(resolved)];
   } catch {
     // Spec is not in the require cache yet.
   }

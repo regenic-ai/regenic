@@ -144,6 +144,43 @@ describe("cursorAgentDriver", () => {
     setCursorSecretStoreForTests();
   });
 
+  it("refuses to install until a key is pasted or CURSOR_API_KEY is set", () => {
+    const previous = process.env.CURSOR_API_KEY;
+    delete process.env.CURSOR_API_KEY;
+    try {
+      assert.throws(
+        () => cursorAgentDriver.install({
+          id: "cursor-2",
+          org_id: "local-owner",
+          config: {},
+          now: "2026-08-21T00:00:00.000Z",
+        }),
+        (error) => error instanceof Error && error.code === "missing_credentials",
+      );
+    } finally {
+      if (previous === undefined) delete process.env.CURSOR_API_KEY;
+      else process.env.CURSOR_API_KEY = previous;
+    }
+  });
+
+  it("installs from CURSOR_API_KEY when the form leaves the key empty", () => {
+    const previous = process.env.CURSOR_API_KEY;
+    process.env.CURSOR_API_KEY = "env-key";
+    try {
+      const created = cursorAgentDriver.install({
+        id: "cursor-env",
+        org_id: "local-owner",
+        config: { model: "composer-2.5" },
+        now: "2026-08-21T00:00:00.000Z",
+      });
+      assert.equal(created.credentials_ref, "env:CURSOR_API_KEY");
+      assert.equal(JSON.stringify(created).includes("env-key"), false);
+    } finally {
+      if (previous === undefined) delete process.env.CURSOR_API_KEY;
+      else process.env.CURSOR_API_KEY = previous;
+    }
+  });
+
   it("matches every Cursor thread", () => {
     const open = installation();
     assert.equal(
@@ -170,7 +207,7 @@ describe("cursorAgentDriver", () => {
     assert.equal(catalog.fields[1].options[0].value, "composer-2.5");
     assert.ok(catalog.fields[1].options.some((item) => item.value === "grok-4.6"));
     assert.ok(catalog.fields[1].options.some((item) => item.value === "claude-4.6-sonnet-thinking"));
-    assert.equal(catalog.prerequisites[0].required, false);
+    assert.equal(catalog.prerequisites[0].required, true);
     assert.equal(catalog.fields.some((field) => field.key === "runtime"), false);
     assert.equal(catalog.fields.some((field) => field.key === "agent_id"), false);
     assert.equal(catalog.setup_steps[0].href, "https://cursor.com/dashboard");

@@ -67,6 +67,19 @@
   box-sizing: border-box;
 }
 
+#settings-developer.card {
+  padding: 0;
+}
+
+#settings-developer .sync-settings-advanced {
+  margin: 0;
+  border: 0;
+}
+
+#settings-developer .sync-settings-advanced-body {
+  padding-top: 0;
+}
+
 .settings-row {
   display: flex;
   align-items: center;

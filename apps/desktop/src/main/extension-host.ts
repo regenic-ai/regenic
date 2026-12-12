@@ -226,14 +226,14 @@ type KernelApp = {
   summaries?: Manifest["summaries"];
 };
 
-async function readKernelApps(): Promise<{ host?: string; apps?: KernelApp[] } | null> {
+async function readKernelApps(): Promise<{ host?: string; settled?: boolean; apps?: KernelApp[] } | null> {
   const key = deps?.getPersonalKey();
   if (!deps || !key) return null;
   const response = await fetch(`${deps.getOrigin()}/v1/me/extensions`, {
     headers: { "x-regenic-personal-key": key },
   }).catch(() => null);
   if (!response?.ok) return null;
-  return await response.json() as { host?: string; apps?: KernelApp[] };
+  return await response.json() as { host?: string; settled?: boolean; apps?: KernelApp[] };
 }
 
 async function adoptKernelApps(): Promise<boolean> {
@@ -245,7 +245,7 @@ async function adoptKernelApps(): Promise<boolean> {
   while (
     kernelUp
     && kernelHostsApps
-    && (body.apps ?? []).some((item) => item.status === "starting")
+    && (body.settled === false || (body.apps ?? []).some((item) => item.status === "starting"))
     && Date.now() < deadline
   ) {
     await delay(150);

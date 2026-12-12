@@ -264,25 +264,29 @@ function format1Document(value: unknown): unknown {
   return {
     format: 1,
     title: value.title,
-    connectors: value.plugins.filter(isRecord).map((plugin) => ({
+    connectors: value.plugins.filter(
+      (plugin) => isRecord(plugin) && plugin.kind !== "app",
+    ).map((plugin) => ({
       name: plugin.id,
       title: plugin.name,
       description: plugin.summary,
       publisher: plugin.publisher,
       homepage: plugin.homepage,
       keywords: plugin.keywords,
-      versions: (Array.isArray(plugin.versions) ? plugin.versions : []).filter(isRecord).map((release) => {
-        const engines = isRecord(release.engines) ? release.engines : {};
-        const contributes = isRecord(release.contributes) ? release.contributes : {};
-        return {
-          version: release.version,
-          published_at: release.published_at,
-          engines_regenic: engines.connector_protocol,
-          integrity: release.integrity,
-          driver_exports: contributes.drivers,
-          executor_exports: contributes.executors,
-        };
-      }),
+      versions: (Array.isArray(plugin.versions) ? plugin.versions : [])
+        .filter(isRecord)
+        .map((release: Record<string, unknown>) => {
+          const engines = isRecord(release.engines) ? release.engines : {};
+          const contributes = isRecord(release.contributes) ? release.contributes : {};
+          return {
+            version: release.version,
+            published_at: release.published_at,
+            engines_regenic: engines.connector_protocol,
+            integrity: release.integrity,
+            driver_exports: contributes.drivers,
+            executor_exports: contributes.executors,
+          };
+        }),
     })),
   };
 }

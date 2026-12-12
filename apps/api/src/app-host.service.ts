@@ -7,12 +7,13 @@ import { ExtensionRegistry } from "./extension-registry";
 import { PersonalPluginService } from "./personal-plugin.service";
 
 export type KernelAppHostSnapshot =
-  | { host: "kernel"; apps: AppHostApp[] }
+  | { host: "kernel"; settled: boolean; apps: AppHostApp[] }
   | { host: "none"; apps: [] };
 
 @Injectable()
 export class AppHostService implements OnModuleDestroy {
   private host: AppProcessHost | null = null;
+  private settled = false;
 
   constructor(
     @Inject(ExtensionRegistry)
@@ -30,6 +31,7 @@ export class AppHostService implements OnModuleDestroy {
       return;
     }
     const origin = kernelOrigin(app);
+    this.settled = false;
     this.host = new AppProcessHost({
       pluginDir,
       dataRoot: resolvePluginDataRoot(env, pluginDir),
@@ -38,14 +40,18 @@ export class AppHostService implements OnModuleDestroy {
       onRegister: (item) => this.registry.put(item.id, item),
       onRetire: (id) => this.registry.delete(id),
     });
-    void this.sync();
+    void this.sync().then(() => {
+      this.settled = true;
+    }, () => {
+      this.settled = true;
+    });
   }
 
   snapshot(): KernelAppHostSnapshot {
     if (!this.host) {
       return { host: "none", apps: [] };
     }
-    return { host: "kernel", apps: this.host.list() };
+    return { host: "kernel", settled: this.settled, apps: this.host.list() };
   }
 
   sync(): Promise<void> {

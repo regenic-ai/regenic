@@ -57,13 +57,19 @@ export function currentConnectorOwners(): readonly ConnectorOwner[] {
 /** Called after the kernel has scanned plugins. Empty means the scan finished with no owners. */
 export function publishConnectorOwners(owners: readonly ConnectorOwner[]): void {
   published = owners;
-  void backfill?.(owners);
+  void backfill?.(owners).catch((error: unknown) => {
+    if (storeClearInProgress(error)) return;
+    console.error("connector owner backfill failed", error);
+  });
 }
 
 export function bindInstallationPluginBackfill(fn: PluginBackfill): void {
   backfill = fn;
   if (published) {
-    void fn(published);
+    void fn(published).catch((error: unknown) => {
+      if (storeClearInProgress(error)) return;
+      console.error("connector owner backfill failed", error);
+    });
   }
 }
 
@@ -95,14 +101,14 @@ export async function backfillInstallationPlugins(
     const owner = owners.find((item) => item.id === ownerId);
     const known = owner ? identityKeys({ id: owner.id, aliases: owner.aliases }) : [];
     if (row.plugin_id && ownerId && known.includes(row.plugin_id) && row.plugin_id !== ownerId) {
-      await store.assignInstallationPlugin({
+      if (!await assignOwner(store, {
         id: row.id,
         org_id: row.org_id,
         plugin_id: ownerId,
         previous_plugin_id: row.plugin_id,
         plugin_mark: null,
         updated_at: now,
-      });
+      })) return;
       continue;
     }
     if (row.plugin_id) {
@@ -111,12 +117,32 @@ export async function backfillInstallationPlugins(
     if (!ownerId && row.plugin_mark) {
       continue;
     }
-    await store.assignInstallationPlugin({
+    if (!await assignOwner(store, {
       id: row.id,
       org_id: row.org_id,
       plugin_id: ownerId ?? null,
       plugin_mark: ownerId ? null : PLUGIN_MISSING_MARK,
       updated_at: now,
-    });
+    })) return;
   }
+}
+
+/** A clear already won. Leave the remaining rows for the next scan. */
+async function assignOwner(
+  store: {
+    assignInstallationPlugin(input: AssignInstallationPlugin): Promise<ConnectorInstallation | null>;
+  },
+  input: AssignInstallationPlugin,
+): Promise<boolean> {
+  try {
+    await store.assignInstallationPlugin(input);
+    return true;
+  } catch (error) {
+    if (storeClearInProgress(error)) return false;
+    throw error;
+  }
+}
+
+function storeClearInProgress(error: unknown): boolean {
+  return error instanceof Error && error.message === "Store clear is in progress";
 }

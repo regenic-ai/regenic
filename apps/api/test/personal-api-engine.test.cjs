@@ -126,7 +126,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       assert.equal(engine.catalog[2].fields[1].default, "composer-2.5");
       assert.equal(engine.catalog[2].fields[1].options[0].value, "composer-2.5");
       assert.equal(engine.catalog[2].prerequisites[0].key, "CURSOR_API_KEY");
-      assert.equal(engine.catalog[2].prerequisites[0].required, false);
+      assert.equal(engine.catalog[2].prerequisites[0].required, true);
       assert.equal(engine.catalog[3].connector_type, "server-app");
       assert.equal(engine.catalog[3].installed, false);
       assert.equal(engine.catalog[3].fields[0].key, "base_url");

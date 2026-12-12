@@ -662,10 +662,18 @@ export interface CatalogPlugin {
   name: string;
   names?: Record<string, string>;
   description: string;
+  summaries?: Record<string, string>;
+  capabilities?: Record<string, string[]>;
+  data_use?: Record<string, string>;
   publisher: string;
   official: boolean;
   kind: string;
+  purpose: "chat" | "tasks" | "board" | "tools";
+  connection_mode: "none" | "any" | "all";
+  primary_connector_type: string | null;
+  categories: string[];
   keywords: string[];
+  icon_url?: string | null;
   version: string;
   legacy_ids?: string[];
   local_only?: boolean;
@@ -677,6 +685,7 @@ export interface CatalogPlugin {
     compatible: boolean;
     note: string | null;
     changelog?: string | null;
+    summaries?: Record<string, string>;
     restart?: string | null;
     data_version?: number | null;
     rollback?: "safe" | "backup_required" | "blocked";
@@ -746,6 +755,10 @@ export function rollbackPlugin(id: string, confirmed = false): Promise<unknown> 
 
 export function installPlugin(id: string, version?: string): Promise<PluginInstallResult> {
   return pluginRequest("/v1/admin/plugins/install", { id, version });
+}
+
+export function reloadPlugins(): Promise<unknown> {
+  return pluginRequest("/v1/me/plugins/reload", {});
 }
 
 export function installPluginDirectory(path: string): Promise<unknown> {

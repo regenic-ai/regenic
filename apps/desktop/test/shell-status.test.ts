@@ -25,12 +25,12 @@ function engine(lag: number): PersonalEngineView {
 }
 
 describe("shell status", () => {
-  it("shows event-loop lag and marks a stalled loop", () => {
+  it("keeps event-loop diagnostics in technical details", () => {
     const quiet = buildShellStatus(engine(12), null, "running", []);
-    const row = quiet.rows.find((item) => item.value === "12 ms");
+    const row = quiet.meta.find((item) => item.value === "12 ms");
     assert.equal(row?.tone, undefined);
     const stalled = buildShellStatus(engine(500), null, "running", []);
-    const stalledRow = stalled.rows.find((item) => item.value === "500 ms");
+    const stalledRow = stalled.meta.find((item) => item.value === "500 ms");
     assert.equal(stalledRow?.tone, "risk");
   });
 

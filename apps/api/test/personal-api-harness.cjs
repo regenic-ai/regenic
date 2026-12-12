@@ -22,7 +22,12 @@ const PERSONAL_API_KEY = "test-personal-api-key";
 afterEach(async () => {
   restoreEnv();
   setKeychainStoreForTests();
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true })));
+  await Promise.all(roots.splice(0).map((root) => rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 40,
+  })));
 });
 
 async function waitForSyncRun(origin, runId, timeoutMs = 8_000) {

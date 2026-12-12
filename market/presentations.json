@@ -1,0 +1,78 @@
+{
+  "@regenic/connector-github-copilot": {
+    "description": "Use GitHub Copilot CLI to handle work from Regenic.",
+    "regenic": {
+      "displayNames": {
+        "en": "GitHub Copilot CLI",
+        "zh": "GitHub Copilot CLI"
+      },
+      "summaries": {
+        "en": "Use GitHub Copilot CLI to handle work from Regenic.",
+        "zh": "从 Regenic 将工作交给 GitHub Copilot CLI。"
+      },
+      "capabilities": {
+        "en": ["Start Copilot task sessions", "Return results to the inbox"],
+        "zh": ["启动 Copilot 任务会话", "将结果返回收件箱"]
+      },
+      "dataUse": {
+        "en": "Uses the task content you send to GitHub Copilot CLI.",
+        "zh": "会使用你发送给 GitHub Copilot CLI 的任务内容。"
+      },
+      "releaseSummaries": {
+        "en": "Run GitHub Copilot CLI task sessions from Regenic.",
+        "zh": "可以从 Regenic 运行 GitHub Copilot CLI 任务会话。"
+      },
+      "purpose": "tools",
+      "connectionMode": "any"
+    }
+  },
+  "@regenicapi/dingtalk-connector": {
+    "description": "Sync DingTalk chats to Regenic and reply from the inbox.",
+    "regenic": {
+      "displayNames": {
+        "en": "DingTalk",
+        "zh": "钉钉"
+      },
+      "summaries": {
+        "en": "Sync DingTalk chats to Regenic and reply from the inbox.",
+        "zh": "同步钉钉聊天，并直接在收件箱中回复。"
+      },
+      "capabilities": {
+        "en": ["Sync chats you can access", "Reply from the inbox"],
+        "zh": ["同步你有权访问的聊天", "直接在收件箱中回复"]
+      },
+      "dataUse": {
+        "en": "Uses the DingTalk chats and account information you authorize.",
+        "zh": "会使用你授权的钉钉聊天和账号信息。"
+      },
+      "releaseSummaries": {
+        "en": "Setup now guides installation and sign-in only when needed.",
+        "zh": "设置过程只会在需要时引导安装或登录。"
+      },
+      "purpose": "chat",
+      "connectionMode": "any"
+    }
+  },
+  "@regenicapi/regenic-insights": {
+    "regenic": {
+      "summaries": {
+        "en": "See sync volume, run results, and timing.",
+        "zh": "查看同步量、运行结果和耗时。"
+      },
+      "capabilities": {
+        "en": ["See sync volume", "Review run results", "Compare timing"],
+        "zh": ["查看同步量", "查看运行结果", "比较耗时"]
+      },
+      "dataUse": {
+        "en": "Uses activity and run statistics already stored in Regenic.",
+        "zh": "会使用 Regenic 中已有的活动与运行统计。"
+      },
+      "releaseSummaries": {
+        "en": "Dashboards stay visible while data is rebuilt.",
+        "zh": "重建数据时仍会显示看板标签和筛选。"
+      },
+      "purpose": "board",
+      "connectionMode": "none"
+    }
+  }
+}

@@ -47,6 +47,7 @@ export interface MarketRelease {
   compatible: boolean;
   note: string | null;
   changelog: string | null;
+  summaries?: Record<string, string>;
   restart: string | null;
   data_version: number | null;
   rollback: "safe" | "backup_required" | "blocked";
@@ -66,10 +67,18 @@ export interface MarketPlugin {
   name: string;
   names?: Record<string, string>;
   description: string;
+  summaries?: Record<string, string>;
+  capabilities?: Record<string, string[]>;
+  data_use?: Record<string, string>;
   publisher: string;
   official: boolean;
   kind: string;
+  purpose: "chat" | "tasks" | "board" | "tools";
+  connection_mode: "none" | "any" | "all";
+  primary_connector_type: string | null;
+  categories: string[];
   keywords: string[];
+  icon_url: string | null;
   version: string;
   source: { type: MarketSourceType; label: string; path?: string };
   releases: MarketRelease[];
@@ -115,6 +124,14 @@ interface PackageJson {
     kind?: string;
     displayName?: string;
     displayNames?: Record<string, string>;
+    summaries?: Record<string, string>;
+    capabilities?: Record<string, string[]>;
+    dataUse?: Record<string, string>;
+    releaseSummaries?: Record<string, string>;
+    purpose?: "chat" | "tasks" | "board" | "tools";
+    connectionMode?: "none" | "any" | "all";
+    primaryConnectorType?: string;
+    categories?: string[];
     publisher?: string;
     contributes?: { drivers?: unknown; executors?: unknown };
   };
@@ -438,10 +455,18 @@ export class PluginMarketService {
       name: manifest.regenic.displayName || manifest.name,
       ...packageTitle(manifest),
       description: manifest.description ?? "",
+      ...packagePresentation(manifest),
       publisher: manifest.regenic.publisher ?? publisherOf(manifest),
       official: false,
       kind,
+      purpose: manifest.regenic.purpose ?? "tools",
+      connection_mode: manifest.regenic.connectionMode ?? (kind === "app" ? "none" : "any"),
+      primary_connector_type: manifest.regenic.primaryConnectorType?.trim() || null,
+      categories: Array.isArray(manifest.regenic.categories)
+        ? manifest.regenic.categories.filter((item): item is string => typeof item === "string")
+        : [],
       keywords: Array.isArray(manifest.keywords) ? manifest.keywords.filter((item): item is string => typeof item === "string") : [],
+      icon_url: null,
       version: manifest.version ?? "0.0.0",
       source: {
         type: "directory",
@@ -454,6 +479,9 @@ export class PluginMarketService {
         compatible: true,
         note: null,
         changelog: null,
+        ...(manifest.regenic.releaseSummaries
+          ? { summaries: localizedText(manifest.regenic.releaseSummaries) }
+          : {}),
         restart: null,
         data_version: null,
         rollback: "safe",
@@ -702,7 +730,8 @@ export function officialPluginCatalog(document: unknown, source: CatalogSource):
 }
 
 function versionCompatible(engines: Record<string, string>): boolean {
-  return !engines.connector_protocol || engines.connector_protocol === CONNECTOR_PROTOCOL;
+  return (!engines.connector_protocol || engines.connector_protocol === CONNECTOR_PROTOCOL)
+    && (!engines.regenic || engines.regenic === CONNECTOR_PROTOCOL);
 }
 
 function incompatibilityNote(release: { engines: Record<string, string> }): string {
@@ -724,10 +753,18 @@ function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local")
     name: entry.name,
     ...(entry.names ? { names: entry.names } : {}),
     description: entry.summary,
+    ...(entry.summaries ? { summaries: entry.summaries } : {}),
+    ...(entry.capabilities ? { capabilities: entry.capabilities } : {}),
+    ...(entry.data_use ? { data_use: entry.data_use } : {}),
     publisher: entry.publisher.name || (entry.id.startsWith("@") ? entry.id.slice(1).split("/")[0] : ""),
     official: entry.publisher.official,
     kind: entry.kind,
+    purpose: entry.purpose,
+    connection_mode: entry.connection_mode,
+    primary_connector_type: entry.primary_connector_type,
+    categories: entry.categories,
     keywords: entry.keywords,
+    icon_url: entry.icon_url,
     version: latest?.version ?? "",
     source: { type: "npm", label: entry.source.label },
     legacy_ids: entry.legacy_ids,
@@ -741,6 +778,7 @@ function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local")
         compatible,
         note: compatible ? null : incompatibilityNote(release),
         changelog: release.changelog_md,
+        ...(release.summaries ? { summaries: release.summaries } : {}),
         restart: release.restart,
         data_version: release.data_version,
         rollback: release.rollback,
@@ -793,6 +831,45 @@ function packageTitle(manifest: PackageJson | null): { name?: string; names?: Re
   if (displayName && !names.zh) names.zh = displayName;
   if (Object.keys(names).length === 0) return {};
   return { name: names.zh || displayName || manifest?.name, names };
+}
+
+function packagePresentation(manifest: PackageJson | null): {
+  summaries?: Record<string, string>;
+  capabilities?: Record<string, string[]>;
+  data_use?: Record<string, string>;
+} {
+  const summaries = localizedText(manifest?.regenic?.summaries);
+  const capabilities = localizedLists(manifest?.regenic?.capabilities);
+  const dataUse = localizedText(manifest?.regenic?.dataUse);
+  return {
+    ...(Object.keys(summaries).length > 0 ? { summaries } : {}),
+    ...(Object.keys(capabilities).length > 0 ? { capabilities } : {}),
+    ...(Object.keys(dataUse).length > 0 ? { data_use: dataUse } : {}),
+  };
+}
+
+function localizedText(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== "")
+      .map(([locale, copy]) => [locale, copy.trim()]),
+  );
+}
+
+function localizedLists(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .map(([locale, items]) => [
+        locale,
+        Array.isArray(items)
+          ? items.filter((item): item is string => typeof item === "string" && item.trim() !== "")
+            .map((item) => item.trim())
+          : [],
+      ] as const)
+      .filter((entry) => entry[1].length > 0),
+  );
 }
 
 function readPackage(directory: string): PackageJson | null {

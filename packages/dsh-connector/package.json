@@ -1,7 +1,7 @@
 {
   "name": "@regenicapi/dsh-connector",
   "version": "0.1.2",
-  "description": "Regenic connector for DSH: sync every DSH session into the inbox and hand work to DSH as an Agent.",
+  "description": "Bring DSH sessions into Regenic and hand work to DSH.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +14,37 @@
     "catalogOrder": 20,
     "id": "@regenicapi/dsh-connector",
     "displayName": "DSH",
+    "displayNames": {
+      "en": "DSH",
+      "zh": "DSH"
+    },
+    "summaries": {
+      "en": "Bring DSH sessions into Regenic and hand work to DSH.",
+      "zh": "将 DSH 会话同步到 Regenic，并把工作交给 DSH。"
+    },
+    "capabilities": {
+      "en": [
+        "Sync DSH sessions",
+        "Hand work to DSH"
+      ],
+      "zh": [
+        "同步 DSH 会话",
+        "把工作交给 DSH"
+      ]
+    },
+    "dataUse": {
+      "en": "Uses your DSH sessions and the task content you send.",
+      "zh": "会使用你的 DSH 会话和发送的任务内容。"
+    },
+    "releaseSummaries": {
+      "en": "Setup now checks the DSH version and asks for a token only when required.",
+      "zh": "设置会检查 DSH 版本，并只在需要时填写 token。"
+    },
+    "purpose": "tools",
+    "connectionMode": "any",
+    "categories": [
+      "tools"
+    ],
     "engines": {
       "regenic": "1.0"
     },
