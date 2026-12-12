@@ -68,8 +68,8 @@
         "zh": "会使用 Regenic 中已有的活动与运行统计。"
       },
       "releaseSummaries": {
-        "en": "Dashboards stay visible while data is rebuilt.",
-        "zh": "重建数据时仍会显示看板标签和筛选。"
+        "en": "An interrupted rebuild still opens when only part of the local database remains.",
+        "zh": "重建中断后，只剩半张表的本地库仍能打开。"
       },
       "purpose": "board",
       "connectionMode": "none"
