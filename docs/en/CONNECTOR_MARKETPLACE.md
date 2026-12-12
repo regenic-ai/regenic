@@ -24,13 +24,29 @@ Publish connectors as npm packages. Use standard npm metadata and declare Regeni
     "plugin": true,
     "id": "@your-scope/regenic-connector-example",
     "displayName": "Example Chat",
+    "displayNames": { "en": "Example Chat", "zh": "示例聊天" },
+    "summaries": {
+      "en": "Sync Example Chat messages and reply from Regenic.",
+      "zh": "同步示例聊天消息，并从 Regenic 回复。"
+    },
+    "capabilities": {
+      "en": ["Sync chats", "Send replies"],
+      "zh": ["同步聊天", "发送回复"]
+    },
+    "dataUse": {
+      "en": "Uses the chats you authorize.",
+      "zh": "会使用你授权的聊天。"
+    },
+    "categories": ["chat"],
     "engines": { "regenic": "1.0" },
     "contributes": { "drivers": ["exampleChatDriver"] }
   }
 }
 ```
 
-`contributes.drivers` must name driver exports present in the package entry point. A connector package may also name executor exports in `contributes.executors`; executor-only packages are outside this connector marketplace. `engines.regenic` declares the connector protocol version. The current runtime accepts only an exact match (currently `1.0`); it does not yet parse SemVer ranges. The market labels compatibility using this same rule. The generator includes only package versions declaring `regenic.plugin`, `engines.regenic`, and a non-empty `contributes.drivers`; executor contributions are optional. Description, author, homepage, repository, and keywords come from that npm version's metadata; the title uses `regenic.displayName` when present.
+`contributes.drivers` must name driver exports present in the package entry point. A connector package may also name executor exports in `contributes.executors`; executor-only packages are outside this connector marketplace. `engines.regenic` declares the connector protocol version. The current runtime accepts only an exact match (currently `1.0`); it does not yet parse SemVer ranges. The market labels compatibility using this same rule. The generator includes only package versions declaring `regenic.plugin`, `engines.regenic`, and a non-empty `contributes.drivers`; executor contributions are optional.
+
+Each app owns its Apps-page copy through `displayNames`, `summaries`, `capabilities`, `dataUse`, and `categories`; the desktop does not rewrite copy based on package names. At most three capability bullets are displayed per locale. A missing locale falls back to its language code, English, and then the app's default copy. Publisher, homepage, repository, and keywords still come from npm metadata.
 
 Publish with SemVer. The market records each exact version, its npm publish time, and `dist.integrity`; it does not use a mutable `latest` tag or a package-supplied download URL. To publish a scoped package publicly:
 

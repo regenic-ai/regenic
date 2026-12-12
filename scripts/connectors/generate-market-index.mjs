@@ -46,6 +46,7 @@ export async function generateMarketIndex({
   title,
   fetchImpl = fetch,
   changelogs,
+  presentations = {},
 }) {
   if (typeof title !== "string" || title.trim().length === 0) {
     throw new Error("Market title is required");
@@ -150,16 +151,21 @@ export async function generateMarketIndex({
     }
 
     const latest = packument.versions[releases[0].version];
-    const displayName = typeof latest.regenic.displayName === "string"
-      ? latest.regenic.displayName.trim()
+    const presentation = isRecord(presentations[name]) ? presentations[name] : latest;
+    const presentationRegenic = isRecord(presentation.regenic) ? presentation.regenic : latest.regenic;
+    const displayName = typeof presentationRegenic.displayName === "string"
+      ? presentationRegenic.displayName.trim()
       : "";
-    const names = localizedNames(latest.regenic);
-    const description = typeof latest.description === "string" ? latest.description.trim() : "";
-    const categories = Array.isArray(latest.regenic.categories)
-      ? latest.regenic.categories.filter((item) => typeof item === "string" && item.trim())
+    const names = localizedNames(presentationRegenic);
+    const summaries = localizedText(presentationRegenic.summaries);
+    const capabilities = localizedLists(presentationRegenic.capabilities);
+    const dataUse = localizedText(presentationRegenic.dataUse);
+    const description = typeof presentation.description === "string" ? presentation.description.trim() : "";
+    const categories = Array.isArray(presentationRegenic.categories)
+      ? presentationRegenic.categories.filter((item) => typeof item === "string" && item.trim())
       : [];
-    const legacyIds = Array.isArray(latest.regenic.legacyIds)
-      ? latest.regenic.legacyIds.filter((item) => typeof item === "string" && item.trim())
+    const legacyIds = Array.isArray(presentationRegenic.legacyIds)
+      ? presentationRegenic.legacyIds.filter((item) => typeof item === "string" && item.trim())
       : [];
     connectors.push({
       id: name,
@@ -168,13 +174,16 @@ export async function generateMarketIndex({
       ...(Object.keys(names).length > 0 ? { names } : {}),
       publisher: OFFICIAL_PUBLISHER,
       summary: description,
+      ...(Object.keys(summaries).length > 0 ? { summaries } : {}),
+      ...(Object.keys(capabilities).length > 0 ? { capabilities } : {}),
+      ...(Object.keys(dataUse).length > 0 ? { data_use: dataUse } : {}),
       categories,
       ...(legacyIds.length > 0 ? { legacy_ids: legacyIds } : {}),
-      keywords: Array.isArray(latest.keywords)
-        ? [...new Set(latest.keywords.filter((keyword) => typeof keyword === "string" && keyword.trim()))].sort()
+      keywords: Array.isArray(presentation.keywords)
+        ? [...new Set(presentation.keywords.filter((keyword) => typeof keyword === "string" && keyword.trim()))].sort()
         : [],
-      ...(safeWebUrl(latest.homepage) || repositoryUrl(latest.repository)
-        ? { homepage: safeWebUrl(latest.homepage) || repositoryUrl(latest.repository) }
+      ...(safeWebUrl(presentation.homepage) || repositoryUrl(presentation.repository)
+        ? { homepage: safeWebUrl(presentation.homepage) || repositoryUrl(presentation.repository) }
         : {}),
       versions: releases,
     });
@@ -289,12 +298,30 @@ function isMarketApp(value) {
 }
 
 function localizedNames(regenic) {
-  if (!isRecord(regenic.displayNames)) return {};
-  const names = {};
-  for (const [locale, value] of Object.entries(regenic.displayNames)) {
-    if (typeof value === "string" && value.trim()) names[locale] = value.trim();
-  }
-  return names;
+  return localizedText(regenic.displayNames);
+}
+
+function localizedText(value) {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter((entry) => typeof entry[1] === "string" && entry[1].trim())
+      .map(([locale, copy]) => [locale, copy.trim()]),
+  );
+}
+
+function localizedLists(value) {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .map(([locale, items]) => [
+        locale,
+        Array.isArray(items)
+          ? items.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim()).slice(0, 3)
+          : [],
+      ])
+      .filter(([, items]) => items.length > 0),
+  );
 }
 
 function pageEntries(pages) {

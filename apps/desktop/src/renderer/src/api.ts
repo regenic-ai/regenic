@@ -662,9 +662,13 @@ export interface CatalogPlugin {
   name: string;
   names?: Record<string, string>;
   description: string;
+  summaries?: Record<string, string>;
+  capabilities?: Record<string, string[]>;
+  data_use?: Record<string, string>;
   publisher: string;
   official: boolean;
   kind: string;
+  categories: string[];
   keywords: string[];
   icon_url?: string | null;
   version: string;

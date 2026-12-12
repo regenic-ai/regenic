@@ -290,14 +290,6 @@
 .plugins-icon.tone-tasks { background: linear-gradient(135deg, #2cc47a, #0d8f50); }
 .plugins-icon.tone-board { background: linear-gradient(135deg, #9b6ef0, #6c3fd0); }
 .plugins-icon.tone-tools { background: linear-gradient(135deg, #f7894a, #d9540a); }
-.plugins-icon.brand-feishu { background: #3370ff; }
-.plugins-icon.brand-dingtalk { background: #0089ff; }
-.plugins-icon.brand-cursor { background: #1a1a1a; }
-.plugins-icon.brand-copilot { background: #24292f; }
-.plugins-icon.brand-dsh { background: #4d6bfe; }
-.plugins-icon.brand-insights { background: linear-gradient(135deg, #9b6ef0, #6c3fd0); }
-.plugins-icon.brand-server { background: #4b6b8a; }
-
 .plugins-official {
   width: 14px;
   height: 14px;

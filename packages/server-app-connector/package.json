@@ -1,7 +1,7 @@
 {
   "name": "@regenicapi/server-app-connector",
   "version": "0.1.0",
-  "description": "Regenic connector for team or self-hosted services that send messages to the inbox or work as an Agent.",
+  "description": "Connect a team or self-hosted service to the Regenic inbox.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +14,31 @@
     "catalogOrder": 40,
     "id": "@regenicapi/server-app-connector",
     "displayName": "Server app",
+    "displayNames": {
+      "en": "Server app",
+      "zh": "团队服务"
+    },
+    "summaries": {
+      "en": "Connect a team or self-hosted service to the Regenic inbox.",
+      "zh": "将团队或自托管服务连接到 Regenic 收件箱。"
+    },
+    "capabilities": {
+      "en": [
+        "Receive messages from your service",
+        "Send work to your service"
+      ],
+      "zh": [
+        "接收团队服务发送的消息",
+        "把工作发送给团队服务"
+      ]
+    },
+    "dataUse": {
+      "en": "Uses messages and task content exchanged with the service you configure.",
+      "zh": "会使用与你配置的服务之间传递的消息和任务内容。"
+    },
+    "categories": [
+      "tools"
+    ],
     "engines": {
       "regenic": "1.0"
     },

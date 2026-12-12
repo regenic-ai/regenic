@@ -13,6 +13,15 @@
       "name": "钉钉",
       "publisher": { "id": "regenic", "name": "Regenic", "official": true },
       "summary": "以登录用户身份同步并回复钉钉群聊和单聊。",
+      "summaries": { "en": "Sync DingTalk chats.", "zh": "同步并回复钉钉聊天。" },
+      "capabilities": {
+        "en": ["Sync chats", "Send replies"],
+        "zh": ["同步聊天", "发送回复"]
+      },
+      "data_use": {
+        "en": "Uses the DingTalk chats you authorize.",
+        "zh": "会使用你授权的钉钉聊天。"
+      },
       "categories": ["messaging"],
       "keywords": ["dingtalk", "钉钉", "IM"],
       "versions": [

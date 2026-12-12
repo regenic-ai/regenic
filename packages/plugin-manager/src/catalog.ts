@@ -42,6 +42,10 @@ export interface CatalogPlugin {
   legacy_ids: string[];
   /** Locale-specific titles. `name` stays the default when a locale is missing. */
   names?: Record<string, string>;
+  /** Publisher-authored card summaries, capability bullets, and data-use copy. */
+  summaries?: Record<string, string>;
+  capabilities?: Record<string, string[]>;
+  data_use?: Record<string, string>;
   versions: CatalogVersion[];
   source: CatalogSource;
 }
@@ -136,6 +140,9 @@ function parsePlugin(value: unknown, source: CatalogSource): CatalogPlugin {
     homepage: text(value.homepage) || null,
     legacy_ids: [...new Set([...strings(value.legacy_ids), ...strings(value.legacyIds)])].filter((item) => item !== id),
     ...localizedNames(value.names),
+    ...localizedText(value.summaries, "summaries"),
+    ...localizedLists(value.capabilities, "capabilities"),
+    ...localizedText(value.data_use, "data_use"),
     versions: sortVersions(versions),
     source,
   };
@@ -294,7 +301,18 @@ export function searchCatalog(plugins: CatalogPlugin[], query: CatalogQuery): Ca
     if (query.category && !plugin.categories.includes(query.category)) return false;
     if (query.source && plugin.source.id !== query.source) return false;
     if (!needle) return true;
-    const haystack = [plugin.id, plugin.name, plugin.summary, plugin.publisher.name, ...plugin.legacy_ids, ...plugin.keywords]
+    const haystack = [
+      plugin.id,
+      plugin.name,
+      plugin.summary,
+      plugin.publisher.name,
+      ...Object.values(plugin.names ?? {}),
+      ...Object.values(plugin.summaries ?? {}),
+      ...Object.values(plugin.capabilities ?? {}).flat(),
+      ...Object.values(plugin.data_use ?? {}),
+      ...plugin.legacy_ids,
+      ...plugin.keywords,
+    ]
       .join("\n")
       .toLowerCase();
     return needle.split(/\s+/).every((word) => haystack.includes(word));
@@ -371,11 +389,33 @@ function list(value: unknown): unknown[] {
 }
 
 function localizedNames(value: unknown): { names?: Record<string, string> } {
+  return localizedText(value, "names");
+}
+
+function localizedText<K extends string>(
+  value: unknown,
+  key: K,
+): { [P in K]?: Record<string, string> } {
   if (!isRecord(value)) return {};
-  const names = Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== ""),
+  const entries = Object.fromEntries(
+    Object.entries(value)
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== "")
+      .map(([locale, copy]) => [locale, copy.trim()]),
   );
-  return Object.keys(names).length > 0 ? { names } : {};
+  return Object.keys(entries).length > 0 ? { [key]: entries } as { [P in K]?: Record<string, string> } : {};
+}
+
+function localizedLists<K extends string>(
+  value: unknown,
+  key: K,
+): { [P in K]?: Record<string, string[]> } {
+  if (!isRecord(value)) return {};
+  const entries = Object.fromEntries(
+    Object.entries(value)
+      .map(([locale, items]) => [locale, strings(items)] as const)
+      .filter(([, items]) => items.length > 0),
+  );
+  return Object.keys(entries).length > 0 ? { [key]: entries } as { [P in K]?: Record<string, string[]> } : {};
 }
 
 function text(value: unknown): string {

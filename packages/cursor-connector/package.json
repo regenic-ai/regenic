@@ -1,7 +1,7 @@
 {
   "name": "@regenicapi/cursor-connector",
   "version": "0.1.0",
-  "description": "Regenic connector for Cursor: open a local Cursor agent session from the inbox.",
+  "description": "Open a local Cursor agent from the Regenic inbox.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +14,31 @@
     "catalogOrder": 40,
     "id": "@regenicapi/cursor-connector",
     "displayName": "Cursor",
+    "displayNames": {
+      "en": "Cursor",
+      "zh": "Cursor"
+    },
+    "summaries": {
+      "en": "Open a local Cursor agent from the Regenic inbox.",
+      "zh": "从 Regenic 收件箱中打开本机 Cursor Agent。"
+    },
+    "capabilities": {
+      "en": [
+        "Start a local Cursor agent",
+        "Continue working from the inbox"
+      ],
+      "zh": [
+        "启动本机 Cursor Agent",
+        "从收件箱继续处理工作"
+      ]
+    },
+    "dataUse": {
+      "en": "Uses the conversation and task content you send to Cursor.",
+      "zh": "会使用你发送给 Cursor 的对话和任务内容。"
+    },
+    "categories": [
+      "tools"
+    ],
     "engines": {
       "regenic": "1.0"
     },

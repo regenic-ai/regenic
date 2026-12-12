@@ -44,6 +44,9 @@ export interface MarketBuildConfig {
     dir: string;
     name?: string;
     summary?: string;
+    summaries?: Record<string, string>;
+    capabilities?: Record<string, string[]>;
+    data_use?: Record<string, string>;
     publisher: { id: string; name: string; official?: boolean };
     categories?: string[];
     registry?: string;
@@ -69,7 +72,14 @@ export async function buildMarket(config: MarketBuildConfig, baseDir = process.c
       description?: string;
       keywords?: string[];
       homepage?: string;
-      regenic?: { changelog?: string; permissions?: string[]; contributes?: Record<string, unknown> };
+      regenic?: {
+        changelog?: string;
+        permissions?: string[];
+        summaries?: Record<string, string>;
+        capabilities?: Record<string, string[]>;
+        dataUse?: Record<string, string>;
+        contributes?: Record<string, unknown>;
+      };
     };
     let changelog = item.changelog_md?.trim() || null;
     if (!changelog) {
@@ -89,6 +99,15 @@ export async function buildMarket(config: MarketBuildConfig, baseDir = process.c
       name: item.name ?? manifest.id,
       publisher: { official: false, ...item.publisher },
       summary: item.summary ?? pkg.description ?? "",
+      ...(item.summaries ?? pkg.regenic?.summaries
+        ? { summaries: item.summaries ?? pkg.regenic?.summaries }
+        : {}),
+      ...(item.capabilities ?? pkg.regenic?.capabilities
+        ? { capabilities: item.capabilities ?? pkg.regenic?.capabilities }
+        : {}),
+      ...(item.data_use ?? pkg.regenic?.dataUse
+        ? { data_use: item.data_use ?? pkg.regenic?.dataUse }
+        : {}),
       categories: item.categories ?? [],
       keywords: pkg.keywords ?? [],
       ...(pkg.homepage ? { homepage: pkg.homepage } : {}),

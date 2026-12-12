@@ -1,5 +1,4 @@
 export type AppPurpose = "chat" | "tasks" | "board" | "tools";
-export type AppBrand = "feishu" | "dingtalk" | "cursor" | "copilot" | "dsh" | "insights" | "server";
 
 export type PrimaryAction =
   | "add"
@@ -11,10 +10,10 @@ export type PrimaryAction =
   | "incompatible"
   | "blocked";
 
-const CHAT = /feishu|lark|dingtalk|wecom|wechat|slack|telegram|whatsapp|chat|message|飞书|钉钉|企微/;
-const TASKS = /calendar|todo|schedule|jira|linear|日程|待办/;
+const CHAT = /chat|message|messaging|\bim\b|聊天|消息|通讯/;
+const TASKS = /calendar|todo|schedule|task|日程|待办|任务/;
 const BOARD = /insight|dashboard|analytics|stats|看板|统计|观测/;
-const TOOLS = /copilot|cursor|\bdsh\b|github/;
+const TOOLS = /agent|tool|executor|automation|工具|自动化/;
 
 export function appPurpose(input: {
   id: string;
@@ -22,6 +21,7 @@ export function appPurpose(input: {
   description: string;
   kind: string;
   keywords?: string[];
+  categories?: string[];
 }): AppPurpose {
   if (input.kind === "app") return "board";
   const hay = [
@@ -29,6 +29,7 @@ export function appPurpose(input: {
     input.name,
     input.description,
     ...(input.keywords ?? []),
+    ...(input.categories ?? []),
   ].join(" ").toLowerCase();
   if (BOARD.test(hay)) return "board";
   if (CHAT.test(hay)) return "chat";
@@ -39,133 +40,27 @@ export function appPurpose(input: {
 
 export const PURPOSE_ORDER: AppPurpose[] = ["chat", "tasks", "board", "tools"];
 
-const BRAND_NAME_ZH: Record<AppBrand, string> = {
-  feishu: "飞书",
-  dingtalk: "钉钉",
-  cursor: "Cursor",
-  copilot: "Copilot",
-  dsh: "DSH",
-  insights: "观测统计",
-  server: "团队服务",
-};
-
-const BRAND_NAME_EN: Record<AppBrand, string> = {
-  feishu: "Feishu",
-  dingtalk: "DingTalk",
-  cursor: "Cursor",
-  copilot: "Copilot",
-  dsh: "DSH",
-  insights: "Insights",
-  server: "Team service",
-};
-
-const BRAND_SUMMARY_ZH: Record<AppBrand, string> = {
-  feishu: "把飞书里的聊天同步过来，也可以在这里回复。",
-  dingtalk: "把钉钉里的聊天同步过来，也可以在这里回复。",
-  cursor: "从收件箱打开本机的 Cursor。",
-  copilot: "用 Copilot 在这台电脑上处理任务。",
-  dsh: "把 DSH 会话同步过来，也可以交给它处理工作。",
-  insights: "查看同步量、运行结果和耗时。",
-  server: "把团队服务里的消息接到这里。",
-};
-
-const BRAND_SUMMARY_EN: Record<AppBrand, string> = {
-  feishu: "Sync Feishu chats here and reply from this Mac.",
-  dingtalk: "Sync DingTalk chats here and reply from this Mac.",
-  cursor: "Open a local Cursor agent from the inbox.",
-  copilot: "Hand work to Copilot on this Mac.",
-  dsh: "Sync DSH sessions here and hand work to DSH.",
-  insights: "See sync volume, run results, and timing.",
-  server: "Bring messages from a team service into the inbox.",
-};
-
-export function appBrand(id: string, keywords: string[] = []): AppBrand | null {
-  const hay = `${id} ${keywords.join(" ")}`.toLowerCase();
-  if (/feishu|\blark\b/.test(hay)) return "feishu";
-  if (/dingtalk/.test(hay)) return "dingtalk";
-  if (/copilot/.test(hay)) return "copilot";
-  if (/cursor/.test(hay)) return "cursor";
-  if (/\bdsh\b/.test(hay)) return "dsh";
-  if (/insight/.test(hay)) return "insights";
-  if (/server-app|server app/.test(hay)) return "server";
-  return null;
+export function localizedAppText(
+  values: Record<string, string> | undefined,
+  locale: string,
+  fallback = "",
+): string {
+  return localizedValue(values, locale)?.trim() || fallback.trim();
 }
 
-export function friendlyAppName(id: string, fallback: string, locale: string, keywords: string[] = []): string {
-  const brand = appBrand(id, keywords);
-  if (!brand) return fallback;
-  return (locale.startsWith("zh") ? BRAND_NAME_ZH : BRAND_NAME_EN)[brand];
+export function localizedAppList(
+  values: Record<string, string[]> | undefined,
+  locale: string,
+): string[] {
+  return (localizedValue(values, locale) ?? [])
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 3);
 }
 
-const PURPOSE_SUMMARY_ZH: Record<AppPurpose, string> = {
-  chat: "把聊天同步到这里，也可以在这里回复。",
-  tasks: "把日程和任务同步过来，在这里查看。",
-  board: "查看已经在 Regenic 里的活动。",
-  tools: "使用这台电脑上已有的工具。",
-};
-
-const PURPOSE_SUMMARY_EN: Record<AppPurpose, string> = {
-  chat: "Sync chats here and reply from this Mac.",
-  tasks: "Sync calendar and tasks and see them here.",
-  board: "See activity already in Regenic.",
-  tools: "Use a tool already on this Mac.",
-};
-
-export function friendlyAppSummary(id: string, fallback: string, locale: string, keywords: string[] = []): string {
-  const brand = appBrand(id, keywords);
-  const zh = locale.startsWith("zh");
-  if (brand) return (zh ? BRAND_SUMMARY_ZH : BRAND_SUMMARY_EN)[brand];
-  const trimmed = fallback.trim();
-  if (trimmed && !isJargonCopy(trimmed)) return trimmed;
-  const purpose = appPurpose({ id, name: trimmed, description: trimmed, kind: "connector", keywords });
-  return (zh ? PURPOSE_SUMMARY_ZH : PURPOSE_SUMMARY_EN)[purpose];
-}
-
-const CAP_ZH: Record<AppBrand, string[]> = {
-  feishu: ["把飞书聊天同步到这里", "在这里回复消息", "数据保存在这台电脑上"],
-  dingtalk: ["把钉钉聊天同步到这里", "在这里回复消息", "数据保存在这台电脑上"],
-  cursor: ["从收件箱打开本机 Cursor", "把对话留在这台电脑上", "不用离开 Regenic"],
-  copilot: ["把任务交给本机 Copilot", "结果回到收件箱", "数据留在这台电脑上"],
-  dsh: ["把 DSH 会话同步过来", "把工作交给 DSH", "数据保存在这台电脑上"],
-  insights: ["查看同步量", "查看运行结果", "查看耗时"],
-  server: ["把团队服务的消息接到这里", "在这里继续处理", "数据保存在这台电脑上"],
-};
-
-const CAP_EN: Record<AppBrand, string[]> = {
-  feishu: ["Sync Feishu chats here", "Reply from this Mac", "Keep data on this computer"],
-  dingtalk: ["Sync DingTalk chats here", "Reply from this Mac", "Keep data on this computer"],
-  cursor: ["Open local Cursor from the inbox", "Keep the thread on this Mac", "No need to leave Regenic"],
-  copilot: ["Hand work to Copilot on this Mac", "See results in the inbox", "Keep data on this computer"],
-  dsh: ["Sync DSH sessions here", "Hand work to DSH", "Keep data on this computer"],
-  insights: ["See sync volume", "See run results", "See timing"],
-  server: ["Bring team-service messages here", "Keep working in Regenic", "Keep data on this computer"],
-};
-
-const CAP_PURPOSE_ZH: Record<AppPurpose, string[]> = {
-  chat: ["把聊天同步到这里", "在这里回复", "数据保存在这台电脑上"],
-  tasks: ["把日程和任务同步过来", "在这里查看待办", "数据保存在这台电脑上"],
-  board: ["查看已经在 Regenic 里的活动", "用图表看趋势", "数据留在这台电脑上"],
-  tools: ["使用这台电脑上已有的工具", "在收件箱里继续处理", "数据留在本机"],
-};
-
-const CAP_PURPOSE_EN: Record<AppPurpose, string[]> = {
-  chat: ["Sync chats here", "Reply from this Mac", "Keep data on this computer"],
-  tasks: ["Sync calendar and tasks", "See what’s due here", "Keep data on this computer"],
-  board: ["See activity already in Regenic", "Spot trends in a dashboard", "Keep data on this computer"],
-  tools: ["Use a tool already on this Mac", "Keep working from the inbox", "Keep data here"],
-};
-
-export function appCapabilities(input: {
-  id: string;
-  purpose: AppPurpose;
-  locale: string;
-  keywords?: string[];
-}): string[] {
-  const brand = appBrand(input.id, input.keywords);
-  const table = input.locale.startsWith("zh")
-    ? (brand ? CAP_ZH[brand] : CAP_PURPOSE_ZH[input.purpose])
-    : (brand ? CAP_EN[brand] : CAP_PURPOSE_EN[input.purpose]);
-  return table.slice(0, 3);
+function localizedValue<T>(values: Record<string, T> | undefined, locale: string): T | undefined {
+  if (!values) return undefined;
+  return values[locale] ?? values[locale.split("-")[0]] ?? values.en ?? Object.values(values)[0];
 }
 
 const SKIP_CHANGE = /首个独立发布|通过应用市场按\s*npm|插件 ID|regenic-extension|connector_protocol|package\.json/i;

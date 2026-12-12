@@ -25,23 +25,20 @@ import { installationStatusLabel } from "./format";
 import { useLocale } from "./LocaleContext";
 import {
   PURPOSE_ORDER,
-  appBrand,
-  appCapabilities,
   appPurpose,
   fixKind,
   friendlyActionError,
-  friendlyAppName,
-  friendlyAppSummary,
   humanizeChange,
   humanizedChanges,
   isAdded,
   isDevLinked,
   latestChange,
+  localizedAppList,
+  localizedAppText,
   primaryAction,
   shouldRestartAfterAdd,
   showAppInTab,
   waitUntil,
-  type AppBrand,
   type AppPurpose,
   type FixKind,
   type PrimaryAction,
@@ -86,6 +83,7 @@ interface Row {
   hasUpdate: boolean;
   developing: boolean;
   capabilities: string[];
+  dataUse: string;
 }
 
 interface Notice {
@@ -114,13 +112,6 @@ const ACTION_KEYS: Record<PrimaryAction, MessageKey> = {
   restart: "plugins.actionRestart",
   incompatible: "plugins.incompatible",
   blocked: "plugins.incompatible",
-};
-
-const DATA_KEYS: Record<AppPurpose, MessageKey> = {
-  chat: "plugins.dataUseChat",
-  tasks: "plugins.dataUseTasks",
-  board: "plugins.dataUseBoard",
-  tools: "plugins.dataUseTools",
 };
 
 const CONFIRM_BODY_KEYS: Record<AppPurpose, MessageKey> = {
@@ -805,7 +796,7 @@ export function PluginsPage({
               return (
                 <article key={row.id} className={`plugins-card${selected?.id === row.id ? " active" : ""}`}>
                   <button type="button" className="plugins-card-main" onClick={() => setSelectedId(row.id)}>
-                    <PluginIcon name={row.name} id={row.id} purpose={row.purpose} iconUrl={row.iconUrl} />
+                    <PluginIcon purpose={row.purpose} iconUrl={row.iconUrl} />
                     <span className="plugins-card-copy">
                       <span className="plugins-card-title">
                         {row.name}
@@ -921,7 +912,9 @@ export function PluginsPage({
               </h2>
             </div>
             <p className="dialog-lead">
-              {confirming === "install" ? t(CONFIRM_BODY_KEYS[confirmRow.purpose]) : null}
+              {confirming === "install"
+                ? confirmRow.dataUse || t(CONFIRM_BODY_KEYS[confirmRow.purpose])
+                : null}
               {confirming === "disable" ? t("plugins.confirmDisable", { name: confirmRow.name, count: confirmConnections }) : null}
               {confirming === "rollback" ? t("plugins.confirmRollback", { name: confirmRow.name }) : null}
               {confirming === "fix" ? t(FIX_HINT_KEYS[rowFixKind(confirmRow)]) : null}
@@ -1164,7 +1157,7 @@ function PluginDrawer({
     <div className="plugins-drawer-backdrop" onClick={onClose}>
       <aside className="plugins-drawer" role="dialog" aria-labelledby="plugins-drawer-title" onClick={(event) => event.stopPropagation()}>
         <header className="plugins-drawer-head">
-          <PluginIcon name={row.name} id={row.id} purpose={row.purpose} iconUrl={row.iconUrl} large />
+          <PluginIcon purpose={row.purpose} iconUrl={row.iconUrl} large />
           <div>
             <h2 id="plugins-drawer-title">
               {row.name}
@@ -1186,10 +1179,12 @@ function PluginDrawer({
               <p>{row.description || t("plugins.noDescription")}</p>
             )}
           </section>
-          <section>
-            <h3>{t("plugins.dataUse")}</h3>
-            <p>{t(DATA_KEYS[row.purpose])}</p>
-          </section>
+          {row.dataUse ? (
+            <section>
+              <h3>{t("plugins.dataUse")}</h3>
+              <p>{row.dataUse}</p>
+            </section>
+          ) : null}
           {change ? (
             <section>
               <h3>{t("plugins.latestChange")}</h3>
@@ -1446,15 +1441,14 @@ function actionLabel(
 }
 
 function displayName(
-  id: string,
   name: string,
   names: Record<string, string> | undefined,
   locale: string,
-  keywords: string[] = [],
 ): string {
   const localized = names?.[locale]?.trim();
   if (localized) return localized;
-  return friendlyAppName(id, name, locale, keywords);
+  const language = locale.split("-")[0];
+  return names?.[language]?.trim() || names?.en?.trim() || name;
 }
 
 function pluginKeys(id: string, aliases: string[] = []): string[] {
@@ -1501,8 +1495,8 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
     const purpose = appPurpose(plugin);
     return {
       id: plugin.id,
-      name: displayName(plugin.id, plugin.name, plugin.names ?? entry?.names, locale, plugin.keywords),
-      description: friendlyAppSummary(plugin.id, plugin.description, locale, plugin.keywords),
+      name: displayName(plugin.name, plugin.names ?? entry?.names, locale),
+      description: localizedAppText(plugin.summaries, locale, plugin.description),
       publisher: plugin.publisher,
       official: plugin.official,
       kind: plugin.kind,
@@ -1516,7 +1510,8 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
         compareVersions(plugin.version, entry!.version) > 0 || plugin.behind > 0
       )),
       developing: isDevLinked(entry?.source ?? plugin.source),
-      capabilities: appCapabilities({ id: plugin.id, purpose, locale, keywords: plugin.keywords }),
+      capabilities: localizedAppList(plugin.capabilities, locale),
+      dataUse: localizedAppText(plugin.data_use, locale),
     };
   });
   for (const [id, entry] of Object.entries(entries)) {
@@ -1525,8 +1520,8 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
     const purpose = appPurpose({ id, name: fallback, description: "", kind: entry.kind });
     rows.push({
       id,
-      name: displayName(id, fallback, entry.names, locale),
-      description: friendlyAppSummary(id, "", locale),
+      name: displayName(fallback, entry.names, locale),
+      description: "",
       publisher: id.startsWith("@") ? id.slice(1).split("/")[0] ?? "" : "",
       official: false,
       kind: entry.kind,
@@ -1538,7 +1533,8 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
       added: isAdded(entry),
       hasUpdate: false,
       developing: isDevLinked(entry.source),
-      capabilities: appCapabilities({ id, purpose, locale }),
+      capabilities: [],
+      dataUse: "",
     });
   }
   return rows;
@@ -1566,36 +1562,25 @@ function errorText(cause: unknown): string {
 }
 
 function PluginIcon({
-  id,
   purpose,
   iconUrl,
   large,
 }: {
-  name?: string;
-  id?: string;
   purpose: AppPurpose;
   iconUrl?: string | null;
   large?: boolean;
 }) {
-  const brand = id ? appBrand(id) : null;
-  const tone = iconUrl ? "has-image" : brand ? `brand-${brand}` : `tone-${purpose}`;
+  const tone = iconUrl ? "has-image" : `tone-${purpose}`;
   return (
     <span className={`plugins-icon ${tone}${large ? " large" : ""}`} aria-hidden="true">
       {iconUrl
         ? <img src={iconUrl} alt="" />
-        : <BrandGlyph brand={brand} purpose={purpose} />}
+        : <PurposeGlyph purpose={purpose} />}
     </span>
   );
 }
 
-function BrandGlyph({ brand, purpose }: { brand: AppBrand | null; purpose: AppPurpose }) {
-  if (brand === "feishu") return <FeishuGlyph />;
-  if (brand === "dingtalk") return <DingTalkGlyph />;
-  if (brand === "cursor") return <CursorGlyph />;
-  if (brand === "copilot") return <CopilotGlyph />;
-  if (brand === "dsh") return <DshGlyph />;
-  if (brand === "insights") return <BoardGlyph />;
-  if (brand === "server") return <ServerGlyph />;
+function PurposeGlyph({ purpose }: { purpose: AppPurpose }) {
   return purpose === "chat" ? <ChatGlyph /> : purpose === "tasks" ? <TaskGlyph /> : purpose === "board" ? <BoardGlyph /> : <ToolGlyph />;
 }
 
@@ -1647,61 +1632,6 @@ function ToolGlyph() {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
       <path d="M8 15.5 15.5 8A3.2 3.2 0 0 0 11 4.2L9.8 5.4 8.2 3.8 7 5l1.6 1.6L7.4 7.8A3.2 3.2 0 0 0 8 15.5ZM13 16l5 5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function FeishuGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <path d="M7 8.5A4 4 0 0 1 11 4.5h5A3.5 3.5 0 0 1 19.5 8v4.5A3.5 3.5 0 0 1 16 16h-4.2L8 19v-3H7.5A3.5 3.5 0 0 1 4 12.5V11" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-      <circle cx="10" cy="10.5" r="0.9" fill="currentColor" />
-      <circle cx="14" cy="10.5" r="0.9" fill="currentColor" />
-    </svg>
-  );
-}
-
-function DingTalkGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <path d="M12 4.5 14.2 9l4.8.4-3.7 3.2 1.1 4.7L12 15.2 7.6 17.3l1.1-4.7L5 9.4 9.8 9z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CursorGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <path d="M6 5.5 18 12l-6.2 1.4L9.5 19z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CopilotGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <circle cx="8.5" cy="12" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      <circle cx="15.5" cy="12" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M11.7 12h.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function DshGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <path d="M12 4.5 18.5 12 12 19.5 5.5 12z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function ServerGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <rect x="5" y="5" width="14" height="5" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      <rect x="5" y="14" width="14" height="5" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      <circle cx="8.2" cy="7.5" r="0.7" fill="currentColor" />
-      <circle cx="8.2" cy="16.5" r="0.7" fill="currentColor" />
     </svg>
   );
 }

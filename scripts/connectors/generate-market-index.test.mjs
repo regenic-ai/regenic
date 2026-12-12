@@ -39,6 +39,13 @@ const packument = {
       regenic: {
         plugin: true,
         displayName: "Demo",
+        displayNames: { en: "Demo", zh: "示例" },
+        summaries: { en: "Bring demo messages into Regenic.", zh: "将示例消息同步到 Regenic。" },
+        capabilities: {
+          en: ["Sync messages", "Send replies"],
+          zh: ["同步消息", "发送回复"],
+        },
+        dataUse: { en: "Uses demo messages.", zh: "会使用示例消息。" },
         engines: { regenic: "1.0" },
         contributes: { drivers: ["demoDriver"] },
       },
@@ -55,6 +62,13 @@ const packument = {
       regenic: {
         plugin: true,
         displayName: "Demo",
+        displayNames: { en: "Demo", zh: "示例" },
+        summaries: { en: "Bring demo messages into Regenic.", zh: "将示例消息同步到 Regenic。" },
+        capabilities: {
+          en: ["Sync messages", "Send replies"],
+          zh: ["同步消息", "发送回复"],
+        },
+        dataUse: { en: "Uses demo messages.", zh: "会使用示例消息。" },
         engines: { regenic: "1.0" },
         contributes: { drivers: ["demoDriver"] },
       },
@@ -112,8 +126,15 @@ describe("connector market index generator", () => {
         id: "@regenic/connector-demo",
         kind: "connector",
         name: "Demo",
+        names: { en: "Demo", zh: "示例" },
         publisher: { id: "regenic", name: "Regenic", official: true },
         summary: "Demo connector",
+        summaries: { en: "Bring demo messages into Regenic.", zh: "将示例消息同步到 Regenic。" },
+        capabilities: {
+          en: ["Sync messages", "Send replies"],
+          zh: ["同步消息", "发送回复"],
+        },
+        data_use: { en: "Uses demo messages.", zh: "会使用示例消息。" },
         categories: [],
         keywords: ["chat", "regenic-connector"],
         homepage: "https://example.com/demo",

@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  appBrand,
-  appCapabilities,
   appPurpose,
   fixKind,
   friendlyActionError,
-  friendlyAppName,
-  friendlyAppSummary,
   humanizeChange,
   isAdded,
   isDevLinked,
   latestChange,
+  localizedAppList,
+  localizedAppText,
   pickSetupFields,
   primaryAction,
   shouldRestartAfterAdd,
@@ -20,18 +18,20 @@ import {
 } from "../src/renderer/src/plugin-market-ui.ts";
 
 describe("appPurpose", () => {
-  it("groups chat connectors by name", () => {
+  it("groups chat connectors by publisher metadata", () => {
     assert.equal(appPurpose({
       id: "@regenicapi/feishu-connector",
       name: "Feishu",
       description: "sync chats",
       kind: "connector",
+      categories: ["chat"],
     }), "chat");
     assert.equal(appPurpose({
       id: "@regenicapi/dingtalk-connector",
       name: "DingTalk",
       description: "",
       kind: "connector",
+      categories: ["messaging"],
     }), "chat");
   });
 
@@ -145,13 +145,16 @@ describe("waitUntil", () => {
   });
 });
 
-describe("appBrand", () => {
-  it("maps official packages to a brand mark", () => {
-    assert.equal(appBrand("@regenicapi/feishu-connector"), "feishu");
-    assert.equal(appBrand("@regenicapi/dingtalk-connector"), "dingtalk");
-    assert.equal(appBrand("@regenicapi/regenic-insights"), "insights");
-    assert.equal(friendlyAppName("@regenicapi/feishu-connector", "Feishu", "zh"), "飞书");
-    assert.equal(friendlyAppSummary("@regenicapi/feishu-connector", "raw", "zh").includes("飞书"), true);
+describe("localized app copy", () => {
+  it("uses publisher-authored copy with locale fallbacks", () => {
+    const summaries = { en: "Sync chats.", zh: "同步聊天。" };
+    assert.equal(localizedAppText(summaries, "zh-CN", "fallback"), "同步聊天。");
+    assert.equal(localizedAppText(summaries, "fr", "fallback"), "Sync chats.");
+    assert.equal(localizedAppText(undefined, "zh", "fallback"), "fallback");
+    assert.deepEqual(
+      localizedAppList({ zh: ["同步聊天", "发送回复", "读取附件", "忽略"] }, "zh"),
+      ["同步聊天", "发送回复", "读取附件"],
+    );
   });
 });
 
@@ -218,18 +221,6 @@ describe("humanizeChange", () => {
   });
 });
 
-describe("appCapabilities", () => {
-  it("returns three Feishu bullets", () => {
-    const items = appCapabilities({
-      id: "@regenicapi/feishu-connector",
-      purpose: "chat",
-      locale: "zh",
-    });
-    assert.equal(items.length, 3);
-    assert.equal(items[0].includes("飞书"), true);
-  });
-});
-
 describe("showAppInTab", () => {
   it("keeps Discover for apps that are not added yet", () => {
     assert.equal(showAppInTab("discover", false, false), true);
@@ -241,13 +232,6 @@ describe("showAppInTab", () => {
 });
 
 describe("friendly copy", () => {
-  it("replaces catalog jargon with a purpose line", () => {
-    assert.equal(
-      friendlyAppSummary("@other/chat-sync", "Runs in the kernel process and talks to npm.", "zh", ["chat"]),
-      "把聊天同步到这里，也可以在这里回复。",
-    );
-  });
-
   it("hides kernel errors from the form", () => {
     assert.equal(friendlyActionError("Cannot register plugin with the kernel", "再试一次"), "再试一次");
     assert.equal(friendlyActionError("密码不对", "再试一次"), "密码不对");

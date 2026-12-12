@@ -66,9 +66,13 @@ export interface MarketPlugin {
   name: string;
   names?: Record<string, string>;
   description: string;
+  summaries?: Record<string, string>;
+  capabilities?: Record<string, string[]>;
+  data_use?: Record<string, string>;
   publisher: string;
   official: boolean;
   kind: string;
+  categories: string[];
   keywords: string[];
   icon_url: string | null;
   version: string;
@@ -116,6 +120,10 @@ interface PackageJson {
     kind?: string;
     displayName?: string;
     displayNames?: Record<string, string>;
+    summaries?: Record<string, string>;
+    capabilities?: Record<string, string[]>;
+    dataUse?: Record<string, string>;
+    categories?: string[];
     publisher?: string;
     contributes?: { drivers?: unknown; executors?: unknown };
   };
@@ -439,9 +447,13 @@ export class PluginMarketService {
       name: manifest.regenic.displayName || manifest.name,
       ...packageTitle(manifest),
       description: manifest.description ?? "",
+      ...packagePresentation(manifest),
       publisher: manifest.regenic.publisher ?? publisherOf(manifest),
       official: false,
       kind,
+      categories: Array.isArray(manifest.regenic.categories)
+        ? manifest.regenic.categories.filter((item): item is string => typeof item === "string")
+        : [],
       keywords: Array.isArray(manifest.keywords) ? manifest.keywords.filter((item): item is string => typeof item === "string") : [],
       icon_url: null,
       version: manifest.version ?? "0.0.0",
@@ -726,9 +738,13 @@ function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local")
     name: entry.name,
     ...(entry.names ? { names: entry.names } : {}),
     description: entry.summary,
+    ...(entry.summaries ? { summaries: entry.summaries } : {}),
+    ...(entry.capabilities ? { capabilities: entry.capabilities } : {}),
+    ...(entry.data_use ? { data_use: entry.data_use } : {}),
     publisher: entry.publisher.name || (entry.id.startsWith("@") ? entry.id.slice(1).split("/")[0] : ""),
     official: entry.publisher.official,
     kind: entry.kind,
+    categories: entry.categories,
     keywords: entry.keywords,
     icon_url: entry.icon_url,
     version: latest?.version ?? "",
@@ -796,6 +812,45 @@ function packageTitle(manifest: PackageJson | null): { name?: string; names?: Re
   if (displayName && !names.zh) names.zh = displayName;
   if (Object.keys(names).length === 0) return {};
   return { name: names.zh || displayName || manifest?.name, names };
+}
+
+function packagePresentation(manifest: PackageJson | null): {
+  summaries?: Record<string, string>;
+  capabilities?: Record<string, string[]>;
+  data_use?: Record<string, string>;
+} {
+  const summaries = localizedText(manifest?.regenic?.summaries);
+  const capabilities = localizedLists(manifest?.regenic?.capabilities);
+  const dataUse = localizedText(manifest?.regenic?.dataUse);
+  return {
+    ...(Object.keys(summaries).length > 0 ? { summaries } : {}),
+    ...(Object.keys(capabilities).length > 0 ? { capabilities } : {}),
+    ...(Object.keys(dataUse).length > 0 ? { data_use: dataUse } : {}),
+  };
+}
+
+function localizedText(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== "")
+      .map(([locale, copy]) => [locale, copy.trim()]),
+  );
+}
+
+function localizedLists(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .map(([locale, items]) => [
+        locale,
+        Array.isArray(items)
+          ? items.filter((item): item is string => typeof item === "string" && item.trim() !== "")
+            .map((item) => item.trim()).slice(0, 3)
+          : [],
+      ] as const)
+      .filter((entry) => entry[1].length > 0),
+  );
 }
 
 function readPackage(directory: string): PackageJson | null {

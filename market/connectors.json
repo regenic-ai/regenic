@@ -68,15 +68,39 @@
       "id": "@regenicapi/cursor-connector",
       "kind": "connector",
       "name": "Cursor",
+      "names": {
+        "en": "Cursor",
+        "zh": "Cursor"
+      },
       "publisher": {
         "id": "regenic",
         "name": "Regenic",
         "official": true
       },
-      "summary": "Regenic connector for Cursor: open a local Cursor agent session from the inbox.",
-      "categories": [],
+      "summary": "Open a local Cursor agent from the Regenic inbox.",
+      "summaries": {
+        "en": "Open a local Cursor agent from the Regenic inbox.",
+        "zh": "从 Regenic 收件箱中打开本机 Cursor Agent。"
+      },
+      "capabilities": {
+        "en": [
+          "Start a local Cursor agent",
+          "Continue working from the inbox"
+        ],
+        "zh": [
+          "启动本机 Cursor Agent",
+          "从收件箱继续处理工作"
+        ]
+      },
+      "data_use": {
+        "en": "Uses the conversation and task content you send to Cursor.",
+        "zh": "会使用你发送给 Cursor 的对话和任务内容。"
+      },
+      "categories": [
+        "tools"
+      ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "homepage": "https://github.com/regenic-ai/regenic",
       "versions": [
         {
           "version": "0.1.0",
@@ -157,15 +181,39 @@
       "id": "@regenicapi/dsh-connector",
       "kind": "connector",
       "name": "DSH",
+      "names": {
+        "en": "DSH",
+        "zh": "DSH"
+      },
       "publisher": {
         "id": "regenic",
         "name": "Regenic",
         "official": true
       },
-      "summary": "Regenic connector for DSH: sync every DSH session into the inbox and hand work to DSH as an Agent.",
-      "categories": [],
+      "summary": "Bring DSH sessions into Regenic and hand work to DSH.",
+      "summaries": {
+        "en": "Bring DSH sessions into Regenic and hand work to DSH.",
+        "zh": "将 DSH 会话同步到 Regenic，并把工作交给 DSH。"
+      },
+      "capabilities": {
+        "en": [
+          "Sync DSH sessions",
+          "Hand work to DSH"
+        ],
+        "zh": [
+          "同步 DSH 会话",
+          "把工作交给 DSH"
+        ]
+      },
+      "data_use": {
+        "en": "Uses your DSH sessions and the task content you send.",
+        "zh": "会使用你的 DSH 会话和发送的任务内容。"
+      },
+      "categories": [
+        "tools"
+      ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "homepage": "https://github.com/regenic-ai/regenic",
       "versions": [
         {
           "version": "0.1.2",
@@ -236,15 +284,39 @@
       "id": "@regenicapi/feishu-connector",
       "kind": "connector",
       "name": "Feishu",
+      "names": {
+        "en": "Feishu",
+        "zh": "飞书"
+      },
       "publisher": {
         "id": "regenic",
         "name": "Regenic",
         "official": true
       },
-      "summary": "Regenic connector for Feishu (Lark): sync chats as the signed-in user through lark-cli and send replies back.",
-      "categories": [],
+      "summary": "Sync Feishu chats to Regenic and reply from the inbox.",
+      "summaries": {
+        "en": "Sync Feishu chats to Regenic and reply from the inbox.",
+        "zh": "同步飞书聊天，并直接在收件箱中回复。"
+      },
+      "capabilities": {
+        "en": [
+          "Sync chats you can access",
+          "Reply from the inbox"
+        ],
+        "zh": [
+          "同步你有权访问的聊天",
+          "直接在收件箱中回复"
+        ]
+      },
+      "data_use": {
+        "en": "Uses the Feishu chats and account information you authorize.",
+        "zh": "会使用你授权的飞书聊天和账号信息。"
+      },
+      "categories": [
+        "chat"
+      ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "homepage": "https://github.com/regenic-ai/regenic",
       "versions": [
         {
           "version": "0.1.1",
@@ -290,15 +362,39 @@
       "id": "@regenicapi/server-app-connector",
       "kind": "connector",
       "name": "Server app",
+      "names": {
+        "en": "Server app",
+        "zh": "团队服务"
+      },
       "publisher": {
         "id": "regenic",
         "name": "Regenic",
         "official": true
       },
-      "summary": "Regenic connector for team or self-hosted services that send messages to the inbox or work as an Agent.",
-      "categories": [],
+      "summary": "Connect a team or self-hosted service to the Regenic inbox.",
+      "summaries": {
+        "en": "Connect a team or self-hosted service to the Regenic inbox.",
+        "zh": "将团队或自托管服务连接到 Regenic 收件箱。"
+      },
+      "capabilities": {
+        "en": [
+          "Receive messages from your service",
+          "Send work to your service"
+        ],
+        "zh": [
+          "接收团队服务发送的消息",
+          "把工作发送给团队服务"
+        ]
+      },
+      "data_use": {
+        "en": "Uses messages and task content exchanged with the service you configure.",
+        "zh": "会使用与你配置的服务之间传递的消息和任务内容。"
+      },
+      "categories": [
+        "tools"
+      ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "homepage": "https://github.com/regenic-ai/regenic",
       "versions": [
         {
           "version": "0.1.0",

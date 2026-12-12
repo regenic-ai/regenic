@@ -14,10 +14,20 @@ for (const name of await readdir(changelogDir).catch(() => [])) {
   if (!name.endsWith(".md")) continue;
   changelogs[name.slice(0, -3).replaceAll("__", "/")] = await readFile(resolve(changelogDir, name), "utf8");
 }
+const presentations = {};
+for (const directory of await readdir(resolve(root, "packages"), { withFileTypes: true })) {
+  if (!directory.isDirectory()) continue;
+  const file = resolve(root, "packages", directory.name, "package.json");
+  const manifest = JSON.parse(await readFile(file, "utf8").catch(() => "null"));
+  if (manifest && packages.includes(manifest.name) && manifest.regenic?.plugin === true) {
+    presentations[manifest.name] = manifest;
+  }
+}
 const generated = await generateMarketIndex({
   packages,
   title: "Regenic Connectors",
   changelogs,
+  presentations,
 });
 if (process.argv.includes("--write")) {
   await writeMarketIndex(indexPath, generated);

@@ -24,13 +24,29 @@
     "plugin": true,
     "id": "@your-scope/regenic-connector-example",
     "displayName": "Example Chat",
+    "displayNames": { "en": "Example Chat", "zh": "示例聊天" },
+    "summaries": {
+      "en": "Sync Example Chat messages and reply from Regenic.",
+      "zh": "同步示例聊天消息，并从 Regenic 回复。"
+    },
+    "capabilities": {
+      "en": ["Sync chats", "Send replies"],
+      "zh": ["同步聊天", "发送回复"]
+    },
+    "dataUse": {
+      "en": "Uses the chats you authorize.",
+      "zh": "会使用你授权的聊天。"
+    },
+    "categories": ["chat"],
     "engines": { "regenic": "1.0" },
     "contributes": { "drivers": ["exampleChatDriver"] }
   }
 }
 ```
 
-`contributes.drivers` 必须点名包入口实际导出的 driver；连接器包也可以通过 `contributes.executors` 点名 executor 导出，但纯 executor 包不属于这个连接器市场。`engines.regenic` 声明连接器协议版本。当前运行时仅接受与当前协议完全相同的值（目前为 `1.0`），暂不解析 SemVer 范围。市场会按同一规则标注兼容性。市场生成器只收录拥有至少一个有效发布版本、声明 `regenic.plugin`、`engines.regenic` 和非空 `contributes.drivers` 的包版本，executor contribution 可选。详情文案、发布者、主页、仓库和关键词取自对应版本的 npm 元数据；标题优先使用 `regenic.displayName`。
+`contributes.drivers` 必须点名包入口实际导出的 driver；连接器包也可以通过 `contributes.executors` 点名 executor 导出，但纯 executor 包不属于这个连接器市场。`engines.regenic` 声明连接器协议版本。当前运行时仅接受与当前协议完全相同的值（目前为 `1.0`），暂不解析 SemVer 范围。市场会按同一规则标注兼容性。市场生成器只收录拥有至少一个有效发布版本、声明 `regenic.plugin`、`engines.regenic` 和非空 `contributes.drivers` 的包版本，executor contribution 可选。
+
+应用自己通过 `displayNames`、`summaries`、`capabilities`、`dataUse` 和 `categories` 提供应用页文案；桌面端不会按包名改写这些内容。每种语言最多显示三条 `capabilities`。缺少当前语言时依次回退到语言代码、英文和应用默认文案。发布者、主页、仓库和关键词仍取自 npm 元数据。
 
 通过 npm 按 SemVer 发布。市场以 npm registry 给出的精确版本、发布时间和 `dist.integrity` 记录每个发布版本；索引不会使用可变的 `latest` 标签，也不携带可由包作者任意指定的下载 URL。scoped 包发布到公共 npm 时使用：
 
