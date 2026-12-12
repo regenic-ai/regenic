@@ -32,6 +32,9 @@ export const DSH_CLI_READY_HINT = "dsh is on PATH.";
 export const DSH_CLI_VERSION = "0.2.2-rc.5";
 export const DSH_CLI_PACKAGE = `@deepseek-ai/dsh@${DSH_CLI_VERSION}`;
 export const DSH_CLI_INSTALL_COMMAND = `npm install -g ${DSH_CLI_PACKAGE}`;
+/** Start the local server only when nothing is already answering on 3080. */
+export const DSH_WEB_START_COMMAND =
+  "curl -s -o /dev/null --max-time 2 http://127.0.0.1:3080/api/session/list && printf '%s\\n' 'dsh web is already running on 127.0.0.1:3080' || dsh web --port 3080";
 
 export interface DshWebProbe {
   hosted: boolean;

@@ -1,6 +1,6 @@
 {
   "name": "@regenicapi/dsh-connector",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Regenic connector for DSH: sync every DSH session into the inbox and hand work to DSH as an Agent.",
   "license": "MIT",
   "repository": {
