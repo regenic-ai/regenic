@@ -29,6 +29,7 @@ import {
   appCapabilities,
   appPurpose,
   fixKind,
+  friendlyActionError,
   friendlyAppName,
   friendlyAppSummary,
   humanizeChange,
@@ -38,6 +39,7 @@ import {
   latestChange,
   primaryAction,
   shouldRestartAfterAdd,
+  showAppInTab,
   waitUntil,
   type AppBrand,
   type AppPurpose,
@@ -230,11 +232,9 @@ export function PluginsPage({
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return rows.filter((row) => {
-      if (tab === "mine" && !row.added) return false;
+      if (!showAppInTab(tab, row.added, Boolean(needle))) return false;
       if (!needle) return true;
-      return `${row.name} ${row.description} ${row.publisher} ${row.keywords.join(" ")}`
-        .toLowerCase()
-        .includes(needle);
+      return searchableText(row).includes(needle);
     });
   }, [query, rows, tab]);
 
@@ -297,7 +297,8 @@ export function PluginsPage({
       enabled: Boolean(row.entry?.enabled),
       compatible,
       blocked: row.catalog?.install_blocked,
-      busy: busy === `install:${row.id}` || busy === `toggle:${row.id}` || busy === `fix:${row.id}` || addFlow?.step === "working",
+      busy: busy === `install:${row.id}` || busy === `toggle:${row.id}` || busy === `fix:${row.id}`
+        || (addFlow?.step === "working" && addFlow.row.id === row.id),
       restartPending: restartIds.includes(row.id),
       runtimeFailed: row.entry?.runtime?.status === "failed",
       needsSetup: row.added && row.kind !== "app" && types.length > 0 && own.length === 0,
@@ -396,22 +397,36 @@ export function PluginsPage({
       }
       const settled = row.kind === "app" ? null : await settleInstalledPlugin(types);
       if (settled?.guided && settled.guideType) {
+        setTab("mine");
         setAddFlow({ step: "setup", row, connectorType: settled.guideType });
+        return;
+      }
+      if (row.kind !== "app" && !settled?.created) {
+        if (types[0]) {
+          setTab("mine");
+          setAddFlow({ step: "setup", row, connectorType: types[0] });
+          return;
+        }
+        setAddFlow(null);
+        setNotice({
+          tone: "error",
+          text: t("plugins.addFailed"),
+          retry: () => install(row),
+        });
         return;
       }
       const text = settled?.created
         ? t("plugins.configuredNotice", { name: row.name })
         : row.added
           ? t("plugins.updatedNotice", { name: row.name, version: result.version })
-          : row.kind === "app"
-            ? t("plugins.installedAppNotice", { name: row.name })
-            : t("plugins.installedNotice", { name: row.name });
+          : t("plugins.installedAppNotice", { name: row.name });
+      setTab("mine");
       setAddFlow({
         step: "done",
         row,
         text,
         openPage: appPage ?? undefined,
-        openInbox: row.kind !== "app",
+        openInbox: row.kind !== "app" && Boolean(settled?.created),
       });
     });
   }
@@ -429,7 +444,10 @@ export function PluginsPage({
       const kind = engineNow.catalog?.find((item) => item.connector_type === type);
       if (!kind) continue;
       const exists = (engineNow.installations ?? []).some((item) => item.connector_type === type);
-      if (exists) continue;
+      if (exists) {
+        created = true;
+        continue;
+      }
       const plan = connectionSetupPlan(kind);
       if (plan.action === "install") {
         try {
@@ -750,15 +768,26 @@ export function PluginsPage({
 
       {!loading && visible.length === 0 ? (
         <div className="plugins-empty-card">
-          <p>{tab === "mine" ? t("plugins.emptyInstalled") : t("plugins.emptyMarket")}</p>
           {tab === "mine" ? (
             <>
+              <p>{t("plugins.emptyInstalled")}</p>
               <p className="muted">{t("plugins.emptyInstalledHint")}</p>
               <button type="button" className="primary" onClick={() => setTab("discover")}>
                 {t("plugins.goDiscover")}
               </button>
             </>
-          ) : null}
+          ) : query.trim() ? (
+            <p>{t("plugins.emptyMarket")}</p>
+          ) : counts.mine > 0 ? (
+            <>
+              <p>{t("plugins.emptyDiscoverAdded")}</p>
+              <button type="button" className="primary" onClick={() => setTab("mine")}>
+                {t("plugins.goMine")}
+              </button>
+            </>
+          ) : (
+            <p>{t("plugins.emptyMarket")}</p>
+          )}
         </div>
       ) : null}
 
@@ -980,6 +1009,7 @@ export function PluginsPage({
                         void installConnector(addFlow.connectorType, config)
                           .then(async () => {
                             await onChanged?.();
+                            setTab("mine");
                             setAddFlow({
                               step: "done",
                               row: addFlow.row,
@@ -988,7 +1018,10 @@ export function PluginsPage({
                             });
                           })
                           .catch((cause: unknown) => {
-                            setSetupError(cause instanceof Error ? cause.message : String(cause));
+                            setSetupError(friendlyActionError(
+                              cause instanceof Error ? cause.message : String(cause),
+                              t("plugins.actionFailed"),
+                            ));
                           })
                           .finally(() => setSetupBusy(false));
                       }}
@@ -1203,7 +1236,10 @@ function ConnectionPanel({
       await action();
       await onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(friendlyActionError(
+        cause instanceof Error ? cause.message : String(cause),
+        t("plugins.actionFailed"),
+      ));
     } finally {
       setBusy(null);
     }
@@ -1244,7 +1280,7 @@ function ConnectionPanel({
                     onMode({ kind: "new", connectorType: kind.connector_type });
                   }}
                 >
-                  {t("plugins.addConnection")}
+                  {t(own.length > 0 ? "plugins.addAccount" : "plugins.addConnection")}
                 </button>
               )}
             </header>
@@ -1499,6 +1535,13 @@ function compareVersions(left: string, right: string): number {
     if (diff !== 0) return diff;
   }
   return 0;
+}
+
+function searchableText(row: Row): string {
+  const keywords = row.keywords.filter((item) =>
+    item.length > 1 && !/[/@]/.test(item) && !/^(npm|plugin|connector|kernel)$/i.test(item)
+  );
+  return `${row.name} ${row.description} ${row.publisher} ${keywords.join(" ")}`.toLowerCase();
 }
 
 function errorText(cause: unknown): string {

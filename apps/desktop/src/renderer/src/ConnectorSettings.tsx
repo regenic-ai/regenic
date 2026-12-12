@@ -22,7 +22,7 @@ import {
   matchesCatalogFieldWhen,
 } from "./connector-install-guard";
 import { setupTerminalScript, visibleSetupSteps } from "./connector-setup";
-import { pickSetupFields } from "./plugin-market-ui";
+import { isJargonCopy, pickSetupFields } from "./plugin-market-ui";
 import {
   attemptSummary,
   connectorActionError,
@@ -504,7 +504,9 @@ export function ConnectorSettingsForm({
         onSubmit(connectorFormPayload(resolvedFields, values));
       }}
     >
-      {simple && kind.credential_hint ? <p className="muted">{kind.credential_hint}</p> : null}
+      {simple && kind.credential_hint && !isJargonCopy(kind.credential_hint) ? (
+        <p className="muted">{kind.credential_hint}</p>
+      ) : null}
       {showSetup && !simple ? (
         <SetupStepList
           steps={kind.setup_steps ?? []}

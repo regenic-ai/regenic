@@ -5,6 +5,7 @@ import {
   appCapabilities,
   appPurpose,
   fixKind,
+  friendlyActionError,
   friendlyAppName,
   friendlyAppSummary,
   humanizeChange,
@@ -14,6 +15,7 @@ import {
   pickSetupFields,
   primaryAction,
   shouldRestartAfterAdd,
+  showAppInTab,
   waitUntil,
 } from "../src/renderer/src/plugin-market-ui.ts";
 
@@ -225,5 +227,29 @@ describe("appCapabilities", () => {
     });
     assert.equal(items.length, 3);
     assert.equal(items[0].includes("飞书"), true);
+  });
+});
+
+describe("showAppInTab", () => {
+  it("keeps Discover for apps that are not added yet", () => {
+    assert.equal(showAppInTab("discover", false, false), true);
+    assert.equal(showAppInTab("discover", true, false), false);
+    assert.equal(showAppInTab("discover", true, true), true);
+    assert.equal(showAppInTab("mine", true, false), true);
+    assert.equal(showAppInTab("mine", false, true), false);
+  });
+});
+
+describe("friendly copy", () => {
+  it("replaces catalog jargon with a purpose line", () => {
+    assert.equal(
+      friendlyAppSummary("@other/chat-sync", "Runs in the kernel process and talks to npm.", "zh", ["chat"]),
+      "把聊天同步到这里，也可以在这里回复。",
+    );
+  });
+
+  it("hides kernel errors from the form", () => {
+    assert.equal(friendlyActionError("Cannot register plugin with the kernel", "再试一次"), "再试一次");
+    assert.equal(friendlyActionError("密码不对", "再试一次"), "密码不对");
   });
 });

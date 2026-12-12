@@ -97,10 +97,28 @@ export function friendlyAppName(id: string, fallback: string, locale: string, ke
   return (locale.startsWith("zh") ? BRAND_NAME_ZH : BRAND_NAME_EN)[brand];
 }
 
+const PURPOSE_SUMMARY_ZH: Record<AppPurpose, string> = {
+  chat: "把聊天同步到这里，也可以在这里回复。",
+  tasks: "把日程和任务同步过来，在这里查看。",
+  board: "查看已经在 Regenic 里的活动。",
+  tools: "使用这台电脑上已有的工具。",
+};
+
+const PURPOSE_SUMMARY_EN: Record<AppPurpose, string> = {
+  chat: "Sync chats here and reply from this Mac.",
+  tasks: "Sync calendar and tasks and see them here.",
+  board: "See activity already in Regenic.",
+  tools: "Use a tool already on this Mac.",
+};
+
 export function friendlyAppSummary(id: string, fallback: string, locale: string, keywords: string[] = []): string {
   const brand = appBrand(id, keywords);
-  if (!brand) return fallback;
-  return (locale.startsWith("zh") ? BRAND_SUMMARY_ZH : BRAND_SUMMARY_EN)[brand];
+  const zh = locale.startsWith("zh");
+  if (brand) return (zh ? BRAND_SUMMARY_ZH : BRAND_SUMMARY_EN)[brand];
+  const trimmed = fallback.trim();
+  if (trimmed && !isJargonCopy(trimmed)) return trimmed;
+  const purpose = appPurpose({ id, name: trimmed, description: trimmed, kind: "connector", keywords });
+  return (zh ? PURPOSE_SUMMARY_ZH : PURPOSE_SUMMARY_EN)[purpose];
 }
 
 const CAP_ZH: Record<AppBrand, string[]> = {
@@ -159,7 +177,7 @@ export function humanizeChange(text: string | null | undefined): string | null {
   for (const raw of text.split(/\n+/)) {
     const line = raw.replace(/^[-*•]\s*/, "").trim();
     if (!line || SKIP_CHANGE.test(line)) continue;
-    if (isJargonHeavy(line) && !KEEP_CHANGE.test(line)) continue;
+    if (isJargonCopy(line) && !KEEP_CHANGE.test(line)) continue;
     const cleaned = cleanJargon(line);
     if (cleaned.length >= 4) kept.push(cleaned);
   }
@@ -167,8 +185,23 @@ export function humanizeChange(text: string | null | undefined): string | null {
   return kept.slice(0, 2).join(kept[0].endsWith("。") || kept[0].endsWith(".") ? " " : "。");
 }
 
-function isJargonHeavy(line: string): boolean {
-  return /内核|插件|npm|@[\w.-]+\/[\w.-]+|connector[_\s]?type|完整性|摘要/i.test(line);
+export function isJargonCopy(line: string): boolean {
+  return /内核|插件|npm|plugin|kernel|@[\w.-]+\/[\w.-]+|connector[_\s]?type|完整性|摘要|ECONN|ENOENT|TypeError|status \d+/i.test(line);
+}
+
+export function friendlyActionError(text: string | null | undefined, fallback: string): string {
+  const trimmed = text?.trim() ?? "";
+  if (!trimmed || isJargonCopy(trimmed) || /^(Error|error):/.test(trimmed)) return fallback;
+  return trimmed;
+}
+
+export function showAppInTab(
+  tab: "discover" | "mine",
+  added: boolean,
+  searching: boolean,
+): boolean {
+  if (tab === "mine") return added;
+  return !added || searching;
 }
 
 function cleanJargon(line: string): string {
