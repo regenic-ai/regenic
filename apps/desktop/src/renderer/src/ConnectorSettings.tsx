@@ -22,7 +22,7 @@ import {
   matchesCatalogFieldWhen,
 } from "./connector-install-guard";
 import { setupTerminalScript, visibleSetupSteps } from "./connector-setup";
-import { isJargonCopy, pickSetupFields } from "./plugin-market-ui";
+import { pickSetupFields } from "./plugin-market-ui";
 import {
   attemptSummary,
   connectorActionError,
@@ -99,12 +99,11 @@ export function ConnectorKind({
   const summary = installations.length > 0
     ? installations.map((item) => item.label).filter(Boolean).join("、")
     : kind.description?.trim() || null;
-  const serverApp = kind.connector_type === "server-app";
   const addingAnother = kind.installed && kind.setup_ready;
   const idleInstallLabel = addingAnother
     ? t("connector.addAnother")
     : kind.setup_ready
-      ? t(serverApp ? "serverApp.connect" : "connector.install")
+      ? t("connector.install")
       : t("connector.setup");
   return (
     <div
@@ -135,7 +134,7 @@ export function ConnectorKind({
               onClick={() => (onConfigure ? onConfigure() : onOpenInstall())}
             >
               {busyId === kind.connector_type
-                ? t(serverApp ? "serverApp.connecting" : "connector.installing")
+                ? t("connector.installing")
                 : idleInstallLabel}
             </button>
           ) : null}
@@ -173,17 +172,15 @@ export function ConnectorKind({
         <ConnectorSettingsDialog
           title={addingAnother
             ? t("connector.addAnotherTitle", { title: kind.title })
-            : serverApp
-              ? t("serverApp.connectTitle")
-              : t(
-                  kind.setup_ready ? "connector.installTitle" : "connector.setupTitle",
-                  { title: kind.title },
-                )}
+            : t(
+                kind.setup_ready ? "connector.installTitle" : "connector.setupTitle",
+                { title: kind.title },
+              )}
           kind={kind}
           busy={busyId === kind.connector_type}
           error={error}
           submitLabel={idleInstallLabel}
-          busyLabel={t(serverApp ? "serverApp.connecting" : "connector.installing")}
+          busyLabel={t("connector.installing")}
           showSetup
           onSubmit={onInstall}
           onClose={onCloseInstall}
@@ -354,7 +351,7 @@ function ConnectorSettingsDialog({
             {t("connector.close")}
           </button>
         </div>
-        {kind.connector_type === "server-app" ? (
+        {kind.description ? (
           <p className="dialog-lead">{kind.description}</p>
         ) : null}
         <ConnectorSettingsForm
@@ -504,7 +501,7 @@ export function ConnectorSettingsForm({
         onSubmit(connectorFormPayload(resolvedFields, values));
       }}
     >
-      {simple && kind.credential_hint && !isJargonCopy(kind.credential_hint) ? (
+      {simple && kind.credential_hint ? (
         <p className="muted">{kind.credential_hint}</p>
       ) : null}
       {showSetup && !simple ? (

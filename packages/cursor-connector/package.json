@@ -36,6 +36,12 @@
       "en": "Uses the conversation and task content you send to Cursor.",
       "zh": "会使用你发送给 Cursor 的对话和任务内容。"
     },
+    "releaseSummaries": {
+      "en": "Open local Cursor agents from the inbox.",
+      "zh": "可以从收件箱打开本机 Cursor Agent。"
+    },
+    "purpose": "tools",
+    "connectionMode": "any",
     "categories": [
       "tools"
     ],

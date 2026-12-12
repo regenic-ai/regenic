@@ -108,6 +108,7 @@ export async function generateMarketIndex({
       const permissions = Array.isArray(manifest.regenic.permissions)
         ? manifest.regenic.permissions.filter((item) => typeof item === "string")
         : [];
+      const releaseSummaries = localizedText(manifest.regenic.releaseSummaries);
       const common = {
         version,
         published_at: new Date(publishedAt).toISOString(),
@@ -119,6 +120,7 @@ export async function generateMarketIndex({
           engines: stringEntries(manifest.regenic.engines),
           restart: "none",
           changelog_md: notes,
+          ...(Object.keys(releaseSummaries).length > 0 ? { summaries: releaseSummaries } : {}),
           permissions,
           ...(Number.isInteger(manifest.regenic.data_version) ? { data_version: manifest.regenic.data_version } : {}),
           integrity,
@@ -132,6 +134,7 @@ export async function generateMarketIndex({
           engines: { connector_protocol: manifest.regenic.engines.regenic.trim() },
           restart: "restart_kernel",
           changelog_md: notes,
+          ...(Object.keys(releaseSummaries).length > 0 ? { summaries: releaseSummaries } : {}),
           permissions,
           integrity,
           registry: "npm",
@@ -151,8 +154,12 @@ export async function generateMarketIndex({
     }
 
     const latest = packument.versions[releases[0].version];
-    const presentation = isRecord(presentations[name]) ? presentations[name] : latest;
-    const presentationRegenic = isRecord(presentation.regenic) ? presentation.regenic : latest.regenic;
+    const presentationOverride = isRecord(presentations[name]) ? presentations[name] : {};
+    const presentation = { ...latest, ...presentationOverride };
+    const presentationRegenic = {
+      ...latest.regenic,
+      ...(isRecord(presentationOverride.regenic) ? presentationOverride.regenic : {}),
+    };
     const displayName = typeof presentationRegenic.displayName === "string"
       ? presentationRegenic.displayName.trim()
       : "";
@@ -160,6 +167,15 @@ export async function generateMarketIndex({
     const summaries = localizedText(presentationRegenic.summaries);
     const capabilities = localizedLists(presentationRegenic.capabilities);
     const dataUse = localizedText(presentationRegenic.dataUse);
+    const presentedReleaseSummaries = localizedText(presentationRegenic.releaseSummaries);
+    if (releases[0] && Object.keys(presentedReleaseSummaries).length > 0) {
+      releases[0] = { ...releases[0], summaries: presentedReleaseSummaries };
+    }
+    const purpose = catalogPurpose(presentationRegenic.purpose);
+    const connectionMode = catalogConnectionMode(presentationRegenic.connectionMode);
+    const primaryConnectorType = typeof presentationRegenic.primaryConnectorType === "string"
+      ? presentationRegenic.primaryConnectorType.trim()
+      : "";
     const description = typeof presentation.description === "string" ? presentation.description.trim() : "";
     const categories = Array.isArray(presentationRegenic.categories)
       ? presentationRegenic.categories.filter((item) => typeof item === "string" && item.trim())
@@ -170,6 +186,9 @@ export async function generateMarketIndex({
     connectors.push({
       id: name,
       kind,
+      ...(purpose ? { purpose } : {}),
+      ...(connectionMode ? { connection_mode: connectionMode } : {}),
+      ...(primaryConnectorType ? { primary_connector_type: primaryConnectorType } : {}),
       name: displayName || name,
       ...(Object.keys(names).length > 0 ? { names } : {}),
       publisher: OFFICIAL_PUBLISHER,
@@ -317,11 +336,22 @@ function localizedLists(value) {
       .map(([locale, items]) => [
         locale,
         Array.isArray(items)
-          ? items.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim()).slice(0, 3)
+          ? items.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim())
           : [],
       ])
       .filter(([, items]) => items.length > 0),
   );
+}
+
+function catalogPurpose(value) {
+  return value === "chat" || value === "tasks" || value === "board" || value === "tools"
+    ? value
+    : "";
+}
+
+function catalogConnectionMode(value) {
+  if (value === "none" || value === "any" || value === "all") return value;
+  return "";
 }
 
 function pageEntries(pages) {

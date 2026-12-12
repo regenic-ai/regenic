@@ -1,4 +1,5 @@
 export type AppPurpose = "chat" | "tasks" | "board" | "tools";
+export type ConnectionMode = "none" | "any" | "all";
 
 export type PrimaryAction =
   | "add"
@@ -10,32 +11,10 @@ export type PrimaryAction =
   | "incompatible"
   | "blocked";
 
-const CHAT = /chat|message|messaging|\bim\b|聊天|消息|通讯/;
-const TASKS = /calendar|todo|schedule|task|日程|待办|任务/;
-const BOARD = /insight|dashboard|analytics|stats|看板|统计|观测/;
-const TOOLS = /agent|tool|executor|automation|工具|自动化/;
-
 export function appPurpose(input: {
-  id: string;
-  name: string;
-  description: string;
-  kind: string;
-  keywords?: string[];
-  categories?: string[];
+  purpose?: AppPurpose;
 }): AppPurpose {
-  if (input.kind === "app") return "board";
-  const hay = [
-    input.id,
-    input.name,
-    input.description,
-    ...(input.keywords ?? []),
-    ...(input.categories ?? []),
-  ].join(" ").toLowerCase();
-  if (BOARD.test(hay)) return "board";
-  if (CHAT.test(hay)) return "chat";
-  if (TASKS.test(hay)) return "tasks";
-  if (TOOLS.test(hay) || input.kind === "executor") return "tools";
-  return "tools";
+  return input.purpose ?? "tools";
 }
 
 export const PURPOSE_ORDER: AppPurpose[] = ["chat", "tasks", "board", "tools"];
@@ -63,21 +42,36 @@ function localizedValue<T>(values: Record<string, T> | undefined, locale: string
   return values[locale] ?? values[locale.split("-")[0]] ?? values.en ?? Object.values(values)[0];
 }
 
-const SKIP_CHANGE = /首个独立发布|通过应用市场按\s*npm|插件 ID|regenic-extension|connector_protocol|package\.json/i;
-const KEEP_CHANGE = /同步|显示|回复|安装|登录|稳定|耗时|看板|筛选|白屏|步骤|会话|消息/;
+export function connectionReady(input: {
+  mode: ConnectionMode;
+  connectorTypes: string[];
+  installedTypes: string[];
+}): boolean {
+  if (input.mode === "none") return true;
+  if (input.connectorTypes.length === 0) return false;
+  const installed = new Set(input.installedTypes);
+  return input.mode === "all"
+    ? input.connectorTypes.every((type) => installed.has(type))
+    : input.connectorTypes.some((type) => installed.has(type));
+}
 
-export function humanizeChange(text: string | null | undefined): string | null {
-  if (!text?.trim()) return null;
-  const kept: string[] = [];
-  for (const raw of text.split(/\n+/)) {
-    const line = raw.replace(/^[-*•]\s*/, "").trim();
-    if (!line || SKIP_CHANGE.test(line)) continue;
-    if (isJargonCopy(line) && !KEEP_CHANGE.test(line)) continue;
-    const cleaned = cleanJargon(line);
-    if (cleaned.length >= 4) kept.push(cleaned);
-  }
-  if (kept.length === 0) return null;
-  return kept.slice(0, 2).join(kept[0].endsWith("。") || kept[0].endsWith(".") ? " " : "。");
+export function orderedConnectorTypes(
+  connectorTypes: string[],
+  primaryConnectorType?: string | null,
+): string[] {
+  const unique = [...new Set(connectorTypes)];
+  if (!primaryConnectorType || !unique.includes(primaryConnectorType)) return unique;
+  return [primaryConnectorType, ...unique.filter((type) => type !== primaryConnectorType)];
+}
+
+export function directSetupType(
+  connectorTypes: string[],
+  primaryConnectorType?: string | null,
+): string | null {
+  const ordered = orderedConnectorTypes(connectorTypes, primaryConnectorType);
+  return primaryConnectorType && ordered.includes(primaryConnectorType)
+    ? primaryConnectorType
+    : ordered.length === 1 ? ordered[0] : null;
 }
 
 export function isJargonCopy(line: string): boolean {
@@ -97,20 +91,6 @@ export function showAppInTab(
 ): boolean {
   if (tab === "mine") return added;
   return !added || searching;
-}
-
-function cleanJargon(line: string): string {
-  return line
-    .replace(/`[^`]+`/g, "")
-    .replace(/@[\w.-]+\/[\w.-]+/g, "")
-    .replace(/插件/g, "应用")
-    .replace(/连接器/g, "应用")
-    .replace(/Regenic 内核/g, "Regenic")
-    .replace(/内核/g, "")
-    .replace(/\bnpm\b/gi, "")
-    .replace(/\s{2,}/g, " ")
-    .replace(/[，,、\s]+$/g, "")
-    .trim();
 }
 
 export function shouldRestartAfterAdd(input: {
@@ -198,21 +178,23 @@ export async function waitUntil(
   return check();
 }
 
-export function latestChange(releases: Array<{ changelog?: string | null; version: string }>, fallback: Array<{ subject: string }>): string | null {
+export function latestReleaseSummary(
+  releases: Array<{ summaries?: Record<string, string>; version: string }>,
+  locale: string,
+): string | null {
   for (const release of releases) {
-    const line = humanizeChange(release.changelog);
-    if (line) return line;
-  }
-  for (const item of fallback) {
-    const line = humanizeChange(item.subject);
+    const line = localizedAppText(release.summaries, locale);
     if (line) return line;
   }
   return null;
 }
 
-export function humanizedChanges(releases: Array<{ changelog?: string | null; version: string }>): string[] {
+export function localizedReleaseSummaries(
+  releases: Array<{ summaries?: Record<string, string>; version: string }>,
+  locale: string,
+): string[] {
   return releases.flatMap((release) => {
-    const line = humanizeChange(release.changelog);
+    const line = localizedAppText(release.summaries, locale);
     return line ? [line] : [];
   });
 }

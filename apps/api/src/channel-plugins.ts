@@ -13,7 +13,7 @@ import {
 import {
   BUILTIN_CONNECTOR_SPECS,
   builtinDriverBindings,
-  builtinTaskExecutors,
+  builtinExecutorBindings,
 } from "@regenic/connector-host";
 import { managedLoadPathsSync } from "@regenic/plugin-manager";
 import { shareHostModules } from "./plugin-host-modules";
@@ -369,20 +369,24 @@ export function firstPartyPlugins(
   if (!kernelPackageJson) {
     const bindings = builtinDriverBindings();
     const drivers = bindings.map((item) => item.driver);
-    const executors = builtinTaskExecutors();
+    const executorBindings = builtinExecutorBindings();
+    const executors = executorBindings.map((item) => item.executor);
     const driverBySpec = new Map(bindings.map((item) => [item.spec, item.driver]));
+    const executorsBySpec = new Map<string, TaskExecutor[]>();
+    for (const binding of executorBindings) {
+      const current = executorsBySpec.get(binding.spec) ?? [];
+      current.push(binding.executor);
+      executorsBySpec.set(binding.spec, current);
+    }
     for (const spec of BUILTIN_CONNECTOR_SPECS) {
       const driver = driverBySpec.get(spec);
       recordInventory(spec, undefined, "first_party", {
         status: "loaded",
         drivers: driver ? [driver.connector_type] : [],
-        executors:
-          spec === "@regenicapi/dsh-connector"
-            ? executors.flatMap((executor) => {
-                const source = executor.catalog().source?.trim();
-                return source ? [source] : [];
-              })
-            : [],
+        executors: (executorsBySpec.get(spec) ?? []).flatMap((executor) => {
+          const source = executor.catalog().source?.trim();
+          return source ? [source] : [];
+        }),
       });
     }
     return { drivers, executors };

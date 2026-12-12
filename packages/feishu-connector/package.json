@@ -36,6 +36,12 @@
       "en": "Uses the Feishu chats and account information you authorize.",
       "zh": "会使用你授权的飞书聊天和账号信息。"
     },
+    "releaseSummaries": {
+      "en": "Setup now guides installation and sign-in only when needed.",
+      "zh": "设置过程只会在需要时引导安装或登录。"
+    },
+    "purpose": "chat",
+    "connectionMode": "any",
     "categories": [
       "chat"
     ],

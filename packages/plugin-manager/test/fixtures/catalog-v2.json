@@ -10,6 +10,8 @@
     {
       "id": "@regenic/dingtalk-connector",
       "kind": "connector",
+      "purpose": "chat",
+      "connection_mode": "any",
       "name": "钉钉",
       "publisher": { "id": "regenic", "name": "Regenic", "official": true },
       "summary": "以登录用户身份同步并回复钉钉群聊和单聊。",
@@ -25,7 +27,7 @@
       "categories": ["messaging"],
       "keywords": ["dingtalk", "钉钉", "IM"],
       "versions": [
-        { "version": "0.1.0", "changelog_md": "首个版本。", "registry": "npm", "integrity": "sha512-a" },
+        { "version": "0.1.0", "changelog_md": "首个版本。", "summaries": { "en": "First release.", "zh": "首个版本。" }, "registry": "npm", "integrity": "sha512-a" },
         { "version": "0.2.0", "changelog_md": "### 新增\n- 支持发送图片", "registry": "npm", "integrity": "sha512-b", "restart": "restart_kernel" }
       ]
     },

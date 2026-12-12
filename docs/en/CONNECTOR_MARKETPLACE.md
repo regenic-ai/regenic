@@ -37,6 +37,12 @@ Publish connectors as npm packages. Use standard npm metadata and declare Regeni
       "en": "Uses the chats you authorize.",
       "zh": "会使用你授权的聊天。"
     },
+    "releaseSummaries": {
+      "en": "Faster chat sync.",
+      "zh": "聊天同步更快。"
+    },
+    "purpose": "chat",
+    "connectionMode": "any",
     "categories": ["chat"],
     "engines": { "regenic": "1.0" },
     "contributes": { "drivers": ["exampleChatDriver"] }
@@ -46,7 +52,7 @@ Publish connectors as npm packages. Use standard npm metadata and declare Regeni
 
 `contributes.drivers` must name driver exports present in the package entry point. A connector package may also name executor exports in `contributes.executors`; executor-only packages are outside this connector marketplace. `engines.regenic` declares the connector protocol version. The current runtime accepts only an exact match (currently `1.0`); it does not yet parse SemVer ranges. The market labels compatibility using this same rule. The generator includes only package versions declaring `regenic.plugin`, `engines.regenic`, and a non-empty `contributes.drivers`; executor contributions are optional.
 
-Each app owns its Apps-page copy through `displayNames`, `summaries`, `capabilities`, `dataUse`, and `categories`; the desktop does not rewrite copy based on package names. At most three capability bullets are displayed per locale. A missing locale falls back to its language code, English, and then the app's default copy. Publisher, homepage, repository, and keywords still come from npm metadata.
+Each app owns its Apps-page copy through `displayNames`, `summaries`, `capabilities`, `dataUse`, `releaseSummaries`, and `categories`; the desktop does not rewrite copy based on package names. At most three capability bullets are displayed per locale. `purpose` selects the Apps group and accepts `chat`, `tasks`, `board`, or `tools`. `connectionMode` declares readiness: `none` needs no connection, `any` needs at least one, and `all` needs every connector type; a multi-connector app may declare `primaryConnectorType` for its default setup target. A missing locale falls back to its language code, English, and then the app's default copy. Publisher, homepage, repository, and keywords still come from npm metadata.
 
 Publish with SemVer. The market records each exact version, its npm publish time, and `dist.integrity`; it does not use a mutable `latest` tag or a package-supplied download URL. To publish a scoped package publicly:
 

@@ -668,6 +668,9 @@ export interface CatalogPlugin {
   publisher: string;
   official: boolean;
   kind: string;
+  purpose: "chat" | "tasks" | "board" | "tools";
+  connection_mode: "none" | "any" | "all";
+  primary_connector_type: string | null;
   categories: string[];
   keywords: string[];
   icon_url?: string | null;
@@ -682,6 +685,7 @@ export interface CatalogPlugin {
     compatible: boolean;
     note: string | null;
     changelog?: string | null;
+    summaries?: Record<string, string>;
     restart?: string | null;
     data_version?: number | null;
     rollback?: "safe" | "backup_required" | "blocked";

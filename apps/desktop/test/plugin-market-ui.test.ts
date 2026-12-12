@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   appPurpose,
+  connectionReady,
+  directSetupType,
   fixKind,
   friendlyActionError,
-  humanizeChange,
   isAdded,
   isDevLinked,
-  latestChange,
+  latestReleaseSummary,
   localizedAppList,
   localizedAppText,
   pickSetupFields,
@@ -18,40 +19,32 @@ import {
 } from "../src/renderer/src/plugin-market-ui.ts";
 
 describe("appPurpose", () => {
-  it("groups chat connectors by publisher metadata", () => {
-    assert.equal(appPurpose({
-      id: "@regenicapi/feishu-connector",
-      name: "Feishu",
-      description: "sync chats",
-      kind: "connector",
-      categories: ["chat"],
-    }), "chat");
-    assert.equal(appPurpose({
-      id: "@regenicapi/dingtalk-connector",
-      name: "DingTalk",
-      description: "",
-      kind: "connector",
-      categories: ["messaging"],
-    }), "chat");
+  it("uses the publisher-declared purpose without inspecting app copy", () => {
+    assert.equal(appPurpose({ purpose: "chat" }), "chat");
+    assert.equal(appPurpose({ purpose: "board" }), "board");
+    assert.equal(appPurpose({}), "tools");
+  });
+});
+
+describe("connection readiness", () => {
+  it("supports apps that require any, all, or no connector types", () => {
+    assert.equal(connectionReady({ mode: "none", connectorTypes: [], installedTypes: [] }), true);
+    assert.equal(connectionReady({
+      mode: "any",
+      connectorTypes: ["inbound", "outbound"],
+      installedTypes: ["outbound"],
+    }), true);
+    assert.equal(connectionReady({
+      mode: "all",
+      connectorTypes: ["inbound", "outbound"],
+      installedTypes: ["outbound"],
+    }), false);
   });
 
-  it("groups app modules as dashboards", () => {
-    assert.equal(appPurpose({
-      id: "@regenicapi/regenic-insights",
-      name: "Insights",
-      description: "",
-      kind: "app",
-      keywords: ["dashboard"],
-    }), "board");
-  });
-
-  it("groups agent tools separately", () => {
-    assert.equal(appPurpose({
-      id: "@regenicapi/cursor-connector",
-      name: "Cursor",
-      description: "open a local Cursor agent",
-      kind: "connector",
-    }), "tools");
+  it("does not choose an arbitrary driver for a multi-driver app", () => {
+    assert.equal(directSetupType(["inbound", "outbound"]), null);
+    assert.equal(directSetupType(["inbound", "outbound"], "outbound"), "outbound");
+    assert.equal(directSetupType(["inbound"]), "inbound");
   });
 });
 
@@ -200,24 +193,14 @@ describe("helpers", () => {
     assert.equal(isAdded({ uninstalled: false }), true);
   });
 
-  it("prefers the newest changelog line", () => {
-    assert.equal(latestChange(
-      [{ version: "0.2.0", changelog: "Faster sync." }, { version: "0.1.0", changelog: "First." }],
-      [{ subject: "git subject" }],
-    ), "Faster sync.");
-  });
-});
-
-describe("humanizeChange", () => {
-  it("drops kernel and npm packaging notes", () => {
-    assert.equal(humanizeChange("首个独立发布版本：从 Regenic 内核拆出，通过应用市场按 npm 包安装。"), null);
-    assert.equal(humanizeChange("插件 ID 是 `@regenicapi/regenic-insights`。"), null);
-  });
-
-  it("keeps a user-facing improvement", () => {
-    const line = humanizeChange("- 重建数据时仍显示看板标签和筛选，不再先白屏再出现两个空胶囊。");
-    assert.equal(line?.includes("看板"), true);
-    assert.equal(/插件|内核|npm/.test(line ?? ""), false);
+  it("uses the publisher-authored release summary", () => {
+    assert.equal(latestReleaseSummary(
+      [
+        { version: "0.2.0", summaries: { en: "Faster sync.", zh: "同步更快。" } },
+        { version: "0.1.0", summaries: { en: "First." } },
+      ],
+      "zh",
+    ), "同步更快。");
   });
 });
 

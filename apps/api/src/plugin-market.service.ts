@@ -47,6 +47,7 @@ export interface MarketRelease {
   compatible: boolean;
   note: string | null;
   changelog: string | null;
+  summaries?: Record<string, string>;
   restart: string | null;
   data_version: number | null;
   rollback: "safe" | "backup_required" | "blocked";
@@ -72,6 +73,9 @@ export interface MarketPlugin {
   publisher: string;
   official: boolean;
   kind: string;
+  purpose: "chat" | "tasks" | "board" | "tools";
+  connection_mode: "none" | "any" | "all";
+  primary_connector_type: string | null;
   categories: string[];
   keywords: string[];
   icon_url: string | null;
@@ -123,6 +127,10 @@ interface PackageJson {
     summaries?: Record<string, string>;
     capabilities?: Record<string, string[]>;
     dataUse?: Record<string, string>;
+    releaseSummaries?: Record<string, string>;
+    purpose?: "chat" | "tasks" | "board" | "tools";
+    connectionMode?: "none" | "any" | "all";
+    primaryConnectorType?: string;
     categories?: string[];
     publisher?: string;
     contributes?: { drivers?: unknown; executors?: unknown };
@@ -451,6 +459,9 @@ export class PluginMarketService {
       publisher: manifest.regenic.publisher ?? publisherOf(manifest),
       official: false,
       kind,
+      purpose: manifest.regenic.purpose ?? "tools",
+      connection_mode: manifest.regenic.connectionMode ?? (kind === "app" ? "none" : "any"),
+      primary_connector_type: manifest.regenic.primaryConnectorType?.trim() || null,
       categories: Array.isArray(manifest.regenic.categories)
         ? manifest.regenic.categories.filter((item): item is string => typeof item === "string")
         : [],
@@ -468,6 +479,9 @@ export class PluginMarketService {
         compatible: true,
         note: null,
         changelog: null,
+        ...(manifest.regenic.releaseSummaries
+          ? { summaries: localizedText(manifest.regenic.releaseSummaries) }
+          : {}),
         restart: null,
         data_version: null,
         rollback: "safe",
@@ -716,7 +730,8 @@ export function officialPluginCatalog(document: unknown, source: CatalogSource):
 }
 
 function versionCompatible(engines: Record<string, string>): boolean {
-  return !engines.connector_protocol || engines.connector_protocol === CONNECTOR_PROTOCOL;
+  return (!engines.connector_protocol || engines.connector_protocol === CONNECTOR_PROTOCOL)
+    && (!engines.regenic || engines.regenic === CONNECTOR_PROTOCOL);
 }
 
 function incompatibilityNote(release: { engines: Record<string, string> }): string {
@@ -744,6 +759,9 @@ function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local")
     publisher: entry.publisher.name || (entry.id.startsWith("@") ? entry.id.slice(1).split("/")[0] : ""),
     official: entry.publisher.official,
     kind: entry.kind,
+    purpose: entry.purpose,
+    connection_mode: entry.connection_mode,
+    primary_connector_type: entry.primary_connector_type,
     categories: entry.categories,
     keywords: entry.keywords,
     icon_url: entry.icon_url,
@@ -760,6 +778,7 @@ function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local")
         compatible,
         note: compatible ? null : incompatibilityNote(release),
         changelog: release.changelog_md,
+        ...(release.summaries ? { summaries: release.summaries } : {}),
         restart: release.restart,
         data_version: release.data_version,
         rollback: release.rollback,
@@ -846,7 +865,7 @@ function localizedLists(value: unknown): Record<string, string[]> {
         locale,
         Array.isArray(items)
           ? items.filter((item): item is string => typeof item === "string" && item.trim() !== "")
-            .map((item) => item.trim()).slice(0, 3)
+            .map((item) => item.trim())
           : [],
       ] as const)
       .filter((entry) => entry[1].length > 0),

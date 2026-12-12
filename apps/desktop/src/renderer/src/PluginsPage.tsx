@@ -26,20 +26,23 @@ import { useLocale } from "./LocaleContext";
 import {
   PURPOSE_ORDER,
   appPurpose,
+  connectionReady,
+  directSetupType,
   fixKind,
   friendlyActionError,
-  humanizeChange,
-  humanizedChanges,
   isAdded,
   isDevLinked,
-  latestChange,
+  latestReleaseSummary,
   localizedAppList,
   localizedAppText,
+  localizedReleaseSummaries,
+  orderedConnectorTypes,
   primaryAction,
   shouldRestartAfterAdd,
   showAppInTab,
   waitUntil,
   type AppPurpose,
+  type ConnectionMode,
   type FixKind,
   type PrimaryAction,
 } from "./plugin-market-ui";
@@ -74,6 +77,7 @@ interface Row {
   publisher: string;
   official: boolean;
   kind: string;
+  categories: string[];
   keywords: string[];
   purpose: AppPurpose;
   iconUrl: string | null;
@@ -84,6 +88,8 @@ interface Row {
   developing: boolean;
   capabilities: string[];
   dataUse: string;
+  connectionMode: ConnectionMode;
+  primaryConnectorType: string | null;
 }
 
 interface Notice {
@@ -273,15 +279,37 @@ export function PluginsPage({
   }, [focus, rows]);
 
   function openSetup(row: Row, connectorType?: string): void {
-    const type = connectorType ?? row.entry?.runtime?.connector_types[0];
-    if (!type) return;
+    const types = row.entry?.runtime?.connector_types ?? [];
+    const installed = new Set(installationsFor(row).map((item) => item.connector_type));
+    const candidates = row.connectionMode === "all"
+      ? types.filter((type) => !installed.has(type))
+      : types;
+    const type = connectorType ?? directSetupType(candidates, row.primaryConnectorType);
     setSelectedId(row.id);
+    if (!type) {
+      setAccountsOpen(true);
+      setConfigMode(null);
+      return;
+    }
     setAddFlow({ step: "setup", row, connectorType: type });
+  }
+
+  function isConnectionReady(row: Row, own = installationsFor(row)): boolean {
+    return connectionReady({
+      mode: row.connectionMode,
+      connectorTypes: row.entry?.runtime?.connector_types ?? [],
+      installedTypes: own.map((item) => item.connector_type),
+    });
+  }
+
+  function installationsFor(row: Row): EngineInstallationView[] {
+    const types = row.entry?.runtime?.connector_types ?? [];
+    return (engine?.installations ?? []).filter((item) => types.includes(item.connector_type));
   }
 
   function actionFor(row: Row): PrimaryAction {
     const types = row.entry?.runtime?.connector_types ?? [];
-    const own = (engine?.installations ?? []).filter((item) => types.includes(item.connector_type));
+    const own = installationsFor(row);
     const compatible = !row.catalog || row.catalog.releases.some((release) => release.compatible);
     return primaryAction({
       added: row.added,
@@ -292,7 +320,7 @@ export function PluginsPage({
         || (addFlow?.step === "working" && addFlow.row.id === row.id),
       restartPending: restartIds.includes(row.id),
       runtimeFailed: row.entry?.runtime?.status === "failed",
-      needsSetup: row.added && row.kind !== "app" && types.length > 0 && own.length === 0,
+      needsSetup: row.added && row.connectionMode !== "none" && types.length > 0 && !isConnectionReady(row, own),
       needsAttention: own.some((item) => item.status === "needs_attention"),
     });
   }
@@ -363,7 +391,7 @@ export function PluginsPage({
     setConfirming(null);
     setPendingRow(null);
     setAddFlow({ step: "working", row, message: t("plugins.installing") });
-    let next: AddFlow | "failed" | null = null;
+    let next: AddFlow | "accounts" | "failed" | null = null;
     const ok = await run(`install:${row.id}`, async () => {
       const wasAdded = row.added;
       const result = await installPlugin(row.id, version);
@@ -387,17 +415,16 @@ export function PluginsPage({
           ? matchingAppPage(row, await window.regenic?.listExtensions?.() ?? [])
           : null;
       }
-      const settled = row.kind === "app" ? null : await settleInstalledPlugin(types);
-      if (settled?.guided && settled.guideType) {
-        next = { step: "setup", row, connectorType: settled.guideType };
-        return;
-      }
-      if (row.kind !== "app" && !settled?.created) {
-        if (types[0]) {
-          next = { step: "setup", row, connectorType: types[0] };
-          return;
+      const settled = row.connectionMode === "none" ? null : await settleInstalledPlugin(row, types);
+      if (settled && !settled.ready) {
+        const type = directSetupType(settled.guidedTypes, row.primaryConnectorType);
+        if (type) {
+          next = { step: "setup", row, connectorType: type };
+        } else if (settled.guidedTypes.length > 0) {
+          next = "accounts";
+        } else {
+          next = "failed";
         }
-        next = "failed";
         return;
       }
       const text = settled?.created
@@ -415,6 +442,13 @@ export function PluginsPage({
     });
     if (!ok) return;
     setTab("mine");
+    if (next === "accounts") {
+      setAddFlow(null);
+      setSelectedId(row.id);
+      setAccountsOpen(true);
+      setConfigMode(null);
+      return;
+    }
     if (next === "failed") {
       setAddFlow(null);
       setNotice({
@@ -427,21 +461,23 @@ export function PluginsPage({
     if (next) setAddFlow(next);
   }
 
-  async function settleInstalledPlugin(types: string[]): Promise<{
+  async function settleInstalledPlugin(row: Row, types: string[]): Promise<{
     created: boolean;
-    guided: boolean;
-    guideType?: string;
+    ready: boolean;
+    guidedTypes: string[];
   }> {
     const engineNow = await fetchEngine({ detailed: false });
     let created = false;
-    let guided = false;
-    let guideType: string | undefined;
-    for (const type of types) {
+    const installedTypes = new Set(
+      (engineNow.installations ?? []).map((item) => item.connector_type),
+    );
+    const guidedTypes: string[] = [];
+    for (const type of orderedConnectorTypes(types, row.primaryConnectorType)) {
       const kind = engineNow.catalog?.find((item) => item.connector_type === type);
       if (!kind) continue;
-      const exists = (engineNow.installations ?? []).some((item) => item.connector_type === type);
-      if (exists) {
+      if (installedTypes.has(type)) {
         created = true;
+        if (row.connectionMode === "any") break;
         continue;
       }
       const plan = connectionSetupPlan(kind);
@@ -449,16 +485,24 @@ export function PluginsPage({
         try {
           await installConnector(type, plan.config);
           created = true;
+          installedTypes.add(type);
+          if (row.connectionMode === "any") break;
         } catch {
-          guided = true;
-          guideType ??= type;
+          guidedTypes.push(type);
         }
         continue;
       }
-      guided = true;
-      guideType ??= type;
+      guidedTypes.push(type);
     }
-    return { created, guided, guideType };
+    return {
+      created,
+      ready: connectionReady({
+        mode: row.connectionMode,
+        connectorTypes: types,
+        installedTypes: [...installedTypes],
+      }),
+      guidedTypes,
+    };
   }
 
   async function toggle(row: Row, enabled: boolean): Promise<void> {
@@ -550,12 +594,12 @@ export function PluginsPage({
 
   function rowFixKind(row: Row) {
     const types = row.entry?.runtime?.connector_types ?? [];
-    const own = (engine?.installations ?? []).filter((item) => types.includes(item.connector_type));
+    const own = installationsFor(row);
     return fixKind({
       enabled: Boolean(row.entry?.enabled),
       runtimeFailed: row.entry?.runtime?.status === "failed",
       restartPending: restartIds.includes(row.id),
-      needsSetup: row.added && row.kind !== "app" && types.length > 0 && own.length === 0,
+      needsSetup: row.added && row.connectionMode !== "none" && types.length > 0 && !isConnectionReady(row, own),
       needsAttention: own.some((item) => item.status === "needs_attention"),
     });
   }
@@ -571,8 +615,7 @@ export function PluginsPage({
       return;
     }
     if (kind === "setup") {
-      const type = row.entry?.runtime?.connector_types[0];
-      if (type) setAddFlow({ step: "setup", row, connectorType: type });
+      openSetup(row);
       return;
     }
     await run(`fix:${row.id}`, async () => {
@@ -609,8 +652,7 @@ export function PluginsPage({
       return;
     }
     if (action === "setup") {
-      const type = row.entry?.runtime?.connector_types[0];
-      if (type) setAddFlow({ step: "setup", row, connectorType: type });
+      openSetup(row);
       return;
     }
     if (action === "open") {
@@ -627,8 +669,7 @@ export function PluginsPage({
     if (action === "fix") {
       const kind = rowFixKind(row);
       if (kind === "setup") {
-        const type = row.entry?.runtime?.connector_types[0];
-        if (type) setAddFlow({ step: "setup", row, connectorType: type });
+        openSetup(row);
         return;
       }
       askConfirm("fix", row);
@@ -1020,6 +1061,26 @@ export function PluginsPage({
                           .then(async () => {
                             await onChanged?.();
                             setTab("mine");
+                            if (addFlow.row.connectionMode === "all") {
+                              const engineNow = await fetchEngine({ detailed: false });
+                              const types = await runtimeTypesOf(addFlow.row).catch(
+                                () => addFlow.row.entry?.runtime?.connector_types ?? [],
+                              );
+                              const ready = connectionReady({
+                                mode: "all",
+                                connectorTypes: types,
+                                installedTypes: (engineNow.installations ?? []).map(
+                                  (item) => item.connector_type,
+                                ),
+                              });
+                              if (!ready) {
+                                setAddFlow(null);
+                                setSelectedId(addFlow.row.id);
+                                setAccountsOpen(true);
+                                setConfigMode(null);
+                                return;
+                              }
+                            }
                             setAddFlow({
                               step: "done",
                               row: addFlow.row,
@@ -1076,12 +1137,13 @@ export function PluginsPage({
             <ul className="plugins-history">
               {(historyRow.catalog?.releases ?? []).map((release) => {
                 const current = historyRow.entry?.version === release.version;
+                const summary = localizedAppText(release.summaries, locale);
                 return (
                   <li key={release.version}>
                     <div>
                       <strong>{release.version}</strong>
                       {current ? <span className="plugins-pill">{t("plugins.currentVersion")}</span> : null}
-                      {humanizeChange(release.changelog) ? <p className="muted">{humanizeChange(release.changelog)}</p> : null}
+                      {summary ? <p className="muted">{summary}</p> : null}
                     </div>
                     {current || !release.compatible ? null : (
                       <button
@@ -1149,9 +1211,9 @@ function PluginDrawer({
   onClose: () => void;
   onPrimary: () => void;
 }) {
-  const { t } = useLocale();
-  const change = latestChange(row.catalog?.releases ?? [], row.catalog?.changes ?? []);
-  const allChanges = humanizedChanges(row.catalog?.releases ?? []);
+  const { t, locale } = useLocale();
+  const change = latestReleaseSummary(row.catalog?.releases ?? [], locale);
+  const allChanges = localizedReleaseSummaries(row.catalog?.releases ?? [], locale);
 
   return (
     <div className="plugins-drawer-backdrop" onClick={onClose}>
@@ -1475,7 +1537,6 @@ function matchingAppPage(
         { id: row.id, aliases: [...(row.catalog?.legacy_ids ?? []), ...(row.entry?.aliases ?? [])] },
         { id: candidate.id },
       )
-      || candidate.name === row.name
     )
   );
   const page = item?.pages[0];
@@ -1500,6 +1561,7 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
       publisher: plugin.publisher,
       official: plugin.official,
       kind: plugin.kind,
+      categories: plugin.categories,
       keywords: plugin.keywords,
       purpose,
       iconUrl: plugin.icon_url ?? null,
@@ -1512,12 +1574,14 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
       developing: isDevLinked(entry?.source ?? plugin.source),
       capabilities: localizedAppList(plugin.capabilities, locale),
       dataUse: localizedAppText(plugin.data_use, locale),
+      connectionMode: plugin.connection_mode,
+      primaryConnectorType: plugin.primary_connector_type,
     };
   });
   for (const [id, entry] of Object.entries(entries)) {
     if (used.has(id) || rows.some((row) => row.id === id)) continue;
     const fallback = entry.name || id.replace(/^@[^/]+\//, "");
-    const purpose = appPurpose({ id, name: fallback, description: "", kind: entry.kind });
+    const purpose = appPurpose({});
     rows.push({
       id,
       name: displayName(fallback, entry.names, locale),
@@ -1525,6 +1589,7 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
       publisher: id.startsWith("@") ? id.slice(1).split("/")[0] ?? "" : "",
       official: false,
       kind: entry.kind,
+      categories: [],
       keywords: [],
       purpose,
       iconUrl: null,
@@ -1535,6 +1600,8 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
       developing: isDevLinked(entry.source),
       capabilities: [],
       dataUse: "",
+      connectionMode: entry.kind === "app" ? "none" : "any",
+      primaryConnectorType: null,
     });
   }
   return rows;
@@ -1554,7 +1621,16 @@ function searchableText(row: Row): string {
   const keywords = row.keywords.filter((item) =>
     item.length > 1 && !/[/@]/.test(item) && !/^(npm|plugin|connector|kernel)$/i.test(item)
   );
-  return `${row.name} ${row.description} ${row.publisher} ${keywords.join(" ")}`.toLowerCase();
+  return [
+    row.id,
+    row.name,
+    row.description,
+    row.publisher,
+    ...row.capabilities,
+    row.dataUse,
+    ...row.categories,
+    ...keywords,
+  ].join(" ").toLowerCase();
 }
 
 function errorText(cause: unknown): string {

@@ -36,6 +36,12 @@
       "en": "Uses messages and task content exchanged with the service you configure.",
       "zh": "会使用与你配置的服务之间传递的消息和任务内容。"
     },
+    "releaseSummaries": {
+      "en": "Connect team and self-hosted services to the inbox.",
+      "zh": "可以将团队或自托管服务连接到收件箱。"
+    },
+    "purpose": "tools",
+    "connectionMode": "any",
     "categories": [
       "tools"
     ],

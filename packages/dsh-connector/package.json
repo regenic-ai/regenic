@@ -36,6 +36,12 @@
       "en": "Uses your DSH sessions and the task content you send.",
       "zh": "会使用你的 DSH 会话和发送的任务内容。"
     },
+    "releaseSummaries": {
+      "en": "Setup now checks the DSH version and asks for a token only when required.",
+      "zh": "设置会检查 DSH 版本，并只在需要时填写 token。"
+    },
+    "purpose": "tools",
+    "connectionMode": "any",
     "categories": [
       "tools"
     ],

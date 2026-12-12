@@ -64,6 +64,9 @@ describe("plugin market catalog", () => {
     assert.equal(page.items[0].summaries.zh, "同步并回复钉钉聊天。");
     assert.deepEqual(page.items[0].capabilities.zh, ["同步聊天", "发送回复"]);
     assert.equal(page.items[0].data_use.zh, "会使用你授权的钉钉聊天。");
+    assert.equal(page.items[0].purpose, "chat");
+    assert.equal(page.items[0].connection_mode, "any");
+    assert.equal(page.items[0].versions[1].summaries.zh, "首个版本。");
     assert.equal(searchCatalog(catalog.plugins, parseSearchText("发送回复")).items[0].id, "@regenic/dingtalk-connector");
     assert.equal(page.total, 1);
     assert.equal(searchCatalog(catalog.plugins, parseSearchText("CRM 同步")).items[0].id, "@acme/crm-sync");

@@ -18,6 +18,7 @@ export interface CatalogVersion {
   platforms: string[] | null;
   restart: string | null;
   changelog_md: string;
+  summaries?: Record<string, string>;
   permissions: string[];
   plugin_dependencies: string[];
   requirements: unknown[];
@@ -31,6 +32,9 @@ export interface CatalogVersion {
 export interface CatalogPlugin {
   id: string;
   kind: string;
+  purpose: "chat" | "tasks" | "board" | "tools";
+  connection_mode: "none" | "any" | "all";
+  primary_connector_type: string | null;
   name: string;
   publisher: { id: string; name: string; official: boolean };
   summary: string;
@@ -126,6 +130,9 @@ function parsePlugin(value: unknown, source: CatalogSource): CatalogPlugin {
   return {
     id,
     kind: text(value.kind) || "connector",
+    purpose: catalogPurpose(value.purpose),
+    connection_mode: connectionMode(value.connection_mode, text(value.kind) || "connector"),
+    primary_connector_type: text(value.primary_connector_type) || null,
     name: text(value.name) || id,
     publisher: {
       id: text(publisher.id),
@@ -164,6 +171,7 @@ function parseVersion(value: unknown, id: string): CatalogVersion {
     platforms: Array.isArray(value.platforms) ? strings(value.platforms) : null,
     restart: text(value.restart) || null,
     changelog_md: text(value.changelog_md) || NO_CHANGELOG,
+    ...localizedText(value.summaries, "summaries"),
     permissions: strings(value.permissions),
     plugin_dependencies: strings(value.plugin_dependencies),
     requirements: list(value.requirements),
@@ -213,6 +221,9 @@ function adaptFormat1(data: Record<string, unknown>, source: CatalogSource): Cat
     return {
       id,
       kind: "connector",
+      purpose: "tools" as const,
+      connection_mode: "any" as const,
+      primary_connector_type: null,
       name: text(item.title) || id,
       publisher: {
         id: text(publisher.id) || author,
@@ -424,4 +435,15 @@ function text(value: unknown): string {
 
 function strings(value: unknown): string[] {
   return list(value).filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim());
+}
+
+function catalogPurpose(value: unknown): CatalogPlugin["purpose"] {
+  return value === "chat" || value === "tasks" || value === "board" || value === "tools"
+    ? value
+    : "tools";
+}
+
+function connectionMode(value: unknown, kind: string): CatalogPlugin["connection_mode"] {
+  if (value === "none" || value === "any" || value === "all") return value;
+  return kind === "app" ? "none" : "any";
 }

@@ -10,13 +10,37 @@
     {
       "id": "@regenic/connector-github-copilot",
       "kind": "connector",
+      "purpose": "tools",
+      "connection_mode": "any",
       "name": "GitHub Copilot CLI",
+      "names": {
+        "en": "GitHub Copilot CLI",
+        "zh": "GitHub Copilot CLI"
+      },
       "publisher": {
         "id": "regenic",
         "name": "Regenic",
         "official": true
       },
-      "summary": "Regenic connector for GitHub Copilot CLI SDK task sessions",
+      "summary": "Use GitHub Copilot CLI to handle work from Regenic.",
+      "summaries": {
+        "en": "Use GitHub Copilot CLI to handle work from Regenic.",
+        "zh": "从 Regenic 将工作交给 GitHub Copilot CLI。"
+      },
+      "capabilities": {
+        "en": [
+          "Start Copilot task sessions",
+          "Return results to the inbox"
+        ],
+        "zh": [
+          "启动 Copilot 任务会话",
+          "将结果返回收件箱"
+        ]
+      },
+      "data_use": {
+        "en": "Uses the task content you send to GitHub Copilot CLI.",
+        "zh": "会使用你发送给 GitHub Copilot CLI 的任务内容。"
+      },
       "categories": [],
       "keywords": [],
       "versions": [
@@ -39,6 +63,10 @@
             "executors": [
               "githubCopilotTaskExecutor"
             ]
+          },
+          "summaries": {
+            "en": "Run GitHub Copilot CLI task sessions from Regenic.",
+            "zh": "可以从 Regenic 运行 GitHub Copilot CLI 任务会话。"
           }
         },
         {
@@ -67,6 +95,8 @@
     {
       "id": "@regenicapi/cursor-connector",
       "kind": "connector",
+      "purpose": "tools",
+      "connection_mode": "any",
       "name": "Cursor",
       "names": {
         "en": "Cursor",
@@ -100,7 +130,7 @@
         "tools"
       ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic",
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
       "versions": [
         {
           "version": "0.1.0",
@@ -119,6 +149,10 @@
               "cursorAgentDriver"
             ],
             "executors": []
+          },
+          "summaries": {
+            "en": "Open local Cursor agents from the inbox.",
+            "zh": "可以从收件箱打开本机 Cursor Agent。"
           }
         }
       ]
@@ -126,13 +160,37 @@
     {
       "id": "@regenicapi/dingtalk-connector",
       "kind": "connector",
+      "purpose": "chat",
+      "connection_mode": "any",
       "name": "DingTalk",
+      "names": {
+        "en": "DingTalk",
+        "zh": "钉钉"
+      },
       "publisher": {
         "id": "regenic",
         "name": "Regenic",
         "official": true
       },
-      "summary": "DingTalk chat connector for Regenic. User-level history and replies through dws.",
+      "summary": "Sync DingTalk chats to Regenic and reply from the inbox.",
+      "summaries": {
+        "en": "Sync DingTalk chats to Regenic and reply from the inbox.",
+        "zh": "同步钉钉聊天，并直接在收件箱中回复。"
+      },
+      "capabilities": {
+        "en": [
+          "Sync chats you can access",
+          "Reply from the inbox"
+        ],
+        "zh": [
+          "同步你有权访问的聊天",
+          "直接在收件箱中回复"
+        ]
+      },
+      "data_use": {
+        "en": "Uses the DingTalk chats and account information you authorize.",
+        "zh": "会使用你授权的钉钉聊天和账号信息。"
+      },
       "categories": [],
       "keywords": [],
       "homepage": "https://github.com/regenic-ai/dingtalk-connector#readme",
@@ -154,6 +212,10 @@
               "dingtalkChatDriver"
             ],
             "executors": []
+          },
+          "summaries": {
+            "en": "Setup now guides installation and sign-in only when needed.",
+            "zh": "设置过程只会在需要时引导安装或登录。"
           }
         },
         {
@@ -180,6 +242,8 @@
     {
       "id": "@regenicapi/dsh-connector",
       "kind": "connector",
+      "purpose": "tools",
+      "connection_mode": "any",
       "name": "DSH",
       "names": {
         "en": "DSH",
@@ -213,7 +277,7 @@
         "tools"
       ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic",
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
       "versions": [
         {
           "version": "0.1.2",
@@ -234,6 +298,10 @@
             "executors": [
               "dshTaskExecutor"
             ]
+          },
+          "summaries": {
+            "en": "Setup now checks the DSH version and asks for a token only when required.",
+            "zh": "设置会检查 DSH 版本，并只在需要时填写 token。"
           }
         },
         {
@@ -283,6 +351,8 @@
     {
       "id": "@regenicapi/feishu-connector",
       "kind": "connector",
+      "purpose": "chat",
+      "connection_mode": "any",
       "name": "Feishu",
       "names": {
         "en": "Feishu",
@@ -316,7 +386,7 @@
         "chat"
       ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic",
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
       "versions": [
         {
           "version": "0.1.1",
@@ -335,6 +405,10 @@
               "feishuChatDriver"
             ],
             "executors": []
+          },
+          "summaries": {
+            "en": "Setup now guides installation and sign-in only when needed.",
+            "zh": "设置过程只会在需要时引导安装或登录。"
           }
         },
         {
@@ -361,6 +435,8 @@
     {
       "id": "@regenicapi/server-app-connector",
       "kind": "connector",
+      "purpose": "tools",
+      "connection_mode": "any",
       "name": "Server app",
       "names": {
         "en": "Server app",
@@ -394,7 +470,7 @@
         "tools"
       ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic",
+      "homepage": "https://github.com/regenic-ai/regenic#readme",
       "versions": [
         {
           "version": "0.1.0",
@@ -413,6 +489,10 @@
               "serverAppDriver"
             ],
             "executors": []
+          },
+          "summaries": {
+            "en": "Connect team and self-hosted services to the inbox.",
+            "zh": "可以将团队或自托管服务连接到收件箱。"
           }
         }
       ]
@@ -420,6 +500,8 @@
     {
       "id": "@regenicapi/regenic-insights",
       "kind": "app",
+      "purpose": "board",
+      "connection_mode": "none",
       "name": "观测统计",
       "names": {
         "en": "Insights",
@@ -431,6 +513,26 @@
         "official": true
       },
       "summary": "按连接器、规则和 Agent 统计同步量、运行结果和耗时。",
+      "summaries": {
+        "en": "See sync volume, run results, and timing.",
+        "zh": "查看同步量、运行结果和耗时。"
+      },
+      "capabilities": {
+        "en": [
+          "See sync volume",
+          "Review run results",
+          "Compare timing"
+        ],
+        "zh": [
+          "查看同步量",
+          "查看运行结果",
+          "比较耗时"
+        ]
+      },
+      "data_use": {
+        "en": "Uses activity and run statistics already stored in Regenic.",
+        "zh": "会使用 Regenic 中已有的活动与运行统计。"
+      },
       "categories": [
         "analytics"
       ],
@@ -471,6 +573,10 @@
                 "path": "/"
               }
             ]
+          },
+          "summaries": {
+            "en": "Dashboards stay visible while data is rebuilt.",
+            "zh": "重建数据时仍会显示看板标签和筛选。"
           }
         },
         {
