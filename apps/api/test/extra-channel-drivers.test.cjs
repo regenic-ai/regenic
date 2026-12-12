@@ -319,7 +319,7 @@ describe("first-party channel plugins", () => {
     assert.equal(drivers.has("extra-replaced"), false);
   });
 
-  it("replaces a loaded extra driver when the package version changes", () => {
+  it("does not replace a loaded extra driver when the package version changes", () => {
     const pluginDir = mkdtempSync(join(tmpdir(), "regenic-hot-replace-"));
     const firstDir = join(pluginDir, "one");
     mkdirSync(firstDir);
@@ -370,7 +370,7 @@ describe("first-party channel plugins", () => {
     assert.deepEqual(loaded.drivers, []);
     assert.equal(loaded.registeredDrivers.includes("extra-one"), true);
     assert.equal(drivers.has("extra-one"), true);
-    assert.equal(drivers.get("extra-one")?.source, "extra-one-v2");
+    assert.equal(drivers.get("extra-one")?.source, "extra-one");
     rmSync(pluginDir, { recursive: true, force: true });
   });
 

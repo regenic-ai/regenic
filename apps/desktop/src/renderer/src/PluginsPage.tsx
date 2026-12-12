@@ -320,7 +320,7 @@ export function PluginsPage({
       setAddFlow((current) => current?.step === "working" ? null : current);
       setNotice({
         tone: "error",
-        text: t("plugins.addFailed"),
+        text: t(label.startsWith("install:") ? "plugins.addFailed" : "plugins.actionFailed"),
         detail: errorText(cause),
         retry: () => run(label, action).then(() => undefined),
       });
@@ -407,6 +407,7 @@ export function PluginsPage({
           setAddFlow({ step: "setup", row, connectorType: types[0] });
           return;
         }
+        setTab("mine");
         setAddFlow(null);
         setNotice({
           tone: "error",
@@ -979,6 +980,18 @@ export function PluginsPage({
           <div className="dialog plugins-dialog">
             <div className="dialog-head">
               <h2>{addFlow.row.name}</h2>
+              {addFlow.step !== "working" ? (
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    setTab("mine");
+                    setAddFlow(null);
+                  }}
+                >
+                  {t("plugins.cancel")}
+                </button>
+              ) : null}
             </div>
             {addFlow.step === "working" ? (
               <>

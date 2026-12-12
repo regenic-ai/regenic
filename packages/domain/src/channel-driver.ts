@@ -230,18 +230,6 @@ export class ChannelDriverRegistry {
     return this;
   }
 
-  /** Swap a live extra driver after its package version changed. Retired types stay out. */
-  replace(driver: ChannelDriver): this {
-    if (this.retired.has(driver.connector_type)) {
-      return this;
-    }
-    this.drivers.set(
-      driver.connector_type,
-      bindInstallationScope(this.installationLifecycle.guard(driver)),
-    );
-    return this;
-  }
-
   get(connectorType: string): ChannelDriver | undefined {
     return this.retired.has(connectorType) ? undefined : this.drivers.get(connectorType);
   }
