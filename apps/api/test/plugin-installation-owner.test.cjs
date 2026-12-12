@@ -130,4 +130,27 @@ describe("installation plugin owner", () => {
       await opened.close();
     }
   });
+
+  it("stops when a store clear rejects the write", async () => {
+    const calls = [];
+    const store = {
+      async listInstallations() {
+        return [
+          installation("first", "feishu-chat"),
+          installation("second", "feishu-chat"),
+        ];
+      },
+      async assignInstallationPlugin(input) {
+        calls.push(input.id);
+        throw new Error("Store clear is in progress");
+      },
+    };
+    await backfillInstallationPlugins(
+      store,
+      ORG,
+      [{ id: "@acme/feishu", types: ["feishu-chat"] }],
+      "2026-12-11T04:00:00.000Z",
+    );
+    assert.deepEqual(calls, ["first"]);
+  });
 });
