@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Dialog } from "./Dialog";
 import { fetchConnectorPairingCode, fetchCatalogFieldOptions, fetchConnectorCredentials, importConnectorFile } from "./api";
 import { ConnectorFormFields } from "./ConnectorFormFields";
 import { InfoTip } from "./InfoTip";
@@ -326,47 +327,29 @@ function ConnectorSettingsDialog({
   onClose: () => void;
 }) {
   const { t } = useLocale();
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
   return (
-    <div
-      className="dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) {
-          onClose();
-        }
-      }}
+    <Dialog
+      title={title}
+      wide
+      closeLabel={t("connector.close")}
+      dismissible={!busy}
+      onClose={onClose}
     >
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
-        <div className="dialog-head">
-          <h2>{title}</h2>
-          <button type="button" className="ghost" disabled={busy} onClick={onClose}>
-            {t("connector.close")}
-          </button>
-        </div>
-        {kind.description ? (
-          <p className="dialog-lead">{kind.description}</p>
-        ) : null}
-        <ConnectorSettingsForm
-          kind={kind}
-          busy={busy}
-          error={error}
-          initialValues={initialValues}
-          installationId={installationId}
-          submitLabel={submitLabel}
-          busyLabel={busyLabel}
-          showSetup={showSetup}
-          onSubmit={onSubmit}
-        />
-      </div>
-    </div>
+      {kind.description ? (
+        <p className="dialog-lead">{kind.description}</p>
+      ) : null}
+      <ConnectorSettingsForm
+        kind={kind}
+        busy={busy}
+        error={error}
+        initialValues={initialValues}
+        installationId={installationId}
+        submitLabel={submitLabel}
+        busyLabel={busyLabel}
+        showSetup={showSetup}
+        onSubmit={onSubmit}
+      />
+    </Dialog>
   );
 }
 

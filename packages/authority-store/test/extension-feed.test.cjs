@@ -113,6 +113,12 @@ describe("extension change feed", () => {
       `);
       insert.run("old", "2000-01-01T00:00:00.000Z", epoch);
       assert.throws(() => feed.read("0", 10, ["recipe"]), { code: "rebuild_required" });
+      const rebuilt = feed.snapshot(undefined, 10, ["recipe"]);
+      assert.equal(rebuilt.next, "1");
+      assert.doesNotThrow(() => feed.read(rebuilt.next, 10, ["recipe"]));
+      raw.prepare(`UPDATE extension_snapshots SET created_at = '2000-01-01T00:00:00.000Z'`).run();
+      feed.info(["recipe"]);
+      assert.equal(raw.prepare(`SELECT COUNT(*) AS count FROM extension_snapshot_rows`).get().count, 0);
       insert.run("kept", new Date().toISOString(), epoch);
       assert.throws(() => feed.read("0", 10, ["recipe"]), { code: "rebuild_required" });
       const resumed = feed.read("1", 10, ["recipe"]);

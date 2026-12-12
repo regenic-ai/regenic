@@ -1980,6 +1980,7 @@ export function ConsoleApp() {
         width={sidebarWidth}
         workCount={workCount}
         status={shellStatus}
+        embeddedPageActive={Boolean(extensionPage)}
         onNav={(next) => {
           setExtensionPage(null);
           if (next === "plugins") {

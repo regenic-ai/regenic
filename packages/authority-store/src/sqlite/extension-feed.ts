@@ -40,6 +40,7 @@ export class ExtensionFeedConnection {
   constructor(path: string) {
     this.database = new Database(path);
     this.database.pragma("busy_timeout = 5000");
+    this.database.pragma("foreign_keys = ON");
   }
 
   close(): void {
@@ -173,7 +174,9 @@ export class ExtensionFeedConnection {
     const id = randomUUID();
     const write = this.database.transaction(() => {
       const next = String(
-        (this.database.prepare(`SELECT COALESCE(MAX(seq), 0) AS seq FROM extension_changes`).get() as { seq: number }).seq,
+        (this.database
+          .prepare(`SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'extension_changes'), 0) AS seq`)
+          .get() as { seq: number }).seq,
       );
       const rows = snapshotRows(this.database).filter((row) => kinds.includes(row.kind));
       this.database

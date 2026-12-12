@@ -1049,20 +1049,31 @@
   z-index: 40;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding:
+    max(24px, env(safe-area-inset-top))
+    max(24px, env(safe-area-inset-right))
+    max(24px, env(safe-area-inset-bottom))
+    max(24px, env(safe-area-inset-left));
   background: var(--scrim);
   animation: fade-in var(--dur-slower) var(--ease-fade);
 }
 
 .dialog {
-  width: min(560px, 100%);
-  max-height: min(84vh, 720px);
-  overflow: auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, 100%);
+  max-height: min(640px, 100%);
+  overflow: hidden;
   border: 0;
-  border-radius: var(--radius-bubble);
+  border-radius: 16px;
   background: var(--elevated);
   box-shadow: var(--shadow-modal);
   animation: dialog-in var(--dur-slower) var(--ease-out);
+}
+
+.dialog-wide {
+  width: min(560px, 100%);
 }
 
 @keyframes dialog-in {
@@ -1077,31 +1088,77 @@
 }
 
 .dialog-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 20px 0;
+  flex: 0 0 auto;
+  padding: 20px 20px 12px;
+}
+
+.dialog.has-close .dialog-head {
+  padding-right: 56px;
 }
 
 .dialog-head h2 {
   margin: 0;
   font-size: 17px;
   line-height: 24px;
-  font-weight: 500;
-  letter-spacing: -0.008em;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.dialog-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wash-6);
+  color: var(--muted);
+}
+
+.dialog-close:hover:not(:disabled) {
+  background: var(--wash-8);
+  color: var(--text);
+}
+
+.dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 20px 20px;
+}
+
+.dialog.has-actions .dialog-body {
+  padding-bottom: 16px;
 }
 
 .dialog-lead {
-  margin: 8px 0 0;
-  padding: 0 20px;
+  margin: 0 0 8px;
   color: var(--muted);
   font-size: 14px;
-  line-height: 20px;
+  line-height: 21px;
+}
+
+.dialog-lead + .dialog-lead {
+  margin-top: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line-8);
+  background: var(--elevated);
 }
 
 .dialog .install-form {
-  padding: 12px 20px 20px;
+  padding: 0;
 }
 
 .dialog .check-list {
@@ -1414,4 +1471,15 @@ button.store-stat:hover {
 .status-check > p {
   margin: 4px 0 0;
   font-size: 13px;
+}
+
+.status-technical > summary {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.status-technical[open] > summary {
+  margin-bottom: 12px;
 }

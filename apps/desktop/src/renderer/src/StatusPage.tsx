@@ -140,12 +140,18 @@ export function StatusPage({
       <section className="card">
         <div className="card-head">
           <h2>{t("status.diagnostics")}</h2>
-          {issues === 0 && !jobsError && !identityError ? (
+          {!loading && issues === 0 && !jobsError && !identityError ? (
             <span className="chip">{t("status.diagnosticsClear")}</span>
           ) : null}
         </div>
 
-        <div className="status-check">
+        {loading ? (
+          <p className="muted">{t("status.checking")}</p>
+        ) : issues === 0 && !jobsError && !identityError ? (
+          <p className="muted">{t("status.diagnosticsClearLead")}</p>
+        ) : null}
+
+        {jobs.length > 0 || jobsError ? <div className="status-check">
           <div className="status-check-head">
             <strong>{t("status.cancellationJobs")}</strong>
             <span className="muted">{t("status.cancellationJobsLead")}</span>
@@ -181,9 +187,9 @@ export function StatusPage({
               ) : null}
             </div>
           ))}
-        </div>
+        </div> : null}
 
-        <div className="status-check">
+        {identity.length > 0 || identityError ? <div className="status-check">
           <div className="status-check-head">
             <strong>{t("status.workIdentity")}</strong>
             <span className="muted">{t("status.workIdentityLead")}</span>
@@ -217,14 +223,14 @@ export function StatusPage({
               </div>
             </div>
           ))}
-        </div>
+        </div> : null}
       </section>
 
       {status.meta.length > 0 ? (
-        <section className="card">
-          <h2>{t("shell.status.details")}</h2>
+        <details className="card status-technical">
+          <summary>{t("shell.status.details")}</summary>
           <StatusGrid rows={status.meta} />
-        </section>
+        </details>
       ) : null}
     </div>
   );

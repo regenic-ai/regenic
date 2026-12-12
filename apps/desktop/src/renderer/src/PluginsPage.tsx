@@ -20,8 +20,10 @@ import {
   type ManagedPluginState,
 } from "./api";
 import { ConnectorSettingsForm } from "./ConnectorSettings";
+import { Dialog } from "./Dialog";
 import { connectionSetupPlan } from "./connector-setup";
 import { installationStatusLabel } from "./format";
+import { MoreIcon } from "./Icons";
 import { useLocale } from "./LocaleContext";
 import {
   PURPOSE_ORDER,
@@ -657,10 +659,12 @@ export function PluginsPage({
     }
     if (action === "open") {
       if (row.kind === "app") {
-        void window.regenic?.listExtensions?.().then((items) => {
-          const page = matchingAppPage(row, items);
+        void (async () => {
+          await window.regenic?.syncExtensions?.();
+          const page = matchingAppPage(row, await window.regenic?.listExtensions?.() ?? []);
           if (page) onOpenExtension?.(page);
-        });
+          else setNotice({ tone: "error", text: t("extension.unavailable") });
+        })();
         return;
       }
       onOpenInbox?.();
@@ -870,11 +874,13 @@ export function PluginsPage({
                       <div className="plugins-more" ref={menuId === row.id ? menuRef : undefined}>
                         <button
                           type="button"
-                          className="ghost plugins-more-btn"
+                          className="plugins-more-btn"
                           aria-label={t("plugins.more")}
+                          aria-haspopup="menu"
+                          aria-expanded={menuId === row.id}
                           onClick={() => setMenuId((current) => current === row.id ? null : row.id)}
                         >
-                          ⋯
+                          <MoreIcon />
                         </button>
                         {menuId === row.id ? (
                           <div className="plugins-menu" role="menu">
@@ -937,100 +943,108 @@ export function PluginsPage({
       ) : null}
 
       {confirmRow && confirming ? (
-        <div className="dialog-backdrop" role="dialog" aria-modal="true">
-          <div className="dialog plugins-dialog">
-            <div className="dialog-head">
-              <h2>
+        <Dialog
+          title={confirming === "install"
+            ? t("plugins.confirmTitle", { name: confirmRow.name })
+            : confirming === "disable"
+              ? t("plugins.disable")
+              : confirming === "rollback"
+                ? t("plugins.rollback")
+                : confirming === "fix"
+                  ? t("plugins.actionFix")
+                  : t("plugins.uninstall")}
+          closeLabel={t("plugins.cancel")}
+          onClose={() => { setConfirming(null); setPendingRow(null); }}
+          actions={confirming === "uninstall" && confirmConnections > 0 ? (
+            <button type="button" className="ghost" onClick={() => { setConfirming(null); setPendingRow(null); }}>{t("plugins.cancel")}</button>
+          ) : (
+            <>
+              <button type="button" className="ghost" onClick={() => { setConfirming(null); setPendingRow(null); }}>{t("plugins.cancel")}</button>
+              <button
+                type="button"
+                className={confirming === "uninstall" ? "primary danger" : "primary"}
+                disabled={Boolean(busy)}
+                onClick={() => {
+                  if (confirming === "install") void install(confirmRow, confirmRow.catalog?.version);
+                  if (confirming === "disable") void toggle(confirmRow, false);
+                  if (confirming === "rollback") void rollback(confirmRow, true);
+                  if (confirming === "uninstall") void uninstall(confirmRow);
+                  if (confirming === "fix") {
+                    setConfirming(null);
+                    setPendingRow(null);
+                    void runFix(confirmRow);
+                  }
+                }}
+              >
                 {confirming === "install"
-                  ? t("plugins.confirmTitle", { name: confirmRow.name })
+                  ? (busy === `install:${confirmRow.id}`
+                    ? t("plugins.installing")
+                    : confirmRow.hasUpdate ? t("plugins.update") : t("plugins.install"))
                   : confirming === "disable"
                     ? t("plugins.disable")
                     : confirming === "rollback"
                       ? t("plugins.rollback")
                       : confirming === "fix"
-                        ? t("plugins.actionFix")
+                        ? t(FIX_ACTION_KEYS[rowFixKind(confirmRow)])
                         : t("plugins.uninstall")}
-              </h2>
-            </div>
-            <p className="dialog-lead">
-              {confirming === "install"
-                ? confirmRow.dataUse || t(CONFIRM_BODY_KEYS[confirmRow.purpose])
+              </button>
+            </>
+          )}
+        >
+          <p className="dialog-lead">
+            {confirming === "install"
+              ? confirmRow.dataUse || t(CONFIRM_BODY_KEYS[confirmRow.purpose])
+              : null}
+            {confirming === "disable" ? t("plugins.confirmDisable", { name: confirmRow.name, count: confirmConnections }) : null}
+            {confirming === "rollback" ? t("plugins.confirmRollback", { name: confirmRow.name }) : null}
+            {confirming === "fix" ? t(FIX_HINT_KEYS[rowFixKind(confirmRow)]) : null}
+            {confirming === "uninstall" && confirmConnections > 0
+              ? t("plugins.uninstallBlocked", { count: confirmConnections })
+              : confirming === "uninstall"
+                ? t("plugins.confirmUninstall", { name: confirmRow.name })
                 : null}
-              {confirming === "disable" ? t("plugins.confirmDisable", { name: confirmRow.name, count: confirmConnections }) : null}
-              {confirming === "rollback" ? t("plugins.confirmRollback", { name: confirmRow.name }) : null}
-              {confirming === "fix" ? t(FIX_HINT_KEYS[rowFixKind(confirmRow)]) : null}
-              {confirming === "uninstall" && confirmConnections > 0
-                ? t("plugins.uninstallBlocked", { count: confirmConnections })
-                : confirming === "uninstall"
-                  ? t("plugins.confirmUninstall", { name: confirmRow.name })
-                  : null}
+          </p>
+          {confirming === "install" ? (
+            <p className="dialog-lead">
+              {confirmRow.official
+                ? t("plugins.confirmOfficial")
+                : t("plugins.confirmThirdParty", { publisher: confirmRow.publisher || t("plugins.unknownPublisher") })}
             </p>
-            {confirming === "install" ? (
-              <p className="dialog-lead">
-                {confirmRow.official
-                  ? t("plugins.confirmOfficial")
-                  : t("plugins.confirmThirdParty", { publisher: confirmRow.publisher || t("plugins.unknownPublisher") })}
-              </p>
-            ) : null}
-            <div className="plugins-dialog-actions">
-              {confirming === "uninstall" && confirmConnections > 0 ? (
-                <button type="button" className="ghost" onClick={() => { setConfirming(null); setPendingRow(null); }}>{t("plugins.cancel")}</button>
-              ) : (
-                <>
-                  <button type="button" className="ghost" onClick={() => { setConfirming(null); setPendingRow(null); }}>{t("plugins.cancel")}</button>
-                  <button
-                    type="button"
-                    className={confirming === "uninstall" ? "primary danger" : "primary"}
-                    disabled={Boolean(busy)}
-                    onClick={() => {
-                      if (confirming === "install") void install(confirmRow, confirmRow.catalog?.version);
-                      if (confirming === "disable") void toggle(confirmRow, false);
-                      if (confirming === "rollback") void rollback(confirmRow, true);
-                      if (confirming === "uninstall") void uninstall(confirmRow);
-                      if (confirming === "fix") {
-                        setConfirming(null);
-                        setPendingRow(null);
-                        void runFix(confirmRow);
-                      }
-                    }}
-                  >
-                    {confirming === "install"
-                      ? (busy === `install:${confirmRow.id}`
-                        ? t("plugins.installing")
-                        : confirmRow.hasUpdate ? t("plugins.update") : t("plugins.install"))
-                      : confirming === "disable"
-                        ? t("plugins.disable")
-                        : confirming === "rollback"
-                          ? t("plugins.rollback")
-                          : confirming === "fix"
-                            ? t(FIX_ACTION_KEYS[rowFixKind(confirmRow)])
-                            : t("plugins.uninstall")}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+          ) : null}
+        </Dialog>
       ) : null}
 
       {addFlow ? (
-        <div className="dialog-backdrop" role="dialog" aria-modal="true">
-          <div className="dialog plugins-dialog">
-            <div className="dialog-head">
-              <h2>{addFlow.row.name}</h2>
-              {addFlow.step !== "working" ? (
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    setTab("mine");
-                    setAddFlow(null);
-                  }}
-                >
-                  {t("plugins.cancel")}
-                </button>
+        <Dialog
+          title={addFlow.row.name}
+          wide={addFlow.step === "setup"}
+          closeLabel={t("plugins.cancel")}
+          dismissible={addFlow.step !== "working"}
+          onClose={addFlow.step === "working" ? undefined : () => {
+            setTab("mine");
+            setAddFlow(null);
+          }}
+          actions={addFlow.step === "done" ? (
+            <>
+              {addFlow.openPage || addFlow.openInbox ? (
+                <button type="button" className="ghost" onClick={() => setAddFlow(null)}>{t("plugins.dismiss")}</button>
               ) : null}
-            </div>
+              {addFlow.openPage ? (
+                <button type="button" className="primary" onClick={() => {
+                  onOpenExtension?.(addFlow.openPage!);
+                  setAddFlow(null);
+                }}>{t("plugins.openPage")}</button>
+              ) : addFlow.openInbox && onOpenInbox ? (
+                <button type="button" className="primary" onClick={() => {
+                  onOpenInbox();
+                  setAddFlow(null);
+                }}>{t("plugins.openPage")}</button>
+              ) : (
+                <button type="button" className="primary" onClick={() => setAddFlow(null)}>{t("plugins.dismiss")}</button>
+              )}
+            </>
+          ) : undefined}
+        >
             {addFlow.step === "working" ? (
               <>
                 <p className="dialog-lead">{addFlow.message}</p>
@@ -1102,38 +1116,20 @@ export function PluginsPage({
               </div>
             ) : null}
             {addFlow.step === "done" ? (
-              <>
-                <p className="dialog-lead">{addFlow.text}</p>
-                <div className="plugins-dialog-actions">
-                  {addFlow.openPage ? (
-                    <button type="button" className="primary" onClick={() => {
-                      onOpenExtension?.(addFlow.openPage!);
-                      setAddFlow(null);
-                    }}>{t("plugins.openPage")}</button>
-                  ) : addFlow.openInbox && onOpenInbox ? (
-                    <button type="button" className="primary" onClick={() => {
-                      onOpenInbox();
-                      setAddFlow(null);
-                    }}>{t("plugins.openPage")}</button>
-                  ) : (
-                    <button type="button" className="primary" onClick={() => setAddFlow(null)}>{t("plugins.dismiss")}</button>
-                  )}
-                  {addFlow.openPage || addFlow.openInbox ? (
-                    <button type="button" className="ghost" onClick={() => setAddFlow(null)}>{t("plugins.dismiss")}</button>
-                  ) : null}
-                </div>
-              </>
+              <p className="dialog-lead">{addFlow.text}</p>
             ) : null}
-          </div>
-        </div>
+        </Dialog>
       ) : null}
 
       {historyRow ? (
-        <div className="dialog-backdrop" role="dialog" aria-modal="true">
-          <div className="dialog plugins-dialog">
-            <div className="dialog-head">
-              <h2>{t("plugins.history")}</h2>
-            </div>
+        <Dialog
+          title={t("plugins.history")}
+          closeLabel={t("plugins.cancel")}
+          onClose={() => setHistoryRow(null)}
+          actions={(
+            <button type="button" className="ghost" onClick={() => setHistoryRow(null)}>{t("plugins.cancel")}</button>
+          )}
+        >
             <ul className="plugins-history">
               {(historyRow.catalog?.releases ?? []).map((release) => {
                 const current = historyRow.entry?.version === release.version;
@@ -1162,20 +1158,16 @@ export function PluginsPage({
                 );
               })}
             </ul>
-            <div className="plugins-dialog-actions">
-              <button type="button" className="ghost" onClick={() => setHistoryRow(null)}>{t("plugins.cancel")}</button>
-            </div>
-          </div>
-        </div>
+        </Dialog>
       ) : null}
 
       {accountsOpen && selected ? (
-        <div className="dialog-backdrop" role="dialog" aria-modal="true" onClick={() => { setAccountsOpen(false); setConfigMode(null); }}>
-          <div className="dialog plugins-dialog" onClick={(event) => event.stopPropagation()}>
-            <div className="dialog-head">
-              <h2>{t("plugins.accounts")}</h2>
-              <button type="button" className="ghost" aria-label={t("plugins.dismiss")} onClick={() => { setAccountsOpen(false); setConfigMode(null); }}>×</button>
-            </div>
+        <Dialog
+          title={t("plugins.accounts")}
+          wide
+          closeLabel={t("plugins.dismiss")}
+          onClose={() => { setAccountsOpen(false); setConfigMode(null); }}
+        >
             <ConnectionPanel
               kinds={connectorTypes
                 .map((type) => engine?.catalog?.find((item) => item.connector_type === type))
@@ -1187,8 +1179,7 @@ export function PluginsPage({
                 await onChanged?.();
               }}
             />
-          </div>
-        </div>
+        </Dialog>
       ) : null}
     </div>
   );

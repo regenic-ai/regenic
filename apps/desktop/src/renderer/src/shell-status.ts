@@ -1,12 +1,15 @@
 import { t, type MessageKey, type Translate } from "../../shared/i18n.ts";
-import type { HostStats, HostWatchKind } from "../../shared/host-watch.ts";
+import {
+  formatBytes,
+  type HostMemoryWatch,
+  type HostStats,
+  type HostWatchKind,
+} from "../../shared/host-watch.ts";
 import type { ConnectorAlert } from "./connector-alerts.ts";
 import {
   aggregateInstallationSync,
   chipLabel,
-  diskWatchCopy,
   formatChatTime,
-  memoryWatchCopy,
   networkWatchHint,
   networkWatchLabel,
   pullStatusLabel,
@@ -57,6 +60,25 @@ function networkTone(kind: string | undefined): StatusTone | undefined {
 
 function quiet(tone: StatusTone | undefined): StatusTone | undefined {
   return tone === "ok" ? undefined : tone;
+}
+
+function memorySummary(memory: HostMemoryWatch, translate: Translate): string {
+  if (memory.kernel_alive === false) {
+    return translate("engine.memoryServiceStopped");
+  }
+  return translate("engine.memoryUsage", {
+    service: memory.kernel_bytes == null ? "—" : formatBytes(memory.kernel_bytes),
+    app: formatBytes(memory.app_bytes),
+  });
+}
+
+function diskSummary(host: HostStats, translate: Translate): string {
+  if (!host.disk.path && host.disk.total_bytes <= 0) return "—";
+  return translate("engine.diskUsage", {
+    data: formatBytes(host.disk.data_bytes),
+    free: formatBytes(host.disk.free_bytes),
+    total: formatBytes(host.disk.total_bytes),
+  });
 }
 
 function observationRows(
@@ -178,7 +200,7 @@ export function buildShellStatus(
     );
     const lag = engine.pressure?.event_loop_lag_ms;
     if (typeof lag === "number") {
-      rows.push({
+      meta.push({
         label: translate("engine.eventLoop"),
         value: translate("engine.eventLoopValue", { ms: lag }),
         tone: lag >= 500 ? "risk" : lag >= 100 ? "warn" : undefined,
@@ -193,17 +215,27 @@ export function buildShellStatus(
     rows.push(
       {
         label: translate("engine.memory"),
-        value: memoryWatchCopy(host.memory),
+        value: memorySummary(host.memory, translate),
         tone: hostTone(host.memory.kind),
       },
       {
         label: translate("engine.disk"),
-        value: diskWatchCopy(host.disk),
+        value: diskSummary(host, translate),
         tone: hostTone(host.disk.kind),
       },
     );
-    if (host.disk.hint) hints.push(host.disk.hint);
-    if (host.memory.hint) hints.push(host.memory.hint);
+    if (host.disk.kind === "critical") {
+      hints.push(translate("engine.diskCriticalHint"));
+    } else if (host.disk.kind === "attention") {
+      hints.push(translate("engine.diskAttentionHint"));
+    }
+    if (host.memory.kernel_alive === false) {
+      hints.push(translate("engine.memoryServiceStoppedHint"));
+    } else if (host.memory.kind === "critical") {
+      hints.push(translate("engine.memoryCriticalHint"));
+    } else if (host.memory.kind === "attention") {
+      hints.push(translate("engine.memoryAttentionHint"));
+    }
   }
   if (engine?.workspace?.automations === "paused") {
     hints.push(translate("engine.workspacePaused"));
