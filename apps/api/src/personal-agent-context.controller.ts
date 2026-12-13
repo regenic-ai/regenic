@@ -14,7 +14,11 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { isPersonalApiEnabled } from "@regenic/config";
-import { WORK_CONTEXT_AGENT_STATUS_METHOD, type CopyLocale } from "@regenic/domain";
+import {
+  THREAD_WINDOW_PAGE_LIMIT,
+  WORK_CONTEXT_AGENT_STATUS_METHOD,
+  type CopyLocale,
+} from "@regenic/domain";
 import {
   PersonalAgentContextAccessService,
   type AgentContextCredential,
@@ -47,8 +51,8 @@ const TOOLS = [
     description:
       "Read the chat this task came from: messages around the current one, plus what it replies to. Start here. Page further with read_conversation_window using the returned continuation boundary and read_epoch.",
     properties: {
-      before: int(0, 50),
-      after: int(0, 50),
+      before: int(0, THREAD_WINDOW_PAGE_LIMIT),
+      after: int(0, THREAD_WINDOW_PAGE_LIMIT),
       event_id: str,
       locale: str,
     },
@@ -64,7 +68,7 @@ const TOOLS = [
       direction: { type: "string", enum: ["before", "after"] },
       boundary,
       until: boundary,
-      limit: int(1, 50),
+      limit: int(1, THREAD_WINDOW_PAGE_LIMIT),
       locale: str,
     },
     required: ["thread_id", "read_epoch", "direction", "boundary"],

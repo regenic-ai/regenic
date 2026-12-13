@@ -1,5 +1,6 @@
 import {
   selectWindowedContext,
+  THREAD_WINDOW_PAGE_LIMIT,
   THREAD_WINDOW_ROW_CAP,
   type ContextAuthorityRead,
   type ContextAuthorityReader,
@@ -145,8 +146,12 @@ function threadWindow(authority: ContextAuthorityReader) {
 function rangeLimits(seedCount: number, before: number, after: number) {
   const slots = Math.max(3, Math.floor(THREAD_WINDOW_ROW_CAP / Math.max(1, seedCount)));
   const neighborRoom = Math.max(0, slots - 3);
-  const beforeLimit = Math.min(before, neighborRoom);
-  const afterLimit = Math.min(after, Math.max(0, neighborRoom - beforeLimit));
+  const beforeLimit = Math.min(before, neighborRoom, THREAD_WINDOW_PAGE_LIMIT);
+  const afterLimit = Math.min(
+    after,
+    Math.max(0, neighborRoom - beforeLimit),
+    THREAD_WINDOW_PAGE_LIMIT,
+  );
   return {
     beforeLimit,
     afterLimit,

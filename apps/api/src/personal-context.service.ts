@@ -64,6 +64,7 @@ import {
   searchInProgress,
   searchObservationActive,
   timeSearchStage,
+  THREAD_WINDOW_PAGE_LIMIT,
   THREAD_WINDOW_PROBE_CAP,
 } from "@regenic/domain";
 import {
@@ -685,8 +686,8 @@ export class PersonalContextService {
     before?: number;
     after?: number;
   }) {
-    const before = boundedInteger(input.before ?? 20, "before", 0, 50);
-    const after = boundedInteger(input.after ?? 10, "after", 0, 50);
+    const before = boundedInteger(input.before ?? 20, "before", 0, THREAD_WINDOW_PAGE_LIMIT);
+    const after = boundedInteger(input.after ?? 10, "after", 0, THREAD_WINDOW_PAGE_LIMIT);
     return this.runContext(async () => {
       const threadId = input.thread_id;
       const authority = this.runtime.requireHost().get("authority");

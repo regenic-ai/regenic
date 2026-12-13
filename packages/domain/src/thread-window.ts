@@ -6,7 +6,13 @@ export const THREAD_WINDOW_RANGE_CAP = 40;
 export const THREAD_WINDOW_ID_CAP = 100;
 export const THREAD_WINDOW_IDENTITY_CAP = 40;
 export const THREAD_WINDOW_PROBE_CAP = 40;
-export const THREAD_WINDOW_RANGE_LIMIT = 50;
+/** Messages one caller page may contain. */
+export const THREAD_WINDOW_PAGE_LIMIT = 50;
+/**
+ * Rows one range may read. One past the page size is the sentinel that tells
+ * the caller whether another page exists.
+ */
+export const THREAD_WINDOW_RANGE_LIMIT = THREAD_WINDOW_PAGE_LIMIT + 1;
 
 export type ThreadWindowEvent = EventRecord & { content_media_type?: string };
 

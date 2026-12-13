@@ -1087,6 +1087,18 @@ describe("personal context API", () => {
     assert.equal(expanded.messages.length, 1);
     assert.ok(expanded.continuation.before);
 
+    const pageLimit = await postJson(`${origin}/v1/me/context/search/window?locale=en`, {
+      thread_id: expanded.thread_id,
+      read_epoch: expanded.read_epoch,
+      direction: "before",
+      boundary: expanded.continuation.before,
+      limit: 50,
+    });
+    assert.equal(pageLimit.response.status, 200, pageLimit.text);
+    const fullPage = JSON.parse(pageLimit.text);
+    assert.deepEqual(fullPage.messages.map((message) => message.external_id), ["customer-a:1", "customer-a:2"]);
+    assert.equal(fullPage.has_more, false);
+
     const earlier = await postJson(`${origin}/v1/me/context/search/window?locale=en`, {
       thread_id: expanded.thread_id,
       read_epoch: expanded.read_epoch,
