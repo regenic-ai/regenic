@@ -3,6 +3,7 @@ const { describe, it } = require("node:test");
 const {
   assertThreadWindowRequest,
   threadReadEpoch,
+  threadWindowFetchLimit,
   THREAD_WINDOW_PAGE_LIMIT,
   THREAD_WINDOW_RANGE_LIMIT,
 } = require("../dist/thread-window");
@@ -33,15 +34,22 @@ describe("thread window selection", () => {
     assert.equal(selected.reasons.get("c") === "neighbor" || selected.reasons.get("b") === "neighbor", true);
   });
 
-  it("keeps one sentinel row above the caller page size", () => {
+  it("keeps the requested page at the max and reads one lookahead row", () => {
     const boundary = { occurred_at: "2026-01-01T00:00:00.000Z", event_id: "event-1" };
-    assert.equal(THREAD_WINDOW_RANGE_LIMIT, THREAD_WINDOW_PAGE_LIMIT + 1);
-    assert.doesNotThrow(() => assertThreadWindowRequest({
-      ranges: [{ direction: "after", boundary, limit: THREAD_WINDOW_RANGE_LIMIT }],
-    }));
+    const page = { direction: "after", boundary, limit: THREAD_WINDOW_PAGE_LIMIT };
+    assert.equal(THREAD_WINDOW_RANGE_LIMIT, THREAD_WINDOW_PAGE_LIMIT);
+    assert.equal(threadWindowFetchLimit(page), THREAD_WINDOW_PAGE_LIMIT + 1);
+    assert.equal(threadWindowFetchLimit({ direction: "latest", limit: 1 }), 1);
+    assert.doesNotThrow(() => assertThreadWindowRequest({ ranges: [page] }));
     assert.throws(() => assertThreadWindowRequest({
-      ranges: [{ direction: "after", boundary, limit: THREAD_WINDOW_RANGE_LIMIT + 1 }],
+      ranges: [{ direction: "after", boundary, limit: THREAD_WINDOW_PAGE_LIMIT + 1 }],
     }), /range limit is invalid/);
+    assert.throws(() => assertThreadWindowRequest({
+      ranges: [
+        { direction: "before", boundary, limit: THREAD_WINDOW_PAGE_LIMIT },
+        { direction: "after", boundary, limit: THREAD_WINDOW_PAGE_LIMIT },
+      ],
+    }), /too many rows/);
   });
 
   it("rejects a window that would read the whole thread", () => {

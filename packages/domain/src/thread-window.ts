@@ -6,19 +6,24 @@ export const THREAD_WINDOW_RANGE_CAP = 40;
 export const THREAD_WINDOW_ID_CAP = 100;
 export const THREAD_WINDOW_IDENTITY_CAP = 40;
 export const THREAD_WINDOW_PROBE_CAP = 40;
-/** Messages one caller page may contain. */
+/** Messages one caller page may contain. Same ceiling as `range.limit`. */
 export const THREAD_WINDOW_PAGE_LIMIT = 50;
-/**
- * Rows one range may read. One past the page size is the sentinel that tells
- * the caller whether another page exists.
- */
-export const THREAD_WINDOW_RANGE_LIMIT = THREAD_WINDOW_PAGE_LIMIT + 1;
+export const THREAD_WINDOW_RANGE_LIMIT = THREAD_WINDOW_PAGE_LIMIT;
 
 export type ThreadWindowEvent = EventRecord & { content_media_type?: string };
 
 /** Monotonic per thread. The face row can disappear without resetting this. */
 export function threadReadEpoch(revision: number): string {
   return `thread:${revision}`;
+}
+
+/**
+ * Rows the query actually reads. Before and after take one past the page,
+ * the same way a cursor paginator uses `page_size + 1` to see another page.
+ * `latest` is an exact read and does not look ahead.
+ */
+export function threadWindowFetchLimit(range: ThreadWindowRange): number {
+  return range.direction === "latest" ? range.limit : range.limit + 1;
 }
 
 export interface ThreadWindowBoundary {
@@ -88,7 +93,8 @@ export function assertThreadWindowRequest(request: ThreadWindowRequest): void {
     if (range.direction !== "before" && range.direction !== "after" && range.direction !== "latest") {
       throw new Error("Thread window range direction is invalid");
     }
-    if (!Number.isInteger(range.limit) || range.limit < 1 || range.limit > THREAD_WINDOW_RANGE_LIMIT) {
+    const minimum = range.direction === "latest" ? 1 : 0;
+    if (!Number.isInteger(range.limit) || range.limit < minimum || range.limit > THREAD_WINDOW_PAGE_LIMIT) {
       throw new Error("Thread window range limit is invalid");
     }
     if (range.direction !== "latest" && !boundaryOk(range.boundary)) {
@@ -97,7 +103,7 @@ export function assertThreadWindowRequest(request: ThreadWindowRequest): void {
     if (range.until !== undefined && !boundaryOk(range.until)) {
       throw new Error("Thread window range until is invalid");
     }
-    rows += range.limit;
+    rows += threadWindowFetchLimit(range);
   }
   if (rows > THREAD_WINDOW_ROW_CAP) {
     throw new Error("Thread window reads too many rows");

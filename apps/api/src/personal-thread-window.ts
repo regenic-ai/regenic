@@ -75,8 +75,8 @@ export async function loadThreadNeighborhood(
   const ranges = seeds.flatMap((seed) => {
     const boundary = { occurred_at: seed.occurred_at, event_id: seed.event_id };
     return [
-      { direction: "before" as const, boundary, limit: limits.beforeFetch },
-      { direction: "after" as const, boundary, limit: limits.afterFetch },
+      { direction: "before" as const, boundary, limit: limits.beforeLimit },
+      { direction: "after" as const, boundary, limit: limits.afterLimit },
     ];
   });
   const first = await read(orgId, threadId, {
@@ -152,12 +152,7 @@ function rangeLimits(seedCount: number, before: number, after: number) {
     Math.max(0, neighborRoom - beforeLimit),
     THREAD_WINDOW_PAGE_LIMIT,
   );
-  return {
-    beforeLimit,
-    afterLimit,
-    beforeFetch: beforeLimit + 1,
-    afterFetch: afterLimit + 1,
-  };
+  return { beforeLimit, afterLimit };
 }
 
 function buildWindow(

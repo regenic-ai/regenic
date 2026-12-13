@@ -225,7 +225,7 @@ export class PersonalConversationContextService {
         direction,
         boundary,
         ...(until ? { until } : {}),
-        limit: limit + 1,
+        limit,
       }],
     });
     if (read.read_epoch !== expectedEpoch) {

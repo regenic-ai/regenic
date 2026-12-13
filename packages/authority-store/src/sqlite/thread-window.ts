@@ -6,7 +6,7 @@ import type {
   ThreadWindowRead,
   ThreadWindowRequest,
 } from "@regenic/domain";
-import { assertThreadWindowRequest, threadReadEpoch } from "@regenic/domain";
+import { assertThreadWindowRequest, threadReadEpoch, threadWindowFetchLimit } from "@regenic/domain";
 import type Database from "better-sqlite3";
 import { toEvent, type EventRow } from "./events";
 import { readThreadRevision } from "./thread-revision";
@@ -85,7 +85,7 @@ function queryRange(
         ORDER BY e.occurred_at DESC, e.id DESC
         LIMIT ?
       `,
-    ).all(orgId, threadId, range.limit) as WindowRow[];
+    ).all(orgId, threadId, threadWindowFetchLimit(range)) as WindowRow[];
     return rows.reverse();
   }
   const boundary = range.boundary as ThreadWindowBoundary;
@@ -106,7 +106,7 @@ function queryRange(
   if (range.until) {
     params.push(range.until.occurred_at, range.until.event_id);
   }
-  params.push(range.limit);
+  params.push(threadWindowFetchLimit(range));
   const rows = db.prepare(
     `
       SELECT ${COLUMNS}

@@ -79,6 +79,14 @@ describe("thread window", () => {
       assert.equal(around.read_epoch, "thread:5");
       assert.deepEqual(around.ranges[0].map((event) => event.id), ["m1", "m2"]);
       assert.deepEqual(around.ranges[1].map((event) => event.id), ["m4", "m5"]);
+      const lookahead = await store.readThreadWindow(orgId, threadId, {
+        ranges: [{
+          direction: "before",
+          boundary: { occurred_at: "2026-08-03T00:00:00.000Z", event_id: "m3" },
+          limit: 1,
+        }],
+      });
+      assert.deepEqual(lookahead.ranges[0].map((event) => event.id), ["m1", "m2"]);
       assert.deepEqual(around.events.map((event) => event.id), ["m3", "m1"]);
       assert.deepEqual(around.probes, [false, false, true]);
       assert.equal(around.ranges[0].length, 2);
