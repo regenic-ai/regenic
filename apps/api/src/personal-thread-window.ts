@@ -1,5 +1,6 @@
 import {
   selectWindowedContext,
+  THREAD_WINDOW_PAGE_LIMIT,
   THREAD_WINDOW_ROW_CAP,
   type ContextAuthorityRead,
   type ContextAuthorityReader,
@@ -74,8 +75,8 @@ export async function loadThreadNeighborhood(
   const ranges = seeds.flatMap((seed) => {
     const boundary = { occurred_at: seed.occurred_at, event_id: seed.event_id };
     return [
-      { direction: "before" as const, boundary, limit: limits.beforeFetch },
-      { direction: "after" as const, boundary, limit: limits.afterFetch },
+      { direction: "before" as const, boundary, limit: limits.beforeLimit },
+      { direction: "after" as const, boundary, limit: limits.afterLimit },
     ];
   });
   const first = await read(orgId, threadId, {
@@ -145,14 +146,13 @@ function threadWindow(authority: ContextAuthorityReader) {
 function rangeLimits(seedCount: number, before: number, after: number) {
   const slots = Math.max(3, Math.floor(THREAD_WINDOW_ROW_CAP / Math.max(1, seedCount)));
   const neighborRoom = Math.max(0, slots - 3);
-  const beforeLimit = Math.min(before, neighborRoom);
-  const afterLimit = Math.min(after, Math.max(0, neighborRoom - beforeLimit));
-  return {
-    beforeLimit,
-    afterLimit,
-    beforeFetch: beforeLimit + 1,
-    afterFetch: afterLimit + 1,
-  };
+  const beforeLimit = Math.min(before, neighborRoom, THREAD_WINDOW_PAGE_LIMIT);
+  const afterLimit = Math.min(
+    after,
+    Math.max(0, neighborRoom - beforeLimit),
+    THREAD_WINDOW_PAGE_LIMIT,
+  );
+  return { beforeLimit, afterLimit };
 }
 
 function buildWindow(

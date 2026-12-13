@@ -6,7 +6,7 @@ import type {
   ThreadWindowRead,
   ThreadWindowRequest,
 } from "@regenic/domain";
-import { assertThreadWindowRequest, threadReadEpoch } from "@regenic/domain";
+import { assertThreadWindowRequest, threadReadEpoch, threadWindowFetchLimit } from "@regenic/domain";
 import type { PoolClient } from "pg";
 import { toEvent, type EventRow } from "./events";
 import type { PgSql } from "./sql";
@@ -86,7 +86,7 @@ function queryRange(
   const params: unknown[] = [orgId, threadId];
   const readable = bindReadable();
   if (range.direction === "latest") {
-    params.push(range.limit);
+    params.push(threadWindowFetchLimit(range));
     return db.query<WindowRow>(
       `
         SELECT ${COLUMNS}
@@ -111,7 +111,7 @@ function queryRange(
     const untilCompare = before ? ">" : "<";
     untilSql = `AND (e.occurred_at, e.id) ${untilCompare} ($${params.length - 1}::timestamptz, $${params.length})`;
   }
-  params.push(range.limit);
+  params.push(threadWindowFetchLimit(range));
   const order = before
     ? "ORDER BY e.occurred_at DESC, e.id DESC"
     : "ORDER BY e.occurred_at ASC, e.id ASC";

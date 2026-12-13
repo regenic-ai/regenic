@@ -1,3 +1,4 @@
+import { THREAD_WINDOW_PAGE_LIMIT } from "@regenic/domain";
 import {
   assertObjectKeys,
   optionString,
@@ -80,7 +81,7 @@ const TOOLS = [
       direction: { type: "string", enum: ["before", "after"] },
       boundary: boundaryProperty,
       until: boundaryProperty,
-      limit: integerProperty(1, 50),
+      limit: integerProperty(1, THREAD_WINDOW_PAGE_LIMIT),
       locale: stringProperty(),
     },
     ["thread_id", "read_epoch", "direction", "boundary"],

@@ -16,6 +16,7 @@ import {
   type SearchAnswerMapReduce,
   type SearchAnswerScope,
   type SearchAppClass,
+  THREAD_WINDOW_PAGE_LIMIT,
 } from "@regenic/domain";
 import { base64DecodedSize } from "./attachment-file";
 import { PersonalContextError } from "./personal-context-error";
@@ -214,7 +215,7 @@ export class PersonalConversationContextService {
     const until = body.until === undefined
       ? undefined
       : boundaryPoint(body.until, "until");
-    const limit = boundedInteger(body.limit ?? 10, "limit", 1, 50);
+    const limit = boundedInteger(body.limit ?? 10, "limit", 1, THREAD_WINDOW_PAGE_LIMIT);
     const reader = this.runtime.requireHost().get("context-authority");
     if (!reader.readThreadWindow) {
       throw new Error("Thread window reads are unavailable");
@@ -224,7 +225,7 @@ export class PersonalConversationContextService {
         direction,
         boundary,
         ...(until ? { until } : {}),
-        limit: limit + 1,
+        limit,
       }],
     });
     if (read.read_epoch !== expectedEpoch) {
