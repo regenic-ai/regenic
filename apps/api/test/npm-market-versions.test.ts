@@ -89,7 +89,9 @@ describe("npm market versions", () => {
   it("copies npm safety fields onto an indexed release and keeps its changelog", async () => {
     const refresh = new NpmReleaseRefresh();
     const indexed = indexWith("0.1.2");
-    (indexed.plugins[0].versions[0] as Record<string, unknown>).restart = "none";
+    const indexedRelease = indexed.plugins[0].versions[0] as Record<string, unknown>;
+    indexedRelease.restart = "none";
+    indexedRelease.permissions = [];
     const base = appVersion("0.1.2", "观测统计");
     const published = {
       ...base,
@@ -99,6 +101,7 @@ describe("npm market versions", () => {
         data_version: 2,
         rollback: "blocked",
         plugin_dependencies: ["@regenicapi/other"],
+        permissions: ["events:read", "secrets"],
       },
     };
     const document = await refresh.apply(indexed, {
@@ -111,6 +114,7 @@ describe("npm market versions", () => {
     assert.equal(version.data_version, 2);
     assert.equal(version.rollback, "blocked");
     assert.deepEqual(version.plugin_dependencies, ["@regenicapi/other"]);
+    assert.deepEqual(version.permissions, ["events:read", "secrets"]);
   });
 
   it("reuses a result until forced or the check interval passes", async () => {

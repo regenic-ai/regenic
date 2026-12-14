@@ -231,6 +231,8 @@ function applyNpmSafety(indexed: Record<string, unknown>, live: Record<string, u
   else delete next.data_version;
   if ("plugin_dependencies" in live) next.plugin_dependencies = live.plugin_dependencies;
   else delete next.plugin_dependencies;
+  if ("permissions" in live) next.permissions = live.permissions;
+  else delete next.permissions;
   return next;
 }
 
