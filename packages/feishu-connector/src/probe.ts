@@ -252,7 +252,6 @@ function catalogLarkClient(
     timeout_ms: timeoutMs,
     userToken,
     fetch: options.fetch,
-    httpOnly: true,
   });
 }
 

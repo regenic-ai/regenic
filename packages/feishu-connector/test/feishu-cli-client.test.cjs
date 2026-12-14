@@ -1625,6 +1625,54 @@ describe("LarkCliClient", () => {
     resetFeishuChatListCache();
   });
 
+  it("loads conversations through lark-cli when the stored user token is expired", async () => {
+    resetFeishuChatListCache();
+    const spawned = [];
+    let fetches = 0;
+    const page = await listFeishuCatalogChatPage({
+      strict: true,
+      limit: 5,
+      kinds: ["group", "p2p"],
+      userToken: signedInToken(),
+      async fetch() {
+        fetches += 1;
+        return jsonOk({
+          code: 99991677,
+          msg: "Authentication token expired. Please request a new one.",
+        });
+      },
+      async spawn(input) {
+        spawned.push(input.command.join(" "));
+        return {
+          stdout: JSON.stringify({
+            code: 0,
+            data: {
+              items: [
+                {
+                  chat_id: "oc_from_cli",
+                  name: "CLI 群",
+                  chat_mode: "group",
+                  chat_status: "normal",
+                },
+              ],
+              has_more: false,
+            },
+          }),
+          stderr: "",
+          exit_code: 0,
+        };
+      },
+    });
+    assert.equal(fetches, 2);
+    assert.equal(spawned.length, 1);
+    assert.match(spawned[0], /api GET \/open-apis\/im\/v1\/chats/);
+    assert.deepEqual(
+      page.chats.map((chat) => chat.chat_id),
+      ["oc_from_cli"],
+    );
+    resetFeishuChatListCache();
+  });
+
   it("reuses the first list page for recent chats and the picker", async () => {
     resetFeishuChatListCache();
     const urls = [];
