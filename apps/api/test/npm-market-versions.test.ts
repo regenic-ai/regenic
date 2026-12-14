@@ -86,6 +86,33 @@ describe("npm market versions", () => {
     assert.deepEqual(versions[0].summaries, { zh: "仪表盘 0.1.3", en: "Dashboards 0.1.3" });
   });
 
+  it("copies npm safety fields onto an indexed release and keeps its changelog", async () => {
+    const refresh = new NpmReleaseRefresh();
+    const indexed = indexWith("0.1.2");
+    (indexed.plugins[0].versions[0] as Record<string, unknown>).restart = "none";
+    const base = appVersion("0.1.2", "观测统计");
+    const published = {
+      ...base,
+      regenic: {
+        ...base.regenic,
+        restart: "restart_kernel",
+        data_version: 2,
+        rollback: "blocked",
+        plugin_dependencies: ["@regenicapi/other"],
+      },
+    };
+    const document = await refresh.apply(indexed, {
+      now: () => 0,
+      fetchImpl: async () => Response.json(packument([published])),
+    });
+    const version = (document as { plugins: Array<{ versions: Array<Record<string, unknown>> }> }).plugins[0].versions[0];
+    assert.equal(version.changelog_md, "已有说明");
+    assert.equal(version.restart, "restart_kernel");
+    assert.equal(version.data_version, 2);
+    assert.equal(version.rollback, "blocked");
+    assert.deepEqual(version.plugin_dependencies, ["@regenicapi/other"]);
+  });
+
   it("reuses a result until forced or the check interval passes", async () => {
     let calls = 0;
     let now = 0;

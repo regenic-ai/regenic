@@ -204,8 +204,10 @@ function mergePlugin(plugin: unknown, live: Map<string, LivePackage>): unknown {
   if (!isRecord(plugin) || typeof plugin.id !== "string") return plugin;
   const found = live.get(plugin.id);
   if (!found) return plugin;
+  const liveByVersion = new Map(found.versions.filter(isRecord).map((item) => [text(item.version), item]));
   const existing = Array.isArray(plugin.versions) ? plugin.versions.filter(isRecord) : [];
-  const seen = new Set(existing.map((item) => text(item.version)));
+  const merged = existing.map((item) => applyNpmSafety(item, liveByVersion.get(text(item.version))));
+  const seen = new Set(merged.map((item) => text(item.version)));
   const added = found.versions.filter((item) => !seen.has(text(item.version)));
   const names = {
     ...(isRecord(plugin.names) ? localizedText(plugin.names) : {}),
@@ -215,8 +217,21 @@ function mergePlugin(plugin: unknown, live: Map<string, LivePackage>): unknown {
     ...plugin,
     ...(found.name ? { name: found.name } : {}),
     ...(Object.keys(names).length > 0 ? { names } : {}),
-    versions: [...added, ...existing],
+    versions: [...added, ...merged],
   };
+}
+
+/** Indexed rows keep their changelog. npm supplies the fields that decide whether an update may install. */
+function applyNpmSafety(indexed: Record<string, unknown>, live: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!live) return indexed;
+  const next: Record<string, unknown> = { ...indexed };
+  if ("restart" in live) next.restart = live.restart;
+  if ("rollback" in live) next.rollback = live.rollback;
+  if ("data_version" in live) next.data_version = live.data_version;
+  else delete next.data_version;
+  if ("plugin_dependencies" in live) next.plugin_dependencies = live.plugin_dependencies;
+  else delete next.plugin_dependencies;
+  return next;
 }
 
 async function fetchPackageReleases(name: string, fetchImpl: typeof fetch): Promise<LivePackage | null> {
