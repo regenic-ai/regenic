@@ -214,6 +214,7 @@ export function Sidebar({
   status,
   embeddedPageActive = false,
   onNav,
+  onReviewConnections,
   onSearch,
   onToggle,
   onWidth,
@@ -228,6 +229,7 @@ export function Sidebar({
   status: ShellStatus;
   embeddedPageActive?: boolean;
   onNav: (nav: NavId) => void;
+  onReviewConnections?: () => void;
   onSearch: () => void;
   onToggle: () => void;
   onWidth: (width: number) => void;
@@ -309,7 +311,7 @@ export function Sidebar({
           active={nav === "status"}
           embeddedPageActive={embeddedPageActive}
           onOpenStatus={() => onNav("status")}
-          onOpenConnections={() => onNav("engine")}
+          onOpenConnections={onReviewConnections ?? (() => onNav("plugins"))}
         />
         <NavItem
           label={t("nav.settings")}

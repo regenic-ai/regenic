@@ -237,9 +237,15 @@ export interface ChannelCapabilities {
   browser_live?: boolean;
 }
 
+/** Readiness of one local helper. Connectors report the phase; the host does not infer it from copy. */
+export type LocalServicePhase = "missing" | "signed_out" | "ready" | "outdated";
+
 export interface ConnectorCatalogServiceState {
   ready: boolean;
   hint?: CopyRef;
+  phase?: LocalServicePhase;
+  required_version?: string;
+  found_version?: string;
 }
 
 export interface ConnectorCatalogFieldOption {
@@ -327,8 +333,8 @@ export interface DriverCatalogSetupStep {
   visible_when?: DriverCatalogFieldWhen;
   /** Local-service prerequisite this step follows. */
   when_service?: string;
-  /** Show only while that service is missing or installed but signed out. */
-  when_phase?: "missing" | "signed_out";
+  /** Show only while that service is in this phase. */
+  when_phase?: LocalServicePhase;
 }
 
 /** Optional file import the Engine card can offer without a per-channel API. */

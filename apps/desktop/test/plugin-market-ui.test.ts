@@ -254,6 +254,8 @@ describe("showAppInTab", () => {
     assert.equal(showAppInTab("discover", true, true), true);
     assert.equal(showAppInTab("mine", true, false), true);
     assert.equal(showAppInTab("mine", false, true), false);
+    assert.equal(showAppInTab("mine", false, false, true), true);
+    assert.equal(showAppInTab("discover", false, false, true), false);
   });
 });
 

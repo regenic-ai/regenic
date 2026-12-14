@@ -34,7 +34,10 @@ export const dshLocaleTables = defineLocaleTables({
       "Set REGENIC_DSH_TOKEN before starting the desktop if dsh web requires a Bearer token.",
     "setup.install.title": "Install dsh 0.2.2-rc.5",
     "setup.install.body":
-      "This connector needs @deepseek-ai/dsh@0.2.2-rc.5. A missing or different dsh is installed with that version.",
+      "This connector needs @deepseek-ai/dsh@0.2.2-rc.5. If it is missing, run the command below.",
+    "setup.update.title": "Update DSH to 0.2.2-rc.5",
+    "setup.update.body":
+      "This kernel needs that version. Run the command yourself, then start dsh web again.",
     "setup.web.title": "Start the local web server",
     "setup.web.body":
       "Starts dsh web on port 3080. When DSH is already listening there, including while it waits for a token, the command finishes.",
@@ -105,7 +108,10 @@ export const dshLocaleTables = defineLocaleTables({
       "如果 dsh web 需要 Bearer token，启动桌面前设置 REGENIC_DSH_TOKEN。",
     "setup.install.title": "安装 dsh 0.2.2-rc.5",
     "setup.install.body":
-      "这个连接器需要 @deepseek-ai/dsh@0.2.2-rc.5。没有安装，或版本不一样时，会装这个版本。",
+      "这个连接器需要 @deepseek-ai/dsh@0.2.2-rc.5。还没安装时，运行下面的命令。",
+    "setup.update.title": "把 DSH 更新到 0.2.2-rc.5",
+    "setup.update.body":
+      "这个内核需要这个版本。请自己运行下面的命令，然后重新启动 dsh web。",
     "setup.web.title": "启动本机 web 服务",
     "setup.web.body":
       "在 3080 上启动 dsh web。这里已经是 dsh web 时，包括还在等 token，命令会直接结束。",

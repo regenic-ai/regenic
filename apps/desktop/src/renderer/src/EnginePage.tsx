@@ -26,12 +26,14 @@ export function EnginePage({
   onChanged,
   onOpenPlugins,
   openInstallType,
+  initialTab = "handlers",
 }: {
   engine: PersonalEngineView | null;
   error: string | null;
   onChanged: () => Promise<void>;
   onOpenPlugins: (focus?: PluginFocus) => void;
   openInstallType?: string | null;
+  initialTab?: "sources" | "handlers";
 }) {
   const { t } = useLocale();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -39,7 +41,10 @@ export function EnginePage({
   const [pairingCodes, setPairingCodes] = useState<Record<string, string>>({});
   const [pendingUninstallIds, setPendingUninstallIds] = useState<string[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"sources" | "handlers">("sources");
+  const [tab, setTab] = useState<"sources" | "handlers">(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
   const actionLock = useRef(false);
 
   useEffect(() => {

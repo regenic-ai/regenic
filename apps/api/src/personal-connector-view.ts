@@ -64,8 +64,10 @@ export interface ConnectorPrerequisite {
   required: boolean;
   hint?: string;
   ready: boolean;
-  /** CLI dependency: missing, installed but signed out, or ready. */
-  phase?: "missing" | "signed_out" | "ready";
+  /** Local helper: missing, signed out, ready, or older than this kernel. */
+  phase?: "missing" | "signed_out" | "ready" | "outdated";
+  required_version?: string;
+  found_version?: string;
   visible_when?: ConnectorFieldWhen;
 }
 
@@ -75,6 +77,8 @@ export interface ConnectorSetupStep {
   command?: string;
   href?: string;
   visible_when?: ConnectorFieldWhen;
+  when_service?: string;
+  when_phase?: "missing" | "signed_out" | "ready" | "outdated";
 }
 
 export interface ConnectorImportFiles {
@@ -115,6 +119,9 @@ export interface ConnectorCatalogItem {
 export interface CatalogServiceState {
   ready: boolean;
   hint?: CopyRef;
+  phase?: "missing" | "signed_out" | "ready" | "outdated";
+  required_version?: string;
+  found_version?: string;
 }
 
 export interface CatalogReadiness {
@@ -244,7 +251,7 @@ function catalogSetupSteps(
     href?: string;
     visible_when?: ConnectorFieldWhen;
     when_service?: string;
-    when_phase?: "missing" | "signed_out";
+    when_phase?: "missing" | "signed_out" | "ready" | "outdated";
   }> | undefined,
 ): ConnectorSetupStep[] {
   return (steps ?? []).flatMap((step) => {
@@ -263,7 +270,10 @@ function catalogSetupSteps(
         ...(href ? { href } : {}),
         ...(step.visible_when ? { visible_when: step.visible_when } : {}),
         ...(step.when_service?.trim() ? { when_service: step.when_service.trim() } : {}),
-        ...(step.when_phase === "missing" || step.when_phase === "signed_out"
+        ...(step.when_phase === "missing"
+          || step.when_phase === "signed_out"
+          || step.when_phase === "ready"
+          || step.when_phase === "outdated"
           ? { when_phase: step.when_phase }
           : {}),
       },
@@ -317,10 +327,14 @@ export function connectorCatalog(
       const hint = resolveCopy(tables, locale, service?.hint) ?? service?.hint ?? prerequisite.hint;
       const ready = prerequisiteReady(prerequisite, env, service);
       const phase = servicePhase(service, ready);
+      const requiredVersion = service?.required_version?.trim();
+      const foundVersion = service?.found_version?.trim();
       return {
         ...prerequisite,
-        ready,
+        ready: phase === "outdated" ? false : ready,
         ...(phase ? { phase } : {}),
+        ...(requiredVersion ? { required_version: requiredVersion } : {}),
+        ...(foundVersion ? { found_version: foundVersion } : {}),
         hint: typeof hint === "string" ? hint : prerequisite.hint,
       };
     });
@@ -716,6 +730,14 @@ function servicePhase(
   service: CatalogServiceState | undefined,
   ready: boolean,
 ): ConnectorPrerequisite["phase"] | undefined {
+  if (
+    service?.phase === "missing" ||
+    service?.phase === "signed_out" ||
+    service?.phase === "ready" ||
+    service?.phase === "outdated"
+  ) {
+    return service.phase;
+  }
   const key = copyKey(service?.hint);
   if (
     key === "probe.notInstalled" ||

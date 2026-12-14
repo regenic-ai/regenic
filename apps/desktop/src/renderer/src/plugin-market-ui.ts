@@ -108,9 +108,11 @@ export function showAppInTab(
   tab: "discover" | "mine",
   added: boolean,
   searching: boolean,
+  onKernel = false,
 ): boolean {
-  if (tab === "mine") return added;
-  return !added || searching;
+  const mine = added || onKernel;
+  if (tab === "mine") return mine;
+  return !mine || searching;
 }
 
 export function shouldRestartAfterAdd(input: {

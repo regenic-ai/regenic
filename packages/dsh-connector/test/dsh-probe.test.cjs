@@ -161,6 +161,8 @@ describe("DSH catalog probe", () => {
     });
     assert.equal(probe.services["dsh-web"].ready, false);
     assert.equal(probe.services["dsh-web"].hint, "probe.webIncompatible");
+    assert.equal(probe.services["dsh-web"].phase, "outdated");
+    assert.ok(probe.services["dsh-web"].required_version);
     assert.equal(probe.services["dsh-token"].ready, true);
     resetDshProbeCache();
   });
@@ -182,6 +184,8 @@ describe("DSH catalog probe", () => {
     });
     assert.equal(probe.services["dsh-cli"].ready, false);
     assert.equal(probe.services["dsh-cli"].hint, "probe.cliVersion");
+    assert.equal(probe.services["dsh-cli"].phase, "outdated");
+    assert.equal(probe.services["dsh-cli"].found_version, "9.9.9");
     resetDshProbeCache();
   });
 });
