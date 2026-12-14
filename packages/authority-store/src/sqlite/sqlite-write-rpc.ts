@@ -54,6 +54,7 @@ export const AUTHORITY_READ_METHODS = [
   "listInbox",
   "listInboxSweep",
   "countInboxSweep",
+  "listInboxSweepIds",
   "searchConversationDirectory",
   "getConversationAttributes",
   "readConversationAttributeDetail",

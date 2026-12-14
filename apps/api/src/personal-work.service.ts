@@ -940,35 +940,12 @@ export class PersonalWorkService implements OnModuleDestroy {
     const matchIdLimit = 2000;
     const pageSize = options?.pageSize;
     if (!needsContentMatch) {
-      const count = await authority.countInboxSweep(orgId, sweepQuery);
-      const threadIds: string[] = [];
-      const seen = new Set<string>();
-      const walk = await forEachInboxSweepPage(
-        (query) => authority.listInboxSweep(orgId, query),
-        sweepQuery,
-        (page) => {
-          for (const item of page) {
-            const id = item.event.thread_id?.trim();
-            if (!id || seen.has(id)) continue;
-            seen.add(id);
-            threadIds.push(id);
-            if (threadIds.length >= matchIdLimit) return true;
-          }
-          return false;
-        },
-        { pageSize },
-      );
-      if (walk.stuck) {
-        throw new Error("Inbox sweep page did not advance");
-      }
-      // The walk is what the try list will offer. The count above can move
-      // while chats sync, and a mismatch was opening every chat in the source.
-      const sawEveryRow = walk.complete || threadIds.length === count;
+      const listed = await authority.listInboxSweepIds(orgId, sweepQuery, matchIdLimit);
       return {
-        count: sawEveryRow ? threadIds.length : count,
-        sample_ids: threadIds.slice(0, 3),
-        thread_ids: threadIds,
-        thread_ids_complete: sawEveryRow,
+        count: listed.total,
+        sample_ids: listed.ids.slice(0, 3),
+        thread_ids: listed.ids,
+        thread_ids_complete: listed.ids.length === listed.total,
       };
     }
     const prefs = new Map(

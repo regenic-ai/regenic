@@ -350,11 +350,33 @@ export async function countInboxSweep(
   query?: InboxQuery,
 ): Promise<number> {
   if (query?.thread_ids && query.thread_ids.length === 0) return 0;
-  const { sql, params } = inboxSql(db, orgId, { ...query, limit: undefined });
-  const countSql = sql.replace(/\s+ORDER BY e\.occurred_at ASC, e\.id ASC\s*$/, "");
-  const row = db.prepare(`SELECT COUNT(*) AS count FROM (${countSql})`).get(...params) as
-    { count: number };
+  const visible = sweepHeadClauses(db, orgId, query);
+  const row = db.prepare(`
+    SELECT COUNT(*) AS count
+    ${sweepHeadFrom(visible.clauses)}
+  `).get(...visible.params) as { count: number };
   return row.count;
+}
+
+export function listInboxSweepIds(
+  db: Database.Database,
+  orgId: string,
+  query: InboxQuery | undefined,
+  limit: number,
+): { ids: string[]; total: number } {
+  if (query?.thread_ids && query.thread_ids.length === 0) return { ids: [], total: 0 };
+  const cap = Math.min(2000, Math.max(1, Math.floor(limit) || 1));
+  const visible = sweepHeadClauses(db, orgId, query);
+  const rows = db.prepare(`
+    SELECT thread_id, total FROM (
+      SELECT e.thread_id AS thread_id, COUNT(*) OVER () AS total,
+             e.occurred_at AS occurred_at, e.id AS id
+      ${sweepHeadFrom(visible.clauses)}
+    ) ranked
+    ORDER BY occurred_at DESC, id DESC
+    LIMIT ?
+  `).all(...visible.params, cap) as Array<{ thread_id: string; total: number }>;
+  return sweepIdPage(rows, cap);
 }
 
 export function searchConversationDirectory(
@@ -1228,25 +1250,56 @@ export function refreshThreadHeadWithinTransaction(
     );
   }
 
+function sweepHeadFrom(clauses: string[]): string {
+  return `
+    FROM thread_heads th
+    JOIN events e ON e.id = th.face_event_id
+    JOIN message_dispositions d ON d.event_id = e.id
+    WHERE ${clauses.join(" AND ")}
+  `;
+}
+
+function sweepHeadClauses(
+  db: Database.Database,
+  orgId: string,
+  query?: InboxQuery,
+): { clauses: string[]; params: unknown[] } {
+  const visible = inboxClauses(db, orgId, headsScanQuery({ ...query, heads: true }), "any");
+  visible.clauses.push("e.operation <> 'tombstone'");
+  visible.clauses.push(notHiddenSql("e", true));
+  visible.params.push(orgId);
+  visible.clauses.push(userConversationSql("th"));
+  return visible;
+}
+
+function sweepIdPage(
+  rows: Array<{ thread_id: string; total: number }>,
+  cap: number,
+): { ids: string[]; total: number } {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const id = row.thread_id?.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  if (rows.length < cap) return { ids, total: ids.length };
+  return { ids, total: Number(rows[0]?.total ?? ids.length) };
+}
+
 function inboxSql(db: Database.Database, orgId: string, query?: InboxQuery): { sql: string; params: unknown[] } {
     const hiddenList = normalizeInboxListView(query?.list) === "hidden";
     const scoped = inboxScoped(query);
     if (query?.heads) {
       const inner = headsScanQuery(query);
       if (query.sweep) {
-        const visible = inboxClauses(db, orgId, inner, "any");
-        visible.clauses.push("e.operation <> 'tombstone'");
-        visible.clauses.push(notHiddenSql("e", true));
-        visible.params.push(orgId);
-        visible.clauses.push(userConversationSql("th"));
+        const visible = sweepHeadClauses(db, orgId, query);
         const page = materialHeadsPageTail(query);
         return {
           sql: `
             SELECT ${INBOX_COLUMNS}
-            FROM thread_heads th
-            JOIN events e ON e.id = th.face_event_id
-            JOIN message_dispositions d ON d.event_id = e.id
-            WHERE ${visible.clauses.join(" AND ")}
+            ${sweepHeadFrom(visible.clauses)}
             ${page.whereSql}
             ${page.orderSql}
           `,

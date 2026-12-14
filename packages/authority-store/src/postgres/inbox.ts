@@ -413,13 +413,45 @@ export async function countInboxSweep(
   query?: InboxQuery,
 ): Promise<number> {
   if (query?.thread_ids && query.thread_ids.length === 0) return 0;
-  const { sql, params } = inboxSql(db, orgId, { ...query, limit: undefined });
-  const countSql = sql.replace(/\s+ORDER BY e\.occurred_at ASC, e\.id ASC\s*$/, "");
+  const params: unknown[] = [];
+  const visible = sweepHeadClauses(db, orgId, query, (value) => {
+    params.push(value);
+    return `$${params.length}`;
+  });
   const row = await db.queryOne<{ count: number | string }>(
-    `SELECT COUNT(*) AS count FROM (${countSql}) counted`,
+    `SELECT COUNT(*) AS count ${sweepHeadFrom(visible)}`,
     params,
   );
   return Number(row?.count ?? 0);
+}
+
+export async function listInboxSweepIds(
+  db: PgSql,
+  orgId: string,
+  query: InboxQuery | undefined,
+  limit: number,
+): Promise<{ ids: string[]; total: number }> {
+  if (query?.thread_ids && query.thread_ids.length === 0) return { ids: [], total: 0 };
+  const cap = Math.min(2000, Math.max(1, Math.floor(limit) || 1));
+  const params: unknown[] = [];
+  const p = (value: unknown): string => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+  const visible = sweepHeadClauses(db, orgId, query, p);
+  const rows = await db.query<{ thread_id: string; total: number | string }>(
+    `
+      SELECT thread_id, total FROM (
+        SELECT e.thread_id AS thread_id, COUNT(*) OVER () AS total,
+               e.occurred_at AS occurred_at, e.id AS id
+        ${sweepHeadFrom(visible)}
+      ) ranked
+      ORDER BY occurred_at DESC, id DESC
+      LIMIT ${p(cap)}
+    `,
+    params,
+  );
+  return sweepIdPage(rows, cap);
 }
 
 export async function searchConversationDirectory(
@@ -1155,6 +1187,44 @@ export async function refreshThreadHeadWithinTransaction(db: PgSql, orgId: strin
     );
   }
 
+function sweepHeadFrom(clauses: string[]): string {
+  return `
+    FROM thread_heads th
+    JOIN events e ON e.id = th.face_event_id
+    JOIN message_dispositions d ON d.event_id = e.id
+    WHERE ${clauses.join(" AND ")}
+  `;
+}
+
+function sweepHeadClauses(
+  db: PgSql,
+  orgId: string,
+  query: InboxQuery | undefined,
+  p: (value: unknown) => string,
+): string[] {
+  const visible = inboxClauses(db, orgId, headsScanQuery({ ...query, heads: true }), "any", {}, p);
+  visible.push("e.operation <> 'tombstone'");
+  visible.push(notHiddenSql(p(orgId), "e", true));
+  visible.push(userConversationSql("th"));
+  return visible;
+}
+
+function sweepIdPage(
+  rows: Array<{ thread_id: string; total: number | string }>,
+  cap: number,
+): { ids: string[]; total: number } {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const id = row.thread_id?.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  if (rows.length < cap) return { ids, total: ids.length };
+  return { ids, total: Number(rows[0]?.total ?? ids.length) };
+}
+
 function inboxSql(db: PgSql, orgId: string, query?: InboxQuery): { sql: string; params: unknown[] } {
     const params: unknown[] = [];
     const p = (value: unknown): string => {
@@ -1166,18 +1236,12 @@ function inboxSql(db: PgSql, orgId: string, query?: InboxQuery): { sql: string; 
     if (query?.heads) {
       const inner = headsScanQuery(query);
       if (query.sweep) {
-        const visible = inboxClauses(db, orgId, inner, "any", {}, p);
-        visible.push(`e.operation <> 'tombstone'`);
-        visible.push(notHiddenSql(p(orgId), "e", true));
-        visible.push(userConversationSql("th"));
+        const visible = sweepHeadClauses(db, orgId, query, p);
         const page = materialHeadsPageTail(query, p);
         return {
           sql: `
             SELECT ${INBOX_COLUMNS}
-            FROM thread_heads th
-            JOIN events e ON e.id = th.face_event_id
-            JOIN message_dispositions d ON d.event_id = e.id
-            WHERE ${visible.join(" AND ")}
+            ${sweepHeadFrom(visible)}
             ${page.whereSql}
             ${page.orderSql}
           `,

@@ -932,6 +932,10 @@ describe("sqlite read/write split", () => {
         await store.countInboxSweep("local-owner", { heads: true, sweep: true }),
         0,
       );
+      assert.deepEqual(
+        await store.listInboxSweepIds("local-owner", { heads: true, sweep: true }, 10),
+        { ids: [], total: 0 },
+      );
     } finally {
       await store.close();
     }

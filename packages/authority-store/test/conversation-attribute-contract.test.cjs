@@ -117,6 +117,20 @@ for (const driver of drivers) {
             },
           },
         }), 1);
+        assert.deepEqual(await fixture.store.listInboxSweepIds("local-owner", {
+          heads: true,
+          sweep: true,
+          attribute_filter: {
+            version: 1,
+            root: {
+              kind: "predicate",
+              key: "status",
+              field_type: "enum",
+              operator: "eq",
+              value: "open",
+            },
+          },
+        }, 10), { ids: [head.event.thread_id], total: 1 });
         assert.deepEqual(
           await fixture.store.listPendingConversationAttributeChanges("local-owner"),
           [],

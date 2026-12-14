@@ -1122,7 +1122,15 @@ describe("conversation attribute change recipes", () => {
     assert.equal(preview.thread_ids.length, 3);
     assert.equal(new Set(preview.thread_ids).size, 3);
     assert.equal(preview.thread_ids_complete, true);
-    assert.equal(pages, 2);
+    assert.equal(pages, 0);
+    const capped = await f.authority.listInboxSweepIds("local-owner", {
+      heads: true,
+      sweep: true,
+      source: "test-chat",
+      attribute_filter: filter,
+    }, 2);
+    assert.equal(capped.ids.length, 2);
+    assert.equal(capped.total, 3);
 
     pages = 0;
     const titled = await f.service.previewConversationAttributeMatch({
@@ -1137,33 +1145,6 @@ describe("conversation attribute change recipes", () => {
     assert.equal(titled.thread_ids.length, 3);
     assert.equal(titled.thread_ids_complete, true);
     assert.equal(pages, 2);
-  });
-
-  it("keeps the try list on the chats it read when the count moves", async (t) => {
-    const filter = {
-      version: 1,
-      root: {
-        kind: "predicate",
-        key: "status",
-        field_type: "enum",
-        operator: "eq",
-        value: "open",
-      },
-    };
-    const f = await fixture(t);
-    await f.ingest("one", {
-      scopeId: "alpha",
-      scopeName: "Alpha review",
-      conversationAttributes: { status: "open" },
-    });
-    f.authority.countInboxSweep = async () => 40;
-    const preview = await f.service.previewConversationAttributeMatch({
-      match: { source: "test-chat", attribute_filter: filter },
-      trigger_kind: "attribute_change",
-    });
-    assert.equal(preview.count, 1);
-    assert.deepEqual(preview.thread_ids, ["test-chat:alpha"]);
-    assert.equal(preview.thread_ids_complete, true);
   });
 
   it("counts a repeated sweep row once", async (t) => {
@@ -1230,7 +1211,11 @@ describe("conversation attribute change recipes", () => {
     f.authority.listInboxSweep = async () => page;
     await assert.rejects(
       () => f.service.previewConversationAttributeMatch({
-        match: { source: "test-chat", attribute_filter: filter },
+        match: {
+          source: "test-chat",
+          title_contains: "review",
+          attribute_filter: filter,
+        },
       }, { pageSize: 2 }),
       /did not advance/,
     );

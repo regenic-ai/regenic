@@ -755,6 +755,12 @@ export interface InboxQuery extends EventListQuery {
   attribute_filter?: ConversationAttributeFilter;
 }
 
+export interface InboxSweepIdPage {
+  ids: string[];
+  /** Matching conversations, including ones past `ids` when the read was capped. */
+  total: number;
+}
+
 export interface InboxSummary {
   count: number;
   /** Conversations on the Hidden list (prefs.hidden with a thread head). */
@@ -875,6 +881,15 @@ export interface AuthorityStore {
   /** Unbounded conversation heads for a scheduled rule. A scan, not a page. */
   listInboxSweep(orgId: string, query?: InboxQuery): Promise<InboxItem[]>;
   countInboxSweep(orgId: string, query?: InboxQuery): Promise<number>;
+  /**
+   * Matching conversation ids for a sweep, capped, and the full total from that same scan.
+   * The preview uses this instead of paging full inbox rows.
+   */
+  listInboxSweepIds(
+    orgId: string,
+    query: InboxQuery | undefined,
+    limit: number,
+  ): Promise<InboxSweepIdPage>;
   searchConversationDirectory(
     orgId: string,
     query?: ConversationDirectoryQuery,
