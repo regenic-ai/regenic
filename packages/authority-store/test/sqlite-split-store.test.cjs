@@ -924,6 +924,19 @@ describe("sqlite read/write split", () => {
     await store.close();
   });
 
+  it("counts an inbox sweep on the readonly connection", async () => {
+    const root = await createRoot();
+    const store = await SqliteSplitAuthorityStore.open(join(root, "authority.db"));
+    try {
+      assert.equal(
+        await store.countInboxSweep("local-owner", { heads: true, sweep: true }),
+        0,
+      );
+    } finally {
+      await store.close();
+    }
+  });
+
   it("opens one complete context authority read with metadata and lifecycle heads", async () => {
     const root = await createRoot();
     const store = await SqliteSplitAuthorityStore.open(join(root, "authority.db"));
