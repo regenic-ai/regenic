@@ -19,6 +19,19 @@
   margin: 0;
 }
 
+.plugins-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: min(100%, 280px);
+}
+
+.plugins-toolbar-end .plugins-search {
+  flex: 1;
+}
+
 .plugins-search {
   position: relative;
   flex: 1;

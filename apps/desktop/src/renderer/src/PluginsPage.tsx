@@ -717,14 +717,32 @@ export function PluginsPage({
             {counts.updates > 0 ? <span className="plugins-dot" aria-label={t("plugins.updates")} /> : null}
           </button>
         </div>
-        <div className="plugins-search">
-          <SearchIcon />
-          <input
-            value={query}
-            placeholder={t("plugins.searchPlaceholder")}
-            aria-label={t("plugins.searchPlaceholder")}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+        <div className="plugins-toolbar-end">
+          <div className="plugins-search">
+            <SearchIcon />
+            <input
+              value={query}
+              placeholder={t("plugins.searchPlaceholder")}
+              aria-label={t("plugins.searchPlaceholder")}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <button
+            type="button"
+            className="ghost"
+            disabled={loading}
+            onClick={() => {
+              setLoading(true);
+              void reload(true)
+                .catch((cause: unknown) => {
+                  setLoadError(t("plugins.unavailable"));
+                  setLoadDetail(errorText(cause));
+                })
+                .finally(() => setLoading(false));
+            }}
+          >
+            {t("plugins.refresh")}
+          </button>
         </div>
       </div>
 

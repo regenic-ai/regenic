@@ -211,6 +211,38 @@ describe("ConnectorMarketService", () => {
     }
   });
 
+  it("keeps the stable release when an older version cannot be installed", async () => {
+    const root = tempMarket();
+    const service = new ConnectorMarketService();
+    const packument = demoPackument("1.2.0");
+    packument.versions["1.2.0"].description = "Stable connector";
+    packument.versions["1.3.0-beta.1"] = {
+      ...packument.versions["1.2.0"],
+      version: "1.3.0-beta.1",
+      description: "Beta connector",
+    };
+    packument.time["1.3.0-beta.1"] = "2026-12-20T00:00:00.000Z";
+    packument.versions["0.1.0"] = {
+      ...packument.versions["1.2.0"],
+      version: "0.1.0",
+      description: "Broken",
+      dist: { integrity: "sha1-legacy" },
+    };
+    packument.time["0.1.0"] = "2026-01-01T00:00:00.000Z";
+    try {
+      const document = await service.readIndexDocument(true, { REGENIC_REPO_ROOT: root }, async () => jsonResponse(packument));
+      const { officialPluginCatalog, currentMarketRelease } = require("../dist/plugin-market.service");
+      const catalog = officialPluginCatalog(document, { id: "official", label: "npm", rank: "official" });
+      const plugin = catalog.plugins[0];
+      assert.equal(plugin.summary, "Stable connector");
+      assert.deepEqual(plugin.versions.map((item) => item.version), ["1.3.0-beta.1", "1.2.0"]);
+      assert.equal(currentMarketRelease(plugin.versions, () => true).version, "1.2.0");
+      assert.equal(currentMarketRelease([plugin.versions[0]], () => true).version, "1.3.0-beta.1");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("caches an official npm catalog for a later read and refreshes on demand", async () => {
     const root = tempMarket();
     const service = new ConnectorMarketService();

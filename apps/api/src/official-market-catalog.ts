@@ -127,21 +127,18 @@ function pluginFromPackument(name: string, packument: unknown): unknown {
     if (!isRecord(manifest)) continue;
     const releaseKind = marketKind(manifest);
     if (!releaseKind) continue;
+    const publishedAt = isRecord(packument.time) ? packument.time[version] : undefined;
+    const dist = isRecord(manifest.dist) ? manifest.dist : {};
+    const usable = usableRelease(name, version, manifest, publishedAt, sha512Integrity(dist.integrity));
+    if ("defect" in usable) {
+      console.warn(`regenic connector market: skipping ${name}@${version}: ${usable.defect}`);
+      continue;
+    }
+    const { publishedAt: published, integrity } = usable;
     if (kind && kind !== releaseKind) {
       throw new Error(`${name}@${version} changes plugin kind from ${kind} to ${releaseKind}`);
     }
     kind = releaseKind;
-    const publishedAt = isRecord(packument.time) ? packument.time[version] : undefined;
-    const dist = isRecord(manifest.dist) ? manifest.dist : {};
-    const integrity = sha512Integrity(dist.integrity);
-    if (manifest.name !== name || manifest.version !== version) {
-      throw new Error(`npm metadata for ${name}@${version} has a mismatched package identity`);
-    }
-    if (!SEMVER.test(version)) throw new Error(`${name}@${version} is not an exact SemVer version`);
-    if (typeof publishedAt !== "string" || !Number.isFinite(Date.parse(publishedAt))) {
-      throw new Error(`${name}@${version} has no valid npm publish time`);
-    }
-    if (!integrity) throw new Error(`${name}@${version} has no valid SHA-512 npm integrity`);
     const regenic = manifest.regenic as Record<string, unknown>;
     const summaries = localizedText(regenic.releaseSummaries);
     const permissions = Array.isArray(regenic.permissions)
@@ -149,7 +146,7 @@ function pluginFromPackument(name: string, packument: unknown): unknown {
       : [];
     const common = {
       version,
-      published_at: new Date(publishedAt).toISOString(),
+      published_at: new Date(published).toISOString(),
       channel: version.includes("-") ? "beta" : "stable",
       ...(Object.keys(summaries).length > 0 ? { summaries } : {}),
       permissions,
@@ -179,7 +176,8 @@ function pluginFromPackument(name: string, packument: unknown): unknown {
   releases.sort((left, right) => Date.parse(String(right.published_at)) - Date.parse(String(left.published_at))
     || String(left.version).localeCompare(String(right.version)));
   if (!kind || releases.length === 0) throw new Error(`${name} has no published Regenic plugin releases`);
-  const latest = packument.versions[String(releases[0].version)];
+  const featured = featuredRelease(releases);
+  const latest = packument.versions[String(featured.version)];
   if (!isRecord(latest) || !isRecord(latest.regenic)) {
     throw new Error(`${name} has no published Regenic plugin releases`);
   }
@@ -237,6 +235,44 @@ async function readPackument(response: Response): Promise<unknown> {
   } catch (error) {
     throw new Error("npm returned invalid UTF-8 JSON package metadata", { cause: error });
   }
+}
+
+function usableRelease(
+  name: string,
+  version: string,
+  manifest: Record<string, unknown>,
+  publishedAt: unknown,
+  integrity: string | undefined,
+): { publishedAt: string; integrity: string } | { defect: string } {
+  if (manifest.name !== name || manifest.version !== version) {
+    return { defect: `npm metadata for ${name}@${version} has a mismatched package identity` };
+  }
+  if (!SEMVER.test(version)) return { defect: `${name}@${version} is not an exact SemVer version` };
+  if (typeof publishedAt !== "string" || !Number.isFinite(Date.parse(publishedAt))) {
+    return { defect: `${name}@${version} has no valid npm publish time` };
+  }
+  if (!integrity) return { defect: `${name}@${version} has no valid SHA-512 npm integrity` };
+  return { publishedAt, integrity };
+}
+
+/** Newest stable release. A beta is the card only when the package has no stable release. */
+function featuredRelease(releases: Array<Record<string, unknown>>): Record<string, unknown> {
+  const ranked = [...releases].sort((left, right) => compareSemver(String(right.version), String(left.version)));
+  return ranked.find((release) => release.channel === "stable") ?? ranked[0];
+}
+
+function compareSemver(left: string, right: string): number {
+  const parse = (value: string) => value.split("-")[0].split(".").map((part) => Number(part) || 0);
+  const a = parse(left);
+  const b = parse(right);
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const diff = (a[index] ?? 0) - (b[index] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  const aPre = left.includes("-");
+  const bPre = right.includes("-");
+  if (aPre !== bPre) return aPre ? -1 : 1;
+  return left.localeCompare(right);
 }
 
 function marketKind(value: Record<string, unknown>): "app" | "connector" | null {

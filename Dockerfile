@@ -34,6 +34,7 @@ FROM deps AS build
 COPY tsconfig.base.json ./
 COPY packages ./packages
 COPY apps ./apps
+COPY market ./market
 RUN pnpm --filter @regenic/plugin-host build \
   && pnpm --filter @regenic/connector-contract build \
   && pnpm --filter @regenic/connector-test-utils build \

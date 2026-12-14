@@ -283,7 +283,9 @@ export class PluginMarketService {
     const entry = this.marketEntries.get(id);
     const release = version
       ? entry?.versions.find((candidate) => candidate.version === version)
-      : entry?.versions.find((candidate) => versionCompatible(candidate.engines));
+      : entry
+        ? currentMarketRelease(entry.versions, versionCompatible)
+        : undefined;
     if (!entry || !release || !versionCompatible(release.engines)) {
       throw new BadRequestException({
         error: { code: "incompatible", message: "没有和当前 Regenic 兼容的版本。" },
@@ -755,8 +757,22 @@ function incompatibilityNote(release: { engines: Record<string, string> }): stri
   return "不支持这台机器的系统";
 }
 
+/**
+ * The release Add and update install.
+ * Versions are newest-first. A compatible stable release wins; a beta is used
+ * only when nothing stable fits this Regenic.
+ */
+export function currentMarketRelease<T extends { channel?: string; engines: Record<string, string> }>(
+  versions: readonly T[],
+  compatible: (engines: Record<string, string>) => boolean,
+): T | undefined {
+  return versions.find((release) => release.channel !== "beta" && compatible(release.engines))
+    ?? versions.find((release) => compatible(release.engines))
+    ?? versions[0];
+}
+
 function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local"): MarketPlugin {
-  const latest = entry.versions.find((release) => versionCompatible(release.engines)) ?? entry.versions[0];
+  const latest = currentMarketRelease(entry.versions, versionCompatible);
   const blocked = appPluginInstallError(entry.kind, mode);
   return {
     id: entry.id,
