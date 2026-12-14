@@ -266,6 +266,21 @@ describe("connector market index generator", () => {
     }]);
   });
 
+  it("lists versions from the packument without downloading release notes", async () => {
+    const index = await generateMarketIndex({
+      packages: ["@regenic/connector-demo"],
+      title: "Demo",
+      includeReleaseNotes: false,
+      fetchImpl: async (url) => {
+        assert.equal(url.href, "https://registry.npmjs.org/%40regenic%2Fconnector-demo");
+        return Response.json(packument);
+      },
+    });
+    assert.equal(index.plugins[0].versions[0].version, "1.1.0-beta.1");
+    assert.equal(index.plugins[0].versions[0].changelog_md, "");
+    assert.equal(index.plugins[0].versions[0].integrity, integrityTwo);
+  });
+
   it("does not request npm's abbreviated metadata representation", async () => {
     const index = await generateMarketIndex({
       packages: ["@regenic/connector-demo"],

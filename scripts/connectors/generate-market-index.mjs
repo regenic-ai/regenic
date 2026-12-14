@@ -47,6 +47,7 @@ export async function generateMarketIndex({
   fetchImpl = fetch,
   changelogs,
   presentations = {},
+  includeReleaseNotes = true,
 }) {
   if (typeof title !== "string" || title.trim().length === 0) {
     throw new Error("Market title is required");
@@ -101,8 +102,10 @@ export async function generateMarketIndex({
       if (integrity === undefined) {
         throw new Error(`${name}@${version} has no valid SHA-512 npm integrity`);
       }
-      const notes = await releaseNotes(name, version, manifest, changelogs, fetchImpl);
-      if (!notes) {
+      const notes = includeReleaseNotes
+        ? await releaseNotes(name, version, manifest, changelogs, fetchImpl)
+        : "";
+      if (includeReleaseNotes && !notes) {
         throw new Error(`${name}: CHANGELOG has no section for ${version}`);
       }
       const permissions = Array.isArray(manifest.regenic.permissions)

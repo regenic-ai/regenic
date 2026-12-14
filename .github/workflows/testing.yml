@@ -206,6 +206,20 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  official-market:
+    name: Nightly / official market packages
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.12.0"
+      - run: node scripts/connectors/check-official-market-index.mjs --live
+
   release-consumer:
     name: Release / packed core consumer
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'

@@ -29,7 +29,7 @@ import {
   type PluginEntry,
 } from "@regenic/plugin-manager";
 
-import { ConnectorMarketService } from "./connector-market.service";
+import { ConnectorMarketService, type MarketFreshness } from "./connector-market.service";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
@@ -151,11 +151,11 @@ export class PluginMarketService {
 
   async catalog(refresh = false, env: NodeJS.ProcessEnv = process.env): Promise<{
     plugins: MarketPlugin[];
-    sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string }>;
+    sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }>;
   }> {
     const seen = new Set<string>();
     const plugins: MarketPlugin[] = [];
-    const sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string }> = [];
+    const sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }> = [];
 
     const catalogs: Catalog[] = [];
     for (const config of lockedMarkets(env)) {
@@ -173,7 +173,7 @@ export class PluginMarketService {
           rank: "official",
         };
         catalogs.push(officialPluginCatalog(document, source));
-        sources.push({ type: "npm", label: source.label });
+        sources.push({ type: "npm", label: source.label, freshness: this.npmMarket.freshness });
       } catch (error) {
         sources.push({
           type: "npm",
@@ -407,7 +407,7 @@ export class PluginMarketService {
     config: MarketSourceConfig,
     rank: "locked" | "user",
     catalogs: Catalog[],
-    sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string }>,
+    sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }>,
   ): Promise<void> {
     const source: CatalogSource = { id: config.id, label: config.label ?? config.id, rank };
     try {

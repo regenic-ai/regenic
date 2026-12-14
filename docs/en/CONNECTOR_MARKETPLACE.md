@@ -85,7 +85,9 @@ The UTF-8 JSON index uses format `2`. Each plugin has an `id`, `kind`, and `vers
 
 ## Configure market discovery
 
-Regenic uses the official index committed at `market/connectors.json` by default and reads its public raw GitHub URL at runtime. `market/connectors.txt` is the reviewed source allowlist; CI regenerates the JSON from public npm metadata and fails when the committed output is stale.
+The official app list is `market/connectors.txt` in this repository. The Apps page asks npm for the versions, publish times, and integrity of those packages, and caches the result on the machine for 15 minutes. Refresh skips the cache. When npm is unavailable, the page shows the last successful result and says it could not refresh. Before any successful read, it uses the committed `market/connectors.json` as an offline seed and marks that list as not the current market. Install checks the downloaded package against the integrity from that same npm read.
+
+Pull requests check that the allowlist and the offline seed name the same packages and that the market copy is complete. A daily job checks that those packages are still on npm and are still Regenic plugins.
 
 Deployments may set `REGENIC_CONNECTOR_MARKET_INDEX_URL` in the **API service environment** to override the official index with another HTTPS format-1 index. Set it to `off` to disable market discovery. Restart the API after changing the setting, then refresh Engine.
 
@@ -93,7 +95,7 @@ If the official or overridden market is unavailable, verify that the API host ca
 
 The Engine page reads the index through the local API and displays connectors, published versions, and compatibility ranges. Market entries are matched to the local plugin inventory by npm package name and show plugin load status, declared connector types, and local and market versions. Load status reflects the current process's plugin scan; it does not guarantee successful connector registration and is not a security audit or package provenance check. Discovery is read-only: browsing or refreshing never downloads, installs, or executes npm packages.
 
-The API rejects non-HTTPS URLs and HTTP redirects, caps index responses at 2 MiB, uses an 8-second timeout, caches successful results for 60 seconds, and validates the index shape and fields. Third-party text is rendered as text, and links are limited to HTTP(S). The URL is deployment-controlled and must not accept ordinary user input. HTTPS and integrity metadata validate the source transport and published bytes; they do not prove package code is safe.
+A deployment-supplied index must be an HTTPS URL that does not redirect. The API caps that response at 2 MiB, uses an 8-second timeout, caches a successful result for 60 seconds, and validates the index shape and fields. Third-party text is rendered as text, and links are limited to HTTP(S). The URL is deployment-controlled and must not accept ordinary user input. HTTPS and integrity metadata validate the source transport and published bytes; they do not prove package code is safe.
 
 ## Install and register a connector
 

@@ -7,6 +7,7 @@ import {
   fetchEngine,
   fetchPluginCatalog,
   fetchPluginState,
+  type PluginCatalog,
   installPlugin,
   reloadPlugins,
   retryConnectorQuarantines,
@@ -37,6 +38,7 @@ import {
   isDevLinked,
   latestReleaseSummary,
   localizedAppList,
+  marketListNotice,
   localizedAppText,
   localizedReleaseSummaries,
   orderedConnectorTypes,
@@ -157,7 +159,7 @@ export function PluginsPage({
   const [tab, setTab] = useState<PluginTab>("discover");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [catalog, setCatalog] = useState<{ plugins: CatalogPlugin[] }>({ plugins: [] });
+  const [catalog, setCatalog] = useState<PluginCatalog>({ plugins: [], sources: [] });
   const [state, setState] = useState<ManagedPluginState | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -223,6 +225,7 @@ export function PluginsPage({
     return () => window.removeEventListener("mousedown", close);
   }, [menuId]);
 
+  const marketNotice = marketListNotice(catalog.sources);
   const rows = useMemo(() => buildRows(catalog.plugins, state?.plugins ?? {}, locale), [catalog, state, locale]);
   const counts = useMemo(() => ({
     mine: rows.filter((row) => row.added).length,
@@ -775,6 +778,29 @@ export function PluginsPage({
             ) : null}
             <button type="button" className="ghost" aria-label={t("plugins.dismiss")} onClick={() => setNotice(null)}>
               ×
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {marketNotice ? (
+        <div
+          className={marketNotice === "unavailable" ? "plugins-notice error" : "plugins-notice plugins-banner"}
+          role={marketNotice === "unavailable" ? "alert" : "status"}
+        >
+          <p>{marketNotice === "stale" ? t("plugins.marketStale") : t("plugins.unavailable")}</p>
+          <div className="plugins-banner-actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                void reload(true).catch((cause: unknown) => {
+                  setLoadError(t("plugins.unavailable"));
+                  setLoadDetail(errorText(cause));
+                });
+              }}
+            >
+              {t("plugins.retry")}
             </button>
           </div>
         </div>

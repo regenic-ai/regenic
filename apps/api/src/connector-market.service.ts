@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
 
@@ -13,8 +14,13 @@ const SEMVER =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 const SHA512_INTEGRITY = /^sha512-[A-Za-z0-9+/]+={0,2}$/u;
 const CACHE_TTL_MS = 60_000;
-export const OFFICIAL_CONNECTOR_MARKET_INDEX_URL =
-  "https://raw.githubusercontent.com/regenic-ai/regenic/main/market/connectors.json";
+const OFFICIAL_CACHE_TTL_MS = 15 * 60 * 1000;
+const OFFICIAL_CACHE_KEY = "official-npm";
+/** Reviewed package names. Versions come from npm, not from this file. */
+export const OFFICIAL_CONNECTOR_ALLOWLIST_URL =
+  "https://raw.githubusercontent.com/regenic-ai/regenic/main/market/connectors.txt";
+
+export type MarketFreshness = "live" | "cached" | "seed";
 
 export interface ConnectorMarketRelease {
   version: string;
@@ -42,6 +48,8 @@ export interface ConnectorMarketView {
   configured: boolean;
   title: string | null;
   connectors: ConnectorMarketItem[];
+  /** `cached` and `seed` mean this list is not a current npm result. */
+  freshness?: MarketFreshness;
 }
 
 interface CacheEntry {
@@ -54,6 +62,7 @@ interface CacheEntry {
 export class ConnectorMarketService {
   private cache: CacheEntry | undefined;
   private fetchedUrl: string | null = null;
+  freshness: MarketFreshness = "live";
 
   async getMarket(
     refresh = false,
@@ -75,7 +84,12 @@ export class ConnectorMarketService {
         };
         this.fetchedUrl = null;
       }
-      return { configured: true, title: index.title, connectors: index.connectors };
+      return {
+        configured: true,
+        title: index.title,
+        connectors: index.connectors,
+        freshness: this.freshness,
+      };
     } catch (error) {
       this.fetchedUrl = null;
       if (error instanceof ServiceUnavailableException) throw error;
@@ -89,20 +103,26 @@ export class ConnectorMarketService {
     }
   }
 
-  /** Raw index JSON, including format 2 changelogs. The plugin catalog parses this directly. */
+  /** Raw catalog JSON. The plugin catalog parses this directly. */
   async readIndexDocument(
     refresh = false,
     env: NodeJS.ProcessEnv = process.env,
     fetchImpl: typeof fetch = fetch,
   ): Promise<unknown> {
     const configuredUrl = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim();
-    const repoIndex = configuredUrl ? null : repoMarketIndex(env);
-    if (repoIndex) {
-      this.fetchedUrl = null;
-      return JSON.parse(await readFile(repoIndex, "utf8"));
-    }
-    const url = parseIndexUrl(configuredUrl || OFFICIAL_CONNECTOR_MARKET_INDEX_URL);
+    if (configuredUrl) return this.readConfiguredIndex(refresh, configuredUrl, fetchImpl);
+    return this.readOfficialIndex(refresh, env, fetchImpl);
+  }
+
+  /** Deployment override: a static HTTPS index, cached for one minute. */
+  private async readConfiguredIndex(
+    refresh: boolean,
+    configuredUrl: string,
+    fetchImpl: typeof fetch,
+  ): Promise<unknown> {
+    const url = parseIndexUrl(configuredUrl);
     if (!refresh && this.cache?.url === url.href && this.cache.expiresAt > Date.now()) {
+      this.freshness = "live";
       this.fetchedUrl = null;
       return this.cache.document;
     }
@@ -116,13 +136,66 @@ export class ConnectorMarketService {
         throw new Error(`Market index returned HTTP ${response.status}`);
       }
       const document = await readIndex(response);
+      this.freshness = "live";
       this.fetchedUrl = url.href;
       return document;
     } catch (error) {
       console.warn("regenic connector market: index request failed", error);
       if (this.cache?.url === url.href) {
-        console.warn("regenic connector market: serving stale index");
+        console.warn("regenic connector market: serving the last saved index");
+        this.freshness = "cached";
+        this.fetchedUrl = null;
         return this.cache.document;
+      }
+      throw new ServiceUnavailableException({
+        error: {
+          code: "connector_market_unavailable",
+          message: "The connector market is temporarily unavailable.",
+        },
+      });
+    }
+  }
+
+  /**
+   * Official catalog: query npm for the reviewed package list.
+   * A failed refresh keeps the last success. The committed JSON is only the
+   * first-launch seed, used when npm has never succeeded in this process.
+   */
+  private async readOfficialIndex(
+    refresh: boolean,
+    env: NodeJS.ProcessEnv,
+    fetchImpl: typeof fetch,
+  ): Promise<unknown> {
+    if (!refresh && this.cache?.url === OFFICIAL_CACHE_KEY && this.cache.expiresAt > Date.now()) {
+      this.freshness = "live";
+      this.fetchedUrl = null;
+      return this.cache.document;
+    }
+    const marketDir = officialMarketDirectory(env);
+    try {
+      const document = await buildOfficialIndex(marketDir, env, fetchImpl);
+      this.cache = {
+        url: OFFICIAL_CACHE_KEY,
+        document,
+        expiresAt: Date.now() + OFFICIAL_CACHE_TTL_MS,
+      };
+      this.freshness = "live";
+      this.fetchedUrl = null;
+      return document;
+    } catch (error) {
+      console.warn("regenic connector market: npm catalog refresh failed", error);
+      if (this.cache?.url === OFFICIAL_CACHE_KEY) {
+        console.warn("regenic connector market: serving the last npm result");
+        this.freshness = "cached";
+        this.fetchedUrl = null;
+        return this.cache.document;
+      }
+      const seed = await readOfficialSeed(marketDir);
+      if (seed) {
+        console.warn("regenic connector market: serving the saved seed");
+        this.freshness = "seed";
+        this.fetchedUrl = null;
+        return seed;
       }
       throw new ServiceUnavailableException({
         error: {
@@ -134,11 +207,96 @@ export class ConnectorMarketService {
   }
 }
 
-/** A source checkout reads the official index it ships with, not the copy on GitHub main. */
-function repoMarketIndex(env: NodeJS.ProcessEnv): string | null {
-  const root = env.REGENIC_REPO_ROOT?.trim();
-  const file = root ? path.join(root, "market", "connectors.json") : null;
-  return file && existsSync(file) ? file : null;
+interface MarketGenerator {
+  parsePackageList: (text: string) => string[];
+  generateMarketIndex: (input: {
+    packages: string[];
+    title: string;
+    fetchImpl: typeof fetch;
+    includeReleaseNotes: boolean;
+  }) => Promise<unknown>;
+}
+
+let generatorPromise: Promise<MarketGenerator> | undefined;
+
+function loadMarketGenerator(env: NodeJS.ProcessEnv): Promise<MarketGenerator> {
+  if (!generatorPromise) {
+    const configured = env.REGENIC_REPO_ROOT?.trim();
+    const candidates = [
+      configured ? path.join(configured, "scripts/connectors/generate-market-index.mjs") : "",
+      path.resolve(__dirname, "../../../scripts/connectors/generate-market-index.mjs"),
+    ].filter((file) => file && existsSync(file));
+    const file = candidates[0];
+    if (!file) {
+      return Promise.reject(new Error("Official market generator is not available"));
+    }
+    // The API compiles to CommonJS, which rewrites import() into require().
+    // The generator is ESM, so the real dynamic import has to stay in a string.
+    const load = new Function("specifier", "return import(specifier)") as (
+      specifier: string,
+    ) => Promise<MarketGenerator>;
+    generatorPromise = load(pathToFileURL(file).href).catch((error: unknown) => {
+      generatorPromise = undefined;
+      throw error;
+    });
+  }
+  return generatorPromise;
+}
+
+/** Local allowlist when the checkout has one. An explicit repo root is not replaced by this file's neighbor. */
+function officialMarketDirectory(env: NodeJS.ProcessEnv): string | null {
+  const configured = env.REGENIC_REPO_ROOT?.trim();
+  const roots = configured ? [configured] : [path.resolve(__dirname, "../../..")];
+  for (const root of roots) {
+    const dir = path.join(root, "market");
+    if (existsSync(path.join(dir, "connectors.txt"))) return dir;
+  }
+  return null;
+}
+
+async function readOfficialSeed(marketDir: string | null): Promise<unknown | null> {
+  if (!marketDir) return null;
+  const file = path.join(marketDir, "connectors.json");
+  if (!existsSync(file)) return null;
+  return JSON.parse(await readFile(file, "utf8")) as unknown;
+}
+
+/** Packuments only. Release notes stay in the package summary until a version is opened. */
+async function buildOfficialIndex(
+  marketDir: string | null,
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch,
+): Promise<unknown> {
+  const { parsePackageList, generateMarketIndex } = await loadMarketGenerator(env);
+  const text = marketDir
+    ? await readFile(path.join(marketDir, "connectors.txt"), "utf8")
+    : await readOfficialAllowlist(fetchImpl);
+  return generateMarketIndex({
+    packages: parsePackageList(text),
+    title: "Regenic Connectors",
+    fetchImpl,
+    includeReleaseNotes: false,
+  });
+}
+
+async function readOfficialAllowlist(fetchImpl: typeof fetch): Promise<string> {
+  const response = await fetchImpl(OFFICIAL_CONNECTOR_ALLOWLIST_URL, {
+    headers: { accept: "text/plain" },
+    redirect: "error",
+    signal: AbortSignal.timeout(INDEX_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Official package list returned HTTP ${response.status}`);
+  }
+  const declaredLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_INDEX_BYTES) {
+    throw new Error("Official package list exceeds the response size limit");
+  }
+  const text = await response.text();
+  if (Buffer.byteLength(text) > MAX_INDEX_BYTES) {
+    throw new Error("Official package list exceeds the response size limit");
+  }
+  return text;
 }
 
 function parseIndexUrl(value: string): URL {

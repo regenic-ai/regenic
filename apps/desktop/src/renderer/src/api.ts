@@ -700,7 +700,7 @@ export interface CatalogPlugin {
 
 export interface PluginCatalog {
   plugins: CatalogPlugin[];
-  sources: Array<{ type: string; label: string; path?: string; error?: string }>;
+  sources: Array<{ type: string; label: string; path?: string; error?: string; freshness?: "live" | "cached" | "seed" }>;
 }
 
 export interface PluginInstallResult {

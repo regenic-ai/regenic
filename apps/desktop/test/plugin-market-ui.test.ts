@@ -7,6 +7,7 @@ import {
   fixKind,
   friendlyActionError,
   hasMarketUpdate,
+  marketListNotice,
   isAdded,
   isDevLinked,
   latestReleaseSummary,
@@ -20,6 +21,14 @@ import {
 } from "../src/renderer/src/plugin-market-ui.ts";
 
 describe("market updates", () => {
+  it("marks a saved official list as not the current npm result", () => {
+    assert.equal(marketListNotice([{ type: "npm", freshness: "live" }]), null);
+    assert.equal(marketListNotice([{ type: "npm", freshness: "cached" }]), "stale");
+    assert.equal(marketListNotice([{ type: "npm", freshness: "seed" }]), "stale");
+    assert.equal(marketListNotice([{ type: "npm", error: "npm unavailable" }]), "unavailable");
+    assert.equal(marketListNotice([{ type: "npm", path: "https://example.test/market.json", error: "down" }]), null);
+  });
+
   it("keeps a newer catalog release visible", () => {
     assert.equal(hasMarketUpdate({
       added: true,

@@ -11,6 +11,18 @@ export type PrimaryAction =
   | "incompatible"
   | "blocked";
 
+/** `cached` and `seed` are saved lists, not a current npm result. */
+export function marketListNotice(
+  sources: Array<{ type?: string; path?: string; error?: string; freshness?: string }>,
+): "stale" | "unavailable" | null {
+  const official = sources.find((source) => source.freshness)
+    ?? sources.find((source) => source.type === "npm" && !source.path);
+  if (!official) return null;
+  if (official.freshness === "cached" || official.freshness === "seed") return "stale";
+  if (official.error) return "unavailable";
+  return null;
+}
+
 export function appPurpose(input: {
   purpose?: AppPurpose;
 }): AppPurpose {
