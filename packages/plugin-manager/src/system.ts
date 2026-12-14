@@ -23,7 +23,7 @@ import {
   runningPluginDirectory,
 } from "./layout";
 import { acquireLock, lockKey, type HeldLock } from "./lock";
-import { readManifest } from "./manifest";
+import { effectiveRestart, readManifest } from "./manifest";
 import { identitiesOverlap, identityKeys } from "./plugin-id";
 import { runRequirements, type CommandExecutor, type RegisteredCheck } from "./requirements";
 import {
@@ -1708,15 +1708,6 @@ export class PluginSystem {
   private async removeJournal(id: string): Promise<void> {
     await rm(this.journalPath(id), { force: true });
   }
-}
-
-function effectiveRestart(kind: string, declared?: string): string {
-  const rank: Record<string, number> = { none: 0, refresh_window: 1, restart_kernel: 2 };
-  const fallback = kind === "app" || kind === "theme" || kind === "language" ? "none" : "restart_kernel";
-  if (!declared || (rank[declared] ?? 0) <= (rank[fallback] ?? 0)) {
-    return fallback;
-  }
-  return declared;
 }
 
 function compareVersion(left: string, right: string): number {

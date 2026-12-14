@@ -22,7 +22,7 @@ import {
   catalogInstallConfirm,
   matchesCatalogFieldWhen,
 } from "./connector-install-guard";
-import { setupTerminalScript, visibleSetupSteps } from "./connector-setup";
+import { prerequisiteSatisfied, setupTerminalScript, visibleSetupSteps } from "./connector-setup";
 import {
   attemptSummary,
   connectorActionError,
@@ -411,7 +411,10 @@ export function ConnectorSettingsForm({
       [key]: [...new Map([...(current[key] ?? []), ...options].map((option) => [option.value, option])).values()],
     }));
   }, []);
-  const prerequisites = visiblePrerequisites(kind, values);
+  const prerequisites = visiblePrerequisites(kind, values).map((item) => ({
+    ...item,
+    ready: prerequisiteSatisfied(item, kind.fields, values, credentials),
+  }));
   const prerequisitesReady = prerequisites.every(
     (item) => !item.required || item.ready,
   );

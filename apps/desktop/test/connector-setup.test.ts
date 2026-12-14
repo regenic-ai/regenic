@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cliPhase, connectionSetupPlan, setupTerminalScript, visibleSetupSteps } from "../src/renderer/src/connector-setup.ts";
+import { cliPhase, connectionSetupPlan, prerequisiteSatisfied, setupTerminalScript, visibleSetupSteps } from "../src/renderer/src/connector-setup.ts";
 import { appleDoScript } from "../src/shared/terminal-script.ts";
 import type { ConnectorCatalogItem } from "../src/renderer/src/types.ts";
 
@@ -20,6 +20,22 @@ function kind(patch: Partial<ConnectorCatalogItem>): ConnectorCatalogItem {
 }
 
 describe("connection setup", () => {
+  it("treats a pasted or saved secret as the environment key", () => {
+    const item = {
+      kind: "env" as const,
+      key: "CURSOR_API_KEY",
+      label: "Cursor API key",
+      required: true,
+      ready: false,
+    };
+    const fields = [{ key: "api_key", label: "Cursor API key", required: false, secret: true }];
+    assert.equal(prerequisiteSatisfied(item, fields, { api_key: "" }), false);
+    assert.equal(prerequisiteSatisfied(item, fields, { api_key: "  key  " }), true);
+    assert.equal(prerequisiteSatisfied(item, fields, {}, { api_key: true }), true);
+    assert.equal(prerequisiteSatisfied(item, fields, { api_key: null }, { api_key: true }), false);
+    assert.equal(prerequisiteSatisfied({ ...item, kind: "local_service" }, fields, { api_key: "key" }), false);
+  });
+
   it("installs with defaults when required checks already pass", () => {
     const plan = connectionSetupPlan(kind({
       fields: [

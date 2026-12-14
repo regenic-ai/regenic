@@ -122,7 +122,7 @@ function ConnectorFormField({
     </span>
     {body}
     {guide && field.description ? <p className="field-find" id={helpId}>{field.description}</p> : null}
-    {guide && findHref ? (
+    {guide && findHref && (secret || field.widget === "password") ? (
       <button type="button" className="link field-find-link" onClick={() => openExternal(findHref)}>
         {t("plugins.findWhere")}
       </button>

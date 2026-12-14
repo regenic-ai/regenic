@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   NPM_RELEASE_REFRESH_MS,
   NpmReleaseRefresh,
+  chooseNpmUpdate,
   runAfterSettled,
   selectNpmUpdate,
 } from "../src/npm-market-versions.ts";
@@ -155,6 +156,78 @@ describe("npm market versions", () => {
     assert.equal(selectNpmUpdate("0.1.2", [
       { version: "0.1.3", compatible: false, restart: "none" },
     ]), null);
+  });
+
+  it("refuses an unattended update that restarts the kernel, migrates data, or adds permission", () => {
+    const installed = {
+      version: "0.1.2",
+      kind: "app",
+      data_version: 1,
+      rollback: "safe" as const,
+      permissions: ["events:read"],
+    };
+    const hot = {
+      version: "0.1.3",
+      compatible: true,
+      restart: "none",
+      kind: "app",
+      data_version: 1,
+      rollback: "safe" as const,
+      permissions: ["events:read"],
+    };
+    assert.equal(chooseNpmUpdate("0.1.2", installed, [hot]), "0.1.3");
+    assert.equal(chooseNpmUpdate("0.1.2", installed, [{ ...hot, data_version: 2 }]), null);
+    assert.equal(chooseNpmUpdate("0.1.2", installed, [{ ...hot, rollback: "blocked" }]), null);
+    assert.equal(chooseNpmUpdate("0.1.2", installed, [{ ...hot, permissions: ["events:read", "secrets"] }]), null);
+    assert.equal(chooseNpmUpdate("0.1.2", installed, [{ ...hot, plugin_dependencies: ["@regenicapi/other"] }]), null);
+    assert.equal(chooseNpmUpdate("0.1.2", installed, [hot], { authoritative: true }), null);
+    assert.equal(chooseNpmUpdate("0.1.2", { ...installed, kind: "connector" }, [{
+      ...hot,
+      kind: "connector",
+      restart: "none",
+    }]), null);
+    assert.equal(chooseNpmUpdate("0.1.2", { ...installed, kind: "connector" }, [{
+      ...hot,
+      kind: "connector",
+      restart: "none",
+    }], { kernel: true }), "0.1.3");
+  });
+
+  it("records rollback and does not advertise a hot restart for a connector", async () => {
+    const refresh = new NpmReleaseRefresh();
+    const document = await refresh.apply({
+      format: 2,
+      plugins: [{
+        id: "@regenicapi/cursor-connector",
+        versions: [{ version: "0.1.0", registry: "npm", engines: { regenic: "1.0" } }],
+      }],
+    }, {
+      now: () => 0,
+      fetchImpl: async () => Response.json({
+        name: "@regenicapi/cursor-connector",
+        time: { "0.1.1": "2026-12-14T00:00:00.000Z" },
+        versions: {
+          "0.1.1": {
+            name: "@regenicapi/cursor-connector",
+            version: "0.1.1",
+            dist: { integrity: integrity("cursor") },
+            regenic: {
+              plugin: true,
+              engines: { regenic: "1.0" },
+              restart: "none",
+              rollback: "blocked",
+              plugin_dependencies: { "@regenicapi/other": "^1.0.0" },
+              contributes: { drivers: ["cursorAgentDriver"] },
+            },
+          },
+        },
+      }),
+    });
+    const versions = (document as { plugins: Array<{ versions: Array<Record<string, unknown>> }> }).plugins[0].versions;
+    const added = versions.find((item) => item.version === "0.1.1");
+    assert.equal(added?.restart, "restart_kernel");
+    assert.equal(added?.rollback, "blocked");
+    assert.deepEqual(added?.plugin_dependencies, ["@regenicapi/other"]);
   });
 
   it("checks only the requested packages and reuses a restored result", async () => {

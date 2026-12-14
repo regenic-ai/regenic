@@ -5,13 +5,34 @@ import {
   initialConnectorValues,
 } from "./connector-form.ts";
 import { catalogInstallConfirm, matchesCatalogFieldWhen } from "./connector-install-guard.ts";
-import type { ConnectorCatalogItem, ConnectorPrerequisite, ConnectorSetupStep } from "./types.ts";
+import type { ConnectorCatalogItem, ConnectorField, ConnectorPrerequisite, ConnectorSetupStep } from "./types.ts";
 
 export type CliPhase = "missing" | "signed_out" | "ready";
 
 export type ConnectionSetupPlan =
   | { action: "install"; config: Record<string, unknown> }
   | { action: "guide"; steps: ConnectorSetupStep[] };
+
+/**
+ * A pasted or already saved secret covers an environment-variable check.
+ * Cursor tells the user the API key item can be skipped once the key is in the form.
+ */
+export function prerequisiteSatisfied(
+  item: ConnectorPrerequisite,
+  fields: ConnectorField[],
+  values: Record<string, unknown>,
+  credentials: Record<string, boolean> = {},
+): boolean {
+  if (item.ready || item.kind !== "env") return item.ready;
+  return fields.some((field) => {
+    if (!matchesCatalogFieldWhen(field.visible_when, values)) return false;
+    if (field.secret !== true && field.widget !== "password") return false;
+    if (values[field.key] === null) return false;
+    if (credentials[field.key] === true) return true;
+    const value = values[field.key];
+    return typeof value === "string" && value.trim().length > 0;
+  });
+}
 
 /** Default config is enough when every visible required field and check already passes. */
 export function connectionSetupPlan(kind: ConnectorCatalogItem): ConnectionSetupPlan {

@@ -35,10 +35,10 @@ import { ConnectorMarketService } from "./connector-market.service";
 import {
   NPM_RELEASE_REFRESH_MS,
   NpmReleaseRefresh,
+  chooseNpmUpdate,
   npmPackageIds,
   npmReleaseRefreshDisabled,
   runAfterSettled,
-  selectNpmUpdate,
 } from "./npm-market-versions";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
@@ -169,7 +169,10 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
       void this.refreshInstalledNpmReleases(process.env, { force: true });
     }, NPM_RELEASE_REFRESH_MS);
     this.releaseTimer.unref?.();
-    void this.refreshInstalledNpmReleases(process.env, { force: true });
+    void this.plugins.whenManaged().then(() => {
+      if (!this.releaseTimer) return;
+      return this.refreshInstalledNpmReleases(process.env, { force: true });
+    });
   }
 
   onModuleDestroy(): void {
@@ -371,6 +374,8 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
     options: { force?: boolean; manual?: boolean } = {},
   ): Promise<void> {
     if (npmReleaseRefreshDisabled(env)) return;
+    const ready = await this.plugins.managedState();
+    if (!ready.available) return;
     try {
       const index = await this.npmMarket.readIndexDocument(false, env);
       const installed = await this.installedOfficialIds(index, env);
@@ -445,11 +450,35 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
     const plugins = catalog.plugins.map((entry) => catalogPlugin(entry, this.plugins.deployment(env)));
     const state = await this.plugins.managedState();
     const installed = state.plugins as Record<string, PluginEntry>;
+    const authoritative = await this.manifestIsAuthoritative(env);
+    const pluginDir = this.plugins.managedPluginDirectory(env);
     for (const [id, entry] of Object.entries(installed)) {
       if (entry.uninstalled || entry.pending) continue;
       if (entry.source?.type !== "npm" || entry.source.mode === "link") continue;
       const item = plugins.find((plugin) => plugin.id === id || plugin.legacy_ids.includes(id));
-      const version = item ? selectNpmUpdate(entry.version, item.releases, { kernel: manual }) : null;
+      const version = item
+        ? chooseNpmUpdate(
+          entry.version,
+          {
+            version: entry.version,
+            kind: entry.kind,
+            data_version: entry.data_version,
+            rollback: entry.rollback,
+            permissions: await installedPermissions(pluginDir, id, entry),
+          },
+          item.releases.map((release) => ({
+            version: release.version,
+            compatible: release.compatible,
+            restart: release.restart,
+            kind: item.kind,
+            data_version: release.data_version,
+            rollback: release.rollback,
+            permissions: release.permissions,
+            plugin_dependencies: release.plugin_dependencies,
+          })),
+          { kernel: manual, authoritative },
+        )
+        : null;
       if (!item || !version) continue;
       await this.install(item.id, version, env).catch((error: unknown) => {
         console.warn(
@@ -699,6 +728,17 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
     await rename(temp, file);
   }
 
+  private async manifestIsAuthoritative(env: NodeJS.ProcessEnv): Promise<boolean> {
+    const file = this.sourcesPath(env);
+    if (!file || !existsSync(file)) return false;
+    try {
+      const parsed = JSON.parse(await readFile(file, "utf8")) as { mode?: unknown };
+      return parsed.mode === "authoritative";
+    } catch {
+      return false;
+    }
+  }
+
   private async markLocalDivergence(env: NodeJS.ProcessEnv): Promise<void> {
     const file = this.sourcesPath(env);
     if (!file || !existsSync(file)) return;
@@ -854,6 +894,27 @@ function catalogTitle(document: unknown): string | null {
 /** The plugin page reads format 2 directly. Every official package can be installed. */
 export function officialPluginCatalog(document: unknown, source: CatalogSource): Catalog {
   return parseCatalog(document, source);
+}
+
+async function installedPermissions(
+  pluginDir: string | null,
+  id: string,
+  entry: PluginEntry,
+): Promise<string[]> {
+  if (!pluginDir) return [];
+  const directory = installedPackageDirectory(pluginDir, id, entry);
+  if (!directory) return [];
+  try {
+    const parsed = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8")) as {
+      regenic?: { permissions?: unknown };
+    };
+    const permissions = parsed.regenic?.permissions;
+    return Array.isArray(permissions)
+      ? permissions.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 function versionCompatible(engines: Record<string, string>): boolean {

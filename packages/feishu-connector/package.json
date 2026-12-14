@@ -1,6 +1,6 @@
 {
   "name": "@regenicapi/feishu-connector",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Sync Feishu chats to Regenic and reply from the inbox.",
   "license": "MIT",
   "repository": {
@@ -37,8 +37,8 @@
       "zh": "会使用你授权的飞书聊天和账号信息。"
     },
     "releaseSummaries": {
-      "en": "Setup now guides installation and sign-in only when needed.",
-      "zh": "设置过程只会在需要时引导安装或登录。"
+      "en": "Conversations load through lark-cli when the saved user token is expired.",
+      "zh": "保存的用户令牌过期时，会话改由 lark-cli 加载。"
     },
     "purpose": "chat",
     "connectionMode": "any",

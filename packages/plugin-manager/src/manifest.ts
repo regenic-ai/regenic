@@ -54,6 +54,16 @@ export async function readManifest(directory: string): Promise<Manifest> {
   };
 }
 
+/** Connectors and executors cannot take a lighter restart than the kernel. */
+export function effectiveRestart(kind: string, declared?: string): string {
+  const rank: Record<string, number> = { none: 0, refresh_window: 1, restart_kernel: 2 };
+  const fallback = kind === "app" || kind === "theme" || kind === "language" ? "none" : "restart_kernel";
+  if (!declared || (rank[declared] ?? 0) <= (rank[fallback] ?? 0)) {
+    return fallback;
+  }
+  return declared;
+}
+
 /** Kernel restart is only for connectors and executors, or a change that declares one. */
 export function kernelRestartRequired(
   entry: { kind?: string; pending?: { restart?: string } | null } | null | undefined,

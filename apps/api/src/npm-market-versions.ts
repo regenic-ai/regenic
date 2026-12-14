@@ -1,4 +1,4 @@
-import { compareSemver } from "@regenic/plugin-manager";
+import { autoUpdateDecision, compareSemver, effectiveRestart, type ManagedRelease } from "@regenic/plugin-manager";
 
 /** How often a running app asks npm for newer versions of installed plugins. */
 export const NPM_RELEASE_REFRESH_MS = 5 * 60 * 60 * 1000;
@@ -15,6 +15,11 @@ export interface HotRelease {
   compatible: boolean;
   restart: string | null;
   published_at?: string | null;
+  kind?: string;
+  data_version?: number | null;
+  rollback?: ManagedRelease["rollback"];
+  permissions?: string[];
+  plugin_dependencies?: string[];
 }
 
 interface LivePackage {
@@ -59,6 +64,45 @@ export function selectNpmUpdate(
   if (latest.restart !== "none" && options.kernel !== true) return null;
   if (compareSemver(latest.version, installedVersion) <= 0) return null;
   return latest.version;
+}
+
+/**
+ * Version to install now.
+ * Scheduled checks use the restart the kernel will actually require, then the
+ * same refusal rules as `plugins update --all`. A check the user started may
+ * stage a kernel restart.
+ */
+export function chooseNpmUpdate(
+  installedVersion: string,
+  installed: ManagedRelease,
+  releases: HotRelease[],
+  options: { kernel?: boolean; authoritative?: boolean } = {},
+): string | null {
+  const normalized = releases.map((release) => ({
+    ...release,
+    restart: effectiveRestart(release.kind ?? installed.kind ?? "connector", release.restart ?? undefined),
+  }));
+  const version = selectNpmUpdate(installedVersion, normalized, { kernel: options.kernel });
+  if (!version || options.kernel === true) return version;
+  const chosen = normalized.find((release) => release.version === version);
+  if (!chosen) return null;
+  const decision = autoUpdateDecision(
+    installed,
+    {
+      version: chosen.version,
+      kind: chosen.kind ?? installed.kind,
+      data_version: chosen.data_version,
+      rollback: chosen.rollback,
+      restart: chosen.restart,
+      permissions: chosen.permissions,
+      plugin_dependencies: chosen.plugin_dependencies,
+    },
+    {
+      policy: options.authoritative ? "prompt" : "no_restart",
+      authoritative: options.authoritative === true,
+    },
+  );
+  return decision.install ? version : null;
 }
 
 /** Remembers npm releases for five hours and overlays them onto the official market document. */
@@ -217,14 +261,20 @@ function releaseFromManifest(
   const permissions = Array.isArray(regenic.permissions)
     ? regenic.permissions.filter((item): item is string => typeof item === "string")
     : [];
+  const dependencies = dependencyIds(regenic.plugin_dependencies);
+  const rollback = regenic.rollback === "backup_required" || regenic.rollback === "blocked"
+    ? regenic.rollback
+    : "safe";
   const release: Record<string, unknown> = {
     version,
     published_at: new Date(publishedAt).toISOString(),
     channel: "stable",
-    restart: restartOf(regenic.restart, kind),
+    restart: effectiveRestart(kind, typeof regenic.restart === "string" ? regenic.restart : undefined),
+    rollback,
     changelog_md: Object.values(summaries)[0] || "Published on npm.",
     ...(Object.keys(summaries).length > 0 ? { summaries } : {}),
     permissions,
+    ...(dependencies.length > 0 ? { plugin_dependencies: dependencies } : {}),
     ...(Number.isInteger(regenic.data_version) ? { data_version: regenic.data_version } : {}),
     integrity,
     registry: "npm",
@@ -291,9 +341,10 @@ function pageEntries(pages: unknown): Array<{ id: string; nav_label: string; pat
     .map((page) => ({ id: text(page.id), nav_label: text(page.nav_label), path: text(page.path) }));
 }
 
-function restartOf(value: unknown, kind: "app" | "connector"): string {
-  if (value === "none" || value === "refresh_window" || value === "restart_kernel") return value;
-  return kind === "app" ? "none" : "restart_kernel";
+function dependencyIds(value: unknown): string[] {
+  if (Array.isArray(value)) return strings(value);
+  if (!isRecord(value)) return [];
+  return Object.keys(value).map((key) => key.trim()).filter(Boolean);
 }
 
 function sha512Integrity(value: unknown): string | null {

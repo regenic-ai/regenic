@@ -53,6 +53,8 @@ export class PersonalPluginService implements OnModuleDestroy {
   private started = false;
   private managed: PluginSystem | undefined;
   private managedError: string | undefined;
+  private readonly managedReady: Promise<void>;
+  private resolveManagedReady: () => void = () => undefined;
 
   constructor(
     @Inject(ChannelDriverRegistry)
@@ -62,7 +64,16 @@ export class PersonalPluginService implements OnModuleDestroy {
     @Optional()
     @Inject(forwardRef(() => AppHostService))
     private readonly appHost?: AppHostService,
-  ) {}
+  ) {
+    this.managedReady = new Promise((resolve) => {
+      this.resolveManagedReady = resolve;
+    });
+  }
+
+  /** Resolves once startAfterListen has attached the plugin manager. */
+  whenManaged(): Promise<void> {
+    return this.managedReady;
+  }
 
   startAfterListen(env: NodeJS.ProcessEnv = process.env): void {
     if (this.started) {
@@ -170,6 +181,7 @@ export class PersonalPluginService implements OnModuleDestroy {
       if (booted.system) {
         this.managed = booted.system;
         this.managedError = undefined;
+        this.resolveManagedReady();
         await this.rememberInstanceTypes();
         await this.appHost?.sync();
         return;
@@ -188,6 +200,7 @@ export class PersonalPluginService implements OnModuleDestroy {
         await system.start("kernel");
         this.managed = system;
         this.managedError = undefined;
+        this.resolveManagedReady();
         await this.rememberInstanceTypes();
         await this.appHost?.sync();
       } catch (error) {

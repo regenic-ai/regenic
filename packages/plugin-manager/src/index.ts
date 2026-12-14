@@ -48,6 +48,7 @@ export {
   resolvePluginDataRoot,
 } from "./layout";
 export {
+  effectiveRestart,
   installRestartRequired,
   kernelRestartRequired,
   readManifest,
@@ -106,6 +107,7 @@ export {
   permissionAdditions,
   permissionLabel,
   type ExportablePlugin,
+  type ManagedRelease,
   type PluginLockRecord,
 } from "./manifest-policy";
 export {
