@@ -12,7 +12,6 @@ import {
   latestReleaseSummary,
   localizedAppList,
   localizedAppText,
-  pickSetupFields,
   primaryAction,
   shouldRestartAfterAdd,
   showAppInTab,
@@ -139,20 +138,6 @@ describe("fixKind", () => {
     assert.equal(fixKind({ enabled: true, needsSetup: true }), "setup");
     assert.equal(fixKind({ enabled: true, needsAttention: true }), "retry");
     assert.equal(fixKind({ enabled: true, restartPending: true, needsSetup: true }), "restart");
-  });
-});
-
-describe("pickSetupFields", () => {
-  it("keeps three basic fields and hides the rest", () => {
-    const split = pickSetupFields([
-      { key: "a" },
-      { key: "b" },
-      { key: "c" },
-      { key: "d" },
-      { key: "adv", advanced: true },
-    ]);
-    assert.deepEqual(split.shown.map((field) => field.key), ["a", "b", "c"]);
-    assert.deepEqual(split.extra.map((field) => field.key), ["d", "adv"]);
   });
 });
 

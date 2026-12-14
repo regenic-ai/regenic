@@ -177,18 +177,6 @@ export function fixKind(input: {
   return "reload";
 }
 
-export function pickSetupFields<T extends { advanced?: boolean }>(
-  fields: T[],
-  limit = 3,
-): { shown: T[]; extra: T[] } {
-  const basic = fields.filter((field) => !field.advanced);
-  const advanced = fields.filter((field) => field.advanced);
-  return {
-    shown: basic.slice(0, limit),
-    extra: [...basic.slice(limit), ...advanced],
-  };
-}
-
 export async function waitUntil(
   check: () => Promise<boolean>,
   options: { timeoutMs?: number; intervalMs?: number } = {},

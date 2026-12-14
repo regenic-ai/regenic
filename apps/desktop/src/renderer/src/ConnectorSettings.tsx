@@ -23,7 +23,6 @@ import {
   matchesCatalogFieldWhen,
 } from "./connector-install-guard";
 import { setupTerminalScript, visibleSetupSteps } from "./connector-setup";
-import { pickSetupFields } from "./plugin-market-ui";
 import {
   attemptSummary,
   connectorActionError,
@@ -461,9 +460,9 @@ export function ConnectorSettingsForm({
   const visibleFields = resolvedFields.filter((field) =>
     matchesCatalogFieldWhen(field.visible_when, values),
   );
-  const split = simple ? pickSetupFields(visibleFields) : { shown: visibleFields, extra: [] as typeof visibleFields };
-  const fields = split.shown;
-  const extraFields = split.extra;
+  // 简表把范围、状态这些设置直接摊开。高级字段自己收在「不常用的设置」里。
+  // 「遇到问题？」只放安装步骤，不再把表单字段塞进去。
+  const fields = visibleFields;
   const lookupHref = (kind.setup_steps ?? []).find((step) => step.href)?.href
     ?? (locale === "zh" ? kind.docs[0]?.href_zh || kind.docs[0]?.href : kind.docs[0]?.href);
   const blocked = prerequisites.some((item) => item.required && !item.ready);
@@ -519,16 +518,6 @@ export function ConnectorSettingsForm({
           steps={kind.setup_steps ?? []}
           values={values}
           prerequisites={prerequisites}
-          extra={(
-            extraFields.length > 0 ? (
-              <ConnectorFormFields connectorType={kind.connector_type} fields={extraFields} values={values}
-                credentials={credentials} busy={busy || credentialsPending} loading={loadingOptions}
-                optionsEnabled={prerequisitesReady} guide findHref={lookupHref}
-                onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
-                onOptions={rememberOptions}
-              />
-            ) : null
-          )}
         />
       ) : null}
       {installConfirm ? (
