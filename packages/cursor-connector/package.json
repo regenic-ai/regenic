@@ -1,6 +1,6 @@
 {
   "name": "@regenicapi/cursor-connector",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Open a local Cursor agent from the Regenic inbox.",
   "license": "MIT",
   "repository": {
@@ -37,8 +37,8 @@
       "zh": "会使用你发送给 Cursor 的对话和任务内容。"
     },
     "releaseSummaries": {
-      "en": "Open local Cursor agents from the inbox.",
-      "zh": "可以从收件箱打开本机 Cursor Agent。"
+      "en": "The default model is chosen from the current Cursor model list.",
+      "zh": "默认模型从 Cursor 当前的模型列表里选择。"
     },
     "purpose": "tools",
     "connectionMode": "any",
