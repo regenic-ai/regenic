@@ -19,7 +19,7 @@ export const cursorLocaleTables = defineLocaleTables({
     "setup.pasteKey.body":
       "A pasted key is stored in the OS keychain or ~/.regenic/credentials/cursor. It is not written into connector settings.",
     "setup.model.title": "Pick a default model",
-    "setup.model.body": "Local agents require a model. composer-2.5 is the default.",
+    "setup.model.body": "Local agents require a model. Pick one from the list. Composer 2.5 is the default.",
     "present.localAgent": "Local agent",
     "probe.missing":
       "Paste a Cursor API key in the install form, or set CURSOR_API_KEY.",
@@ -45,7 +45,7 @@ export const cursorLocaleTables = defineLocaleTables({
     "setup.pasteKey.body":
       "粘贴的 key 存在系统钥匙串或 ~/.regenic/credentials/cursor，不会写入连接器配置。",
     "setup.model.title": "选一个默认模型",
-    "setup.model.body": "本机 Agent 必须指定模型。默认是 composer-2.5。",
+    "setup.model.body": "本机 Agent 必须指定模型。从列表里选，默认是 Composer 2.5。",
     "present.localAgent": "本机 Agent",
     "probe.missing": "在安装表单里粘贴 Cursor API key，或设置 CURSOR_API_KEY。",
     "probe.invalid":

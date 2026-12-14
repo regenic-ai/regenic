@@ -14,19 +14,22 @@ import { ensureCursorSdkPlatformBinaries } from "./cursor-sdk-binaries";
 
 export const DEFAULT_CURSOR_MODEL = "composer-2.5";
 
-/** IDs accepted by `@cursor/sdk` / Cloud Agents `GET /v1/models`. */
+/**
+ * Families currently listed in Cursor settings. `value` is the id
+ * `Agent.create({ model: { id } })` accepts; Cursor applies the default effort.
+ */
 export const CURSOR_MODEL_OPTIONS = [
-  { value: "composer-2.5", label: "Composer 2.5" },
-  { value: "composer-2", label: "Composer 2" },
+  { value: "grok-4.7", label: "Grok 4.7" },
   { value: "grok-4.6", label: "Grok 4.6" },
-  { value: "grok-4.5", label: "Grok 4.5" },
-  { value: "auto-smart", label: "Auto" },
-  { value: "claude-4.6-sonnet-thinking", label: "Claude 4.6 Sonnet" },
-  { value: "claude-4.5-sonnet-thinking", label: "Claude 4.5 Sonnet" },
-  { value: "gpt-5.5", label: "GPT-5.5" },
-  { value: "gpt-5.4", label: "GPT-5.4" },
-  { value: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
-  { value: "gemini-3.1-pro", label: "Gemini 3.1 Pro" },
+  { value: "composer-2.5", label: "Composer 2.5" },
+  { value: "claude-opus-5-5", label: "Claude Opus 5.5" },
+  { value: "gemini-4-neon", label: "Gemini 4 Neon" },
+  { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+  { value: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
+  { value: "claude-fable-5-2", label: "Claude Fable 5.2" },
+  { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
+  { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+  { value: "muse-wonder-1.0", label: "Muse Wonder" },
 ] as const;
 
 export interface CursorLocalCreateInput {

@@ -204,9 +204,12 @@ describe("cursorAgentDriver", () => {
     assert.equal(catalog.fields[0].secret, true);
     assert.equal(catalog.fields[1].key, "model");
     assert.equal(catalog.fields[1].default, "composer-2.5");
-    assert.equal(catalog.fields[1].options[0].value, "composer-2.5");
+    assert.equal(catalog.fields[1].widget, "select");
+    assert.equal(catalog.fields[1].allow_custom, undefined);
+    assert.equal(catalog.fields[1].options[0].value, "grok-4.7");
+    assert.ok(catalog.fields[1].options.some((item) => item.value === "composer-2.5"));
     assert.ok(catalog.fields[1].options.some((item) => item.value === "grok-4.6"));
-    assert.ok(catalog.fields[1].options.some((item) => item.value === "claude-4.6-sonnet-thinking"));
+    assert.ok(catalog.fields[1].options.some((item) => item.value === "muse-wonder-1.0"));
     assert.equal(catalog.prerequisites[0].required, true);
     assert.equal(catalog.fields.some((field) => field.key === "runtime"), false);
     assert.equal(catalog.fields.some((field) => field.key === "agent_id"), false);

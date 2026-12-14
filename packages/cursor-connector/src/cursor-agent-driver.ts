@@ -233,7 +233,7 @@ export const cursorAgentDriver: ChannelDriver = {
         {
           key: "model",
           type: "string" as const,
-          allow_custom: true,
+          widget: "select" as const,
           label: "field.model",
           required: true,
           default: DEFAULT_CURSOR_MODEL,
