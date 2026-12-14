@@ -62,6 +62,7 @@ import {
   type WorkStore,
 } from "@regenic/domain";
 import { resolveInboxBodies, resolveInboxBody } from "./inbox-body";
+import { forEachInboxSweepPage } from "./inbox-sweep-page";
 import { PersonalConnectorError, storeBusyError } from "./personal-errors";
 import { PersonalInboxService } from "./personal-inbox.service";
 import { PersonalExecutorService } from "./personal-executor.service";
@@ -889,6 +890,9 @@ export class PersonalWorkService implements OnModuleDestroy {
   async previewConversationAttributeMatch(input: {
     match?: unknown;
     trigger_kind?: unknown;
+  }, options?: {
+    /** Test seam. Production pages at the inbox maximum. */
+    pageSize?: number;
   }): Promise<{
     count: number;
     sample_ids: string[];
@@ -934,28 +938,28 @@ export class PersonalWorkService implements OnModuleDestroy {
       match.title_excludes
     );
     const matchIdLimit = 2000;
+    const pageSize = options?.pageSize;
     if (!needsContentMatch) {
       const count = await authority.countInboxSweep(orgId, sweepQuery);
       const threadIds: string[] = [];
-      let before: string | undefined;
-      let before_id: string | undefined;
-      while (threadIds.length < matchIdLimit) {
-        const page = await authority.listInboxSweep(orgId, {
-          ...sweepQuery,
-          limit: 200,
-          ...(before ? { before, before_id } : {}),
-        });
-        for (const item of page) {
-          const id = item.event.thread_id?.trim();
-          if (!id || threadIds.includes(id)) continue;
-          threadIds.push(id);
-          if (threadIds.length >= matchIdLimit) break;
-        }
-        if (threadIds.length >= matchIdLimit || page.length < 200) break;
-        const oldest = page.at(-1)?.event;
-        if (!oldest) break;
-        before = oldest.occurred_at;
-        before_id = oldest.id;
+      const seen = new Set<string>();
+      const walk = await forEachInboxSweepPage(
+        (query) => authority.listInboxSweep(orgId, query),
+        sweepQuery,
+        (page) => {
+          for (const item of page) {
+            const id = item.event.thread_id?.trim();
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            threadIds.push(id);
+            if (threadIds.length >= matchIdLimit) return true;
+          }
+          return false;
+        },
+        { pageSize },
+      );
+      if (walk.stuck) {
+        throw new Error("Inbox sweep page did not advance");
       }
       return {
         count,
@@ -969,66 +973,64 @@ export class PersonalWorkService implements OnModuleDestroy {
     );
     const matchWithoutAttributes = { ...match, attribute_filter: undefined };
     const threadIds: string[] = [];
+    const seen = new Set<string>();
     let count = 0;
-    let before: string | undefined;
-    let before_id: string | undefined;
-    while (true) {
-      const page = await authority.listInboxSweep(orgId, {
-        ...sweepQuery,
-        limit: 200,
-        ...(before ? { before, before_id } : {}),
-      });
-      const hashes = page.flatMap((item) =>
-        item.event.content_hash ? [item.event.content_hash] : []
-      );
-      const bodies = await resolveInboxBodies(
-        authority,
-        this.runtime.requireHost().get("blobs"),
-        hashes,
-        "meta",
-      );
-      for (const item of page) {
-        const id = item.event.thread_id;
-        if (!id) continue;
-        const body = item.event.content_hash
-          ? bodies.get(item.event.content_hash)
-          : undefined;
-        const surface = body?.surface;
-        const record_class = recordClassFromType(surface?.type) ?? "utterance";
-        const subject = {
-          record_class,
-          thread_facet: projectThreadFacet({
+    const walk = await forEachInboxSweepPage(
+      (query) => authority.listInboxSweep(orgId, query),
+      sweepQuery,
+      async (page) => {
+        const hashes = page.flatMap((item) =>
+          item.event.content_hash ? [item.event.content_hash] : []
+        );
+        const bodies = await resolveInboxBodies(
+          authority,
+          this.runtime.requireHost().get("blobs"),
+          hashes,
+          "meta",
+        );
+        for (const item of page) {
+          const id = item.event.thread_id?.trim();
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          const body = item.event.content_hash
+            ? bodies.get(item.event.content_hash)
+            : undefined;
+          const surface = body?.surface;
+          const record_class = recordClassFromType(surface?.type) ?? "utterance";
+          const subject = {
             record_class,
-            type: surface?.type,
-            prompts: false,
-            hint: surface?.thread_facet,
-          }),
-          source: item.event.source,
-          thread_id: id,
-          body_text: body?.body_text,
-          title: recipeConversationTitle({
-            customTitle: prefs.get(id)?.title,
-            conversationLabel: surface?.conversation_label,
-          }),
-          ...(normalizeUnitKind(surface?.unit_kind)
-            ? { unit_kind: normalizeUnitKind(surface?.unit_kind) }
-            : {}),
-        };
-        if (!recipeMatches(matchWithoutAttributes, subject, triggerKind)) continue;
-        count += 1;
-        if (threadIds.length < matchIdLimit) threadIds.push(id);
-      }
-      if (page.length < 200) break;
-      const oldest = page.at(-1)?.event;
-      if (!oldest) break;
-      before = oldest.occurred_at;
-      before_id = oldest.id;
+            thread_facet: projectThreadFacet({
+              record_class,
+              type: surface?.type,
+              prompts: false,
+              hint: surface?.thread_facet,
+            }),
+            source: item.event.source,
+            thread_id: id,
+            body_text: body?.body_text,
+            title: recipeConversationTitle({
+              customTitle: prefs.get(id)?.title,
+              conversationLabel: surface?.conversation_label,
+            }),
+            ...(normalizeUnitKind(surface?.unit_kind)
+              ? { unit_kind: normalizeUnitKind(surface?.unit_kind) }
+              : {}),
+          };
+          if (!recipeMatches(matchWithoutAttributes, subject, triggerKind)) continue;
+          count += 1;
+          if (threadIds.length < matchIdLimit) threadIds.push(id);
+        }
+      },
+      { pageSize },
+    );
+    if (walk.stuck) {
+      throw new Error("Inbox sweep page did not advance");
     }
     return {
       count,
       sample_ids: threadIds.slice(0, 3),
       thread_ids: threadIds,
-      thread_ids_complete: threadIds.length === count,
+      thread_ids_complete: walk.complete && threadIds.length === count,
     };
   }
 

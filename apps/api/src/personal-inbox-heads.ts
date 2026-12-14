@@ -1,8 +1,8 @@
 import {
   conversationId,
-  isBeforeEvent,
   normalizeInboxLimit,
   normalizeInboxListView,
+  oldestInboxCursor,
   type CopyLocale,
 } from "@regenic/domain";
 import type { InboxAttachment } from "./inbox-body";
@@ -220,15 +220,7 @@ export function splitChangedInboxHeads<
 export function headsNextBefore(
   live: Array<{ event: { occurred_at: string; id: string } }>,
 ): InboxHeadsCursor | null {
-  let oldest: { occurred_at: string; id: string } | undefined;
-  for (const item of live) {
-    if (!oldest || isBeforeEvent(item.event, oldest.occurred_at, oldest.id)) {
-      oldest = item.event;
-    }
-  }
-  return oldest
-    ? { before: oldest.occurred_at, before_id: oldest.id }
-    : null;
+  return oldestInboxCursor(live);
 }
 
 export function splitHeadExcludeIds(input: {

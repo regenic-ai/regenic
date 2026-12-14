@@ -132,6 +132,20 @@ export function isBeforeEvent(
   return event.occurred_at === before && event.id < beforeId;
 }
 
+/** Oldest row in a page. That row is the cursor for the next older page. */
+export function oldestInboxCursor(
+  items: readonly { event: { occurred_at: string; id: string } }[],
+): { before: string; before_id: string } | null {
+  let oldest: { occurred_at: string; id: string } | undefined;
+  for (const item of items) {
+    const event = item.event;
+    if (!oldest || isBeforeEvent(event, oldest.occurred_at, oldest.id)) {
+      oldest = event;
+    }
+  }
+  return oldest ? { before: oldest.occurred_at, before_id: oldest.id } : null;
+}
+
 export function takeRecentInboxItems<T extends { event: EventRecord }>(
   items: T[],
   query?: Pick<InboxQuery, "before" | "before_id" | "limit">,
