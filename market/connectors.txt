@@ -5,4 +5,5 @@
 @regenicapi/dsh-connector
 @regenicapi/feishu-connector
 @regenicapi/server-app-connector
+@regenicapi/wecom-connector
 @regenicapi/regenic-insights

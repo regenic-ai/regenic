@@ -133,6 +133,29 @@
       "homepage": "https://github.com/regenic-ai/regenic#readme",
       "versions": [
         {
+          "version": "0.1.1",
+          "published_at": "2026-12-14T03:46:16.935Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "默认模型改为下拉选择，选项是 Cursor 当前的常用模型。",
+          "summaries": {
+            "en": "The default model is chosen from the current Cursor model list.",
+            "zh": "默认模型从 Cursor 当前的模型列表里选择。"
+          },
+          "permissions": [],
+          "integrity": "sha512-AEYJkof5FRmv6q7f48By+uXCQ/Gd5+T35yv+4Rh6rRH2YxO1tN7aTUXePwHJ18rnIrtpdd0Coc0glAfapNEnbw==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "cursorAgentDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
           "version": "0.1.0",
           "published_at": "2026-12-10T13:09:13.032Z",
           "channel": "stable",
@@ -149,10 +172,6 @@
               "cursorAgentDriver"
             ],
             "executors": []
-          },
-          "summaries": {
-            "en": "Open local Cursor agents from the inbox.",
-            "zh": "可以从收件箱打开本机 Cursor Agent。"
           }
         }
       ]
@@ -410,6 +429,29 @@
       "homepage": "https://github.com/regenic-ai/regenic#readme",
       "versions": [
         {
+          "version": "0.1.2",
+          "published_at": "2026-12-14T06:09:01.279Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "保存的用户令牌过期时，会话列表改由 lark-cli 加载。",
+          "summaries": {
+            "en": "Conversations load through lark-cli when the saved user token is expired.",
+            "zh": "保存的用户令牌过期时，会话改由 lark-cli 加载。"
+          },
+          "permissions": [],
+          "integrity": "sha512-1LQMR79+hdXF6oznjzfQjaD6Si5FADiKdfr7aU5kIEdrB+dWmtrf9bO9yHijCvpI4c6+9ESKnosE16saqBtt5Q==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "feishuChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
           "version": "0.1.1",
           "published_at": "2026-12-11T06:41:02.726Z",
           "channel": "stable",
@@ -426,10 +468,6 @@
               "feishuChatDriver"
             ],
             "executors": []
-          },
-          "summaries": {
-            "en": "Setup now guides installation and sign-in only when needed.",
-            "zh": "设置过程只会在需要时引导安装或登录。"
           }
         },
         {
@@ -514,6 +552,74 @@
           "summaries": {
             "en": "Connect team and self-hosted services to the inbox.",
             "zh": "可以将团队或自托管服务连接到收件箱。"
+          }
+        }
+      ]
+    },
+    {
+      "id": "@regenicapi/wecom-connector",
+      "kind": "connector",
+      "purpose": "chat",
+      "connection_mode": "any",
+      "name": "WeCom",
+      "names": {
+        "en": "WeCom",
+        "zh": "企业微信"
+      },
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "WeCom chat connector for Regenic. Long-connection robot ingest and replies.",
+      "summaries": {
+        "en": "Sync WeCom chats that reach your smart robot and reply from the inbox.",
+        "zh": "同步发到智能机器人的企业微信会话，并在收件箱中回复。"
+      },
+      "capabilities": {
+        "en": [
+          "Sync chats that reach the robot",
+          "Reply from the inbox"
+        ],
+        "zh": [
+          "同步发到机器人的会话",
+          "在收件箱中回复"
+        ]
+      },
+      "data_use": {
+        "en": "Uses the WeCom conversations that message your smart robot.",
+        "zh": "会使用发给你的智能机器人的企业微信会话。"
+      },
+      "categories": [
+        "chat"
+      ],
+      "keywords": [
+        "regenic-connector",
+        "wecom"
+      ],
+      "homepage": "https://github.com/regenic-ai/wecom-connector#readme",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-14T06:32:49.530Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "First release. New messages are pushed over the WeCom long connection. History from before the connection opens is not backfilled.",
+          "summaries": {
+            "en": "New messages are pushed over the WeCom long connection. History from before the connection opens is not backfilled.",
+            "zh": "新消息经企业微信长连接推送。连接建立之前的历史不会补拉。"
+          },
+          "permissions": [],
+          "integrity": "sha512-RQMeAI47C4KqVEY4b4MpxF/fdlnS37vVzUIm7DwabY+xgTy1GA4q87xb14Cw2NCTBTdu4Z7dYFOK98U47IfbeA==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "wecomChatDriver"
+            ],
+            "executors": []
           }
         }
       ]
