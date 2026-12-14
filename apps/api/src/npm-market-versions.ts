@@ -1,9 +1,7 @@
 import { compareSemver } from "@regenic/plugin-manager";
 
-/** How often installed npm plugins are checked. Matches VS Code's extension update interval. */
-export const NPM_RELEASE_REFRESH_MS = 12 * 60 * 60 * 1000;
-/** A hot-reload release is installed automatically only after it has been public this long. */
-export const NPM_AUTO_UPDATE_DELAY_MS = 12 * 60 * 60 * 1000;
+/** How often a running app asks npm for newer versions of installed plugins. */
+export const NPM_RELEASE_REFRESH_MS = 5 * 60 * 60 * 1000;
 const FAILURE_RETRY_MS = 5 * 60 * 1000;
 const REGISTRY_URL = "https://registry.npmjs.org/";
 const FETCH_TIMEOUT_MS = 15_000;
@@ -42,26 +40,23 @@ export function npmReleaseRefreshDisabled(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * Newest compatible hot-reload release whose publish time is already past the wait.
- * Releases that need a kernel restart stay as a market update for the user to apply.
+ * Newest compatible release to install.
+ * A kernel-restart release is included only when the caller is allowed to swap it:
+ * the plugin is idle, the app is starting, or the user asked to check now.
  */
-export function selectHotNpmUpdate(
+export function selectNpmUpdate(
   installedVersion: string,
   releases: HotRelease[],
-  options: { now?: number; delayMs?: number } = {},
+  options: { kernel?: boolean } = {},
 ): string | null {
   const latest = releases.find((release) => release.compatible);
-  if (!latest || latest.restart !== "none") return null;
+  if (!latest) return null;
+  if (latest.restart !== "none" && options.kernel !== true) return null;
   if (compareSemver(latest.version, installedVersion) <= 0) return null;
-  const published = Date.parse(latest.published_at ?? "");
-  if (!Number.isFinite(published)) return null;
-  const now = options.now ?? Date.now();
-  const delay = options.delayMs ?? NPM_AUTO_UPDATE_DELAY_MS;
-  if (now - published < delay) return null;
   return latest.version;
 }
 
-/** Remembers npm releases for 12 hours and overlays them onto the official market document. */
+/** Remembers npm releases for five hours and overlays them onto the official market document. */
 export class NpmReleaseRefresh {
   private fetchedAt = new Map<string, number>();
   private failedAt = new Map<string, number>();

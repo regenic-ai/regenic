@@ -37,8 +37,9 @@ import {
   NpmReleaseRefresh,
   npmPackageIds,
   npmReleaseRefreshDisabled,
-  selectHotNpmUpdate,
+  selectNpmUpdate,
 } from "./npm-market-versions";
+import { pullStatus } from "./personal-pull-status";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
@@ -165,10 +166,10 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
     if (npmReleaseRefreshDisabled()) return;
     await this.recallNpmReleases();
     this.releaseTimer = setInterval(() => {
-      void this.refreshInstalledNpmReleases();
+      void this.refreshInstalledNpmReleases(process.env, { force: true });
     }, NPM_RELEASE_REFRESH_MS);
     this.releaseTimer.unref?.();
-    void this.refreshInstalledNpmReleases();
+    void this.refreshInstalledNpmReleases(process.env, { force: true });
   }
 
   onModuleDestroy(): void {
@@ -364,15 +365,18 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Checks installed official packages at most every 12 hours, then hot-loads aged app updates. */
-  private async refreshInstalledNpmReleases(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  /** Checks installed official packages, then installs updates that are safe to swap now. */
+  private async refreshInstalledNpmReleases(
+    env: NodeJS.ProcessEnv = process.env,
+    options: { force?: boolean; manual?: boolean } = {},
+  ): Promise<void> {
     if (npmReleaseRefreshDisabled(env)) return;
     try {
       const index = await this.npmMarket.readIndexDocument(false, env);
       const installed = await this.installedOfficialIds(index, env);
-      await this.npmReleases.apply(index, { ids: installed, env });
+      await this.npmReleases.apply(index, { ids: installed, force: options.force, env });
       await this.persistNpmReleases(env);
-      await this.hotLoadNpmUpdates(env);
+      await this.hotLoadNpmUpdates(env, options.manual === true);
     } catch (error) {
       console.warn(
         "regenic plugin market: npm version check failed",
@@ -424,7 +428,7 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async hotLoadNpmUpdates(env: NodeJS.ProcessEnv): Promise<void> {
+  private async hotLoadNpmUpdates(env: NodeJS.ProcessEnv, manual: boolean): Promise<void> {
     if (this.hotLoading) return;
     this.hotLoading = true;
     try {
@@ -438,11 +442,12 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
       const plugins = catalog.plugins.map((entry) => catalogPlugin(entry, this.plugins.deployment(env)));
       const state = await this.plugins.managedState();
       const installed = state.plugins as Record<string, PluginEntry>;
+      const kernelIdle = manual || pullStatus.phase !== "pulling";
       for (const [id, entry] of Object.entries(installed)) {
-        if (!entry.enabled || entry.uninstalled || entry.pending) continue;
+        if (entry.uninstalled || entry.pending) continue;
         if (entry.source?.type !== "npm" || entry.source.mode === "link") continue;
         const item = plugins.find((plugin) => plugin.id === id || plugin.legacy_ids.includes(id));
-        const version = item ? selectHotNpmUpdate(entry.version, item.releases) : null;
+        const version = item ? selectNpmUpdate(entry.version, item.releases, { kernel: kernelIdle }) : null;
         if (!item || !version) continue;
         await this.install(item.id, version, env).catch((error: unknown) => {
           console.warn(
@@ -465,6 +470,7 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
         this.history.delete(packageDir);
       }
     }
+    await this.refreshInstalledNpmReleases(env, { force: true, manual: true });
     return this.catalog(true, env);
   }
 

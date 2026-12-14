@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import {
   NPM_RELEASE_REFRESH_MS,
   NpmReleaseRefresh,
-  selectHotNpmUpdate,
+  selectNpmUpdate,
 } from "../src/npm-market-versions.ts";
 
 const integrity = (text: string) => `sha512-${createHash("sha512").update(text).digest("base64")}`;
@@ -84,7 +84,7 @@ describe("npm market versions", () => {
     assert.deepEqual(versions[0].summaries, { zh: "仪表盘 0.1.3", en: "Dashboards 0.1.3" });
   });
 
-  it("reuses a result until forced or 12 hours pass", async () => {
+  it("reuses a result until forced or the check interval passes", async () => {
     let calls = 0;
     let now = 0;
     const refresh = new NpmReleaseRefresh();
@@ -115,24 +115,22 @@ describe("npm market versions", () => {
     assert.equal(calls, 1);
   });
 
-  it("loads a hot-reload release only after it has been public for 12 hours", () => {
-    const aged = new Date(Date.now() - 13 * 60 * 60 * 1000).toISOString();
-    const fresh = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    assert.equal(selectHotNpmUpdate("0.1.2", [
-      { version: "0.1.3", compatible: true, restart: "none", published_at: aged },
-      { version: "0.1.2", compatible: true, restart: "none", published_at: aged },
+  it("installs a newer release immediately, and a kernel restart only when allowed", () => {
+    assert.equal(selectNpmUpdate("0.1.2", [
+      { version: "0.1.3", compatible: true, restart: "none" },
+      { version: "0.1.2", compatible: true, restart: "none" },
     ]), "0.1.3");
-    assert.equal(selectHotNpmUpdate("0.1.2", [
-      { version: "0.1.3", compatible: true, restart: "none", published_at: fresh },
+    assert.equal(selectNpmUpdate("0.1.3", [
+      { version: "0.1.3", compatible: true, restart: "none" },
     ]), null);
-    assert.equal(selectHotNpmUpdate("0.1.3", [
-      { version: "0.1.3", compatible: true, restart: "none", published_at: aged },
+    assert.equal(selectNpmUpdate("0.1.2", [
+      { version: "0.1.3", compatible: true, restart: "restart_kernel" },
     ]), null);
-    assert.equal(selectHotNpmUpdate("0.1.2", [
-      { version: "0.1.3", compatible: true, restart: "restart_kernel", published_at: aged },
-    ]), null);
-    assert.equal(selectHotNpmUpdate("0.1.2", [
-      { version: "0.1.3", compatible: false, restart: "none", published_at: aged },
+    assert.equal(selectNpmUpdate("0.1.2", [
+      { version: "0.1.3", compatible: true, restart: "restart_kernel" },
+    ], { kernel: true }), "0.1.3");
+    assert.equal(selectNpmUpdate("0.1.2", [
+      { version: "0.1.3", compatible: false, restart: "none" },
     ]), null);
   });
 

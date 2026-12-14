@@ -5,6 +5,7 @@ import {
   uninstallConnector,
   updateConnectorConfig,
   fetchEngine,
+  checkPluginUpdates,
   fetchPluginCatalog,
   fetchPluginState,
   installPlugin,
@@ -514,6 +515,14 @@ export function PluginsPage({
     });
   }
 
+  async function checkForUpdates(): Promise<void> {
+    await run("check", async () => {
+      await checkPluginUpdates();
+      await reload(true);
+      setNotice({ tone: "ok", text: t("plugins.checkUpdatesDone") });
+    });
+  }
+
   async function updateAll(): Promise<void> {
     const targets = rows.filter((row) => row.hasUpdate);
     await run("updateAll", async () => {
@@ -711,14 +720,19 @@ export function PluginsPage({
             {counts.updates > 0 ? <span className="plugins-dot" aria-label={t("plugins.updates")} /> : null}
           </button>
         </div>
-        <div className="plugins-search">
-          <SearchIcon />
-          <input
-            value={query}
-            placeholder={t("plugins.searchPlaceholder")}
-            aria-label={t("plugins.searchPlaceholder")}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+        <div className="plugins-toolbar-side">
+          <div className="plugins-search">
+            <SearchIcon />
+            <input
+              value={query}
+              placeholder={t("plugins.searchPlaceholder")}
+              aria-label={t("plugins.searchPlaceholder")}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <button type="button" className="ghost" disabled={busy === "check"} onClick={() => void checkForUpdates()}>
+            {busy === "check" ? t("plugins.checkingUpdates") : t("plugins.gearCheckUpdates")}
+          </button>
         </div>
       </div>
 
