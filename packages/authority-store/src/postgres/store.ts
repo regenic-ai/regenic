@@ -363,6 +363,7 @@ import {
   getDisposition,
   listConversationPrefs,
   countInboxSweep,
+  listInboxSweepIds,
   listInbox,
   searchConversationDirectory,
   rememberConversationNames,
@@ -1000,6 +1001,14 @@ export class PostgresAuthorityStore
 
   async countInboxSweep(orgId: string, query?: InboxQuery): Promise<number> {
     return countInboxSweep(this.sql, orgId, query);
+  }
+
+  async listInboxSweepIds(
+    orgId: string,
+    query: import("@regenic/domain").InboxQuery | undefined,
+    limit: number,
+  ): Promise<{ ids: string[]; total: number }> {
+    return listInboxSweepIds(this.sql, orgId, query, limit);
   }
 
   async searchConversationDirectory(

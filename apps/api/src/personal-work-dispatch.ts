@@ -48,6 +48,7 @@ import {
   type WorkContextAccess,
 } from "@regenic/domain";
 import { resolveInboxBodies, resolveInboxBody } from "./inbox-body";
+import { forEachInboxSweepPage } from "./inbox-sweep-page";
 import { loadRememberedTaskStamps } from "./personal-task-stamp";
 import { isDiskFullError, localWorkspaceStartError, PersonalConnectorError } from "./personal-errors";
 import { WORKSPACE_PAUSED_MESSAGE } from "./workspace-disk";
@@ -476,25 +477,20 @@ export class PersonalWorkDispatch {
     const [listed, prefs, hiddenExecutors] = await Promise.all([
       (async () => {
         const rows: Awaited<ReturnType<typeof authority.listInboxSweep>> = [];
-        let before: string | undefined;
-        let before_id: string | undefined;
-        while (true) {
-          const page = await authority.listInboxSweep(orgId, {
-            heads: true,
-            sweep: true,
-            limit: 200,
+        const walk = await forEachInboxSweepPage(
+          (query) => authority.listInboxSweep(orgId, query),
+          {
             ...(source ? { source } : {}),
             ...(recipe.match.attribute_filter
               ? { attribute_filter: recipe.match.attribute_filter }
               : {}),
-            ...(before ? { before, before_id } : {}),
-          });
-          rows.push(...page);
-          if (page.length < 200) break;
-          const oldest = page.at(-1)?.event;
-          if (!oldest) break;
-          before = oldest.occurred_at;
-          before_id = oldest.id;
+          },
+          (page) => {
+            rows.push(...page);
+          },
+        );
+        if (!walk.complete) {
+          throw new Error("Inbox sweep page did not advance");
         }
         return rows;
       })(),

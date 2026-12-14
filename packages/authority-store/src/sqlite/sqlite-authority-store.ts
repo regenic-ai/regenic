@@ -313,6 +313,7 @@ import {
   getDisposition,
   listConversationPrefs,
   countInboxSweep,
+  listInboxSweepIds,
   listInbox,
   searchConversationDirectory,
   rememberConversationNames,
@@ -1088,6 +1089,14 @@ export class SqliteAuthorityStore
 
   async countInboxSweep(orgId: string, query?: InboxQuery): Promise<number> {
     return countInboxSweep(this.database, orgId, query);
+  }
+
+  async listInboxSweepIds(
+    orgId: string,
+    query: InboxQuery | undefined,
+    limit: number,
+  ): Promise<{ ids: string[]; total: number }> {
+    return listInboxSweepIds(this.database, orgId, query, limit);
   }
 
   async searchConversationDirectory(

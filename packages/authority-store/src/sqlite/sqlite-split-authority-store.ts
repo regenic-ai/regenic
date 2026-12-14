@@ -188,6 +188,7 @@ const BACKGROUND_READS = new Set<string>([
   "listBoundPromptThreads",
   "listInboxSweep",
   "countInboxSweep",
+  "listInboxSweepIds",
   "summarizeStore",
   "listBlobInventoryPage",
   "inspectBlobInventory",
@@ -700,6 +701,14 @@ export class SqliteSplitAuthorityStore
 
   async countInboxSweep(orgId: string, query?: InboxQuery): Promise<number> {
     return this.reader.call("countInboxSweep", [orgId, query]);
+  }
+
+  async listInboxSweepIds(
+    orgId: string,
+    query: import("@regenic/domain").InboxQuery | undefined,
+    limit: number,
+  ): Promise<{ ids: string[]; total: number }> {
+    return this.reader.call("listInboxSweepIds", [orgId, query, limit]);
   }
 
   async searchConversationDirectory(

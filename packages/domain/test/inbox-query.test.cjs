@@ -8,6 +8,7 @@ const {
   inboxDigestEventOrPrefChanged,
   parseInboxDigest,
   normalizeInboxLimit,
+  oldestInboxCursor,
   selectInboxItems,
   summarizeInboxItems,
   takeRecentInboxItems,
@@ -468,6 +469,24 @@ describe("inbox query helpers", () => {
     assert.deepEqual(
       older.map((item) => item.event.id),
       ["e3"],
+    );
+  });
+});
+
+describe("oldest inbox cursor", () => {
+  it("selects the oldest row from either end of the page", () => {
+    const older = { event: { occurred_at: "2026-01-01T00:00:00.000Z", id: "a" } };
+    const newer = { event: { occurred_at: "2026-01-02T00:00:00.000Z", id: "b" } };
+    const cursor = { before: older.event.occurred_at, before_id: "a" };
+    assert.deepEqual(oldestInboxCursor([newer, older]), cursor);
+    assert.deepEqual(oldestInboxCursor([older, newer]), cursor);
+    assert.equal(oldestInboxCursor([]), null);
+    assert.equal(
+      oldestInboxCursor([
+        { event: { occurred_at: older.event.occurred_at, id: "b" } },
+        older,
+      ])?.before_id,
+      "a",
     );
   });
 });

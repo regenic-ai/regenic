@@ -1053,6 +1053,24 @@ export class MemoryAuthorityStore
     return (await this.listInboxSweep(orgId, { ...query, limit: undefined })).length;
   }
 
+  async listInboxSweepIds(
+    orgId: string,
+    query: InboxQuery | undefined,
+    limit: number,
+  ): Promise<{ ids: string[]; total: number }> {
+    const cap = Math.min(2000, Math.max(1, Math.floor(limit) || 1));
+    const items = await this.listInboxSweep(orgId, { ...query, heads: true, sweep: true, limit: undefined });
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const item of [...items].reverse()) {
+      const id = item.event.thread_id?.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+    return { ids: ids.slice(0, cap), total: ids.length };
+  }
+
   async searchConversationDirectory(
     orgId: string,
     query?: ConversationDirectoryQuery,

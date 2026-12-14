@@ -1081,6 +1081,146 @@ describe("conversation attribute change recipes", () => {
     assert.deepEqual(preview.thread_ids, ["test-chat:design"]);
   });
 
+  it("reads each sweep page from its oldest row", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "status",
+        field_type: "enum",
+        operator: "eq",
+        value: "open",
+      },
+    };
+    const f = await fixture(t);
+    await f.ingest("one", {
+      scopeId: "alpha",
+      scopeName: "Alpha review",
+      conversationAttributes: { status: "open" },
+    });
+    await f.ingest("two", {
+      scopeId: "beta",
+      scopeName: "Beta review",
+      conversationAttributes: { status: "open" },
+    });
+    await f.ingest("three", {
+      scopeId: "gamma",
+      scopeName: "Gamma review",
+      conversationAttributes: { status: "open" },
+    });
+    let pages = 0;
+    const listInboxSweep = f.authority.listInboxSweep.bind(f.authority);
+    f.authority.listInboxSweep = async (orgId, query) => {
+      pages += 1;
+      return listInboxSweep(orgId, query);
+    };
+    const preview = await f.service.previewConversationAttributeMatch({
+      match: { source: "test-chat", attribute_filter: filter },
+      trigger_kind: "attribute_change",
+    }, { pageSize: 2 });
+    assert.equal(preview.count, 3);
+    assert.equal(preview.thread_ids.length, 3);
+    assert.equal(new Set(preview.thread_ids).size, 3);
+    assert.equal(preview.thread_ids_complete, true);
+    assert.equal(pages, 0);
+    const capped = await f.authority.listInboxSweepIds("local-owner", {
+      heads: true,
+      sweep: true,
+      source: "test-chat",
+      attribute_filter: filter,
+    }, 2);
+    assert.equal(capped.ids.length, 2);
+    assert.equal(capped.total, 3);
+
+    pages = 0;
+    const titled = await f.service.previewConversationAttributeMatch({
+      match: {
+        source: "test-chat",
+        title_contains: "review",
+        attribute_filter: filter,
+      },
+      trigger_kind: "attribute_change",
+    }, { pageSize: 2 });
+    assert.equal(titled.count, 3);
+    assert.equal(titled.thread_ids.length, 3);
+    assert.equal(titled.thread_ids_complete, true);
+    assert.equal(pages, 2);
+  });
+
+  it("counts a repeated sweep row once", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "status",
+        field_type: "enum",
+        operator: "eq",
+        value: "open",
+      },
+    };
+    const f = await fixture(t);
+    await f.ingest("one", {
+      scopeId: "design",
+      scopeName: "Design review",
+      conversationAttributes: { status: "open" },
+    });
+    const [head] = await f.authority.listInboxSweep(ORG, {
+      heads: true,
+      sweep: true,
+      source: "test-chat",
+    });
+    f.authority.listInboxSweep = async () => [head, head];
+    const preview = await f.service.previewConversationAttributeMatch({
+      match: {
+        source: "test-chat",
+        title_contains: "Design",
+        attribute_filter: filter,
+      },
+    }, { pageSize: 5 });
+    assert.equal(preview.count, 1);
+    assert.deepEqual(preview.thread_ids, [head.event.thread_id]);
+    assert.equal(preview.thread_ids_complete, true);
+  });
+
+  it("stops a sweep that repeats its oldest cursor", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "status",
+        field_type: "enum",
+        operator: "eq",
+        value: "open",
+      },
+    };
+    const f = await fixture(t);
+    await f.ingest("one", {
+      scopeId: "alpha",
+      conversationAttributes: { status: "open" },
+    });
+    await f.ingest("two", {
+      scopeId: "beta",
+      conversationAttributes: { status: "open" },
+    });
+    const page = await f.authority.listInboxSweep(ORG, {
+      heads: true,
+      sweep: true,
+      source: "test-chat",
+    });
+    assert.equal(page.length, 2);
+    f.authority.listInboxSweep = async () => page;
+    await assert.rejects(
+      () => f.service.previewConversationAttributeMatch({
+        match: {
+          source: "test-chat",
+          title_contains: "review",
+          attribute_filter: filter,
+        },
+      }, { pageSize: 2 }),
+      /did not advance/,
+    );
+  });
+
   it("tries a chat whose columns match and refuses one whose columns do not", async (t) => {
     const filter = {
       version: 1,
