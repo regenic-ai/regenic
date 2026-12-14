@@ -35,8 +35,8 @@ import { ConnectorMarketService } from "./connector-market.service";
 import {
   NPM_RELEASE_REFRESH_MS,
   NpmReleaseRefresh,
+  canonicalNpmPackageIds,
   chooseNpmUpdate,
-  npmPackageIds,
   npmReleaseRefreshDisabled,
   runAfterSettled,
 } from "./npm-market-versions";
@@ -155,6 +155,7 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
   private readonly npmReleases = new NpmReleaseRefresh();
   private releaseTimer: ReturnType<typeof setInterval> | undefined;
   private hotLoadTail: Promise<void> = Promise.resolve();
+  private readonly manifestWrites = new ExclusiveQueue();
   constructor(
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
@@ -391,17 +392,14 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async installedOfficialIds(index: unknown, env: NodeJS.ProcessEnv): Promise<string[]> {
-    const official = new Set(npmPackageIds(index));
     const state = await this.plugins.managedState();
     const installed = state.plugins as Record<string, PluginEntry>;
-    const ids = new Set<string>();
+    const keys: string[] = [];
     for (const [id, entry] of Object.entries(installed)) {
       if (entry.uninstalled || entry.source?.type !== "npm" || entry.source.mode === "link") continue;
-      for (const key of [id, ...(entry.aliases ?? [])]) {
-        if (official.has(key)) ids.add(key);
-      }
+      keys.push(id, ...(entry.aliases ?? []));
     }
-    return [...ids];
+    return canonicalNpmPackageIds(index, keys);
   }
 
   private npmReleaseCachePath(env: NodeJS.ProcessEnv): string | null {
@@ -715,17 +713,16 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     const file = this.sourcesPath(env);
     if (!file) return;
-    await this.importLegacySources(file);
-    let parsed: Parameters<typeof recordInstalledRelease>[0] = { format: 1, mode: "record", plugins: {}, lock: {} };
-    if (existsSync(file)) {
-      parsed = JSON.parse(await readFile(file, "utf8")) as Parameters<typeof recordInstalledRelease>[0];
-    }
-    const next = recordInstalledRelease(parsed, install);
-    if (next === parsed) return;
-    await mkdir(path.dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.tmp`;
-    await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`);
-    await rename(temp, file);
+    await this.manifestWrites.run(async () => {
+      await this.importLegacySources(file);
+      let parsed: Parameters<typeof recordInstalledRelease>[0] = { format: 1, mode: "record", plugins: {}, lock: {} };
+      if (existsSync(file)) {
+        parsed = JSON.parse(await readFile(file, "utf8")) as Parameters<typeof recordInstalledRelease>[0];
+      }
+      const next = recordInstalledRelease(parsed, install);
+      if (next === parsed) return;
+      await replaceJsonFile(file, next);
+    });
   }
 
   private async manifestIsAuthoritative(env: NodeJS.ProcessEnv): Promise<boolean> {
@@ -742,11 +739,13 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
   private async markLocalDivergence(env: NodeJS.ProcessEnv): Promise<void> {
     const file = this.sourcesPath(env);
     if (!file || !existsSync(file)) return;
-    const parsed = JSON.parse(await readFile(file, "utf8")) as Parameters<typeof noteLocalDivergence>[0];
-    if (parsed.mode !== "authoritative") return;
-    const next = noteLocalDivergence(parsed);
-    next.plugins = parsed.plugins;
-    await writeFile(file, `${JSON.stringify({ ...next, divergence_notice: DIVERGENCE_NOTICE }, null, 2)}\n`);
+    await this.manifestWrites.run(async () => {
+      const parsed = JSON.parse(await readFile(file, "utf8")) as Parameters<typeof noteLocalDivergence>[0];
+      if (parsed.mode !== "authoritative") return;
+      const next = noteLocalDivergence(parsed);
+      next.plugins = parsed.plugins;
+      await replaceJsonFile(file, { ...next, divergence_notice: DIVERGENCE_NOTICE });
+    });
   }
 
   private sourcesPath(env: NodeJS.ProcessEnv): string | null {
@@ -759,7 +758,7 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
     if (!file) {
       return { directories: [], lock: {} };
     }
-    await this.importLegacySources(file);
+    await this.manifestWrites.run(() => this.importLegacySources(file));
     try {
       const parsed = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
       const catalogs = Array.isArray(parsed.catalogs) ? parsed.catalogs.filter((item): item is string => typeof item === "string") : [];
@@ -798,8 +797,7 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
       plugins: {},
       lock: {},
     };
-    await mkdir(path.dirname(manifestPath), { recursive: true });
-    await writeFile(manifestPath, `${JSON.stringify(document, null, 2)}\n`);
+    await replaceJsonFile(manifestPath, document);
     await rm(legacy, { force: true });
   }
 
@@ -808,33 +806,58 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
     if (!file) {
       return;
     }
-    let previous: Record<string, unknown> = {};
-    try {
-      previous = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-    } catch {
-      previous = {};
-    }
-    const catalogs = (value.markets ?? []).map((item) => item.url);
-    const document = {
-      format: 1,
-      mode: previous.mode === "authoritative" ? "authoritative" : "record",
-      source: previous.source ?? null,
-      diverged: previous.diverged === true,
-      divergence_notice: typeof previous.divergence_notice === "string" ? previous.divergence_notice : undefined,
-      registries: isRecord(previous.registries) ? previous.registries : registriesDocument(env),
-      catalogs,
-      directories: value.directories,
-      removed: value.removed ?? [],
-      moved_to_market: value.moved_to_market ?? [],
-      plugins: isRecord(previous.plugins) ? previous.plugins : {},
-      lock: isRecord(previous.lock) ? previous.lock : {},
-    };
-    await mkdir(path.dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.tmp`;
-    await writeFile(temp, `${JSON.stringify(document, null, 2)}\n`);
-    await rename(temp, file);
+    await this.manifestWrites.run(async () => {
+      let previous: Record<string, unknown> = {};
+      try {
+        previous = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+      } catch {
+        previous = {};
+      }
+      const catalogs = (value.markets ?? []).map((item) => item.url);
+      const document = {
+        format: 1,
+        mode: previous.mode === "authoritative" ? "authoritative" : "record",
+        source: previous.source ?? null,
+        diverged: previous.diverged === true,
+        divergence_notice: typeof previous.divergence_notice === "string" ? previous.divergence_notice : undefined,
+        registries: isRecord(previous.registries) ? previous.registries : registriesDocument(env),
+        catalogs,
+        directories: value.directories,
+        removed: value.removed ?? [],
+        moved_to_market: value.moved_to_market ?? [],
+        plugins: isRecord(previous.plugins) ? previous.plugins : {},
+        lock: isRecord(previous.lock) ? previous.lock : {},
+      };
+      await replaceJsonFile(file, document);
+    });
   }
 
+}
+
+/** One writer at a time. A rejected write does not block the next one. */
+export class ExclusiveQueue {
+  private tail: Promise<void> = Promise.resolve();
+
+  run<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(work, work);
+    this.tail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+}
+
+let manifestTemp = 0;
+
+/** Writes the whole document to a private temp file, then renames it into place. */
+export async function replaceJsonFile(file: string, document: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.${manifestTemp += 1}.tmp`;
+  try {
+    await writeFile(temp, `${JSON.stringify(document, null, 2)}\n`);
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
 }
 
 /** Reads one locked or user market JSON (https URL or local file). */
