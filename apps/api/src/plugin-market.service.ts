@@ -8,6 +8,8 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  type OnModuleDestroy,
+  type OnModuleInit,
 } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
 import {
@@ -30,6 +32,13 @@ import {
 } from "@regenic/plugin-manager";
 
 import { ConnectorMarketService } from "./connector-market.service";
+import {
+  NPM_RELEASE_REFRESH_MS,
+  NpmReleaseRefresh,
+  npmPackageIds,
+  npmReleaseRefreshDisabled,
+  selectHotNpmUpdate,
+} from "./npm-market-versions";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
@@ -138,16 +147,34 @@ interface PackageJson {
 }
 
 @Injectable()
-export class PluginMarketService {
+export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
   private readonly restartNeeded = new Set<string>();
   private readonly history = new Map<string, { at: number; changes: MarketChange[]; behind: number }>();
   private readonly marketEntries = new Map<string, CatalogPlugin>();
+  private readonly npmReleases = new NpmReleaseRefresh();
+  private releaseTimer: ReturnType<typeof setInterval> | undefined;
+  private hotLoading = false;
   constructor(
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
     @Inject(ConnectorMarketService)
     private readonly npmMarket: ConnectorMarketService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (npmReleaseRefreshDisabled()) return;
+    await this.recallNpmReleases();
+    this.releaseTimer = setInterval(() => {
+      void this.refreshInstalledNpmReleases();
+    }, NPM_RELEASE_REFRESH_MS);
+    this.releaseTimer.unref?.();
+    void this.refreshInstalledNpmReleases();
+  }
+
+  onModuleDestroy(): void {
+    if (this.releaseTimer) clearInterval(this.releaseTimer);
+    this.releaseTimer = undefined;
+  }
 
   async catalog(refresh = false, env: NodeJS.ProcessEnv = process.env): Promise<{
     plugins: MarketPlugin[];
@@ -166,7 +193,9 @@ export class PluginMarketService {
     }
     if (env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() !== "off") {
       try {
-        const document = await this.npmMarket.readIndexDocument(refresh, env);
+        const index = await this.npmMarket.readIndexDocument(refresh, env);
+        const document = await this.npmReleases.apply(index, { force: refresh, env });
+        await this.persistNpmReleases(env);
         const source: CatalogSource = {
           id: "official",
           label: catalogTitle(document) ?? "npm",
@@ -332,6 +361,99 @@ export class PluginMarketService {
       return this.finish(entry.id, installed.pending?.to ?? installed.version, [], installed);
     } finally {
       await rm(path.dirname(staged.directory), { recursive: true, force: true });
+    }
+  }
+
+  /** Checks installed official packages at most every 12 hours, then hot-loads aged app updates. */
+  private async refreshInstalledNpmReleases(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+    if (npmReleaseRefreshDisabled(env)) return;
+    try {
+      const index = await this.npmMarket.readIndexDocument(false, env);
+      const installed = await this.installedOfficialIds(index, env);
+      await this.npmReleases.apply(index, { ids: installed, env });
+      await this.persistNpmReleases(env);
+      await this.hotLoadNpmUpdates(env);
+    } catch (error) {
+      console.warn(
+        "regenic plugin market: npm version check failed",
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+
+  private async installedOfficialIds(index: unknown, env: NodeJS.ProcessEnv): Promise<string[]> {
+    const official = new Set(npmPackageIds(index));
+    const state = await this.plugins.managedState();
+    const installed = state.plugins as Record<string, PluginEntry>;
+    const ids = new Set<string>();
+    for (const [id, entry] of Object.entries(installed)) {
+      if (entry.uninstalled || entry.source?.type !== "npm" || entry.source.mode === "link") continue;
+      for (const key of [id, ...(entry.aliases ?? [])]) {
+        if (official.has(key)) ids.add(key);
+      }
+    }
+    return [...ids];
+  }
+
+  private npmReleaseCachePath(env: NodeJS.ProcessEnv): string | null {
+    const dir = this.plugins.managedPluginDirectory(env);
+    return dir ? path.join(dir, "npm-release-check.json") : null;
+  }
+
+  private async recallNpmReleases(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+    const file = this.npmReleaseCachePath(env);
+    if (!file) return;
+    try {
+      this.npmReleases.restore(JSON.parse(await readFile(file, "utf8")));
+    } catch {
+      // The first launch has no cache. The index remains the version list.
+    }
+  }
+
+  private async persistNpmReleases(env: NodeJS.ProcessEnv): Promise<void> {
+    const file = this.npmReleaseCachePath(env);
+    if (!file) return;
+    try {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, `${JSON.stringify(this.npmReleases.snapshot())}\n`);
+    } catch (error) {
+      console.warn(
+        "regenic plugin market: could not remember npm versions",
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+
+  private async hotLoadNpmUpdates(env: NodeJS.ProcessEnv): Promise<void> {
+    if (this.hotLoading) return;
+    this.hotLoading = true;
+    try {
+      const index = await this.npmMarket.readIndexDocument(false, env);
+      const document = await this.npmReleases.apply(index, { ids: [], env });
+      const catalog = officialPluginCatalog(document, {
+        id: "official",
+        label: catalogTitle(document) ?? "npm",
+        rank: "official",
+      });
+      const plugins = catalog.plugins.map((entry) => catalogPlugin(entry, this.plugins.deployment(env)));
+      const state = await this.plugins.managedState();
+      const installed = state.plugins as Record<string, PluginEntry>;
+      for (const [id, entry] of Object.entries(installed)) {
+        if (!entry.enabled || entry.uninstalled || entry.pending) continue;
+        if (entry.source?.type !== "npm" || entry.source.mode === "link") continue;
+        const item = plugins.find((plugin) => plugin.id === id || plugin.legacy_ids.includes(id));
+        const version = item ? selectHotNpmUpdate(entry.version, item.releases) : null;
+        if (!item || !version) continue;
+        await this.install(item.id, version, env).catch((error: unknown) => {
+          console.warn(
+            "regenic plugin market: could not load npm update",
+            item.id,
+            error instanceof Error ? error.message : error,
+          );
+        });
+      }
+    } finally {
+      this.hotLoading = false;
     }
   }
 
