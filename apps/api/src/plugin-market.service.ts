@@ -479,7 +479,7 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
           { kernel: manual, authoritative },
         )
         : null;
-      if (!item || !version) continue;
+      if (!item || !version || !this.npmReleases.hasLiveRelease(item.id, version)) continue;
       await this.install(item.id, version, env).catch((error: unknown) => {
         console.warn(
           "regenic plugin market: could not load npm update",

@@ -146,6 +146,28 @@ describe("npm market versions", () => {
     assert.deepEqual(plugin.versions.map((item) => (item as { version: string }).version), ["0.1.2"]);
     await refresh.apply(indexWith("0.1.2"), { now: () => 60_000, fetchImpl });
     assert.equal(calls, 1);
+    assert.equal(refresh.hasLiveRelease("@regenicapi/regenic-insights", "0.1.2"), false);
+  });
+
+  it("installs an indexed release only after npm has described that version", async () => {
+    const refresh = new NpmReleaseRefresh();
+    await refresh.apply(indexWith("0.1.2"), {
+      now: () => 0,
+      fetchImpl: async () => new Response("nope", { status: 503 }),
+    });
+    assert.equal(refresh.hasLiveRelease("@regenicapi/regenic-insights", "0.1.2"), false);
+    await refresh.apply(indexWith("0.1.2"), {
+      force: true,
+      now: () => 1_000,
+      fetchImpl: async () => Response.json(packument([appVersion("0.1.2", "观测统计")])),
+    });
+    assert.equal(refresh.hasLiveRelease("@regenicapi/regenic-insights", "0.1.2"), true);
+    await refresh.apply(indexWith("0.1.2"), {
+      force: true,
+      now: () => 2_000,
+      fetchImpl: async () => new Response("nope", { status: 503 }),
+    });
+    assert.equal(refresh.hasLiveRelease("@regenicapi/regenic-insights", "0.1.2"), true);
   });
 
   it("runs a later check after an in-flight install, including when that install fails", async () => {

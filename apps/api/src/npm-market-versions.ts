@@ -127,6 +127,13 @@ export class NpmReleaseRefresh {
     }
   }
 
+  /** True after npm has described this exact release. A failed check keeps the last success. */
+  hasLiveRelease(id: string, version: string): boolean {
+    const found = this.live.get(id);
+    if (!found) return false;
+    return found.versions.some((item) => text(item.version) === version);
+  }
+
   snapshot(): { packages: Record<string, unknown> } {
     const packages: Record<string, unknown> = {};
     for (const [id, item] of this.live) {
