@@ -1968,6 +1968,12 @@ export function ConsoleApp() {
     }));
   }, [engine]);
 
+  function openApps(): void {
+    setExtensionPage(null);
+    setPluginFocus(null);
+    setNav("plugins");
+  }
+
   return (
     <div
       ref={shellRef}
@@ -2028,7 +2034,7 @@ export function ConsoleApp() {
                   : ""}
               </span>
             </div>
-            <button type="button" className="ghost" onClick={() => setNav("engine")}>
+            <button type="button" className="ghost" onClick={openApps}>
               {t("chrome.connectorAlertAction")}
             </button>
           </div>
@@ -2127,7 +2133,7 @@ export function ConsoleApp() {
               setNav("search");
             }}
             onRevealFind={(hit) => selectedId ? revealFind(selectedId, hit) : Promise.resolve(false)}
-            onOpenConnections={() => setNav("engine")}
+            onOpenConnections={openApps}
           />
         ) : null}
         {!extensionPage && nav === "recipes" ? (
@@ -2183,7 +2189,7 @@ export function ConsoleApp() {
           </div>
         ) : null}
         {!extensionPage && nav === "status" ? (
-          <StatusPage status={shellStatus} onOpenConnections={() => setNav("engine")} />
+          <StatusPage status={shellStatus} onOpenConnections={openApps} />
         ) : null}
         {!extensionPage && nav === "plugins" ? (
           <PluginsPage

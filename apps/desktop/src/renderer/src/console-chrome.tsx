@@ -309,7 +309,7 @@ export function Sidebar({
           active={nav === "status"}
           embeddedPageActive={embeddedPageActive}
           onOpenStatus={() => onNav("status")}
-          onOpenConnections={() => onNav("engine")}
+          onOpenConnections={() => onNav("plugins")}
         />
         <NavItem
           label={t("nav.settings")}
