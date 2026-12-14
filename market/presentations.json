@@ -68,8 +68,8 @@
         "zh": "会使用 Regenic 中已有的活动与运行统计。"
       },
       "releaseSummaries": {
-        "en": "Dashboards stay visible while data is rebuilt.",
-        "zh": "重建数据时仍会显示看板标签和筛选。"
+        "en": "The app is now called Dashboards. The sidebar name comes from this package.",
+        "zh": "应用名称改为仪表盘。侧栏名称由本包的页面声明给出。"
       },
       "purpose": "board",
       "connectionMode": "none"

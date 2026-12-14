@@ -523,10 +523,10 @@
       "kind": "app",
       "purpose": "board",
       "connection_mode": "none",
-      "name": "观测统计",
+      "name": "仪表盘",
       "names": {
-        "en": "Insights",
-        "zh": "观测统计"
+        "en": "Dashboards",
+        "zh": "仪表盘"
       },
       "publisher": {
         "id": "regenic",
@@ -564,10 +564,42 @@
         "dashboard",
         "insights",
         "regenic-plugin",
-        "统计"
+        "仪表盘"
       ],
       "homepage": "https://github.com/regenic-ai/regenic-insights#readme",
       "versions": [
+        {
+          "version": "0.1.3",
+          "published_at": "2026-12-14T02:30:04.278Z",
+          "channel": "stable",
+          "engines": {
+            "regenic": "1.0",
+            "page_bridge": "1",
+            "extension_protocol": "1"
+          },
+          "restart": "none",
+          "changelog_md": "- 应用名称改为仪表盘。侧栏名称由本包的页面声明给出，内核不写这个名字。",
+          "permissions": [
+            "events:read",
+            "network:loopback"
+          ],
+          "data_version": 1,
+          "integrity": "sha512-lLMm0VDvnSDAl4MMEduSm8sLQxJtS80dtSpXb+lduxexhkhnXzcT+tuFQcM5ixHAUZCBcSaNLwPt3mCCtuHKbA==",
+          "registry": "npm",
+          "contributes": {
+            "pages": [
+              {
+                "id": "main",
+                "nav_label": "仪表盘",
+                "path": "/"
+              }
+            ]
+          },
+          "summaries": {
+            "en": "The app is now called Dashboards. The sidebar name comes from this package.",
+            "zh": "应用名称改为仪表盘。侧栏名称由本包的页面声明给出。"
+          }
+        },
         {
           "version": "0.1.2",
           "published_at": "2026-12-12T03:58:47.725Z",
@@ -594,10 +626,6 @@
                 "path": "/"
               }
             ]
-          },
-          "summaries": {
-            "en": "Dashboards stay visible while data is rebuilt.",
-            "zh": "重建数据时仍会显示看板标签和筛选。"
           }
         },
         {
