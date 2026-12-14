@@ -1139,6 +1139,33 @@ describe("conversation attribute change recipes", () => {
     assert.equal(pages, 2);
   });
 
+  it("keeps the try list on the chats it read when the count moves", async (t) => {
+    const filter = {
+      version: 1,
+      root: {
+        kind: "predicate",
+        key: "status",
+        field_type: "enum",
+        operator: "eq",
+        value: "open",
+      },
+    };
+    const f = await fixture(t);
+    await f.ingest("one", {
+      scopeId: "alpha",
+      scopeName: "Alpha review",
+      conversationAttributes: { status: "open" },
+    });
+    f.authority.countInboxSweep = async () => 40;
+    const preview = await f.service.previewConversationAttributeMatch({
+      match: { source: "test-chat", attribute_filter: filter },
+      trigger_kind: "attribute_change",
+    });
+    assert.equal(preview.count, 1);
+    assert.deepEqual(preview.thread_ids, ["test-chat:alpha"]);
+    assert.equal(preview.thread_ids_complete, true);
+  });
+
   it("counts a repeated sweep row once", async (t) => {
     const filter = {
       version: 1,

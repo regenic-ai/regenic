@@ -961,11 +961,14 @@ export class PersonalWorkService implements OnModuleDestroy {
       if (walk.stuck) {
         throw new Error("Inbox sweep page did not advance");
       }
+      // The walk is what the try list will offer. The count above can move
+      // while chats sync, and a mismatch was opening every chat in the source.
+      const sawEveryRow = walk.complete || threadIds.length === count;
       return {
-        count,
+        count: sawEveryRow ? threadIds.length : count,
         sample_ids: threadIds.slice(0, 3),
         thread_ids: threadIds,
-        thread_ids_complete: threadIds.length === count,
+        thread_ids_complete: sawEveryRow,
       };
     }
     const prefs = new Map(
