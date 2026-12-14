@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   NPM_RELEASE_REFRESH_MS,
   NpmReleaseRefresh,
+  runAfterSettled,
   selectNpmUpdate,
 } from "../src/npm-market-versions.ts";
 
@@ -113,6 +114,28 @@ describe("npm market versions", () => {
     assert.deepEqual(plugin.versions.map((item) => (item as { version: string }).version), ["0.1.2"]);
     await refresh.apply(indexWith("0.1.2"), { now: () => 60_000, fetchImpl });
     assert.equal(calls, 1);
+  });
+
+  it("runs a later check after an in-flight install, including when that install fails", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const seen: string[] = [];
+    const first = runAfterSettled(Promise.resolve(), async () => {
+      seen.push("auto");
+      await gate;
+      throw new Error("install failed");
+    });
+    const tail = first.then(() => undefined, () => undefined);
+    const second = runAfterSettled(tail, async () => {
+      seen.push("manual");
+    });
+    await Promise.resolve();
+    assert.deepEqual(seen, ["auto"]);
+    release();
+    await second;
+    assert.deepEqual(seen, ["auto", "manual"]);
   });
 
   it("installs a newer release immediately, and a kernel restart only when allowed", () => {

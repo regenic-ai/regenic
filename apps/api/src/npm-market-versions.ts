@@ -39,6 +39,11 @@ export function npmReleaseRefreshDisabled(env: NodeJS.ProcessEnv = process.env):
     || env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() === "off";
 }
 
+/** Runs `work` after `previous` settles, including when `previous` failed. */
+export function runAfterSettled<T>(previous: Promise<void>, work: () => Promise<T>): Promise<T> {
+  return previous.then(work, work);
+}
+
 /**
  * Newest compatible release to install.
  * A kernel-restart release is included only when the user asked to check.

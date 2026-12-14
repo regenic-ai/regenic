@@ -37,6 +37,7 @@ import {
   NpmReleaseRefresh,
   npmPackageIds,
   npmReleaseRefreshDisabled,
+  runAfterSettled,
   selectNpmUpdate,
 } from "./npm-market-versions";
 import { PersonalPluginService } from "./personal-plugin.service";
@@ -153,7 +154,7 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
   private readonly marketEntries = new Map<string, CatalogPlugin>();
   private readonly npmReleases = new NpmReleaseRefresh();
   private releaseTimer: ReturnType<typeof setInterval> | undefined;
-  private hotLoading = false;
+  private hotLoadTail: Promise<void> = Promise.resolve();
   constructor(
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
@@ -427,36 +428,36 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async hotLoadNpmUpdates(env: NodeJS.ProcessEnv, manual: boolean): Promise<void> {
-    if (this.hotLoading) return;
-    this.hotLoading = true;
-    try {
-      const index = await this.npmMarket.readIndexDocument(false, env);
-      const document = await this.npmReleases.apply(index, { ids: [], env });
-      const catalog = officialPluginCatalog(document, {
-        id: "official",
-        label: catalogTitle(document) ?? "npm",
-        rank: "official",
+  private hotLoadNpmUpdates(env: NodeJS.ProcessEnv, manual: boolean): Promise<void> {
+    const run = runAfterSettled(this.hotLoadTail, () => this.installReadyNpmUpdates(env, manual));
+    this.hotLoadTail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private async installReadyNpmUpdates(env: NodeJS.ProcessEnv, manual: boolean): Promise<void> {
+    const index = await this.npmMarket.readIndexDocument(false, env);
+    const document = await this.npmReleases.apply(index, { ids: [], env });
+    const catalog = officialPluginCatalog(document, {
+      id: "official",
+      label: catalogTitle(document) ?? "npm",
+      rank: "official",
+    });
+    const plugins = catalog.plugins.map((entry) => catalogPlugin(entry, this.plugins.deployment(env)));
+    const state = await this.plugins.managedState();
+    const installed = state.plugins as Record<string, PluginEntry>;
+    for (const [id, entry] of Object.entries(installed)) {
+      if (entry.uninstalled || entry.pending) continue;
+      if (entry.source?.type !== "npm" || entry.source.mode === "link") continue;
+      const item = plugins.find((plugin) => plugin.id === id || plugin.legacy_ids.includes(id));
+      const version = item ? selectNpmUpdate(entry.version, item.releases, { kernel: manual }) : null;
+      if (!item || !version) continue;
+      await this.install(item.id, version, env).catch((error: unknown) => {
+        console.warn(
+          "regenic plugin market: could not load npm update",
+          item.id,
+          error instanceof Error ? error.message : error,
+        );
       });
-      const plugins = catalog.plugins.map((entry) => catalogPlugin(entry, this.plugins.deployment(env)));
-      const state = await this.plugins.managedState();
-      const installed = state.plugins as Record<string, PluginEntry>;
-      for (const [id, entry] of Object.entries(installed)) {
-        if (entry.uninstalled || entry.pending) continue;
-        if (entry.source?.type !== "npm" || entry.source.mode === "link") continue;
-        const item = plugins.find((plugin) => plugin.id === id || plugin.legacy_ids.includes(id));
-        const version = item ? selectNpmUpdate(entry.version, item.releases, { kernel: manual }) : null;
-        if (!item || !version) continue;
-        await this.install(item.id, version, env).catch((error: unknown) => {
-          console.warn(
-            "regenic plugin market: could not load npm update",
-            item.id,
-            error instanceof Error ? error.message : error,
-          );
-        });
-      }
-    } finally {
-      this.hotLoading = false;
     }
   }
 
