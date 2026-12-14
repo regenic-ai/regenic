@@ -179,7 +179,6 @@ export function PluginsPage({
   const [historyRow, setHistoryRow] = useState<Row | null>(null);
   const appliedFocus = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const autoEnable = useRef(false);
 
   const reload = useCallback(async (refresh = false) => {
     const [nextCatalog, nextState] = await Promise.all([
@@ -412,7 +411,6 @@ export function PluginsPage({
         runtimeReady,
       })) {
         setAddFlow({ step: "working", row, message: t("plugins.restarting") });
-        autoEnable.current = true;
         await restartKernel();
         types = await waitForRuntime(row, true);
         appPage = row.kind === "app"
@@ -534,7 +532,6 @@ export function PluginsPage({
       await reloadPlugins().catch(() => undefined);
       const stateNow = await fetchPluginState();
       if (needsRestart || (stateNow.restart_required ?? []).length > 0) {
-        autoEnable.current = true;
         await restartKernel();
         await waitUntil(async () => {
           try {
@@ -596,13 +593,6 @@ export function PluginsPage({
       setBusy(null);
     }
   }
-
-  useEffect(() => {
-    if (autoEnable.current || loading || addFlow || busy) return;
-    if (!state?.available || (state.restart_required ?? []).length === 0) return;
-    autoEnable.current = true;
-    void enablePending(false);
-  }, [addFlow, busy, loading, state]);
 
   function rowFixKind(row: Row) {
     const types = row.entry?.runtime?.connector_types ?? [];

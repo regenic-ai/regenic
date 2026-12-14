@@ -39,7 +39,6 @@ import {
   npmReleaseRefreshDisabled,
   selectNpmUpdate,
 } from "./npm-market-versions";
-import { pullStatus } from "./personal-pull-status";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
@@ -442,12 +441,11 @@ export class PluginMarketService implements OnModuleInit, OnModuleDestroy {
       const plugins = catalog.plugins.map((entry) => catalogPlugin(entry, this.plugins.deployment(env)));
       const state = await this.plugins.managedState();
       const installed = state.plugins as Record<string, PluginEntry>;
-      const kernelIdle = manual || pullStatus.phase !== "pulling";
       for (const [id, entry] of Object.entries(installed)) {
         if (entry.uninstalled || entry.pending) continue;
         if (entry.source?.type !== "npm" || entry.source.mode === "link") continue;
         const item = plugins.find((plugin) => plugin.id === id || plugin.legacy_ids.includes(id));
-        const version = item ? selectNpmUpdate(entry.version, item.releases, { kernel: kernelIdle }) : null;
+        const version = item ? selectNpmUpdate(entry.version, item.releases, { kernel: manual }) : null;
         if (!item || !version) continue;
         await this.install(item.id, version, env).catch((error: unknown) => {
           console.warn(

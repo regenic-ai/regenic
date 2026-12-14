@@ -41,8 +41,8 @@ export function npmReleaseRefreshDisabled(env: NodeJS.ProcessEnv = process.env):
 
 /**
  * Newest compatible release to install.
- * A kernel-restart release is included only when the caller is allowed to swap it:
- * the plugin is idle, the app is starting, or the user asked to check now.
+ * A kernel-restart release is included only when the user asked to check.
+ * A quiet inbox is not an idle kernel, so scheduled checks leave those updates for the banner.
  */
 export function selectNpmUpdate(
   installedVersion: string,
