@@ -186,11 +186,18 @@ describe("npm market versions", () => {
       kind: "connector",
       restart: "none",
     }]), null);
-    assert.equal(chooseNpmUpdate("0.1.2", { ...installed, kind: "connector" }, [{
+    const connectorRestart = {
       ...hot,
       kind: "connector",
       restart: "none",
-    }], { kernel: true }), "0.1.3");
+    };
+    const connector = { ...installed, kind: "connector" };
+    assert.equal(chooseNpmUpdate("0.1.2", connector, [connectorRestart], { kernel: true }), "0.1.3");
+    assert.equal(chooseNpmUpdate("0.1.2", connector, [{ ...connectorRestart, data_version: 2 }], { kernel: true }), null);
+    assert.equal(chooseNpmUpdate("0.1.2", connector, [{ ...connectorRestart, rollback: "backup_required" as const }], { kernel: true }), null);
+    assert.equal(chooseNpmUpdate("0.1.2", connector, [{ ...connectorRestart, permissions: ["events:read", "secrets"] }], { kernel: true }), null);
+    assert.equal(chooseNpmUpdate("0.1.2", connector, [{ ...connectorRestart, plugin_dependencies: ["@regenicapi/other"] }], { kernel: true }), null);
+    assert.equal(chooseNpmUpdate("0.1.2", connector, [connectorRestart], { kernel: true, authoritative: true }), null);
   });
 
   it("records rollback and does not advertise a hot restart for a connector", async () => {

@@ -70,7 +70,9 @@ export function selectNpmUpdate(
  * Version to install now.
  * Scheduled checks use the restart the kernel will actually require, then the
  * same refusal rules as `plugins update --all`. A check the user started may
- * stage a kernel restart.
+ * stage a kernel restart. It still refuses a data migration, a new permission,
+ * a rollback that needs confirmation, a new plugin dependency, or an
+ * authoritative manifest.
  */
 export function chooseNpmUpdate(
   installedVersion: string,
@@ -83,7 +85,7 @@ export function chooseNpmUpdate(
     restart: effectiveRestart(release.kind ?? installed.kind ?? "connector", release.restart ?? undefined),
   }));
   const version = selectNpmUpdate(installedVersion, normalized, { kernel: options.kernel });
-  if (!version || options.kernel === true) return version;
+  if (!version) return null;
   const chosen = normalized.find((release) => release.version === version);
   if (!chosen) return null;
   const decision = autoUpdateDecision(
@@ -98,7 +100,7 @@ export function chooseNpmUpdate(
       plugin_dependencies: chosen.plugin_dependencies,
     },
     {
-      policy: options.authoritative ? "prompt" : "no_restart",
+      policy: options.kernel === true ? "all" : "no_restart",
       authoritative: options.authoritative === true,
     },
   );
