@@ -85,7 +85,7 @@ The UTF-8 JSON index uses format `2`. Each plugin has an `id`, `kind`, and `vers
 
 ## Configure market discovery
 
-The official app list is `market/connectors.txt` in this repository. The Apps page asks npm for the versions, publish times, and integrity of those packages, and caches the result on the machine for 15 minutes. Refresh skips the cache. When npm is unavailable, the page shows the last successful result and says it could not refresh. Before any successful read, it uses the committed `market/connectors.json` as an offline seed and marks that list as not the current market. Install checks the downloaded package against the integrity from that same npm read.
+The official app list is `market/connectors.txt` in this repository. The Apps page asks npm for the versions, publish times, and integrity of those packages, and caches the result on the machine for 15 minutes. Refresh skips the cache. When npm is unavailable, the page shows the last successful result and says it could not refresh. When one package cannot be read, the other apps stay on their current versions and only that package is marked. Before any successful read, it uses the committed `market/connectors.json` as an offline seed and marks that list as not the current market. Install checks the downloaded package against the integrity from that same npm read.
 
 Pull requests check that the allowlist and the offline seed name the same packages and that the market copy is complete. A daily job checks that those packages are still on npm and are still Regenic plugins.
 

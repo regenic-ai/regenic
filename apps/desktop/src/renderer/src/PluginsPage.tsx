@@ -39,6 +39,7 @@ import {
   latestReleaseSummary,
   localizedAppList,
   marketListNotice,
+  staleMarketNames,
   localizedAppText,
   localizedReleaseSummaries,
   orderedConnectorTypes,
@@ -225,7 +226,9 @@ export function PluginsPage({
     return () => window.removeEventListener("mousedown", close);
   }, [menuId]);
 
-  const marketNotice = marketListNotice(catalog.sources);
+  const officialError = catalog.sources.some((source) => source.type === "npm" && !source.path && source.error);
+  const marketNotice = marketListNotice(catalog.freshness, officialError);
+  const staleNames = staleMarketNames(catalog.plugins, catalog.stale_ids ?? [], locale.startsWith("zh") ? "、" : ", ");
   const rows = useMemo(() => buildRows(catalog.plugins, state?.plugins ?? {}, locale), [catalog, state, locale]);
   const counts = useMemo(() => ({
     mine: rows.filter((row) => row.added).length,
@@ -788,7 +791,11 @@ export function PluginsPage({
           className={marketNotice === "unavailable" ? "plugins-notice error" : "plugins-notice plugins-banner"}
           role={marketNotice === "unavailable" ? "alert" : "status"}
         >
-          <p>{marketNotice === "stale" ? t("plugins.marketStale") : t("plugins.unavailable")}</p>
+          <p>{marketNotice === "partial"
+            ? t("plugins.marketStalePartial", { names: staleNames })
+            : marketNotice === "stale"
+              ? t("plugins.marketStale")
+              : t("plugins.unavailable")}</p>
           <div className="plugins-banner-actions">
             <button
               type="button"

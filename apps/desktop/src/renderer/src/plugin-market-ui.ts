@@ -11,16 +11,24 @@ export type PrimaryAction =
   | "incompatible"
   | "blocked";
 
-/** `cached` and `seed` are saved lists, not a current npm result. */
+/** Whole-list fallback, one stale app, or no list at all. */
 export function marketListNotice(
-  sources: Array<{ type?: string; path?: string; error?: string; freshness?: string }>,
-): "stale" | "unavailable" | null {
-  const official = sources.find((source) => source.freshness)
-    ?? sources.find((source) => source.type === "npm" && !source.path);
-  if (!official) return null;
-  if (official.freshness === "cached" || official.freshness === "seed") return "stale";
-  if (official.error) return "unavailable";
+  freshness?: string,
+  officialError = false,
+): "stale" | "partial" | "unavailable" | null {
+  if (freshness === "mixed") return "partial";
+  if (freshness === "cached" || freshness === "seed") return "stale";
+  if (officialError) return "unavailable";
   return null;
+}
+
+export function staleMarketNames(
+  plugins: Array<{ id: string; name: string }>,
+  staleIds: readonly string[],
+  separator: string,
+): string {
+  const names = new Map(plugins.map((plugin) => [plugin.id, plugin.name]));
+  return staleIds.map((id) => names.get(id) || id).join(separator);
 }
 
 export function appPurpose(input: {

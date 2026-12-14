@@ -152,6 +152,8 @@ export class PluginMarketService {
   async catalog(refresh = false, env: NodeJS.ProcessEnv = process.env): Promise<{
     plugins: MarketPlugin[];
     sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }>;
+    freshness?: MarketFreshness;
+    stale_ids?: string[];
   }> {
     const seen = new Set<string>();
     const plugins: MarketPlugin[] = [];
@@ -164,16 +166,20 @@ export class PluginMarketService {
     for (const config of (await this.readSources(env)).markets ?? []) {
       await this.loadMarket(config, "user", catalogs, sources);
     }
+    let officialFreshness: MarketFreshness | undefined;
+    let officialStaleIds: string[] | undefined;
     if (env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() !== "off") {
       try {
         const document = await this.npmMarket.readIndexDocument(refresh, env);
+        officialFreshness = this.npmMarket.freshness;
+        officialStaleIds = this.npmMarket.staleIds;
         const source: CatalogSource = {
           id: "official",
           label: catalogTitle(document) ?? "npm",
           rank: "official",
         };
         catalogs.push(officialPluginCatalog(document, source));
-        sources.push({ type: "npm", label: source.label, freshness: this.npmMarket.freshness });
+        sources.push({ type: "npm", label: source.label, freshness: officialFreshness });
       } catch (error) {
         sources.push({
           type: "npm",
@@ -202,7 +208,11 @@ export class PluginMarketService {
         }
       }
     }
-    return { plugins, sources };
+    return {
+      plugins,
+      sources,
+      ...(officialFreshness ? { freshness: officialFreshness, stale_ids: officialStaleIds ?? [] } : {}),
+    };
   }
 
   async state(env: NodeJS.ProcessEnv = process.env) {

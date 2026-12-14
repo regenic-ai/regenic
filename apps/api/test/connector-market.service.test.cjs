@@ -42,12 +42,12 @@ function jsonResponse(value, status = 200) {
 
 const demoIntegrity = `sha512-${Buffer.alloc(64, 7).toString("base64")}`;
 
-function demoPackument(version = "1.2.3") {
+function demoPackument(version = "1.2.3", name = "@regenic/connector-demo") {
   return {
-    name: "@regenic/connector-demo",
+    name,
     versions: {
       [version]: {
-        name: "@regenic/connector-demo",
+        name,
         version,
         description: "Demo connector",
         regenic: {
@@ -73,13 +73,39 @@ function demoPackument(version = "1.2.3") {
   };
 }
 
-function tempMarket(seed) {
+function tempMarket(seed, packages = "@regenic/connector-demo\n") {
   const root = mkdtempSync(path.join(tmpdir(), "regenic-market-"));
   const dir = path.join(root, "market");
   mkdirSync(dir);
-  writeFileSync(path.join(dir, "connectors.txt"), "@regenic/connector-demo\n");
+  writeFileSync(path.join(dir, "connectors.txt"), packages);
   if (seed) writeFileSync(path.join(dir, "connectors.json"), JSON.stringify(seed));
   return root;
+}
+
+function savedPlugin(id) {
+  return {
+    format: 2,
+    title: "Regenic Connectors",
+    plugins: [{
+      id,
+      kind: "connector",
+      name: "Saved",
+      purpose: "chat",
+      connection_mode: "any",
+      publisher: { id: "regenic", name: "Regenic", official: true },
+      summary: "saved",
+      versions: [{
+        version: "0.1.0",
+        published_at: "2026-01-01T00:00:00.000Z",
+        channel: "stable",
+        engines: { connector_protocol: "1.0" },
+        restart: "restart_kernel",
+        integrity: demoIntegrity,
+        registry: "npm",
+        contributes: { drivers: ["savedDriver"], executors: [] },
+      }],
+    }],
+  };
 }
 
 describe("ConnectorMarketService", () => {
@@ -111,6 +137,75 @@ describe("ConnectorMarketService", () => {
       assert.equal(market.connectors[0].name, "@regenic/connector-demo");
       assert.equal(market.connectors[0].versions[0].version, "9.9.9");
       assert.equal(market.connectors[0].versions[0].integrity, demoIntegrity);
+      assert.deepEqual(market.stale_ids, []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the other apps when one npm package fails", async () => {
+    const failed = "@regenic/connector-other";
+    const root = tempMarket(savedPlugin(failed), "@regenic/connector-demo\n@regenic/connector-other\n");
+    const service = new ConnectorMarketService();
+    try {
+      const market = await service.getMarket(false, { REGENIC_REPO_ROOT: root }, async (url) => {
+        if (String(url).includes("connector-other")) throw new Error("registry down");
+        return jsonResponse(demoPackument("9.9.9"));
+      });
+      assert.equal(market.freshness, "mixed");
+      assert.deepEqual(market.stale_ids, [failed]);
+      assert.deepEqual(
+        market.connectors.map((connector) => [connector.name, connector.versions[0].version]),
+        [["@regenic/connector-demo", "9.9.9"], [failed, "0.1.0"]],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the allowlist and package metadata without a local market directory", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "regenic-empty-"));
+    const service = new ConnectorMarketService();
+    const requested = [];
+    try {
+      const market = await service.getMarket(false, { REGENIC_REPO_ROOT: root }, async (url) => {
+        const href = typeof url === "string" ? url : url.href;
+        requested.push(href);
+        if (href.endsWith("/market/connectors.txt")) {
+          return new Response("@regenic/connector-demo\n");
+        }
+        return jsonResponse(demoPackument("3.0.0"));
+      });
+      assert.equal(requested[0], "https://raw.githubusercontent.com/regenic-ai/regenic/main/market/connectors.txt");
+      assert.equal(market.freshness, "live");
+      assert.equal(market.connectors[0].versions[0].version, "3.0.0");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("asks npm for every allowlisted package at the same time", async () => {
+    const root = tempMarket(undefined, "@regenic/connector-demo\n@regenic/connector-other\n");
+    const service = new ConnectorMarketService();
+    let started = 0;
+    let release;
+    const bothStarted = new Promise((resolve) => {
+      release = resolve;
+    });
+    try {
+      const market = await Promise.race([
+        service.getMarket(false, { REGENIC_REPO_ROOT: root }, async (url) => {
+          started += 1;
+          if (started === 2) release();
+          await bothStarted;
+          const name = String(url).includes("connector-other")
+            ? "@regenic/connector-other"
+            : "@regenic/connector-demo";
+          return jsonResponse(demoPackument("1.0.0", name));
+        }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("packages were read one by one")), 500)),
+      ]);
+      assert.equal(market.connectors.length, 2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

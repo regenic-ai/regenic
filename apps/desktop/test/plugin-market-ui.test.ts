@@ -8,6 +8,7 @@ import {
   friendlyActionError,
   hasMarketUpdate,
   marketListNotice,
+  staleMarketNames,
   isAdded,
   isDevLinked,
   latestReleaseSummary,
@@ -22,11 +23,16 @@ import {
 
 describe("market updates", () => {
   it("marks a saved official list as not the current npm result", () => {
-    assert.equal(marketListNotice([{ type: "npm", freshness: "live" }]), null);
-    assert.equal(marketListNotice([{ type: "npm", freshness: "cached" }]), "stale");
-    assert.equal(marketListNotice([{ type: "npm", freshness: "seed" }]), "stale");
-    assert.equal(marketListNotice([{ type: "npm", error: "npm unavailable" }]), "unavailable");
-    assert.equal(marketListNotice([{ type: "npm", path: "https://example.test/market.json", error: "down" }]), null);
+    assert.equal(marketListNotice("live"), null);
+    assert.equal(marketListNotice("cached"), "stale");
+    assert.equal(marketListNotice("seed"), "stale");
+    assert.equal(marketListNotice("mixed"), "partial");
+    assert.equal(marketListNotice(undefined, true), "unavailable");
+    assert.equal(staleMarketNames(
+      [{ id: "@regenicapi/cursor-connector", name: "Cursor" }],
+      ["@regenicapi/cursor-connector", "@regenicapi/missing"],
+      "、",
+    ), "Cursor、@regenicapi/missing");
   });
 
   it("keeps a newer catalog release visible", () => {
