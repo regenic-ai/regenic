@@ -700,7 +700,9 @@ export interface CatalogPlugin {
 
 export interface PluginCatalog {
   plugins: CatalogPlugin[];
-  sources: Array<{ type: string; label: string; path?: string; error?: string }>;
+  sources: Array<{ type: string; label: string; path?: string; error?: string; freshness?: "live" | "cached" | "seed" | "mixed" }>;
+  freshness?: "live" | "cached" | "seed" | "mixed";
+  stale_ids?: string[];
 }
 
 export interface PluginInstallResult {
@@ -746,6 +748,8 @@ export async function fetchPluginCatalog(refresh = false): Promise<PluginCatalog
   return {
     plugins: Array.isArray(body.plugins) ? body.plugins : [],
     sources: Array.isArray(body.sources) ? body.sources : [],
+    freshness: body.freshness,
+    stale_ids: Array.isArray(body.stale_ids) ? body.stale_ids.filter((id) => typeof id === "string") : [],
   };
 }
 

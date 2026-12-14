@@ -47,6 +47,7 @@ export async function generateMarketIndex({
   fetchImpl = fetch,
   changelogs,
   presentations = {},
+  includeReleaseNotes = true,
 }) {
   if (typeof title !== "string" || title.trim().length === 0) {
     throw new Error("Market title is required");
@@ -83,26 +84,27 @@ export async function generateMarketIndex({
     for (const [version, manifest] of Object.entries(packument.versions)) {
       const releaseKind = marketKind(manifest);
       if (!releaseKind) continue;
+      const publishedAt = packument.time?.[version];
+      const usable = usableRelease(
+        name,
+        version,
+        manifest,
+        publishedAt,
+        sha512Integrity(manifest.dist?.integrity),
+      );
+      if (usable.defect) {
+        console.warn(`regenic connector market: skipping ${name}@${version}: ${usable.defect}`);
+        continue;
+      }
+      const { publishedAt: published, integrity } = usable;
       if (kind && kind !== releaseKind) {
         throw new Error(`${name}@${version} changes plugin kind from ${kind} to ${releaseKind}`);
       }
       kind = releaseKind;
-      const publishedAt = packument.time?.[version];
-      const integrity = sha512Integrity(manifest.dist?.integrity);
-      if (manifest.name !== name || manifest.version !== version) {
-        throw new Error(`npm metadata for ${name}@${version} has a mismatched package identity`);
-      }
-      if (!SEMVER.test(version)) {
-        throw new Error(`${name}@${version} is not an exact SemVer version`);
-      }
-      if (typeof publishedAt !== "string" || !Number.isFinite(Date.parse(publishedAt))) {
-        throw new Error(`${name}@${version} has no valid npm publish time`);
-      }
-      if (integrity === undefined) {
-        throw new Error(`${name}@${version} has no valid SHA-512 npm integrity`);
-      }
-      const notes = await releaseNotes(name, version, manifest, changelogs, fetchImpl);
-      if (!notes) {
+      const notes = includeReleaseNotes
+        ? await releaseNotes(name, version, manifest, changelogs, fetchImpl)
+        : "";
+      if (includeReleaseNotes && !notes) {
         throw new Error(`${name}: CHANGELOG has no section for ${version}`);
       }
       const permissions = Array.isArray(manifest.regenic.permissions)
@@ -111,7 +113,7 @@ export async function generateMarketIndex({
       const releaseSummaries = localizedText(manifest.regenic.releaseSummaries);
       const common = {
         version,
-        published_at: new Date(publishedAt).toISOString(),
+        published_at: new Date(published).toISOString(),
         channel: version.includes("-") ? "beta" : "stable",
       };
       releases.push(releaseKind === "app"
@@ -153,7 +155,8 @@ export async function generateMarketIndex({
       throw new Error(`${name} has no published Regenic plugin releases`);
     }
 
-    const latest = packument.versions[releases[0].version];
+    const featured = featuredRelease(releases);
+    const latest = packument.versions[featured.version];
     const presentationOverride = isRecord(presentations[name]) ? presentations[name] : {};
     const presentation = { ...latest, ...presentationOverride };
     const presentationRegenic = {
@@ -167,7 +170,9 @@ export async function generateMarketIndex({
     const summaries = localizedText(presentationRegenic.summaries);
     const capabilities = localizedLists(presentationRegenic.capabilities);
     const dataUse = localizedText(presentationRegenic.dataUse);
-    const presentedReleaseSummaries = localizedText(presentationRegenic.releaseSummaries);
+    const presentedReleaseSummaries = localizedText(
+      isRecord(presentationOverride.regenic) ? presentationOverride.regenic.releaseSummaries : undefined,
+    );
     if (releases[0] && Object.keys(presentedReleaseSummaries).length > 0) {
       releases[0] = { ...releases[0], summaries: presentedReleaseSummaries };
     }
@@ -378,6 +383,38 @@ function isMarketConnector(value) {
       || value.regenic.contributes.executors.every(
         (item) => typeof item === "string" && item.trim(),
       ));
+}
+
+function usableRelease(name, version, manifest, publishedAt, integrity) {
+  if (manifest.name !== name || manifest.version !== version) {
+    return { defect: `npm metadata for ${name}@${version} has a mismatched package identity` };
+  }
+  if (!SEMVER.test(version)) return { defect: `${name}@${version} is not an exact SemVer version` };
+  if (typeof publishedAt !== "string" || !Number.isFinite(Date.parse(publishedAt))) {
+    return { defect: `${name}@${version} has no valid npm publish time` };
+  }
+  if (integrity === undefined) return { defect: `${name}@${version} has no valid SHA-512 npm integrity` };
+  return { publishedAt, integrity };
+}
+
+/** Newest stable release. A beta is the card only when the package has no stable release. */
+function featuredRelease(releases) {
+  const ranked = [...releases].sort((left, right) => compareSemver(right.version, left.version));
+  return ranked.find((release) => release.channel === "stable") ?? ranked[0];
+}
+
+function compareSemver(left, right) {
+  const parse = (value) => value.split("-")[0].split(".").map((part) => Number(part) || 0);
+  const a = parse(left);
+  const b = parse(right);
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const diff = (a[index] ?? 0) - (b[index] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  const aPre = left.includes("-");
+  const bPre = right.includes("-");
+  if (aPre !== bPre) return aPre ? -1 : 1;
+  return left.localeCompare(right);
 }
 
 function sha512Integrity(value) {

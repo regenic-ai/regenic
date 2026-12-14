@@ -266,6 +266,21 @@ describe("connector market index generator", () => {
     }]);
   });
 
+  it("lists versions from the packument without downloading release notes", async () => {
+    const index = await generateMarketIndex({
+      packages: ["@regenic/connector-demo"],
+      title: "Demo",
+      includeReleaseNotes: false,
+      fetchImpl: async (url) => {
+        assert.equal(url.href, "https://registry.npmjs.org/%40regenic%2Fconnector-demo");
+        return Response.json(packument);
+      },
+    });
+    assert.equal(index.plugins[0].versions[0].version, "1.1.0-beta.1");
+    assert.equal(index.plugins[0].versions[0].changelog_md, "");
+    assert.equal(index.plugins[0].versions[0].integrity, integrityTwo);
+  });
+
   it("does not request npm's abbreviated metadata representation", async () => {
     const index = await generateMarketIndex({
       packages: ["@regenic/connector-demo"],
@@ -307,27 +322,42 @@ describe("connector market index generator", () => {
     );
   });
 
-  it("fails closed on invalid package versions or non-SHA-512 integrity", async () => {
+  it("skips an unusable historical release and describes the package from the stable release", async () => {
+    const broken = structuredClone(packument);
+    broken.versions["0.9.0"] = {
+      ...broken.versions["1.0.0"],
+      version: "0.9.0",
+      description: "Broken",
+      dist: { integrity: "sha1-legacy" },
+    };
+    broken.versions["0.9.0"].name = "another-package";
+    broken.time["0.9.0"] = "2025-12-01T00:00:00.000Z";
+    broken.versions["1.0.0"].description = "Stable connector";
+    broken.versions["1.1.0-beta.1"].description = "Beta connector";
+    const index = await generateMarketIndex({
+      packages: ["@regenic/connector-demo"],
+      title: "Demo",
+      changelogs,
+      fetchImpl: async () => Response.json(broken),
+    });
+    assert.equal(index.plugins[0].summary, "Stable connector");
+    assert.deepEqual(
+      index.plugins[0].versions.map((item) => item.version),
+      ["1.1.0-beta.1", "1.0.0"],
+    );
+  });
+
+  it("fails closed when no release can be installed or release notes are missing", async () => {
     const invalidVersion = structuredClone(packument);
     invalidVersion.versions["1.0.0"].dist.integrity = "sha1-legacy";
+    invalidVersion.versions["1.1.0-beta.1"].dist.integrity = "sha1-legacy";
     await assert.rejects(
       generateMarketIndex({
         packages: ["@regenic/connector-demo"],
         title: "Demo",
         fetchImpl: async () => Response.json(invalidVersion),
       }),
-      /valid SHA-512/u,
-    );
-
-    const mismatchedPackage = structuredClone(packument);
-    mismatchedPackage.versions["1.0.0"].name = "another-package";
-    await assert.rejects(
-      generateMarketIndex({
-        packages: ["@regenic/connector-demo"],
-        title: "Demo",
-        fetchImpl: async () => Response.json(mismatchedPackage),
-      }),
-      /mismatched package identity/u,
+      /no published Regenic plugin releases/u,
     );
     await assert.rejects(
       generateMarketIndex({

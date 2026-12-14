@@ -29,7 +29,7 @@ import {
   type PluginEntry,
 } from "@regenic/plugin-manager";
 
-import { ConnectorMarketService } from "./connector-market.service";
+import { ConnectorMarketService, type MarketFreshness } from "./connector-market.service";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
@@ -151,11 +151,13 @@ export class PluginMarketService {
 
   async catalog(refresh = false, env: NodeJS.ProcessEnv = process.env): Promise<{
     plugins: MarketPlugin[];
-    sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string }>;
+    sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }>;
+    freshness?: MarketFreshness;
+    stale_ids?: string[];
   }> {
     const seen = new Set<string>();
     const plugins: MarketPlugin[] = [];
-    const sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string }> = [];
+    const sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }> = [];
 
     const catalogs: Catalog[] = [];
     for (const config of lockedMarkets(env)) {
@@ -164,16 +166,20 @@ export class PluginMarketService {
     for (const config of (await this.readSources(env)).markets ?? []) {
       await this.loadMarket(config, "user", catalogs, sources);
     }
+    let officialFreshness: MarketFreshness | undefined;
+    let officialStaleIds: string[] | undefined;
     if (env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() !== "off") {
       try {
         const document = await this.npmMarket.readIndexDocument(refresh, env);
+        officialFreshness = this.npmMarket.freshness;
+        officialStaleIds = this.npmMarket.staleIds;
         const source: CatalogSource = {
           id: "official",
           label: catalogTitle(document) ?? "npm",
           rank: "official",
         };
         catalogs.push(officialPluginCatalog(document, source));
-        sources.push({ type: "npm", label: source.label });
+        sources.push({ type: "npm", label: source.label, freshness: officialFreshness });
       } catch (error) {
         sources.push({
           type: "npm",
@@ -202,7 +208,11 @@ export class PluginMarketService {
         }
       }
     }
-    return { plugins, sources };
+    return {
+      plugins,
+      sources,
+      ...(officialFreshness ? { freshness: officialFreshness, stale_ids: officialStaleIds ?? [] } : {}),
+    };
   }
 
   async state(env: NodeJS.ProcessEnv = process.env) {
@@ -273,7 +283,9 @@ export class PluginMarketService {
     const entry = this.marketEntries.get(id);
     const release = version
       ? entry?.versions.find((candidate) => candidate.version === version)
-      : entry?.versions.find((candidate) => versionCompatible(candidate.engines));
+      : entry
+        ? currentMarketRelease(entry.versions, versionCompatible)
+        : undefined;
     if (!entry || !release || !versionCompatible(release.engines)) {
       throw new BadRequestException({
         error: { code: "incompatible", message: "没有和当前 Regenic 兼容的版本。" },
@@ -407,7 +419,7 @@ export class PluginMarketService {
     config: MarketSourceConfig,
     rank: "locked" | "user",
     catalogs: Catalog[],
-    sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string }>,
+    sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }>,
   ): Promise<void> {
     const source: CatalogSource = { id: config.id, label: config.label ?? config.id, rank };
     try {
@@ -745,8 +757,22 @@ function incompatibilityNote(release: { engines: Record<string, string> }): stri
   return "不支持这台机器的系统";
 }
 
+/**
+ * The release Add and update install.
+ * Versions are newest-first. A compatible stable release wins; a beta is used
+ * only when nothing stable fits this Regenic.
+ */
+export function currentMarketRelease<T extends { channel?: string; engines: Record<string, string> }>(
+  versions: readonly T[],
+  compatible: (engines: Record<string, string>) => boolean,
+): T | undefined {
+  return versions.find((release) => release.channel !== "beta" && compatible(release.engines))
+    ?? versions.find((release) => compatible(release.engines))
+    ?? versions[0];
+}
+
 function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local"): MarketPlugin {
-  const latest = entry.versions.find((release) => versionCompatible(release.engines)) ?? entry.versions[0];
+  const latest = currentMarketRelease(entry.versions, versionCompatible);
   const blocked = appPluginInstallError(entry.kind, mode);
   return {
     id: entry.id,

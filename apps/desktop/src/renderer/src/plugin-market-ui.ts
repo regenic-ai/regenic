@@ -11,6 +11,26 @@ export type PrimaryAction =
   | "incompatible"
   | "blocked";
 
+/** Whole-list fallback, one stale app, or no list at all. */
+export function marketListNotice(
+  freshness?: string,
+  officialError = false,
+): "stale" | "partial" | "unavailable" | null {
+  if (freshness === "mixed") return "partial";
+  if (freshness === "cached" || freshness === "seed") return "stale";
+  if (officialError) return "unavailable";
+  return null;
+}
+
+export function staleMarketNames(
+  plugins: Array<{ id: string; name: string }>,
+  staleIds: readonly string[],
+  separator: string,
+): string {
+  const names = new Map(plugins.map((plugin) => [plugin.id, plugin.name]));
+  return staleIds.map((id) => names.get(id) || id).join(separator);
+}
+
 export function appPurpose(input: {
   purpose?: AppPurpose;
 }): AppPurpose {

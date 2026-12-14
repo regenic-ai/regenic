@@ -7,6 +7,7 @@ import {
   fetchEngine,
   fetchPluginCatalog,
   fetchPluginState,
+  type PluginCatalog,
   installPlugin,
   reloadPlugins,
   retryConnectorQuarantines,
@@ -37,6 +38,8 @@ import {
   isDevLinked,
   latestReleaseSummary,
   localizedAppList,
+  marketListNotice,
+  staleMarketNames,
   localizedAppText,
   localizedReleaseSummaries,
   orderedConnectorTypes,
@@ -157,7 +160,7 @@ export function PluginsPage({
   const [tab, setTab] = useState<PluginTab>("discover");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [catalog, setCatalog] = useState<{ plugins: CatalogPlugin[] }>({ plugins: [] });
+  const [catalog, setCatalog] = useState<PluginCatalog>({ plugins: [], sources: [] });
   const [state, setState] = useState<ManagedPluginState | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -223,6 +226,9 @@ export function PluginsPage({
     return () => window.removeEventListener("mousedown", close);
   }, [menuId]);
 
+  const officialError = catalog.sources.some((source) => source.type === "npm" && !source.path && source.error);
+  const marketNotice = marketListNotice(catalog.freshness, officialError);
+  const staleNames = staleMarketNames(catalog.plugins, catalog.stale_ids ?? [], locale.startsWith("zh") ? "、" : ", ");
   const rows = useMemo(() => buildRows(catalog.plugins, state?.plugins ?? {}, locale), [catalog, state, locale]);
   const counts = useMemo(() => ({
     mine: rows.filter((row) => row.added).length,
@@ -711,14 +717,32 @@ export function PluginsPage({
             {counts.updates > 0 ? <span className="plugins-dot" aria-label={t("plugins.updates")} /> : null}
           </button>
         </div>
-        <div className="plugins-search">
-          <SearchIcon />
-          <input
-            value={query}
-            placeholder={t("plugins.searchPlaceholder")}
-            aria-label={t("plugins.searchPlaceholder")}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+        <div className="plugins-toolbar-end">
+          <div className="plugins-search">
+            <SearchIcon />
+            <input
+              value={query}
+              placeholder={t("plugins.searchPlaceholder")}
+              aria-label={t("plugins.searchPlaceholder")}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <button
+            type="button"
+            className="ghost"
+            disabled={loading}
+            onClick={() => {
+              setLoading(true);
+              void reload(true)
+                .catch((cause: unknown) => {
+                  setLoadError(t("plugins.unavailable"));
+                  setLoadDetail(errorText(cause));
+                })
+                .finally(() => setLoading(false));
+            }}
+          >
+            {t("plugins.refresh")}
+          </button>
         </div>
       </div>
 
@@ -775,6 +799,33 @@ export function PluginsPage({
             ) : null}
             <button type="button" className="ghost" aria-label={t("plugins.dismiss")} onClick={() => setNotice(null)}>
               ×
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {marketNotice ? (
+        <div
+          className={marketNotice === "unavailable" ? "plugins-notice error" : "plugins-notice plugins-banner"}
+          role={marketNotice === "unavailable" ? "alert" : "status"}
+        >
+          <p>{marketNotice === "partial"
+            ? t("plugins.marketStalePartial", { names: staleNames })
+            : marketNotice === "stale"
+              ? t("plugins.marketStale")
+              : t("plugins.unavailable")}</p>
+          <div className="plugins-banner-actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                void reload(true).catch((cause: unknown) => {
+                  setLoadError(t("plugins.unavailable"));
+                  setLoadDetail(errorText(cause));
+                });
+              }}
+            >
+              {t("plugins.retry")}
             </button>
           </div>
         </div>
