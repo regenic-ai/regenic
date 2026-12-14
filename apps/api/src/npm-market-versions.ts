@@ -186,6 +186,23 @@ export class NpmReleaseRefresh {
   }
 }
 
+/** Official npm ids to refresh for these install keys, including a renamed package's legacy id. */
+export function canonicalNpmPackageIds(document: unknown, keys: readonly string[]): string[] {
+  const official = new Set(npmPackageIds(document));
+  const wanted = new Set(keys);
+  const ids = new Set<string>();
+  for (const key of wanted) {
+    if (official.has(key)) ids.add(key);
+  }
+  if (!isRecord(document) || !Array.isArray(document.plugins)) return [...ids];
+  for (const plugin of document.plugins) {
+    if (!isRecord(plugin) || typeof plugin.id !== "string" || !official.has(plugin.id)) continue;
+    const aliases = Array.isArray(plugin.legacy_ids) ? plugin.legacy_ids : [];
+    if (aliases.some((alias) => typeof alias === "string" && wanted.has(alias))) ids.add(plugin.id);
+  }
+  return [...ids];
+}
+
 export function npmPackageIds(document: unknown): string[] {
   if (!isRecord(document) || !Array.isArray(document.plugins)) return [];
   const ids: string[] = [];

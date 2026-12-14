@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   NPM_RELEASE_REFRESH_MS,
   NpmReleaseRefresh,
+  canonicalNpmPackageIds,
   chooseNpmUpdate,
   runAfterSettled,
   selectNpmUpdate,
@@ -60,6 +61,22 @@ function packument(versions: ReturnType<typeof appVersion>[]) {
 }
 
 describe("npm market versions", () => {
+  it("fetches the canonical package when an install still uses a legacy id", () => {
+    const document = {
+      plugins: [{
+        id: "@regenicapi/regenic-insights",
+        legacy_ids: ["bioby.insights"],
+        versions: [{ version: "0.1.3", registry: "npm" }],
+      }],
+    };
+    assert.deepEqual(canonicalNpmPackageIds(document, ["bioby.insights"]), ["@regenicapi/regenic-insights"]);
+    assert.deepEqual(
+      canonicalNpmPackageIds(document, ["@regenicapi/regenic-insights", "bioby.insights"]),
+      ["@regenicapi/regenic-insights"],
+    );
+    assert.deepEqual(canonicalNpmPackageIds(document, ["other.plugin"]), []);
+  });
+
   it("adds a newer npm release and keeps the indexed changelog", async () => {
     const calls: string[] = [];
     const refresh = new NpmReleaseRefresh();
