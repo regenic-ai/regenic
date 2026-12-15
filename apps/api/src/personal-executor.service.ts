@@ -18,6 +18,7 @@ import {
   isExecutorKind,
   isExecutorInstallStatus,
   normalizeExecutorInstallConfig,
+  resolveCopyText,
   type ConnectorInstallation,
   type ExecutorCatalogEntry,
   type ExecutorInstallation,
@@ -47,6 +48,8 @@ export interface EngineExecutorView {
   /** The agent can look up chat context itself; otherwise the chat is sent with the task. */
   context_self_serve?: boolean;
   connector_id?: string;
+  /** The connector installation that runs this agent's work, pinned or picked automatically. */
+  runs_on?: string;
   base_url?: string;
   auth_env?: string;
 }
@@ -311,12 +314,11 @@ export class PersonalExecutorService {
       await this.ensureMounted();
       return;
     }
-    const name = toInstallationView(
-      installation,
-      null,
-      this.drivers,
-      DEFAULT_COPY_LOCALE,
-    ).label;
+    const installations = await this.runtime
+      .requireHost()
+      .get("authority")
+      .listInstallations(this.runtime.orgId());
+    const name = this.agentName(installation, installations);
     await this.install({
       kind: "local_connector",
       name,
@@ -510,6 +512,9 @@ export class PersonalExecutorService {
    * Any Agent can be an executor. A plain connector cannot.
    * The unbound default already runs the first creatable connector of its
    * source, so that connector does not get a second agent.
+   * Agents are not managed on their own. One whose connector is gone is
+   * removed, and a pinned one's name follows its app, so adding another
+   * account updates the names already stored.
    */
   private async ensureAgentExecutors(orgId: string): Promise<void> {
     const authority = this.runtime.requireHost().get("authority");
@@ -517,6 +522,26 @@ export class PersonalExecutorService {
       authority.listInstallations(orgId),
       authority.listExecutorInstallations(orgId),
     ]);
+    for (const row of [...rows]) {
+      const pin = row.kind === "local_connector"
+        ? executorConfigText(row.config, "installation_id")
+        : "";
+      if (!pin) {
+        continue;
+      }
+      const installation = installations.find((item) => item.id === pin);
+      if (!installation) {
+        await authority.deleteExecutorInstallation(orgId, row.id);
+        rows.splice(rows.indexOf(row), 1);
+        continue;
+      }
+      const name = this.agentName(installation, installations);
+      if (row.name !== name) {
+        const renamed = { ...row, name, updated_at: new Date().toISOString() };
+        await authority.putExecutorInstallation(renamed);
+        rows[rows.indexOf(row)] = renamed;
+      }
+    }
     const coveredId = this.unboundCoveredInstallationId(rows, installations);
     for (const installation of installations) {
       if (installation.status !== "enabled" || installation.org_id !== orgId) {
@@ -534,19 +559,12 @@ export class PersonalExecutorService {
       if (pinned || installation.id === coveredId) {
         continue;
       }
-      const catalog = driver.installCatalog?.({ env: process.env });
-      const name = toInstallationView(
-        installation,
-        null,
-        this.drivers,
-        DEFAULT_COPY_LOCALE,
-      ).label;
       const now = new Date().toISOString();
       const created: ExecutorInstallation = {
         id: randomUUID(),
         org_id: orgId,
         kind: "local_connector",
-        name: name || "Agent",
+        name: this.agentName(installation, installations),
         status: "enabled",
         config: { installation_id: installation.id },
         created_at: now,
@@ -557,6 +575,31 @@ export class PersonalExecutorService {
         rows.push(created);
       }
     }
+  }
+
+  /** The app's title, plus the account label when the app has several accounts. */
+  private agentName(
+    installation: ConnectorInstallation,
+    installations: ConnectorInstallation[],
+  ): string {
+    const label = toInstallationView(
+      installation,
+      null,
+      this.drivers,
+      DEFAULT_COPY_LOCALE,
+    ).label;
+    const driver = this.drivers.get(installation.connector_type);
+    const catalog = driver?.installCatalog?.({ env: process.env });
+    const title = catalog
+      ? resolveCopyText(driver?.locales?.() ?? [], DEFAULT_COPY_LOCALE, catalog.title).trim()
+      : "";
+    if (!title) {
+      return label || "Agent";
+    }
+    const siblings = installations.filter(
+      (item) => item.connector_type === installation.connector_type,
+    ).length;
+    return siblings > 1 && label ? `${title} · ${label}` : title;
   }
 
   /**
@@ -579,8 +622,16 @@ export class PersonalExecutorService {
   private defaultSourceHasCreatable(
     installations: ConnectorInstallation[],
   ): boolean {
+    return Boolean(this.defaultCreatableId(installations));
+  }
+
+  private defaultCreatableId(
+    installations: ConnectorInstallation[],
+  ): string | undefined {
     const source = this.localPlugins.default()?.catalog().source?.trim();
-    return Boolean(source && this.drivers.findCreatable(installations, source));
+    return source
+      ? this.drivers.findCreatable(installations, source)?.installation.id
+      : undefined;
   }
 
   private async unboundDefaultRuntime(row: ExecutorInstallation) {
@@ -916,6 +967,8 @@ export class PersonalExecutorService {
       label: row.name,
       detail,
       connector_id: pin || undefined,
+      runs_on: connector?.id ??
+        (row.kind === "local_connector" && !pin ? this.defaultCreatableId(connectors) : undefined),
       base_url:
         row.kind === "http"
           ? executorConfigText(row.config, "base_url") || undefined

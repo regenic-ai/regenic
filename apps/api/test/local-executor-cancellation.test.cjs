@@ -16,6 +16,13 @@ const { PersonalExecutorService } = require("../dist/personal-executor.service")
 const { PersonalWorkService } = require("../dist/personal-work.service");
 const { PersonalWorkChannel } = require("../dist/personal-work-channel");
 
+function upsertExecutor(rows, value) {
+  const index = rows.findIndex((candidate) => candidate.id === value.id);
+  if (index >= 0) rows[index] = value;
+  else rows.push(value);
+  return value;
+}
+
 function fixture({
   managed = true, cancel = true, pinned = true, hostContext = false, creatable = true,
   execute, registered = true, start = true, source = "managed",
@@ -42,7 +49,12 @@ function fixture({
   const store = {
     getUiPref: async () => "1",
     listExecutorInstallations: async () => rows,
-    putExecutorInstallation: async (value) => { rows.push(value); return value; },
+    putExecutorInstallation: async (value) => upsertExecutor(rows, value),
+    deleteExecutorInstallation: async (_orgId, id) => {
+      const index = rows.findIndex((candidate) => candidate.id === id);
+      if (index >= 0) rows.splice(index, 1);
+      return index >= 0;
+    },
     findInstallation: async (id) => connector?.id === id ? connector : null,
     listInstallations: async () => connector ? [connector] : [],
     getWorkItem: async () => item,
@@ -388,7 +400,7 @@ test("direct runtimes install two fixed bindings and receive the host pin on eve
     listExecutorInstallations: async () => rows,
     findInstallation: async (id) => installations.find((item) => item.id === id),
     listInstallations: async () => installations,
-    putExecutorInstallation: async (row) => { rows.push(row); return row; },
+    putExecutorInstallation: async (row) => upsertExecutor(rows, row),
   };
   const host = { get: (name) => name === "authority" ? store : executors };
   const runtime = {
@@ -597,7 +609,7 @@ test("search selects the Agent pinned to its connector, not the default connecto
   const store = {
     getUiPref: async () => "1",
     listExecutorInstallations: async () => rows,
-    putExecutorInstallation: async (value) => { rows.push(value); return value; },
+    putExecutorInstallation: async (value) => upsertExecutor(rows, value),
     findInstallation: async (id) => id === cursor.id ? cursor : null,
     listInstallations: async () => [cursor],
   };
@@ -665,7 +677,7 @@ test("the unbound default covers its first connector instead of mounting a secon
   const store = {
     getUiPref: async () => "1",
     listExecutorInstallations: async () => rows,
-    putExecutorInstallation: async (value) => { rows.push(value); return value; },
+    putExecutorInstallation: async (value) => upsertExecutor(rows, value),
     findInstallation: async (id) => [first, second].find((item) => item.id === id) ?? null,
     listInstallations: async () => [first, second],
   };
@@ -706,7 +718,7 @@ test("the unbound default stays hidden until its source can create a session", a
   const store = {
     getUiPref: async () => "1",
     listExecutorInstallations: async () => rows,
-    putExecutorInstallation: async (value) => { rows.push(value); return value; },
+    putExecutorInstallation: async (value) => upsertExecutor(rows, value),
     findInstallation: async (id) => id === cursor.id ? cursor : null,
     listInstallations: async () => [cursor],
   };

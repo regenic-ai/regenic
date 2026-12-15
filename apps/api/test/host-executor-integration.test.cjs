@@ -29,6 +29,45 @@ test("an execute + create connector is projected once with its application name 
   await f.close();
 });
 
+test("agents are named after their app, keep that name in sync, and leave with their connector", { timeout: 30_000 }, async (t) => {
+  const f = await isolatedHost(t);
+  const driver = f.drivers.get("synthetic-direct");
+  const catalog = driver.installCatalog;
+  driver.installCatalog = (input) => ({ ...catalog(input), title: { literal: "Acme" } });
+  driver.capabilities = (installation) => ({
+    sync: false,
+    reply: false,
+    create: installation.status === "enabled",
+    execute: installation.status === "enabled",
+  });
+  driver.presentInstall = () => ({ label: { literal: "Local agent" }, detail: null });
+  const installation = await f.connectors.install({ connector_type: "synthetic-direct", config: {} });
+  const agentsOf = async (id) =>
+    (await f.executors.listViews()).filter((view) => view.connector_id === id);
+  const [agent] = await agentsOf(installation.id);
+  assert.equal(agent.label, "Acme");
+  assert.equal(agent.runs_on, installation.id);
+
+  const now = new Date().toISOString();
+  const orgId = f.runtime.orgId();
+  const row = await f.store.getExecutorInstallation(orgId, agent.id);
+  await f.store.putExecutorInstallation({ ...row, name: "Pinned by hand", updated_at: now });
+  await f.store.putExecutorInstallation({
+    ...row,
+    id: "orphan-agent",
+    name: "Gone",
+    config: { installation_id: "missing-installation" },
+    updated_at: now,
+  });
+  await f.executors.ensureMounted();
+  assert.equal((await agentsOf(installation.id))[0].label, "Acme");
+  assert.equal(
+    (await f.store.listExecutorInstallations(orgId)).some((item) => item.id === "orphan-agent"),
+    false,
+  );
+  await f.close();
+});
+
 test("SQLite + real host pins execution through approval/status/cancel and fences generations without metadata activation", { timeout: 30_000 }, async (t) => {
   const f = await isolatedHost(t);
   const a = await f.connectors.install({ connector_type: "synthetic-direct", config: { revision: 1 } });

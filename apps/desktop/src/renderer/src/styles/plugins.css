@@ -69,6 +69,23 @@
   pointer-events: none;
 }
 
+.plugins-icon-btn {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--control-h);
+  padding: 0;
+}
+
+.plugins-refresh-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.plugins-icon-btn.is-loading .plugins-refresh-icon {
+  animation: run-spin 900ms linear infinite;
+}
+
 .plugins-dot {
   width: 7px;
   height: 7px;
@@ -160,6 +177,12 @@
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--elevated);
+  transition: border-color var(--dur-normal) var(--ease-out), box-shadow var(--dur-normal) var(--ease-out);
+}
+
+.plugins-card:hover {
+  border-color: var(--line-12);
+  box-shadow: var(--shadow-inline);
 }
 
 .plugins-card.active {
@@ -326,6 +349,15 @@
   border-radius: 999px;
   background: var(--wash-6);
   color: var(--subtle);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.plugins-agent {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue-text);
   font-size: 11px;
   font-weight: 500;
 }

@@ -40,7 +40,6 @@ import { NAV_SHORTCUTS, Sidebar } from "./console-chrome";
 import { bannerAlerts } from "./connector-alerts";
 import { connectorAnomalies } from "./connector-anomalies";
 import { createRefreshJoin, engineRevision } from "./console-refresh";
-import { EnginePage } from "./EnginePage";
 import { PluginsPage, type PluginFocus } from "./PluginsPage";
 import { engineChip, releaseOtherLivePulls } from "./format";
 import { buildShellStatus } from "./shell-status";
@@ -159,7 +158,6 @@ const SIDEBAR_COLLAPSED_KEY = "regenic.sidebar.collapsed";
 export function ConsoleApp() {
   const { t, locale } = useLocale();
   const [nav, setNav] = useState<NavId>("inbox");
-  const [engineTab, setEngineTab] = useState<"sources" | "handlers">("handlers");
   const [pluginFocus, setPluginFocus] = useState<(PluginFocus & { at: number }) | null>(null);
   const [extensions, setExtensions] = useState<Array<{
     id: string;
@@ -973,9 +971,8 @@ export function ConsoleApp() {
           const epoch = workspaceEpoch.current;
           const originAtStart = currentApiOrigin();
           const page = navRef.current;
-          const detailed = page === "engine";
           const pulse = await fetchRuntimePulse({
-            detailed,
+            detailed: false,
             catalog: page === "plugins",
             current: engineRef.current,
           });
@@ -1122,7 +1119,7 @@ export function ConsoleApp() {
               sameScope && current.catalog?.length && !nextEngine.catalog?.length
                 ? { ...nextEngine, catalog: current.catalog }
                 : nextEngine;
-            const next = engineRevision(current, detailed) === engineRevision(merged, detailed)
+            const next = engineRevision(current, false) === engineRevision(merged, false)
               ? current
               : merged;
             engineRef.current = next;
@@ -1311,7 +1308,7 @@ export function ConsoleApp() {
   }, [listView, refresh]);
 
   useEffect(() => {
-    if (nav === "engine" || nav === "plugins") {
+    if (nav === "plugins") {
       void refresh();
     }
   }, [nav, refresh]);
@@ -2171,18 +2168,6 @@ export function ConsoleApp() {
             }}
           />
         ) : null}
-        {!extensionPage && nav === "engine" ? (
-          <EnginePage
-            engine={engine}
-            error={error}
-            initialTab={engineTab}
-            onChanged={refresh}
-            onOpenPlugins={(focus) => {
-              setPluginFocus(focus ? { ...focus, at: Date.now() } : null);
-              setNav("plugins");
-            }}
-          />
-        ) : null}
         {searchOpened || nav === "search" ? (
           <div className="search-page-host" hidden={Boolean(extensionPage) || nav !== "search"}>
             <SearchPage
@@ -2218,11 +2203,6 @@ export function ConsoleApp() {
             onOpenExtension={(page) => {
               setExtensionNotice(null);
               setExtensionPage(page);
-            }}
-            onOpenAgents={() => {
-              setEngineTab("handlers");
-              setExtensionPage(null);
-              setNav("engine");
             }}
           />
         ) : null}

@@ -288,7 +288,7 @@ export function Sidebar({
           label={t("nav.market")}
           icon={<ConnectIcon />}
           hint={<ConnectedAppsHint />}
-          active={nav === "plugins" || nav === "engine"}
+          active={nav === "plugins"}
           collapsed={collapsed}
           shortcut="3"
           onClick={() => onNav("plugins")}
