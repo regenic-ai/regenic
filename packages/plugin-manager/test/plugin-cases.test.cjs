@@ -5,10 +5,8 @@ const { join } = require("node:path");
 const { describe, it } = require("node:test");
 const {
   LockHeldError,
-  PluginError,
   PluginSystem,
   acquireLock,
-  appPluginInstallError,
   authorizePluginWrite,
   cliCredential,
   deploymentMode,
@@ -1230,16 +1228,12 @@ describe("plugin cases", () => {
     again.close();
   });
 
-  it("refuses app plugins on a server kernel", async () => {
+  it("installs an app plugin on a server kernel", async () => {
     const { root, system } = await open({ deployment: "server" });
     const dir = await tree(root, "@acme/insights", "1.0.0", { kind: "app" });
-    await assert.rejects(
-      () => system.installFromDirectory(dir, "copy"),
-      (error) => error instanceof PluginError && error.code === "app_plugin_local_only",
-    );
-    assert.equal(appPluginInstallError("app", "server")?.code, "app_plugin_local_only");
-    assert.equal(appPluginInstallError("app", "local"), null);
-    assert.equal(appPluginInstallError("connector", "server"), null);
+    const entry = await system.installFromDirectory(dir, "copy");
+    assert.equal(entry.kind, "app");
+    assert.equal((await system.list())["@acme/insights"].kind, "app");
     await system.close();
   });
 

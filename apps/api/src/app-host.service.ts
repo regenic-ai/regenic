@@ -1,7 +1,8 @@
 import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import type { INestApplication } from "@nestjs/common";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { loadEnv } from "@regenic/config";
-import { AppProcessHost, resolvePluginDataRoot, type AppHostApp } from "@regenic/plugin-manager";
+import { AppProcessHost, forwardAppPage, resolvePluginDataRoot, type AppHostApp } from "@regenic/plugin-manager";
 import { resolvePluginDirectory } from "./channel-plugins";
 import { ExtensionRegistry } from "./extension-registry";
 import { PersonalPluginService } from "./personal-plugin.service";
@@ -23,7 +24,7 @@ export class AppHostService implements OnModuleDestroy {
   ) {}
 
   startAfterListen(app: INestApplication, env: NodeJS.ProcessEnv = process.env): void {
-    if (this.host || this.plugins.deployment(env) !== "local") {
+    if (this.host) {
       return;
     }
     const pluginDir = resolvePluginDirectory(env);
@@ -56,6 +57,25 @@ export class AppHostService implements OnModuleDestroy {
 
   sync(): Promise<void> {
     return this.host?.sync() ?? Promise.resolve();
+  }
+
+  /** Relay one authenticated page request to the app listening on this machine. */
+  proxyPage(id: string, suffix: string, request: IncomingMessage, response: ServerResponse): void {
+    const app = this.host?.get(id);
+    if (!app || app.port <= 0 || !app.page_secret || app.status === "unavailable") {
+      response.writeHead(404, { "content-type": "application/json" });
+      response.end(JSON.stringify({
+        error: { code: "app_not_ready", message: "应用页面还没准备好。" },
+      }));
+      return;
+    }
+    forwardAppPage({
+      port: app.port,
+      pageSecret: app.page_secret,
+      pathAndQuery: suffix,
+      request,
+      response,
+    });
   }
 
   stopBackground(): void {

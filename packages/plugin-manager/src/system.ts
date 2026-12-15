@@ -14,7 +14,6 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { DataVersions } from "./data-version";
-import { appPluginInstallError, type DeploymentMode } from "./deploy";
 import { readJson, writeJson } from "./json-file";
 import {
   contentIntegrity,
@@ -106,7 +105,6 @@ export class PluginSystem {
   private readonly installations?: (id: string) => number;
   private readonly deleteCredentials?: (id: string) => void;
   private readonly loadTimeoutMs: number;
-  private readonly deployment: DeploymentMode;
   private readonly dataIds = new Map<string, string>();
   private runLock: HeldLock | null = null;
   private readonly deferredPending = new Set<string>();
@@ -130,7 +128,6 @@ export class PluginSystem {
     this.installations = options.installations;
     this.deleteCredentials = options.deleteCredentials;
     this.loadTimeoutMs = options.loadTimeoutMs ?? 60_000;
-    this.deployment = options.deployment ?? "local";
   }
 
   async start(role: "kernel" | "offline" = "kernel"): Promise<void> {
@@ -270,10 +267,6 @@ export class PluginSystem {
     const manifest = await readManifest(source);
     if (manifest.kind === "bundle") {
       throw new PluginError("bundle", "选择要安装的子插件");
-    }
-    const blocked = appPluginInstallError(manifest.kind, this.deployment);
-    if (blocked) {
-      throw new PluginError(blocked.code, blocked.message);
     }
     await this.assertInstallable(source, manifest);
     const invalid = manifest.requirements;

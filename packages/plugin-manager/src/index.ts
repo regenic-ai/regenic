@@ -1,8 +1,6 @@
 export { DataVersions } from "./data-version";
 export {
-  APP_PLUGIN_LOCAL_ONLY,
   DeploymentError,
-  appPluginInstallError,
   authorizePluginWrite,
   cliCredential,
   deploymentMode,
@@ -53,6 +51,11 @@ export {
   readManifest,
 } from "./manifest";
 export { PluginSystem } from "./system";
+export {
+  appProxyTarget,
+  forwardAppPage,
+  readAppPageRequest,
+} from "./app-proxy";
 export {
   AppProcessHost,
   appLoopbackUrl,

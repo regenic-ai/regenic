@@ -13,5 +13,9 @@ describe("kernel app host", () => {
     const body = await response.json();
     assert.equal(body.host, "kernel");
     assert.deepEqual(body.apps, []);
+    const missing = await fetch(`${origin}/v1/me/extensions/bioby.insights/page/`, {
+      headers: { "x-regenic-personal-key": "synthetic-key" },
+    });
+    assert.equal(missing.status, 404);
   });
 });

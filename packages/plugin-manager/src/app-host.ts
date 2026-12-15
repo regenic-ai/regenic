@@ -86,8 +86,9 @@ export function appLoopbackUrl(port: number, path: string, query?: string): stri
 }
 
 /**
- * Starts `app` plugins as loopback processes. The kernel owns this in local
- * mode; the desktop host is only a fallback when the kernel does not host.
+ * Starts `app` plugins as loopback processes. A local or server kernel owns
+ * them. The desktop host is only a fallback when the kernel does not host,
+ * and a remote desktop reaches a server-hosted page through the kernel proxy.
  */
 export class AppProcessHost {
   private readonly apps = new Map<string, RunningApp>();
