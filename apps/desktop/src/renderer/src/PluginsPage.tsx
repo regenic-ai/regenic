@@ -718,7 +718,9 @@ export function PluginsPage({
     try {
       await waitForPluginApplication({ operation, read: () => readPluginApplication(operation.id),
         progress: setApplyPhase, signal: applyAbort.current.signal });
-      await reload(); await onChanged?.();
+      // The durable operation is the result; an unrelated view refresh must not turn success into failure.
+      await reload().catch(() => undefined);
+      await onChanged?.().catch(() => undefined);
       setNotice({ tone: "ok", text: t("plugins.applySucceeded") });
     } catch (error) {
       if (!applyAbort.current.signal.aborted) setNotice({ tone: "error", text: t("plugins.actionFailed"), detail: errorText(error) });
