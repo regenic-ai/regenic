@@ -1035,6 +1035,7 @@ export class PersonalWorkDispatch {
       write_back_required: writeBackRequired,
       trigger_kind: persistedRunTriggerKind(recipe),
       hide_on_success: recipe.hide_on_success === true,
+      reply_protocol: mode !== "auxiliary" && recipeWantsUnattended(recipe),
       ...(!isSystemRecipeId(recipe.id) && this.completionPolicyVersion?.() === 1
         ? { completion_policy_version: 1 as const } : {}),
       ...(writeBackTarget ? { write_back_target: writeBackTarget } : {}),

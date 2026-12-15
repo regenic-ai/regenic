@@ -90,7 +90,7 @@
 | 实现 | 三类：DSH 执行器；通用会话执行器（声明 `execute` 的渠道，例如 Cursor）；HTTP 执行器（server-app 声明 `agent` 时也绑定它） | `packages/dsh-connector/src/dsh-executor.ts`、`packages/domain/src/session-executor.ts`、`packages/connector-contract/src/http-executor.ts` |
 | 契约 | `start` / `resume` / `status` / 可选 `cancel`；能力 `prompts`、`wait`、`local_workspace`；`spawnSysout` 可带 `mcp_servers` | `packages/connector-contract/src/executor.ts:102-118,151-184,342-359` |
 | 列表视图 | `GET /v1/me/executors` 返回名字、状态、`context_self_serve`、`runs_on`，不返回能力 | `personal-executor.service.ts:41-55` |
-| 无人值守规则 | 自动化配方有开关 `unattended`，新建默认打开。调度层只在自动化且该开关打开时追加 `withUnattendedReplyRules`；辅助/交互运行不追加。执行器和工作区不再自行注入规则 | `apps/api/src/personal-work-dispatch.ts`；规则原文在 `packages/connector-contract/src/executor.ts` |
+| 无人值守规则 | 自动化配方有开关 `unattended`，新建默认打开。调度层只在自动化且该开关打开时追加 `withUnattendedReplyRules`，并把这次选择冻成 `WorkRun.reply_protocol`。完成观察只在该标记不为 false 时解析 QUIET / REPLY / HOLD；关掉开关后的自由回答按原文交付。历史运行没有该标记，仍按协议解析 | `apps/api/src/personal-work-dispatch.ts`；规则原文在 `packages/connector-contract/src/executor.ts` |
 | 恢复 | `ExecutorResumeInput.answer` 是统一回答入口。Session / DSH 通过 `ExecutorContext.answerPrompt` 交回各自连接器；HTTP 通过 `/resume` 交回。Cursor 当前不声明结构化提问能力 | `packages/domain/src/session-executor.ts`、`packages/dsh-connector/src/dsh-executor.ts`、`packages/connector-contract/src/http-executor.ts` |
 | 停止 | DSH 没有 `cancel`；dismiss 只在本地把运行记为取消，远端会话不停 | `dsh-executor.ts:84-93`、`apps/api/src/personal-work.service.ts:743-761` |
 

@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 104;
+export const LATEST_SCHEMA_VERSION = 105;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2377,6 +2377,13 @@ export const MIGRATIONS = [
         CHECK (unattended IN (0, 1));
       ALTER TABLE work_runs ADD COLUMN prompts_json TEXT
         CHECK (prompts_json IS NULL OR json_valid(prompts_json));
+    `,
+  },
+  {
+    version: 105,
+    sql: `
+      ALTER TABLE work_runs ADD COLUMN reply_protocol INTEGER
+        CHECK (reply_protocol IS NULL OR reply_protocol IN (0, 1));
     `,
   },
 ] as const;

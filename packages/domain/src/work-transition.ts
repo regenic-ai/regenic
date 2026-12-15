@@ -43,6 +43,7 @@ export function assertWorkRunSnapshot(run: WorkRun, current?: WorkRun): void {
     || current.trigger_kind !== run.trigger_kind
     || current.completion_policy_version !== run.completion_policy_version
     || current.hide_on_success !== run.hide_on_success
+    || current.reply_protocol !== run.reply_protocol
     || !sameJson(current.executor_config, run.executor_config)
     || !sameJson(current.write_back_target, run.write_back_target)
   )) {
@@ -345,7 +346,9 @@ export function prepareWorkAcknowledgment(input: WorkAcknowledgment, facts: {
     || item.acknowledged_run_id === run.id) {
     return { outcome: "conflict", reason: "not_acknowledgeable" };
   }
-  const reply = workOutboundReply(run.result?.summary);
+  const reply = workOutboundReply(run.result?.summary, {
+    protocol: run.reply_protocol !== false,
+  });
   if (completed && run.write_back_required === true
     && reply.kind !== "hold" && reply.kind !== "silent" && (
     !delivery || delivery.run_id !== run.id || delivery.status !== "acked" || delivery.write_back !== "sent"
@@ -1336,7 +1339,9 @@ export function planWorkObservation(input: {
   const nextItem = item.status === "skipped" || item.status === status
     ? item
     : { ...item, status, version: (item.version ?? 0) + 1, updated_at: now };
-  const outbound = workOutboundReply(nextRun.result?.summary);
+  const outbound = workOutboundReply(nextRun.result?.summary, {
+    protocol: nextRun.reply_protocol !== false,
+  });
   const writeBack = run.write_back_required ?? input.can_write_back;
   const delivery: ObservedWorkDelivery = item.status === "skipped" || handle.status !== "completed" || run.status === "completed"
     ? { kind: "keep" }

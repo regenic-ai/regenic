@@ -323,7 +323,9 @@ export function automaticWorkCompletionReady(
     || !run.external_run_id || item.status !== "done"
     || item.current_run_id !== run.id || item.org_id !== run.org_id
     || item.id !== run.work_item_id || item.recipe_id !== run.recipe_id) return false;
-  const reply = workOutboundReply(run.result?.summary);
+  const reply = workOutboundReply(run.result?.summary, {
+    protocol: run.reply_protocol !== false,
+  });
   if (reply.kind === "hold") return false;
   // A quiet check has nothing to send, including a timer run with no triggering message.
   if (run.write_back_required === false || reply.kind === "silent") {
@@ -344,7 +346,9 @@ export function workFaceOf(
 ): WorkFace {
   const result_summary = run?.result?.summary?.trim();
   const delivery_face = deliveryFaceOf(delivery);
-  const needsOperator = workOutboundReply(result_summary).kind === "hold";
+  const needsOperator = workOutboundReply(result_summary, {
+    protocol: run?.reply_protocol !== false,
+  }).kind === "hold";
   return {
     id: item.id,
     status: item.status,

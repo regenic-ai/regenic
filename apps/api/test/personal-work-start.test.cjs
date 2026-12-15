@@ -2213,6 +2213,8 @@ describe("durable executor start", () => {
       f.calls.stdinText,
       new RegExp(`^Handle this carefully\\.\\n\\n${rules}\\n\\nWORK\\nWork item[\\s\\S]*\\nevidence$`),
     );
+    const started = (await f.ports.authority.listWorkRuns(ORG, f.item.id)).at(-1);
+    assert.equal(started.reply_protocol, true);
   });
 
   it("applies unattended policy only to automation runs", async (t) => {
@@ -2233,6 +2235,8 @@ describe("durable executor start", () => {
     );
     assert.equal(f.calls.stdinText.includes("## Unattended"), false);
     assert.equal(f.calls.stdinText.includes("\nQUIET\n"), false);
+    const auxiliary = (await f.ports.authority.listWorkRuns(ORG, f.item.id)).at(-1);
+    assert.equal(auxiliary.reply_protocol, false);
   });
 
   it("skips unattended rules when the automation switch is off", async (t) => {
@@ -2247,6 +2251,8 @@ describe("durable executor start", () => {
       /^Handle this carefully\.\n\nWORK\nWork item[\s\S]*\nevidence$/,
     );
     assert.equal(f.calls.stdinText.includes("## Unattended"), false);
+    const started = (await f.ports.authority.listWorkRuns(ORG, f.item.id)).at(-1);
+    assert.equal(started.reply_protocol, false);
   });
 
   it("persists unresolved executor prompts on the run", async (t) => {

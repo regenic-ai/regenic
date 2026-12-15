@@ -91,6 +91,11 @@ export interface WorkRun {
   completion_policy_version?: 1;
   /** Frozen rule preference; completion and visibility remain separate decisions. */
   hide_on_success?: boolean;
+  /**
+   * Whether this attempt was given the QUIET / REPLY / HOLD protocol.
+   * Absent on historical runs, which always received it.
+   */
+  reply_protocol?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -518,7 +523,14 @@ function splitUnattendedAnswer(summary: string | undefined): {
 }
 
 /** How a finished answer should be delivered. Unmarked text keeps the old whole-answer send. */
-export function workOutboundReply(summary: string | undefined): WorkOutboundReply {
+export function workOutboundReply(
+  summary: string | undefined,
+  options?: { protocol?: boolean },
+): WorkOutboundReply {
+  if (options?.protocol === false) {
+    const text = summary?.trim() ?? "";
+    return text ? { kind: "unmarked", text } : { kind: "silent" };
+  }
   const parsed = splitUnattendedAnswer(summary);
   if (parsed.token === WORK_REPLY_QUIET || parsed.token === WORK_REPLY_SILENCE) {
     return { kind: "silent" };
