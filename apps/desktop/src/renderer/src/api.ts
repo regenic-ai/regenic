@@ -1,3 +1,5 @@
+import type { PluginApplyOperation } from "../../shared/plugin-apply";
+import { PluginApplyConnectionError } from "./plugin-apply-flow";
 import type {
   AgentContextRead,
   ConversationPrefView,
@@ -655,6 +657,14 @@ export interface ManagedPluginState {
   plugins: Record<string, ManagedPluginEntry>;
   plugin_dir: string | null;
   restart_required: string[];
+  core_id?: string;
+  boot_id?: string;
+  desired_revision?: string;
+  applied_revision?: string;
+  apply_capability?: { mode: "automatic" | "manual"; controller?: string | null; reason?: string | null };
+  active_operation?: PluginApplyOperation | null;
+  latest_operation?: PluginApplyOperation | null;
+  pending_changes?: Array<{ id: string; from: unknown; to: unknown }>;
 }
 
 export interface CatalogPlugin {
@@ -736,6 +746,10 @@ export async function fetchPluginState(): Promise<ManagedPluginState> {
     plugins: body.plugins && typeof body.plugins === "object" ? body.plugins : {},
     plugin_dir: typeof body.plugin_dir === "string" ? body.plugin_dir : null,
     restart_required: Array.isArray(body.restart_required) ? body.restart_required : [],
+    core_id: body.core_id, boot_id: body.boot_id,
+    desired_revision: body.desired_revision, applied_revision: body.applied_revision,
+    apply_capability: body.apply_capability, active_operation: body.active_operation,
+    latest_operation: body.latest_operation, pending_changes: body.pending_changes,
   };
 }
 
@@ -2387,4 +2401,21 @@ export async function setConnectorStatus(
     );
   }
   return body as EngineInstallationView;
+}
+
+export function applyPluginChanges(revision: string, key: string): Promise<PluginApplyOperation> {
+  return pluginRequest("/v1/admin/plugins/apply", { expected_revision: revision, idempotency_key: key });
+}
+export async function readPluginApplication(id: string): Promise<{ operation: PluginApplyOperation; coreId: string; bootId: string }> {
+  const read = async (path: string) => {
+    let response: Response;
+    try { response = await kernelFetch(path, { signal: AbortSignal.timeout(5_000) }); }
+    catch { throw new PluginApplyConnectionError("Core is reconnecting."); }
+    if (response.status === 503 || response.status === 502 || response.status === 504) throw new PluginApplyConnectionError("Core is starting.");
+    if (!response.ok) throw new Error(`Could not read plugin operation (${response.status}). Check the core connection and key.`);
+    try { return await response.json(); }
+    catch { throw new PluginApplyConnectionError("Core disconnected while reading application progress."); }
+  };
+  const [operation, state] = await Promise.all([read(`/v1/admin/plugins/operations/${encodeURIComponent(id)}`), read("/v1/me/plugins/state")]);
+  return { operation, coreId: state.core_id, bootId: state.boot_id };
 }
