@@ -33,7 +33,7 @@ import {
 } from "@regenic/plugin-manager";
 
 import { ConnectorMarketService, type MarketFreshness } from "./connector-market.service";
-import { PluginApplyService } from "./plugin-apply.service";
+import { PluginLoadBaseline } from "./plugin-load-baseline";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
@@ -151,7 +151,7 @@ export class PluginMarketService {
     private readonly plugins: PersonalPluginService,
     @Inject(ConnectorMarketService)
     private readonly npmMarket: ConnectorMarketService,
-    @Optional() @Inject(PluginApplyService) private readonly apply?: PluginApplyService,
+    @Optional() @Inject(PluginLoadBaseline) private readonly baseline?: PluginLoadBaseline,
   ) {}
 
   async catalog(refresh = false, env: NodeJS.ProcessEnv = process.env): Promise<{
@@ -239,7 +239,6 @@ export class PluginMarketService {
       plugins,
       plugin_dir: this.plugins.managedPluginDirectory(env),
       restart_required: [...this.restartNeeded],
-      ...(this.apply ? await this.apply.state() : {}),
     };
   }
 
@@ -465,7 +464,7 @@ export class PluginMarketService {
     if (restart) this.restartNeeded.add(id);
     else {
       this.restartNeeded.delete(id);
-      this.apply?.noteHotApplied(id, entry as PluginEntry);
+      this.baseline?.noteHotApplied(id, entry as PluginEntry);
     }
     return { id, version, restart_required: restart, notes };
   }

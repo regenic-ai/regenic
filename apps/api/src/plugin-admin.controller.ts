@@ -27,6 +27,7 @@ import {
   pluginWriteIsRemote,
   type PluginWriteScope,
 } from "@regenic/plugin-manager";
+import { PluginLoadBaseline } from "./plugin-load-baseline";
 import { PluginApplyService } from "./plugin-apply.service";
 import { PluginApplyError } from "./plugin-apply-journal";
 import { PersonalApiKeyService } from "./personal-api-key.service";
@@ -92,12 +93,14 @@ export class PluginStateController {
     private readonly plugins: PersonalPluginService,
     @Inject(PluginMarketService)
     private readonly market: PluginMarketService,
+    @Optional() @Inject(PluginApplyService) private readonly applyService?: PluginApplyService,
   ) {}
 
   @Get("plugins/state")
-  state(@Headers() headers: HeaderMap, @Headers("host") host?: string) {
+  async state(@Headers() headers: HeaderMap, @Headers("host") host?: string) {
     proxied(this.plugins, headers, host);
-    return this.market.state();
+    const state = await this.market.state();
+    return { ...state, ...await this.applyService?.state() };
   }
 
   @Get("plugins/catalog")
@@ -128,6 +131,7 @@ export class PluginAdminController {
     @Inject(PluginMarketService)
     private readonly market: PluginMarketService,
     @Optional() @Inject(PluginApplyService) private readonly applyService?: PluginApplyService,
+    @Optional() @Inject(PluginLoadBaseline) private readonly baseline?: PluginLoadBaseline,
   ) {}
 
   @Post("install")
@@ -158,7 +162,7 @@ export class PluginAdminController {
     const entry = await this.plugins.installDirectory(source, mode);
     const manifest = await readManifest(source);
     if (!installRestartRequired(entry, this.plugins.runtime(manifest.id, entry.aliases))) {
-      this.applyService?.noteHotApplied(manifest.id, entry);
+      this.baseline?.noteHotApplied(manifest.id, entry);
     }
     return entry;
   }
@@ -276,8 +280,8 @@ export class PluginAdminController {
   async operation(@Req() request: Request, @Headers() headers: HeaderMap, @Param("id") id: string) {
     await this.writeGate(request, headers, "package", headerValue(headers, "host"));
     try {
-      if (!this.applyService?.journal) throw new PluginApplyError("plugin_apply_unavailable", "Plugin application is unavailable.", 503);
-      return await this.applyService.journal.get(id);
+      if (!this.applyService) throw new PluginApplyError("plugin_apply_unavailable", "Plugin application is unavailable.", 503);
+      return await this.applyService.operation(id);
     } catch (error) {
       if (error instanceof PluginApplyError) throw new HttpException({ error: { code: error.code, message: error.message } }, error.status);
       throw error;
