@@ -77,7 +77,9 @@ export function workInboxFaces(input: {
       ? run.prompts ?? []
       : [];
     const extraPrompts = mergePrompts(
-      input.extraPrompts?.get(threadId) ?? [],
+      run?.agent_thread_id && (run.status === "running" || run.status === "waiting_human")
+        ? input.extraPrompts?.get(run.agent_thread_id) ?? []
+        : [],
       persistedPrompts,
     );
     const unresolvedHistory = deliveries.some((row) => row !== delivery && row.status !== "acked");

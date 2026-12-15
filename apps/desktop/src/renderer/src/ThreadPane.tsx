@@ -323,6 +323,7 @@ export const ThreadPane = memo(function ThreadPane({
       await answerConversationPrompt({
         thread_id: thread.id,
         prompt_id: prompt.prompt_id,
+        prompt_run_id: prompt.prompt_run_id,
         answers,
       });
       await onRefresh();
@@ -893,7 +894,7 @@ export const ThreadPane = memo(function ThreadPane({
                 />
               ) : null}
               <ThreadPromptPanel
-                key={`${thread.id}:${prompts[0]?.prompt_id ?? "none"}`}
+                key={`${thread.id}:${JSON.stringify([prompts[0]?.prompt_run_id, prompts[0]?.prompt_id])}`}
                 prompts={prompts}
                 submitting={sending}
                 error={sendError}

@@ -66,7 +66,7 @@ export interface InboxViewItem {
   unit_kind_label: string | null;
   actor_label: string | null;
   activity?: ThreadActivity;
-  prompts: ThreadPrompt[];
+  prompts: Array<ThreadPrompt & { prompt_run_id: string | null }>;
   unread: boolean;
   unread_count: number;
   can_receipt: boolean;
@@ -104,10 +104,12 @@ export function decorateInboxItem(
   const thread = threadOf(item.event);
   const threadId = threadIdOf(thread);
   const livePrompts = promptsByThread.get(threadId) ?? [];
-  const liveIds = new Set(livePrompts.map((prompt) => prompt.prompt_id));
+  const promptRunId = workFace?.work?.run_id;
   const prompts = [
-    ...livePrompts,
-    ...(workFace?.extra_prompts ?? []).filter((prompt) => !liveIds.has(prompt.prompt_id)),
+    ...livePrompts.map((prompt) => ({ ...prompt, prompt_run_id: null })),
+    ...(promptRunId ? (workFace?.extra_prompts ?? []).map((prompt) => ({
+      ...prompt, prompt_run_id: promptRunId,
+    })) : []),
   ];
   const canReceipt = drivers.canReceipt(installations, thread);
   const attention = computeThreadUnread({

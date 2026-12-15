@@ -1354,6 +1354,7 @@ export async function ackConversationAttention(input: {
 }
 
 export async function answerConversationPrompt(input: {
+  prompt_run_id?: string | null;
   thread_id: string;
   prompt_id: string;
   answers: PromptAnswerItem[];

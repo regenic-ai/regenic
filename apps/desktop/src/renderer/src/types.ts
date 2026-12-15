@@ -148,6 +148,7 @@ export interface PromptQuestion {
 }
 
 export interface ThreadPrompt {
+  prompt_run_id?: string | null;
   prompt_id: string;
   presentation: PromptPresentation;
   title?: string;

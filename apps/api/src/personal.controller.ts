@@ -541,6 +541,7 @@ export class PersonalController {
       | {
           thread_id?: string;
           prompt_id?: string;
+          prompt_run_id?: string | null;
           answers?: Array<{ id?: string; selected?: string[]; custom?: string }>;
         }
       | undefined,
