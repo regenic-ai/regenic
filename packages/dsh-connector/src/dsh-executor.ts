@@ -14,8 +14,6 @@ import {
   type TaskExecutor,
   type ThreadPrompt,
   type WorkRun,
-  taskInstructionOf,
-  withUnattendedReplyRules,
 } from "@regenic/connector-contract";
 import { dshLocaleTables } from "./locales";
 import { resolveOperatorDshBaseUrl } from "./dsh-url";
@@ -150,9 +148,7 @@ export const dshTaskExecutor: TaskExecutor = {
     );
     const stdin = composeDshStdin({
       skill: dshSkillOf(input.recipe.executor_config),
-      prompt: withUnattendedReplyRules(
-        input.task_instruction ?? taskInstructionOf(input.recipe.executor_config),
-      ),
+      prompt: input.task_instruction,
       evidence_text,
     });
     const withTask = (await ctx.sysoutCreateWithTask?.()) === true;
@@ -179,6 +175,19 @@ export const dshTaskExecutor: TaskExecutor = {
   },
 
   async resume(input: ExecutorResumeInput, ctx: ExecutorContext) {
+    if (input.answer) {
+      const sysoutId = input.run.agent_thread_id ?? input.run.external_run_id;
+      if (!sysoutId || !ctx.answerPrompt) {
+        throw new Error("DSH executor cannot answer this prompt");
+      }
+      const accepted = await ctx.answerPrompt(
+        parseConversationThread(sysoutId),
+        input.answer,
+      );
+      if (!accepted.accepted) {
+        throw new Error("DSH rejected the prompt answer");
+      }
+    }
     return this.status(input.run, ctx);
   },
 

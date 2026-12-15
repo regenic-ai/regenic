@@ -25,6 +25,7 @@ export type {
   ExecutorContext,
   ExecutorRecipeRef,
   ExecutorResumeInput,
+  ExecutorRunMode,
   ExecutorRunHandle,
   ExecutorStartInput,
   ExecutorWorkRef,

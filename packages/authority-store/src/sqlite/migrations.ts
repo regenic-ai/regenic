@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 103;
+export const LATEST_SCHEMA_VERSION = 104;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2368,6 +2368,15 @@ export const MIGRATIONS = [
       ALTER TABLE connector_installations ADD COLUMN plugin_id TEXT;
       ALTER TABLE connector_installations ADD COLUMN plugin_mark TEXT
         CHECK (plugin_mark IS NULL OR plugin_mark = '插件缺失');
+    `,
+  },
+  {
+    version: 104,
+    sql: `
+      ALTER TABLE recipes ADD COLUMN unattended INTEGER NOT NULL DEFAULT 1
+        CHECK (unattended IN (0, 1));
+      ALTER TABLE work_runs ADD COLUMN prompts_json TEXT
+        CHECK (prompts_json IS NULL OR json_valid(prompts_json));
     `,
   },
 ] as const;

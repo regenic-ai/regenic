@@ -31,7 +31,7 @@
 | 接口 | 职责 |
 | --- | --- |
 | `TaskExecutor` | `start` / `resume` / `status`，并声明调用目录 |
-| `ExecutorContext` | 碰渠道只走这里：`spawnSysout` / `writeStdin` / `listPrompts` / `readTranscript` |
+| `ExecutorContext` | 碰渠道只走这里：`spawnSysout` / `writeStdin` / `listPrompts` / `answerPrompt` / `readTranscript` |
 | `ExecutorInstallation` | 引擎页上的一等安装，和连接器并列 |
 
 ```ts
@@ -71,6 +71,12 @@ start/resume/status/cancel 上一致填写该绑定；未固定安装及 HTTP �
 安装停止先排空已准入调用，再调用 `stopInstallation`（上下文含 `reason`、`signal`）。
 不合作的启动调用可能耗尽有界排空时间；此时仍尝试清理，但停止操作会明确失败并保持门禁。
 只有安装停止 hook 接收清理 signal，执行器契约不能中断正在执行的调用。
+
+结构化提问也是执行器能力，不是渠道特例。执行器只有在能列出问题并通过
+`resume({ answer })` 接受回答时才声明 `capabilities().prompts = true`。
+Session 类执行器在 `resume` 中调用 `ExecutorContext.answerPrompt`；HTTP
+执行器把同一份 `PromptAnswer` 交给远端 `/resume`。内核把最新未解决问题
+持久化在 `WorkRun.prompts`，并呈现在来源会话而不是隐藏的 Agent 会话。
 
 ## 要求
 

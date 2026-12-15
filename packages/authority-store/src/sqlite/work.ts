@@ -280,8 +280,8 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
             can_write_back, include_context, enabled, trigger_kind,
             trigger_interval_ms, trigger_at_minute, trigger_weekdays, trigger_monthdays, trigger_timezone,
             trigger_coalesce, max_concurrent, next_run_at, created_at, updated_at,
-            write_back_thread_id, hide_on_success, flow_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            write_back_thread_id, hide_on_success, unattended, flow_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO ${insertOnly ? "NOTHING" : `UPDATE SET
             name = excluded.name,
             match_json = excluded.match_json,
@@ -301,6 +301,7 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
             max_concurrent = excluded.max_concurrent,
             next_run_at = excluded.next_run_at,
             hide_on_success = excluded.hide_on_success,
+            unattended = excluded.unattended,
             flow_json = excluded.flow_json,
             updated_at = excluded.updated_at`}
         `,
@@ -328,6 +329,7 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
         recipe.updated_at,
         recipe.write_back_thread_id ?? null,
         recipe.hide_on_success === true ? 1 : 0,
+        recipe.unattended !== false ? 1 : 0,
         JSON.stringify(flowConfigFromRecipe(recipe)),
       );
     return result.changes > 0;
@@ -983,10 +985,11 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         `
           INSERT INTO work_runs (
             id, org_id, work_item_id, recipe_id, executor_type, external_run_id,
-            agent_thread_id, status, start_state, result_json, checkpoint_json, created_at, updated_at, version,
+            agent_thread_id, status, start_state, result_json, checkpoint_json, prompts_json,
+            created_at, updated_at, version,
             write_back_required, write_back_target_json, trigger_kind, executor_config_json,
             include_context, completion_policy_version, hide_on_success
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             recipe_id = excluded.recipe_id,
             executor_type = excluded.executor_type,
@@ -996,6 +999,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             start_state = excluded.start_state,
             result_json = excluded.result_json,
             checkpoint_json = excluded.checkpoint_json,
+            prompts_json = excluded.prompts_json,
             updated_at = excluded.updated_at,
             version = ${advanceVersion ? "work_runs.version + 1" : "excluded.version"}
           WHERE work_runs.org_id = excluded.org_id
@@ -1024,6 +1028,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         run.start_state ?? null,
         run.result ? JSON.stringify(run.result) : null,
         run.checkpoint ? JSON.stringify(run.checkpoint) : null,
+        run.prompts?.length ? JSON.stringify(run.prompts) : null,
         run.created_at,
         run.updated_at,
         run.version ?? 0,
@@ -2143,6 +2148,7 @@ interface RecipeRow {
   write_back_thread_id: string | null;
   include_context: number;
   hide_on_success: number;
+  unattended: number;
   enabled: number;
   trigger_kind: string | null;
   trigger_interval_ms: number | null;
@@ -2224,6 +2230,7 @@ interface WorkRunRow {
   start_state: WorkRun["start_state"] | null;
   result_json: string | null;
   checkpoint_json: string | null;
+  prompts_json: string | null;
   version: number;
   write_back_required: number | null;
   write_back_target_json: string | null;
@@ -2314,6 +2321,7 @@ function recipeFromColumns(row: RecipeRow): Recipe {
       : {}),
     include_context: row.include_context === 1,
     hide_on_success: row.hide_on_success === 1,
+    unattended: row.unattended !== 0,
     enabled: row.enabled === 1,
     ...(row.max_concurrent && row.max_concurrent > 0
       ? { max_concurrent: row.max_concurrent }
@@ -2363,6 +2371,9 @@ function toWorkRun(row: WorkRunRow): WorkRun {
       : undefined,
     ...(row.checkpoint_json
       ? { checkpoint: JSON.parse(row.checkpoint_json) as WorkRun["checkpoint"] }
+      : {}),
+    ...(row.prompts_json
+      ? { prompts: JSON.parse(row.prompts_json) as NonNullable<WorkRun["prompts"]> }
       : {}),
     version: row.version,
     ...(row.write_back_required !== null ? { write_back_required: row.write_back_required === 1 } : {}),

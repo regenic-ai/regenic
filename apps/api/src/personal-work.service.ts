@@ -1120,6 +1120,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       can_write_back: false,
       hide_on_success: false,
       include_context: input.include_context === true,
+      unattended: false,
       ...(input.max_concurrent === undefined
         ? {}
         : { max_concurrent: input.max_concurrent }),
@@ -1457,6 +1458,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         write_back_thread_id: fields.write_back_thread_id ?? null,
         hide_on_success: fields.hide_on_success,
         include_context: fields.include_context,
+        unattended: fields.unattended,
         max_concurrent: fields.max_concurrent ?? null,
         enabled: fields.enabled,
       }, id);
@@ -1860,26 +1862,6 @@ export class PersonalWorkService implements OnModuleDestroy {
       .get("authority")
       .listBoundPromptThreads(this.runtime.orgId());
     return new Map(rows.map((row) => [row.thread_id, row.agent_thread_id]));
-  }
-
-  async promptTargetThread(
-    threadId: string,
-    promptId: string,
-    sourceHasPrompt: boolean,
-  ): Promise<ConversationThread> {
-    const authority = this.runtime.requireHost().get("authority");
-    const orgId = this.runtime.orgId();
-    const item = await authority.getWorkItemByThread(orgId, threadId);
-    const run = item ? await authority.getActiveWorkRun(orgId, item.id) : null;
-    if (run) {
-      this.assertStartConfirmed(run);
-    }
-    if (sourceHasPrompt) {
-      return parseConversationThread(threadId);
-    }
-    const faces = await this.inboxFaces([threadId]);
-    const agentId = faces.get(threadId)?.agent_thread_id;
-    return parseConversationThread(agentId || threadId);
   }
 
   private assertStartConfirmed(run: WorkRun): void {

@@ -36,7 +36,9 @@ import {
   recipeTriggerOf,
   isPushInboxDecision,
   shouldRetryFailedPush,
+  recipeWantsUnattended,
   taskInstructionOf,
+  withUnattendedReplyRules,
   workSubjectFromEvent,
   type ExecutorContext,
   type Recipe,
@@ -1125,12 +1127,19 @@ export class PersonalWorkDispatch {
     );
     let handle;
     try {
+      const runMode = mode === "auxiliary" ? "interactive" : "unattended";
+      const instruction = taskInstructionOf(frozenRecipe.executor_config);
+      const injectUnattendedRules =
+        runMode === "unattended" && recipeWantsUnattended(frozenRecipe);
       handle = await executor.start(
         {
           run_id: run.id,
+          mode: runMode,
           work_item: runningItem,
           recipe: frozenRecipe,
-          task_instruction: taskInstructionOf(frozenRecipe.executor_config),
+          task_instruction: injectUnattendedRules
+            ? withUnattendedReplyRules(instruction)
+            : instruction,
           evidence_text: appendAttributeChangeEvidence(
             formatWorkEvidence({
               thread_id: item.thread_id,

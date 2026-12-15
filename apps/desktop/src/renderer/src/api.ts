@@ -1652,6 +1652,7 @@ export async function saveRecipe(
     write_back_thread_id?: string | null;
     hide_on_success: boolean;
     include_context: boolean;
+    unattended?: boolean;
     max_concurrent?: number | null;
     enabled: boolean;
   },

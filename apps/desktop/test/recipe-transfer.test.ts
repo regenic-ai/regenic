@@ -84,6 +84,20 @@ describe("recipe transfer", () => {
     assert.equal(parsed.recipes[0]?.can_write_back, true);
   });
 
+  it("round-trips the per-rule unattended choice and treats a missing flag as on", () => {
+    for (const unattended of [false, true]) {
+      const recipe = { ...sample, unattended };
+      const [parsed] = parseRecipeBundle(
+        stringifyRecipeBundle(buildRecipeBundle([recipe])),
+      ).recipes;
+      assert.equal(parsed?.unattended, unattended);
+    }
+    const bundle = buildRecipeBundle([sample]);
+    delete bundle.flows[0].config.unattended;
+    const [legacy] = parseRecipeBundle(stringifyRecipeBundle(bundle)).recipes;
+    assert.equal(legacy?.unattended, true);
+  });
+
   it("round-trips the per-rule hide-on-success choice", () => {
     for (const hide_on_success of [false, true]) {
       const recipe = { ...sample, hide_on_success };

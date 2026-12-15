@@ -1897,6 +1897,16 @@ export class PersonalInboxService implements OnModuleDestroy {
       [...resolved, ...receiptPage.extras].map((row) => row.threadId),
       livePrompts,
     );
+    for (const [threadId, face] of faces) {
+      if (face.extra_prompts?.length) {
+        mergePromptMap(
+          livePrompts,
+          new Map([[threadId, face.extra_prompts]]),
+          threadId,
+          threadId,
+        );
+      }
+    }
     const views = [...resolved, ...receiptPage.extras].flatMap(
       ({ item, threadId, body }) => {
         if (query.heads === true && hidden.has(threadId)) {
@@ -2227,15 +2237,34 @@ export class PersonalInboxService implements OnModuleDestroy {
       thread,
       host,
     );
-    const target = await this.work.promptTargetThread(
-      threadId,
-      promptId,
-      sourcePrompts.some((item) => item.prompt_id === promptId),
+    const sourceOwnsPrompt = sourcePrompts.some(
+      (item) => item.prompt_id === promptId,
     );
+    const workItem = sourceOwnsPrompt
+      ? null
+      : await host
+          .get("authority")
+          .getWorkItemByThread(this.runtime.orgId(), threadId);
+    const workRun = workItem
+      ? await host
+          .get("authority")
+          .getActiveWorkRun(this.runtime.orgId(), workItem.id)
+      : null;
+    const executorOwnsPrompt = workRun?.prompts?.some(
+      (item) => item.prompt_id === promptId,
+    ) ?? false;
     try {
+      if (executorOwnsPrompt) {
+        await this.work.afterPrompt(threadId, answer);
+        return {
+          accepted: true,
+          thread_id: threadId,
+          prompt_id: promptId,
+        };
+      }
       const result = await this.drivers.answerPrompt(
         installations,
-        target,
+        thread,
         answer,
         host,
       );
@@ -2246,7 +2275,7 @@ export class PersonalInboxService implements OnModuleDestroy {
           400,
         );
       }
-      await this.work.afterPrompt(threadId, answer);
+      await this.work.afterPrompt(threadId);
       return {
         accepted: true,
         thread_id: threadId,

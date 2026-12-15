@@ -165,6 +165,11 @@ export function recipeWantsContext(recipe: {
   return recipe.trigger?.kind === "pull" || Boolean(recipe.include_context);
 }
 
+/** Missing values stay on so existing automations keep the unattended reply protocol. */
+export function recipeWantsUnattended(recipe: { unattended?: boolean }): boolean {
+  return recipe.unattended !== false;
+}
+
 const RECIPE_MAX_CONCURRENT_CAP = 1_000;
 
 export function normalizeRecipeMaxConcurrent(value: unknown): number | undefined {

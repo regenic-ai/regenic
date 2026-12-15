@@ -684,8 +684,20 @@ export function prepareWorkItemCreation(input: WorkItemCreation, facts: {
   }
   const current = facts.recipe;
   const equivalent = current && sameJson(
-    { ...current, hide_on_success: current.hide_on_success === true, created_at: undefined, updated_at: undefined },
-    { ...recipe, hide_on_success: recipe.hide_on_success === true, created_at: undefined, updated_at: undefined },
+    {
+      ...current,
+      hide_on_success: current.hide_on_success === true,
+      unattended: current.unattended !== false,
+      created_at: undefined,
+      updated_at: undefined,
+    },
+    {
+      ...recipe,
+      hide_on_success: recipe.hide_on_success === true,
+      unattended: recipe.unattended !== false,
+      created_at: undefined,
+      updated_at: undefined,
+    },
   );
   if (!equivalent && !sameJson(current, expected)) return { outcome: "conflict", reason: "stale_recipe" };
   return structuredClone({
@@ -1314,6 +1326,7 @@ export function planWorkObservation(input: {
     agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
     status: handle.status,
     result: run.status === "completed" ? run.result : handle.result ?? run.result,
+    prompts: handle.prompts?.length ? handle.prompts : undefined,
     updated_at: now,
     ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
   };

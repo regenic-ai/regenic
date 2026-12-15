@@ -137,6 +137,18 @@ export class PersonalWorkChannel {
           .listInstallations(this.runtime.orgId());
         return this.drivers.listPrompts(installations, thread, host);
       },
+      answerPrompt: async (thread, answer) => {
+        const host = this.runtime.requireHost();
+        const installations = await host
+          .get("authority")
+          .listInstallations(this.runtime.orgId());
+        return this.drivers.answerPrompt(
+          installations,
+          thread,
+          answer,
+          host,
+        );
+      },
       readTranscript: async (sysoutId) => this.readTranscript(sysoutId),
     };
   }

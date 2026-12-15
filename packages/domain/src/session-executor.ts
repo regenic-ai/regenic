@@ -2,8 +2,6 @@ import { executorLocaleTables } from "./executor-copy";
 import {
   handleFromWait,
   prepareLocalAgentStart,
-  taskInstructionOf,
-  withUnattendedReplyRules,
 } from "./executor";
 import type {
   ExecutorContext,
@@ -33,6 +31,8 @@ export function createSessionTaskExecutor(meta?: {
   label?: string;
   description?: string;
   source?: string;
+  /** The bound connector exposes structured prompts and accepts answers. */
+  prompts?: boolean;
 }): TaskExecutor {
   const executorType = meta?.executor_type ?? "session";
   return {
@@ -43,7 +43,7 @@ export function createSessionTaskExecutor(meta?: {
         start: true,
         resume: true,
         status: true,
-        prompts: true,
+        prompts: meta?.prompts === true,
         local_workspace: true,
         wait: true,
       };
@@ -74,9 +74,7 @@ export function createSessionTaskExecutor(meta?: {
 
     async start(input: ExecutorStartInput, ctx: ExecutorContext) {
       const prepared = await prepareLocalAgentStart(input, ctx);
-      const prompt = withUnattendedReplyRules(
-        input.task_instruction ?? taskInstructionOf(input.recipe.executor_config),
-      );
+      const prompt = input.task_instruction;
       const evidence_text = prepared.evidence_text;
       const stdin = composeSessionStdin({ prompt, evidence_text });
       const withTask = (await ctx.sysoutCreateWithTask?.()) === true;
@@ -96,6 +94,19 @@ export function createSessionTaskExecutor(meta?: {
     },
 
     async resume(input: ExecutorResumeInput, ctx: ExecutorContext) {
+      if (input.answer) {
+        const sysoutId = input.run.agent_thread_id ?? input.run.external_run_id;
+        if (!sysoutId || !ctx.answerPrompt) {
+          throw new Error("Session executor cannot answer this prompt");
+        }
+        const accepted = await ctx.answerPrompt(
+          parseConversationThread(sysoutId),
+          input.answer,
+        );
+        if (!accepted.accepted) {
+          throw new Error("Session connector rejected the prompt answer");
+        }
+      }
       return this.status(input.run, ctx);
     },
 

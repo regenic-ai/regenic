@@ -1148,6 +1148,9 @@ export const en = {
     "On: recent messages from this chat. Agents that can look things up also read further back. Off: only the latest message. Earlier results for this item are included either way.",
   "recipes.includeContextHintPull":
     "A schedule always sends recent messages from each chat and earlier results for that item. Agents that can look things up read further back as needed.",
+  "recipes.unattendedCheck": "Finish unattended",
+  "recipes.unattendedHint":
+    "On: the agent does not ask you or send the chat itself, and finishes with QUIET, REPLY, or HOLD. Off: it can ask questions, and does not have to use that format.",
   "recipes.maxConcurrent": "At once",
   "recipes.maxConcurrentUnlimited": "No limit",
   "recipes.maxConcurrentHint":
@@ -3143,6 +3146,9 @@ export const zh: Record<MessageKey, string> = {
     "打开后带上这条会话最近的消息；能自行查阅的 Agent 还会翻看更早的记录。关闭后只留最近这一条。这件事之前的处理结果都会带上。",
   "recipes.includeContextHintPull":
     "按时间跑总会带上每条会话最近的消息和这件事之前的处理结果；能自行查阅的 Agent 还会按需翻看更早的记录。",
+  "recipes.unattendedCheck": "无人值守完成",
+  "recipes.unattendedHint":
+    "勾选后代理不问你、不自己往会话里发消息，只用 QUIET、REPLY 或 HOLD 收尾。关掉后可以提问，也不强制这套格式。",
   "recipes.maxConcurrent": "同时处理",
   "recipes.maxConcurrentUnlimited": "不限制",
   "recipes.maxConcurrentHint": "最多同时处理几条。留空不限制。",

@@ -73,6 +73,10 @@ export function workInboxFaces(input: {
     const delivery = deliveries.find((row) => row.run_id
       ? row.run_id === item.current_run_id : run?.write_back_required === undefined);
     const work = workFaceOf(item, recipe, run, delivery);
+    const extraPrompts = mergePrompts(
+      input.extraPrompts?.get(threadId) ?? [],
+      run?.prompts ?? [],
+    );
     const unresolvedHistory = deliveries.some((row) => row !== delivery && row.status !== "acked");
     const jobs = jobsByThread.get(threadId) ?? [];
     const follows = pullFollowsOf(threadId, jobs, recipesById, input.stops);
@@ -80,14 +84,27 @@ export function workInboxFaces(input: {
       record_class: item.record_class,
       thread_facet: item.thread_facet,
       attention: unresolvedHistory ? "waiting_you"
-        : attentionForWork(work, input.extraPrompts?.get(threadId)?.length ?? 0),
+        : attentionForWork(work, extraPrompts.length),
       work,
       agent_thread_id: run?.agent_thread_id,
+      ...(extraPrompts.length > 0 ? { extra_prompts: extraPrompts } : {}),
       sweep: recipeSweepPolicy(jobs),
       ...(follows.length > 0 ? { pull_follows: follows } : {}),
     });
   }
   return faces;
+}
+
+function mergePrompts(
+  first: readonly ThreadPrompt[],
+  second: readonly ThreadPrompt[],
+): ThreadPrompt[] {
+  const seen = new Set<string>();
+  return [...first, ...second].filter((prompt) => {
+    if (seen.has(prompt.prompt_id)) return false;
+    seen.add(prompt.prompt_id);
+    return true;
+  });
 }
 
 function pullFollowsOf(

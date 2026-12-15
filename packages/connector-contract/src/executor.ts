@@ -79,6 +79,8 @@ export interface WorkRun {
   status: WorkRunStatus;
   start_state?: "pending" | "submitted" | "uncertain";
   result?: ResultEnvelope;
+  /** Latest unresolved structured prompts reported by this execution. */
+  prompts?: ThreadPrompt[];
   /** Executor notes for this attempt. Absent until the executor writes them. */
   checkpoint?: RunCheckpoint;
   /** Frozen before external start; absent only for historical runs. */
@@ -168,6 +170,14 @@ export interface ExecutorContext {
   }): Promise<ConversationThread>;
   writeStdin(thread: ConversationThread, text: string): Promise<void>;
   listPrompts(thread: ConversationThread): Promise<ThreadPrompt[]>;
+  /**
+   * Answer a structured prompt owned by the spawned agent thread. Executors
+   * call this from resume; orchestration must not know the connector protocol.
+   */
+  answerPrompt?(
+    thread: ConversationThread,
+    answer: PromptAnswer,
+  ): Promise<{ accepted: boolean }>;
   readTranscript(sysoutId: string): Promise<Transcript | null>;
   /**
    * Whether spawnSysout honors `mcp_servers`, i.e. the spawned agent can call
@@ -266,12 +276,19 @@ export interface ExecutorRecipeRef {
   executor_config: Record<string, JsonValue>;
 }
 
+/**
+ * Why the kernel opened this run. Executors receive a fully composed task and
+ * must not add policy based on this value.
+ */
+export type ExecutorRunMode = "unattended" | "interactive";
+
 export interface ExecutorStartInput {
   /** Durable kernel run identity, allocated before any external side effect. */
   run_id?: string;
+  mode: ExecutorRunMode;
   work_item: ExecutorWorkRef;
   recipe: ExecutorRecipeRef;
-  /** Shared rule instruction; falls back to executor_config.prompt/instruction for old callers. */
+  /** Final task instruction, including any policy selected by the kernel. */
   task_instruction?: string;
   evidence_text: string;
   /** Set when this run was opened by a conversation-column change. */
@@ -597,8 +614,7 @@ export function composeWorkspaceInstructionFiles(input: {
   ]
     .filter(Boolean)
     .join("\n");
-  const agentsWithRules = `${agents}\n\n${WORK_UNATTENDED_RULES}`;
-  const files: Record<string, string> = { [WORK_AGENTS_FILENAME]: agentsWithRules };
+  const files: Record<string, string> = { [WORK_AGENTS_FILENAME]: agents };
   if (background && !inline) {
     files[WORK_CONVERSATION_FILENAME] = `${omitted}${background}`.trim();
   }
@@ -639,8 +655,6 @@ function selfServeAgents(
       : "",
     "Do not restate the chat. Do not guess facts the chat would tell you; read it.",
     historyLine,
-    "",
-    WORK_UNATTENDED_RULES,
   ]
     .filter((line, index, lines) => line || lines[index - 1])
     .join("\n")

@@ -49,6 +49,7 @@ export interface FlowConfig {
   trigger: RecipeTrigger;
   hide_on_success: boolean;
   include_context: boolean;
+  unattended: boolean;
   max_concurrent?: number;
   enabled: boolean;
 }
@@ -85,6 +86,7 @@ export function flowConfigFromRecipe(recipe: Recipe): FlowConfig {
     trigger: recipe.trigger,
     hide_on_success: recipe.hide_on_success === true,
     include_context: recipe.include_context === true,
+    unattended: recipe.unattended !== false,
     ...(recipe.max_concurrent ? { max_concurrent: recipe.max_concurrent } : {}),
     enabled: recipe.enabled !== false,
   };
@@ -99,6 +101,7 @@ export interface FlowRecipeFields {
   write_back_thread_id?: string;
   hide_on_success: boolean;
   include_context: boolean;
+  unattended: boolean;
   max_concurrent?: number;
   enabled: boolean;
 }
@@ -144,6 +147,7 @@ export function recipeFieldsFromFlow(config: FlowConfig): FlowRecipeFields {
     ...(thread ? { write_back_thread_id: thread } : {}),
     hide_on_success: config.hide_on_success,
     include_context: config.include_context,
+    unattended: config.unattended !== false,
     ...(config.max_concurrent ? { max_concurrent: config.max_concurrent } : {}),
     enabled: config.enabled,
   };
@@ -164,6 +168,9 @@ export function parseFlowConfig(value: unknown): FlowConfig {
   if (typeof value.hide_on_success !== "boolean" || typeof value.include_context !== "boolean" || typeof value.enabled !== "boolean") {
     throw new FlowConfigError("Flow policy flags must be booleans");
   }
+  if (value.unattended !== undefined && typeof value.unattended !== "boolean") {
+    throw new FlowConfigError("unattended must be a boolean");
+  }
   if (
     value.max_concurrent !== undefined &&
     (typeof value.max_concurrent !== "number" || !Number.isInteger(value.max_concurrent) || value.max_concurrent < 1)
@@ -182,6 +189,7 @@ export function parseFlowConfig(value: unknown): FlowConfig {
     trigger,
     hide_on_success: value.hide_on_success,
     include_context: value.include_context,
+    unattended: value.unattended !== false,
     ...(typeof value.max_concurrent === "number" ? { max_concurrent: value.max_concurrent } : {}),
     enabled: value.enabled,
   };

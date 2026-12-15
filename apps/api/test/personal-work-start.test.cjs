@@ -127,9 +127,14 @@ async function fixture(t, maxConcurrent, { initialStatus = "open", withTrigger =
       calls.stdinText = text;
       if (hooks.stdin) await hooks.stdin(thread, text);
     },
-    listPrompts: async () => [],
+    async answerPrompt(thread, answer) {
+      if (hooks.answerPrompt) return hooks.answerPrompt(thread, answer);
+      return { accepted: true };
+    },
+    listPrompts: async () => hooks.prompts?.() ?? [],
     readTranscript: async () => {
       calls.status += 1;
+      if (hooks.transcript) return hooks.transcript();
       return { kind: "assistant", text: "finished", turn: { state: "ended", ok: true } };
     },
   };
@@ -2210,6 +2215,99 @@ describe("durable executor start", () => {
     );
   });
 
+  it("applies unattended policy only to automation runs", async (t) => {
+    const f = await fixture(t);
+    await f.ports.authority.putRecipe({
+      ...f.recipe, executor_config: { prompt: "Answer the search question." },
+    });
+    const recipe = await f.ports.authority.getRecipe(ORG, f.recipe.id);
+    await f.dispatch().startItem(
+      f.item,
+      recipe,
+      "evidence",
+      "auxiliary",
+    );
+    assert.match(
+      f.calls.stdinText,
+      /^Answer the search question\.\n\nWORK\nWork item[\s\S]*\nevidence$/,
+    );
+    assert.equal(f.calls.stdinText.includes("## Unattended"), false);
+    assert.equal(f.calls.stdinText.includes("\nQUIET\n"), false);
+  });
+
+  it("skips unattended rules when the automation switch is off", async (t) => {
+    const f = await fixture(t);
+    await f.ports.authority.putRecipe({
+      ...f.recipe, unattended: false, executor_config: { prompt: "Handle this carefully." },
+    });
+    const recipe = await f.ports.authority.getRecipe(ORG, f.recipe.id);
+    await f.dispatch().startItem(f.item, recipe, "evidence");
+    assert.match(
+      f.calls.stdinText,
+      /^Handle this carefully\.\n\nWORK\nWork item[\s\S]*\nevidence$/,
+    );
+    assert.equal(f.calls.stdinText.includes("## Unattended"), false);
+  });
+
+  it("persists unresolved executor prompts on the run", async (t) => {
+    const f = await fixture(t);
+    const prompt = {
+      prompt_id: "p1",
+      presentation: "choice",
+      questions: [{ id: "q1", prompt: "Continue?", options: [{ label: "Yes" }] }],
+    };
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    f.hooks.prompts = () => [prompt];
+    f.hooks.transcript = () => ({ kind: "assistant", activity: "awaiting_user" });
+    await f.supervise().refreshRuns();
+    const saved = await f.ports.authority.getWorkRun(ORG, started.id);
+    assert.equal(saved.status, "waiting_human");
+    assert.deepEqual(saved.prompts, [prompt]);
+    assert.deepEqual(
+      (await f.service().inboxFaces([f.item.thread_id]))
+        .get(f.item.thread_id).extra_prompts,
+      [prompt],
+    );
+    f.reopen();
+    assert.deepEqual(
+      (await f.ports.authority.getWorkRun(ORG, started.id)).prompts,
+      [prompt],
+    );
+  });
+
+  it("routes an agent prompt answer through executor resume", async (t) => {
+    const f = await fixture(t);
+    const answered = [];
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    const prompt = {
+      prompt_id: "p1",
+      presentation: "choice",
+      questions: [{ id: "q1", prompt: "Continue?", options: [{ label: "Yes" }] }],
+    };
+    f.hooks.prompts = () => [prompt];
+    f.hooks.transcript = () => ({ kind: "assistant", activity: "awaiting_user" });
+    await f.supervise().refreshRuns();
+    f.hooks.answerPrompt = async (thread, answer) => {
+      answered.push({ thread, answer });
+      f.hooks.prompts = () => [];
+      f.hooks.transcript = () => ({ kind: "assistant", activity: "working" });
+      return { accepted: true };
+    };
+    const answer = { prompt_id: "p1", answers: [{ id: "q1", selected: ["Yes"] }] };
+    const service = f.service();
+    service.channel = f.channel;
+    service.waits.attach = () => {};
+    await service.afterPrompt(f.item.thread_id, answer);
+    assert.deepEqual(answered, [{
+      thread: { source: "dsh", target: "session-1" },
+      answer,
+    }]);
+    assert.equal(
+      (await f.ports.authority.getWorkRun(ORG, started.id)).prompts,
+      undefined,
+    );
+  });
+
   it("does not invoke the executor if the atomic claim cannot be persisted", async (t) => {
     const f = await fixture(t);
     t.mock.method(f.ports.authority, "claimWorkRunStart", async () => { throw new Error("disk full"); });
@@ -2581,12 +2679,6 @@ describe("durable executor start", () => {
       f.item.id, (await f.ports.authority.getWorkItem(ORG, f.item.id)).version,
     ), code("execution_start_uncertain"));
     await assert.rejects(f.service().afterPrompt(f.item.thread_id), code("execution_start_uncertain"));
-    for (const sourceHasPrompt of [false, true]) {
-      await assert.rejects(
-        f.service().promptTargetThread(f.item.thread_id, "prompt-1", sourceHasPrompt),
-        code("execution_start_uncertain"),
-      );
-    }
     assert.equal(f.calls.spawn, 1);
     assert.equal(f.calls.stdin, 1);
     assert.equal(f.calls.status, 1);

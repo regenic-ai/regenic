@@ -16,6 +16,7 @@
 - [个人搜索](SEARCH.md)
 - [执行观测](RUN_OBSERVATION.md)
 - [人工介入与关口](INSIGHTS_AND_INTERVENTION.md)
+- [个人代理](PERSONAL_AGENT.md)
 - [对话上下文检索 MCP](CONTEXT_SEARCH_MCP.md)
 - [采集架构](INGESTION_ARCHITECTURE.md)
 - [本地库与同步卡顿治理](LOCAL_SQLITE_AND_SYNC_PLAN.md)
