@@ -78,7 +78,6 @@ interface PluginsPageProps {
   onChanged?: () => Promise<void>;
   onOpenInbox?: () => void;
   onOpenExtension?: (page: { extensionId: string; pageId: string }) => void;
-  onOpenAgents?: () => void;
 }
 
 interface Row {
@@ -160,7 +159,6 @@ export function PluginsPage({
   onChanged,
   onOpenInbox,
   onOpenExtension,
-  onOpenAgents,
 }: PluginsPageProps) {
   const { t, locale } = useLocale();
   const [tab, setTab] = useState<PluginTab>("discover");
@@ -240,6 +238,30 @@ export function PluginsPage({
     () => new Set((engine?.installations ?? []).map((item) => item.connector_type)),
     [engine],
   );
+  const [agentTypes, setAgentTypes] = useState<Set<string>>(new Set());
+  const installationsKey = (engine?.installations ?? [])
+    .map((item) => `${item.id}:${item.status}`)
+    .join(",");
+  useEffect(() => {
+    if (tab !== "mine") return;
+    let cancelled = false;
+    void fetchEngine()
+      .then((detailed) => {
+        if (cancelled) return;
+        const ids = new Set(detailed.executor_installations
+          .filter((item) => item.status !== "disabled" && item.runs_on)
+          .map((item) => item.runs_on));
+        setAgentTypes(new Set(detailed.installations
+          .filter((item) => ids.has(item.id))
+          .map((item) => item.connector_type)));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, installationsKey]);
+  const runsTasks = (row: Row) =>
+    row.added && (row.entry?.runtime?.connector_types ?? []).some((type) => agentTypes.has(type));
   const onKernel = useCallback((row: Row) => appIsOnKernel(
     row.entry?.runtime?.connector_types ?? [],
     installedTypes,
@@ -807,11 +829,6 @@ export function PluginsPage({
           </button>
         </div>
         <div className="plugins-toolbar-end">
-          {onOpenAgents ? (
-            <button type="button" className="ghost" onClick={onOpenAgents}>
-              {t("plugins.manageAgents")}
-            </button>
-          ) : null}
           <div className="plugins-search">
             <SearchIcon />
             <input
@@ -823,8 +840,10 @@ export function PluginsPage({
           </div>
           <button
             type="button"
-            className="ghost"
+            className={`ghost plugins-icon-btn${loading ? " is-loading" : ""}`}
             disabled={loading}
+            aria-label={t("plugins.refresh")}
+            title={t("plugins.refresh")}
             onClick={() => {
               setLoading(true);
               void reload(true)
@@ -835,7 +854,7 @@ export function PluginsPage({
                 .finally(() => setLoading(false));
             }}
           >
-            {t("plugins.refresh")}
+            <RefreshIcon />
           </button>
         </div>
       </div>
@@ -993,6 +1012,11 @@ export function PluginsPage({
                         {row.name}
                         {row.official ? <OfficialMark label={t("plugins.verifiedBy")} /> : null}
                         {row.developing ? <span className="plugins-dev">{t("plugins.devBadge")}</span> : null}
+                        {tab === "mine" && runsTasks(row) ? (
+                          <span className="plugins-agent" title={t("plugins.agentBadgeHint")}>
+                            {t("plugins.agentBadge")}
+                          </span>
+                        ) : null}
                       </span>
                       <span className="plugins-card-desc">{row.description || t("plugins.noDescription")}</span>
                     </span>
@@ -1905,6 +1929,15 @@ function SearchIcon() {
     <svg className="plugins-search-icon" viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
       <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <svg className="plugins-refresh-icon" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M13 8a5 5 0 1 1-1.46-3.54" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M13 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

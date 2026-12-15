@@ -1,6 +1,6 @@
 import type { DriverCatalogField, DriverCatalogFieldWhen, ConnectorCatalogFieldOption } from "@regenic/connector-contract";
 
-export type NavId = "inbox" | "search" | "recipes" | "engine" | "plugins" | "status" | "settings";
+export type NavId = "inbox" | "search" | "recipes" | "plugins" | "status" | "settings";
 
 export interface PersonalSyncSettings {
   quota_tokens: number;
@@ -328,6 +328,7 @@ export interface EngineExecutorView {
   detail: string | null;
   context_self_serve?: boolean;
   connector_id?: string;
+  runs_on?: string;
   base_url?: string;
   auth_env?: string;
 }

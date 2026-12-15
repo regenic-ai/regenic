@@ -167,7 +167,6 @@ describe("desktop locale", () => {
     );
     assert.match(translate("zh", "chrome.sendTimedOut"), /还在发这条/);
     assert.match(translate("en", "chrome.sendTimedOut"), /still sending/);
-    assert.equal(translate("zh", "executor.detail.autoFirst"), "自动 · 第一个可新建会话的应用");
     assert.equal(translate("zh", "error.connector.feishuConversation"), "至少选一个会话，或改为同步全部。");
     assert.equal(translate("zh", "connector.noOptions"), "还没有可选项");
     assert.equal(translate("zh", "connector.loadingOptions"), "正在加载会话…");
