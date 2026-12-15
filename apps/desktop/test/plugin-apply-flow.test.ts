@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { waitForPluginApplication, PluginApplyConnectionError } from '../src/renderer/src/plugin-apply-flow.ts';
-import type { PluginApplyOperation } from '../src/shared/plugin-apply.ts';
+import { waitForPluginApplication, startPluginApplication } from '../src/renderer/src/plugin-apply-flow.ts';
+import { PluginApplyConnectionError, type PluginApplyOperation } from '../src/shared/plugin-apply.ts';
 const initial: PluginApplyOperation = { id:'one', core_id:'core',boot_id:'old',revision:'rev',phase:'prepared',deadline:1000,before:{x:1},target:{x:2} };
 
 test('application monitoring survives disconnection and stability checks without replaying mutations',async()=>{
@@ -25,4 +25,42 @@ test('rollbacks are failures to apply and do not display update success',async()
 test('a reconnect deadline yields an actionable failure, with no replay',async()=>{
  let clock=0;
  await assert.rejects(waitForPluginApplication({operation:initial,now:()=>clock,sleep:async()=>{clock+=12_000;},progress:()=>{},read:async()=>{throw new PluginApplyConnectionError('offline');}}),/do not reinstall/);
+});
+
+test('submission confirms the full revision, resumes active operations and preserves the key after disconnect', async () => {
+  const data = new Map<string, string>();
+  const state = { core_id: 'core', desired_revision: 'rev', restart_required: ['a', 'b'] };
+  const submissions: string[] = [];
+  const options = {
+    origin: () => 'http://core',
+    readState: async () => state,
+    confirm: (ids: string[]) => {
+      assert.deepEqual(ids, ['a', 'b']);
+      return true;
+    },
+    submit: async (revision: string, key: string) => {
+      assert.equal(revision, 'rev');
+      submissions.push(key);
+      if (submissions.length === 1) throw new Error('Disconnected after submission');
+      return initial;
+    },
+    storage: {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value); },
+    },
+    newKey: () => 'original-key',
+  };
+  assert.equal(await startPluginApplication({ ...options, confirm: () => false }), undefined);
+  await assert.rejects(startPluginApplication(options), /Disconnected/);
+  assert.equal(await startPluginApplication({
+    ...options,
+    readState: async () => ({ ...state, active_operation: initial }),
+    confirm: () => assert.fail('An active operation already has confirmation'),
+  }), initial);
+  assert.deepEqual(submissions, ['original-key']);
+  assert.equal(await startPluginApplication({
+    ...options,
+    newKey: () => assert.fail('The original request key is still valid'),
+  }), initial);
+  assert.deepEqual(submissions, ['original-key', 'original-key']);
 });

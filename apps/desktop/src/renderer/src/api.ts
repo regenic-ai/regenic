@@ -1,5 +1,5 @@
 import type { PluginApplyOperation } from "../../shared/plugin-apply";
-import { PluginApplyConnectionError } from "./plugin-apply-flow";
+import { PluginApplyConnectionError } from "../../shared/plugin-apply";
 import type {
   AgentContextRead,
   ConversationPrefView,
@@ -2406,10 +2406,11 @@ export async function setConnectorStatus(
 export function applyPluginChanges(revision: string, key: string): Promise<PluginApplyOperation> {
   return pluginRequest("/v1/admin/plugins/apply", { expected_revision: revision, idempotency_key: key });
 }
-export async function readPluginApplication(id: string): Promise<{ operation: PluginApplyOperation; coreId: string; bootId: string }> {
+export async function readPluginApplication(id: string, signal?: AbortSignal): Promise<{ operation: PluginApplyOperation; coreId: string; bootId: string }> {
   const read = async (path: string) => {
     let response: Response;
-    try { response = await kernelFetch(path, { signal: AbortSignal.timeout(5_000) }); }
+    const timeout = AbortSignal.timeout(5_000);
+    try { response = await kernelFetch(path, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }); }
     catch { throw new PluginApplyConnectionError("Core is reconnecting."); }
     if (response.status === 503 || response.status === 502 || response.status === 504) throw new PluginApplyConnectionError("Core is starting.");
     if (!response.ok) throw new Error(`Could not read plugin operation (${response.status}). Check the core connection and key.`);

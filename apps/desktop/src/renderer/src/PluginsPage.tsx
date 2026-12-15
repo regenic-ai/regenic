@@ -1,5 +1,5 @@
-import type { PluginApplyOperation, PluginApplyPhase } from "../../shared/plugin-apply";
-import { waitForPluginApplication } from "./plugin-apply-flow";
+import type { PluginApplyPhase } from "../../shared/plugin-apply";
+import { usePluginApplication } from "./use-plugin-application";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   installConnector,
@@ -10,9 +10,6 @@ import {
   fetchPluginCatalog,
   fetchPluginState,
   fetchKernelSettings,
-  applyPluginChanges,
-  readPluginApplication,
-  currentApiOrigin,
   type PluginCatalog,
   installPlugin,
   reloadPlugins,
@@ -203,11 +200,7 @@ export function PluginsPage({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const autoEnable = useRef(false);
   const [canRestartLocally, setCanRestartLocally] = useState(false);
-  const [applyPhase, setApplyPhase] = useState<PluginApplyPhase | "reconnecting" | null>(null);
-  const watchingApply = useRef(false);
-  const applyAbort = useRef<AbortController | null>(null);
   const canApplyAutomatically = state?.apply_capability?.mode === "automatic";
-  useEffect(() => () => applyAbort.current?.abort(), []);
 
   const reload = useCallback(async (refresh = false) => {
     const [nextCatalog, nextState, kernel] = await Promise.all([
@@ -710,26 +703,18 @@ export function PluginsPage({
     });
   }
 
-  async function watchApplication(operation: PluginApplyOperation): Promise<void> {
-    if (watchingApply.current) return;
-    watchingApply.current = true;
-    applyAbort.current = new AbortController();
-    setApplyPhase(operation.phase);
-    try {
-      await waitForPluginApplication({ operation, read: () => readPluginApplication(operation.id),
-        progress: setApplyPhase, signal: applyAbort.current.signal });
-      // The durable operation is the result; an unrelated view refresh must not turn success into failure.
-      await reload().catch(() => undefined);
-      await onChanged?.().catch(() => undefined);
-      setNotice({ tone: "ok", text: t("plugins.applySucceeded") });
-    } catch (error) {
-      if (!applyAbort.current.signal.aborted) setNotice({ tone: "error", text: t("plugins.actionFailed"), detail: errorText(error) });
-    } finally { watchingApply.current = false; setApplyPhase(null); }
-  }
-
-  useEffect(() => {
-    if (state?.active_operation && !watchingApply.current) void watchApplication(state.active_operation);
-  }, [state?.active_operation?.id]);
+  const reportApplication = useCallback((error?: unknown) => {
+    if (error !== undefined) {
+      setNotice({ tone: "error", text: t("plugins.actionFailed"), detail: errorText(error) });
+      return;
+    }
+    setNotice({ tone: "ok", text: t("plugins.applySucceeded") });
+    void Promise.allSettled([reload(), onChanged?.()]);
+  }, [reload, onChanged, t]);
+  const { phase: applyPhase, running: applying, apply } = usePluginApplication({
+    activeOperation: state?.active_operation,
+    onResult: reportApplication,
+  });
 
   useEffect(() => {
     const operation = state?.latest_operation;
@@ -740,26 +725,10 @@ export function PluginsPage({
 
   async function enablePending(manual = false): Promise<void> {
     if (canApplyAutomatically) {
-      if (watchingApply.current || busy === "restart") return;
-      try {
-        const latest = await fetchPluginState();
-        if (latest.active_operation) { await watchApplication(latest.active_operation); return; }
-        if (!latest.restart_required.length || !latest.desired_revision || !latest.core_id) { await reload(); return; }
-        const names = latest.restart_required.map((id) => rows.find((row) => row.id === id)?.name || id).join(", ");
-        if (!window.confirm(t("plugins.applyConfirm", { names }))) return;
-        setBusy("restart");
-        const storageKey = `regenic-plugin-apply:${currentApiOrigin()}:${latest.core_id}`;
-        let saved: { revision: string; key: string } | null = null;
-        try { saved = JSON.parse(localStorage.getItem(storageKey) || "null"); } catch { /* New operation. */ }
-        const previousKeyCompleted = latest.latest_operation?.key === saved?.key && ["succeeded", "rolled_back", "failed"].includes(latest.latest_operation?.phase ?? "");
-        const key = saved?.revision === latest.desired_revision && !previousKeyCompleted ? saved.key : crypto.randomUUID();
-        localStorage.setItem(storageKey, JSON.stringify({ revision: latest.desired_revision, key }));
-        const operation = await applyPluginChanges(latest.desired_revision, key);
-        await watchApplication(operation);
-        localStorage.removeItem(storageKey);
-      } catch (error) {
-        setNotice({ tone: "error", text: t("plugins.actionFailed"), detail: errorText(error), retry: () => enablePending(true) });
-      } finally { setBusy(null); }
+      await apply((ids) => {
+        const names = ids.map((id) => rows.find((row) => row.id === id)?.name || id).join(", ");
+        return window.confirm(t("plugins.applyConfirm", { names }));
+      });
       return;
     }
     if (!canRestartLocally) {
@@ -961,7 +930,7 @@ export function PluginsPage({
       {showRestart && !applyPhase ? (
         <div className="plugins-banner" role="status">
           <span>{canApplyAutomatically ? t("plugins.applyPrepared") : !canRestartLocally ? t("plugins.remoteRestartHint") : busy === "restart" ? t("plugins.restarting") : t("plugins.restartBanner", { count: restartIds.length })}</span>
-          {canRestartLocally || canApplyAutomatically ? <button type="button" className="primary" disabled={busy === "restart"} onClick={() => void enablePending(true)}>
+          {canRestartLocally || canApplyAutomatically ? <button type="button" className="primary" disabled={applying || busy === "restart"} onClick={() => void enablePending(true)}>
             {busy === "restart" ? t("plugins.restarting") : t(canApplyAutomatically ? "plugins.applyNow" : "plugins.actionRestart")}
           </button> : null}
         </div>
@@ -1124,7 +1093,7 @@ export function PluginsPage({
                     <button
                       type="button"
                       className={action === "open" && row.hasUpdate ? "ghost" : "primary"}
-                      disabled={Boolean(applyPhase) || action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote"}
+                      disabled={applying || action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote"}
                       title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : action === "restart_remote" ? t("plugins.remoteRestartHint") : undefined}
                       onClick={() => runPrimary(row)}
                     >

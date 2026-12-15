@@ -1,3 +1,5 @@
+export class PluginApplyConnectionError extends Error {}
+
 export type PluginApplyPhase = "prepared" | "draining" | "restarting" | "verifying" | "stabilizing" | "succeeded" | "rolled_back" | "failed";
 export interface PluginApplyOperation {
   id: string;
