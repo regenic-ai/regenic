@@ -471,7 +471,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
           answers: [{ id: "go", selected: ["Yes"] }],
         }),
       });
-      assert.equal(slackPrompt.status, 501);
+      assert.equal(slackPrompt.status, 404);
     } finally {
       await app.close();
     }

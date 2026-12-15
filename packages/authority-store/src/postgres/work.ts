@@ -990,25 +990,31 @@ export async function listBoundPromptThreads(
   orgId: string,
 ): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
   return db.query<{ thread_id: string; agent_thread_id: string }>(
-    `SELECT thread_id, agent_thread_id FROM (
-       SELECT i.thread_id AS thread_id,
-              r.agent_thread_id AS agent_thread_id,
+    `WITH ranked_items AS (
+       SELECT i.*,
               ROW_NUMBER() OVER (
                 PARTITION BY i.thread_id
-                ORDER BY r.updated_at ASC, r.id DESC
-              ) AS n
-       FROM work_runs r
-       JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
-       WHERE r.org_id = $1
-         AND r.agent_thread_id IS NOT NULL
-         AND r.agent_thread_id <> ''
+                ORDER BY i.created_at DESC, i.id DESC
+              ) AS foreground_rank
+       FROM work_items i
+       WHERE i.org_id = $1
+         AND i.status IN ('open', 'running', 'waiting_human')
          AND (i.recipe_id IS NULL OR i.recipe_id NOT LIKE 'system:%')
-         AND NOT EXISTS (
-           SELECT 1 FROM work_items w
-           WHERE w.org_id = r.org_id AND w.thread_id = r.agent_thread_id
-         )
-     ) ranked
-     WHERE n = 1`,
+     )
+     SELECT i.thread_id, r.agent_thread_id
+     FROM ranked_items i
+     JOIN work_runs r
+       ON r.org_id = i.org_id
+      AND r.work_item_id = i.id
+      AND r.id = i.current_run_id
+     WHERE i.foreground_rank = 1
+       AND r.status IN ('running', 'waiting_human')
+       AND r.agent_thread_id IS NOT NULL
+       AND r.agent_thread_id <> ''
+       AND NOT EXISTS (
+         SELECT 1 FROM work_items w
+         WHERE w.org_id = r.org_id AND w.thread_id = r.agent_thread_id
+       )`,
     [orgId],
   );
 }

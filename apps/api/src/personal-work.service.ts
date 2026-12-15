@@ -1879,10 +1879,24 @@ export class PersonalWorkService implements OnModuleDestroy {
     const orgId = this.runtime.orgId();
     const item = await host.get("authority").getWorkItemByThread(orgId, threadId);
     if (!item) {
+      if (answer) {
+        throw new PersonalConnectorError(
+          "not_found",
+          "This conversation has no matching prompt",
+          404,
+        );
+      }
       return;
     }
     const run = await host.get("authority").getActiveWorkRun(orgId, item.id);
     if (!run) {
+      if (answer) {
+        throw new PersonalConnectorError(
+          "not_found",
+          "This conversation has no matching prompt",
+          404,
+        );
+      }
       return;
     }
     this.assertStartConfirmed(run);
@@ -1891,6 +1905,13 @@ export class PersonalWorkService implements OnModuleDestroy {
       : null;
     const executor = host.get("executors").get(run.executor_type);
     if (!recipe || !executor) {
+      if (answer) {
+        throw new PersonalConnectorError(
+          "unavailable",
+          "This work cannot accept a prompt answer right now",
+          409,
+        );
+      }
       return;
     }
     const handle = await executor.resume(

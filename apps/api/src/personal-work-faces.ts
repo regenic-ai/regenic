@@ -73,9 +73,12 @@ export function workInboxFaces(input: {
     const delivery = deliveries.find((row) => row.run_id
       ? row.run_id === item.current_run_id : run?.write_back_required === undefined);
     const work = workFaceOf(item, recipe, run, delivery);
+    const persistedPrompts = run && (run.status === "running" || run.status === "waiting_human")
+      ? run.prompts ?? []
+      : [];
     const extraPrompts = mergePrompts(
       input.extraPrompts?.get(threadId) ?? [],
-      run?.prompts ?? [],
+      persistedPrompts,
     );
     const unresolvedHistory = deliveries.some((row) => row !== delivery && row.status !== "acked");
     const jobs = jobsByThread.get(threadId) ?? [];

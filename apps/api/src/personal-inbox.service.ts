@@ -2232,35 +2232,49 @@ export class PersonalInboxService implements OnModuleDestroy {
     const installations = await host
       .get("authority")
       .listInstallations(this.runtime.orgId());
-    const sourcePrompts = await this.drivers.listPrompts(
-      installations,
-      thread,
-      host,
-    );
-    const sourceOwnsPrompt = sourcePrompts.some(
-      (item) => item.prompt_id === promptId,
-    );
-    const workItem = sourceOwnsPrompt
-      ? null
-      : await host
-          .get("authority")
-          .getWorkItemByThread(this.runtime.orgId(), threadId);
+    const authority = host.get("authority");
+    const orgId = this.runtime.orgId();
+    const workItem = await authority.getWorkItemByThread(orgId, threadId);
     const workRun = workItem
-      ? await host
-          .get("authority")
-          .getActiveWorkRun(this.runtime.orgId(), workItem.id)
+      ? await authority.getActiveWorkRun(orgId, workItem.id)
       : null;
-    const executorOwnsPrompt = workRun?.prompts?.some(
+    let executionOwnsPrompt = workRun?.prompts?.some(
       (item) => item.prompt_id === promptId,
     ) ?? false;
+    if (!executionOwnsPrompt && workRun?.agent_thread_id) {
+      try {
+        const agentPrompts = await this.drivers.listPrompts(
+          installations,
+          parseConversationThread(workRun.agent_thread_id),
+          host,
+        );
+        executionOwnsPrompt = agentPrompts.some(
+          (item) => item.prompt_id === promptId,
+        );
+      } catch {
+        executionOwnsPrompt = false;
+      }
+    }
     try {
-      if (executorOwnsPrompt) {
+      if (executionOwnsPrompt) {
         await this.work.afterPrompt(threadId, answer);
         return {
           accepted: true,
           thread_id: threadId,
           prompt_id: promptId,
         };
+      }
+      const sourcePrompts = await this.drivers.listPrompts(
+        installations,
+        thread,
+        host,
+      );
+      if (!sourcePrompts.some((item) => item.prompt_id === promptId)) {
+        throw new PersonalConnectorError(
+          "not_found",
+          "This conversation has no matching prompt",
+          404,
+        );
       }
       const result = await this.drivers.answerPrompt(
         installations,

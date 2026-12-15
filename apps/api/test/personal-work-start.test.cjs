@@ -2308,6 +2308,18 @@ describe("durable executor start", () => {
     );
   });
 
+  it("rejects an agent prompt answer when no active run can receive it", async (t) => {
+    const f = await fixture(t);
+    const service = f.service();
+    await assert.rejects(
+      service.afterPrompt(f.item.thread_id, {
+        prompt_id: "p1",
+        answers: [{ id: "q1", selected: ["Yes"] }],
+      }),
+      code("not_found"),
+    );
+  });
+
   it("does not invoke the executor if the atomic claim cannot be persisted", async (t) => {
     const f = await fixture(t);
     t.mock.method(f.ports.authority, "claimWorkRunStart", async () => { throw new Error("disk full"); });
