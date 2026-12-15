@@ -279,6 +279,7 @@ describe("ConnectorMarketService", () => {
         "@regenicapi/dsh-connector",
         "@regenicapi/feishu-connector",
         "@regenicapi/server-app-connector",
+        "@regenicapi/wecom-connector",
       ],
     );
     const { officialPluginCatalog } = require("../dist/plugin-market.service");

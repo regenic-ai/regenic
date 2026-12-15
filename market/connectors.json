@@ -519,6 +519,235 @@
       ]
     },
     {
+      "id": "@regenicapi/wecom-connector",
+      "kind": "connector",
+      "purpose": "chat",
+      "connection_mode": "any",
+      "name": "WeCom",
+      "names": {
+        "en": "WeCom",
+        "zh": "企业微信"
+      },
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "WeCom chat connector for Regenic. Long-connection robot ingest and replies.",
+      "summaries": {
+        "en": "Sync WeCom chats that reach your smart robot and reply from the inbox.",
+        "zh": "同步发到智能机器人的企业微信会话，并在收件箱中回复。"
+      },
+      "capabilities": {
+        "en": [
+          "Sync chats that reach the robot",
+          "Reply from the inbox"
+        ],
+        "zh": [
+          "同步发到机器人的会话",
+          "在收件箱中回复"
+        ]
+      },
+      "data_use": {
+        "en": "Uses the WeCom conversations that message your smart robot.",
+        "zh": "会使用发给你的智能机器人的企业微信会话。"
+      },
+      "categories": [
+        "chat"
+      ],
+      "keywords": [
+        "regenic-connector",
+        "wecom"
+      ],
+      "homepage": "https://github.com/regenic-ai/wecom-connector#readme",
+      "versions": [
+        {
+          "version": "0.1.7",
+          "published_at": "2026-12-15T02:03:53.278Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "A dropped long connection cleared the signed-in flag. The next read called connect() again, and the SDK ignored that call because the session was already open, so the read waited for a sign-in event that does not fire twice. Messages stayed in the local cache and never reached the workbench. The connector now keeps reading that cache while the SDK owns the connection.",
+          "summaries": {
+            "en": "Keeps reading new WeCom messages after the long connection drops, instead of waiting for a sign-in that never arrives.",
+            "zh": "长连接断开后继续读取新消息，不再干等一次不会再来的认证。"
+          },
+          "permissions": [],
+          "integrity": "sha512-fJ0idJ+HoxREF7HOlCaZPj9kVo/5ExmGEztY6n24ZXw28SEZbGsrp/CuLv6gUYWn5hfi4wWP4+xGbdTo+8gQnw==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "wecomChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
+          "version": "0.1.6",
+          "published_at": "2026-12-14T13:15:00.559Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "A WeCom message is stored on the group, not on the message id. The session id is the group id, and the title is the group name from `wecom-cli`. Replies can then reach that group.",
+          "summaries": {
+            "en": "Uses the group id as the conversation and the group name as its title, so replies can be sent.",
+            "zh": "用群 id 作为会话编号、群名称作为标题，从而可以发送消息。"
+          },
+          "permissions": [],
+          "integrity": "sha512-FWluw5NWy5Dloacx7C5oASLErG4fCo7emZ826cLNwHAh79TTyz+kMrPNgzyCFV8i9+Dehmk13q8rcVN0XD4+IQ==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "wecomChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
+          "version": "0.1.5",
+          "published_at": "2026-12-14T12:48:41.422Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "Login no longer depends on the `script` command. The kernel already owns a terminal, so `script` dropped the Bot ID and Secret before `wecom-cli` could read them. The connector now opens its own terminal and writes the saved credentials there.",
+          "summaries": {
+            "en": "Signs wecom-cli in even when the app already has a terminal, so conversation names can load.",
+            "zh": "应用已经占用终端时也能登录 wecom-cli，从而读到会话名称。"
+          },
+          "permissions": [],
+          "integrity": "sha512-v+U/cuV7avNDkMqZiR8rWIabHv4OoOuxVnAgZDxya9I83Cun6dQNRQmHzJ6vUZ8oj8mef6AhSceaRigW8XkjOA==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "wecomChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
+          "version": "0.1.4",
+          "published_at": "2026-12-14T12:19:00.856Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "The connector signs `wecom-cli` in with the bot id and secret already saved for the installation. `wecom-cli auth init --manual` only reads those two values from a terminal, so the connector supplies them. Conversation names then come from that login.",
+          "summaries": {
+            "en": "Signs wecom-cli in with the saved bot id and secret so conversation names can load.",
+            "zh": "用已保存的 Bot ID 和 Secret 登录 wecom-cli，从而读到会话名称。"
+          },
+          "permissions": [],
+          "integrity": "sha512-nmE9ugb/0iiIxHJ+Fj89/09P9N7jFoboKcXXsOZv9CagG0QvFxjroiDPk1TdjC+kT6MrYJDRGmmLRo+Pah+iVQ==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "wecomChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
+          "version": "0.1.3",
+          "published_at": "2026-12-14T11:40:57.526Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "Conversation names come from `wecom-cli`. The connector installs that CLI with itself and reads `chat_name` from the recent sessions the robot has already talked with. The long-connection callback still has no group name.",
+          "summaries": {
+            "en": "Group and direct-chat names come from wecom-cli, which installs with the connector.",
+            "zh": "群名和单聊名称来自随连接器一起安装的 wecom-cli。"
+          },
+          "permissions": [],
+          "integrity": "sha512-n09FaSM1icsoZOjuQIXnb/LcKby5T/KCAHcnObVbjy70yQ0VPbjK8WBZp6JgdYnnAS9do2EjYALmu+d7HXDkmA==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "wecomChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
+          "version": "0.1.2",
+          "published_at": "2026-12-14T11:10:24.703Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "The install form stores the bot secret in the keychain. A pasted secret is no longer dropped before it can be saved.",
+          "summaries": {
+            "en": "Store the bot secret in the keychain when the connector is installed.",
+            "zh": "安装时把机器人 Secret 写入钥匙串。"
+          },
+          "permissions": [],
+          "integrity": "sha512-9VMnITATxNLQ/BdcSDHeFhxECxL7bpMFHTeil1HAa2JsYDRbXW+x3OzdadDlwQIhP2Og+Xv+0X2dIyQrk6DvuA==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "wecomChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
+          "version": "0.1.1",
+          "published_at": "2026-12-14T10:27:03.453Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "The install form lists groups that have @mentioned the robot and direct chats that have already messaged it. The list is read from the local inbox and does not open a second long connection.",
+          "summaries": {
+            "en": "Pick groups that have @mentioned the robot and direct chats already received, instead of pasting conversation ids.",
+            "zh": "从已 @ 过机器人的群和已经收到的单聊里选择，不用再手填会话 ID。"
+          },
+          "permissions": [],
+          "integrity": "sha512-1vna7NpS/fkNU59e0BYJwSNCPTMfJYyuW3JzAmy+lZxIFwJl70CqAJElrs7HMtEojQpjJu/J/felwtGKfNm3Tg==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "wecomChatDriver"
+            ],
+            "executors": []
+          }
+        },
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-14T06:32:49.530Z",
+          "channel": "stable",
+          "engines": {
+            "connector_protocol": "1.0"
+          },
+          "restart": "restart_kernel",
+          "changelog_md": "First release. New messages are pushed over the WeCom long connection. History from before the connection opens is not backfilled.",
+          "summaries": {
+            "en": "New messages are pushed over the WeCom long connection. History from before the connection opens is not backfilled.",
+            "zh": "新消息经企业微信长连接推送。连接建立之前的历史不会补拉。"
+          },
+          "permissions": [],
+          "integrity": "sha512-RQMeAI47C4KqVEY4b4MpxF/fdlnS37vVzUIm7DwabY+xgTy1GA4q87xb14Cw2NCTBTdu4Z7dYFOK98U47IfbeA==",
+          "registry": "npm",
+          "contributes": {
+            "drivers": [
+              "wecomChatDriver"
+            ],
+            "executors": []
+          }
+        }
+      ]
+    },
+    {
       "id": "@regenicapi/regenic-insights",
       "kind": "app",
       "purpose": "board",

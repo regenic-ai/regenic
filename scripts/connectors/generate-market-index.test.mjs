@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { gzipSync } from "node:zlib";
 import {
   generateMarketIndex,
   parsePackageList,
@@ -24,6 +25,16 @@ const CHANGELOG = [
   "",
 ].join("\n");
 const changelogs = { "@regenic/connector-demo": CHANGELOG };
+
+function tarFile(name, content) {
+  const body = Buffer.from(content);
+  const header = Buffer.alloc(512);
+  header.write(name);
+  header.write(body.length.toString(8).padStart(11, "0"), 124);
+  const padded = Buffer.alloc(Math.ceil(body.length / 512) * 512);
+  body.copy(padded);
+  return Buffer.concat([header, padded]);
+}
 
 const packument = {
   name: "@regenic/connector-demo",
@@ -367,6 +378,29 @@ describe("connector market index generator", () => {
       }),
       /CHANGELOG has no section for 1\.0\.0/u,
     );
+  });
+
+  it("reads the package changelog and skips PaxHeader and dependency copies", async () => {
+    const published = structuredClone(packument);
+    delete published.versions["1.1.0-beta.1"];
+    delete published.versions["2.0.0"];
+    published.versions["1.0.0"].dist.tarball = "https://registry.npmjs.org/connector-demo/-/connector-demo-1.0.0.tgz";
+    const archive = gzipSync(Buffer.concat([
+      tarFile("package/PaxHeader/CHANGELOG.md", ""),
+      tarFile("package/node_modules/left-pad/CHANGELOG.md", "## [1.0.0]\n\nfrom a dependency\n"),
+      tarFile("package/CHANGELOG.md", "## [1.0.0] - 2026-01-01\n\npackage notes.\n"),
+      Buffer.alloc(1024),
+    ]));
+    const index = await generateMarketIndex({
+      packages: ["@regenic/connector-demo"],
+      title: "Demo",
+      fetchImpl: async (url) => {
+        const href = typeof url === "string" ? url : url.href;
+        if (href.endsWith(".tgz")) return new Response(archive);
+        return Response.json(published);
+      },
+    });
+    assert.equal(index.plugins[0].versions[0].changelog_md, "package notes.");
   });
 
   it("writes the index as formatted UTF-8 JSON", async () => {
