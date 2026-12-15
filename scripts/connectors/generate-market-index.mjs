@@ -283,6 +283,7 @@ function extractChangelog(markdown, version) {
 
 function readTarText(buffer, filename) {
   let offset = 0;
+  let fallback = null;
   while (offset + 512 <= buffer.length) {
     const header = buffer.subarray(offset, offset + 512);
     if (header.every((byte) => byte === 0)) break;
@@ -291,12 +292,18 @@ function readTarText(buffer, filename) {
     const full = prefix ? `${prefix}/${name}` : name;
     const size = Number.parseInt(header.subarray(124, 136).toString("utf8").replace(/\0.*$/u, "").trim(), 8) || 0;
     const start = offset + 512;
-    if (full === filename || full.endsWith(`/${filename}`)) {
-      return buffer.subarray(start, start + size).toString("utf8");
+    const parts = full.split("/");
+    const packageFile = (full === filename || full.endsWith(`/${filename}`))
+      && !parts.includes("PaxHeader")
+      && !parts.includes("node_modules");
+    if (packageFile) {
+      const text = buffer.subarray(start, start + size).toString("utf8");
+      if (full === `package/${filename}` || full === filename) return text;
+      fallback ??= text;
     }
     offset = start + Math.ceil(size / 512) * 512;
   }
-  return null;
+  return fallback;
 }
 
 /** "connector", "app", or null when the version is not a market plugin. */
