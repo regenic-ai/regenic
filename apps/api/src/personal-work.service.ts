@@ -1,6 +1,7 @@
 import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  ChannelDriverError,
   ChannelDriverRegistry,
   resolveExecutorCatalog,
   INBOX_LIST_PREF_KEY,
@@ -1917,11 +1918,31 @@ export class PersonalWorkService implements OnModuleDestroy {
       }
       return;
     }
-    const handle = await executor.resume(
-      { run, work_item: item, recipe, answer },
-      this.channel.contextFor(executor),
-    );
-    await this.supervise.applyHandle(item, recipe, run, handle);
+    try {
+      const handle = await executor.resume(
+        { run, work_item: item, recipe, answer },
+        this.channel.contextFor(executor),
+      );
+      await this.supervise.applyHandle(item, recipe, run, handle);
+    } catch (error) {
+      if (answer && error instanceof ChannelDriverError && error.reason === "prompt_expired") {
+        const authority = host.get("authority");
+        const latestItem = await authority.getWorkItem(orgId, item.id);
+        const latestRun = await authority.getActiveWorkRun(orgId, item.id);
+        const submittedPrompt = run.prompts?.find((prompt) => prompt.prompt_id === answer.prompt_id);
+        const currentPrompt = latestRun?.prompts?.find((prompt) => prompt.prompt_id === answer.prompt_id);
+        const externalRunId = latestRun?.external_run_id ?? latestRun?.agent_thread_id;
+        if (latestItem && latestRun?.id === run.id && externalRunId && currentPrompt &&
+          (!submittedPrompt || JSON.stringify(currentPrompt) === JSON.stringify(submittedPrompt))) {
+          await this.supervise.applyHandle(latestItem, recipe, latestRun, {
+            external_run_id: externalRunId,
+            status: latestRun.status,
+            prompts: latestRun.prompts?.filter((prompt) => prompt.prompt_id !== answer.prompt_id),
+          });
+        }
+      }
+      throw error;
+    }
     const latestItem = await host.get("authority").getWorkItem(orgId, item.id);
     const latestRun = await host.get("authority").getActiveWorkRun(orgId, item.id);
     if (

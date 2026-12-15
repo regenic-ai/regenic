@@ -512,7 +512,11 @@ export async function answerDshPrompt(
   }
   if (receipt.reason === "not-pending") {
     store.remove(thread.target, answer.prompt_id);
-    throw new ChannelDriverError("send_failed", "This DSH question is no longer pending; the answer was not accepted");
+    throw new ChannelDriverError(
+      "send_failed",
+      "This DSH question is no longer pending; the answer was not accepted",
+      "prompt_expired",
+    );
   }
   throw new ChannelDriverError(
     "send_failed",

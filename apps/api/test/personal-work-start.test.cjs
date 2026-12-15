@@ -10,7 +10,7 @@ const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
 const { PostgresAuthorityStore } = require("@regenic/authority-store/postgres");
 const { Client } = require("pg");
 const {
-  MemoryExecutorRegistry, WORK_UNATTENDED_RULES, createSessionTaskExecutor, createHttpTaskExecutor, enqueueWriteBack,
+  ChannelDriverError, MemoryExecutorRegistry, WORK_UNATTENDED_RULES, createSessionTaskExecutor, createHttpTaskExecutor, enqueueWriteBack,
 } = require("@regenic/domain");
 const { dshTaskExecutor } = require("../../../packages/dsh-connector/dist");
 const { PersonalWorkDispatch } = require("../dist/personal-work-dispatch");
@@ -2336,6 +2336,32 @@ describe("durable executor start", () => {
       (await f.ports.authority.getWorkRun(ORG, started.id)).prompts,
       undefined,
     );
+  });
+
+  it("removes only an expired question from the persisted run without accepting its answer", async (t) => {
+    const f = await fixture(t);
+    const prompt = (id) => ({
+      prompt_id: id, presentation: "choice",
+      questions: [{ id: "q1", prompt: "Continue?" }],
+    });
+    const run = await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    f.hooks.prompts = () => [prompt("expired"), prompt("remaining")];
+    f.hooks.transcript = () => ({ kind: "assistant", activity: "awaiting_user" });
+    await f.supervise().refreshRuns();
+    const error = new ChannelDriverError("send_failed", "Question is no longer pending", "prompt_expired");
+    f.hooks.answerPrompt = async () => {
+      f.hooks.prompts = () => [];
+      throw error;
+    };
+    const service = f.service();
+    service.channel = f.channel;
+    await assert.rejects(
+      service.afterPrompt(f.item.thread_id, { prompt_id: "expired", answers: [] }, run.id),
+      (failure) => failure === error,
+    );
+    f.reopen();
+    await f.supervise().refreshRuns();
+    assert.deepEqual((await f.ports.authority.getWorkRun(ORG, run.id)).prompts, [prompt("remaining")]);
   });
 
   it("rejects an agent prompt answer when no active run can receive it", async (t) => {
