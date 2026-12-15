@@ -5,15 +5,19 @@ import { createHttpApp, enablePersonalCors, listenHttpApp } from "./http-app";
 import { protectPluginBoot } from "./plugin-boot";
 import { releaseListenPort, sidecarParentExited } from "./sidecar-shutdown";
 
+import { initializeKernelControl, kernelControlRequest } from "./kernel-control";
+
 const SIDECAR_SHUTDOWN_TIMEOUT_MS = 5_000;
 
 async function bootstrap() {
+  await initializeKernelControl();
   const env = loadEnv();
   await protectPluginBoot(process.env, env.PORT, env.LISTEN_HOST);
   const app = await createHttpApp();
   enablePersonalCors(app, env);
   app.enableShutdownHooks();
   await listenHttpApp(app, env.PORT, env.LISTEN_HOST);
+  void kernelControlRequest("ready").catch(() => undefined);
   console.log(`api listening on ${env.LISTEN_HOST}:${env.PORT}`);
   const parentPid = Number(process.env.REGENIC_SIDECAR_PARENT_PID);
   if (Number.isSafeInteger(parentPid) && parentPid > 0) {
