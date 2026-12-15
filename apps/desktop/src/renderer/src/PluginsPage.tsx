@@ -7,6 +7,7 @@ import {
   fetchEngine,
   fetchPluginCatalog,
   fetchPluginState,
+  fetchKernelSettings,
   type PluginCatalog,
   installPlugin,
   reloadPlugins,
@@ -30,6 +31,7 @@ import { useLocale } from "./LocaleContext";
 import {
   PURPOSE_ORDER,
   appPurpose,
+  canRestartPluginKernel,
   connectionReady,
   directSetupType,
   fixKind,
@@ -126,6 +128,7 @@ const ACTION_KEYS: Record<PrimaryAction, MessageKey> = {
   open: "plugins.openPage",
   fix: "plugins.actionFix",
   restart: "plugins.actionRestart",
+  restart_remote: "plugins.remoteRestartPending",
   incompatible: "plugins.incompatible",
   blocked: "plugins.incompatible",
   local_only: "plugins.localOnly",
@@ -188,14 +191,17 @@ export function PluginsPage({
   const appliedFocus = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const autoEnable = useRef(false);
+  const [canRestartLocally, setCanRestartLocally] = useState(false);
 
   const reload = useCallback(async (refresh = false) => {
-    const [nextCatalog, nextState] = await Promise.all([
+    const [nextCatalog, nextState, kernel] = await Promise.all([
       fetchPluginCatalog(refresh),
       fetchPluginState(),
+      fetchKernelSettings(),
     ]);
     setCatalog(nextCatalog);
     setState(nextState);
+    setCanRestartLocally(canRestartPluginKernel(nextState.deployment, kernel.mode));
     if (nextState.available) {
       setLoadError(null);
       setLoadDetail(null);
@@ -440,6 +446,7 @@ export function PluginsPage({
       busy: busy === `install:${row.id}` || busy === `toggle:${row.id}` || busy === `fix:${row.id}`
         || (addFlow?.step === "working" && addFlow.row.id === row.id),
       restartPending: restartIds.includes(row.id),
+      restartRemote: !canRestartLocally,
       runtimeFailed: row.entry?.runtime?.status === "failed",
       needsSetup: row.added && row.connectionMode !== "none" && types.length > 0 && !isConnectionReady(row, own),
       needsAttention: own.some((item) => item.status === "needs_attention"),
@@ -518,6 +525,10 @@ export function PluginsPage({
       const result = await installPlugin(row.id, version);
       await reloadPlugins().catch(() => undefined);
       await syncAppPlugins();
+      if (result.restart_required && !canRestartLocally) {
+        next = { step: "done", row, text: t("plugins.remoteRestartHint") };
+        return;
+      }
       let types = await waitForRuntime(row);
       let appPage = row.kind === "app"
         ? matchingAppPage(row, await window.regenic?.listExtensions?.() ?? [])
@@ -528,6 +539,10 @@ export function PluginsPage({
         restartRequired: result.restart_required,
         runtimeReady,
       })) {
+        if (!canRestartLocally) {
+          next = { step: "done", row, text: t("plugins.remoteRestartHint") };
+          return;
+        }
         setAddFlow({ step: "working", row, message: t("plugins.restarting") });
         autoEnable.current = true;
         await restartKernel();
@@ -643,6 +658,10 @@ export function PluginsPage({
       await reloadPlugins().catch(() => undefined);
       const stateNow = await fetchPluginState();
       if (needsRestart || (stateNow.restart_required ?? []).length > 0) {
+        if (!canRestartLocally) {
+          setNotice({ tone: "ok", text: t("plugins.remoteRestartHint") });
+          return;
+        }
         autoEnable.current = true;
         await restartKernel();
         await waitUntil(async () => {
@@ -676,6 +695,10 @@ export function PluginsPage({
   }
 
   async function enablePending(manual = false): Promise<void> {
+    if (!canRestartLocally) {
+      setNotice({ tone: "ok", text: t("plugins.remoteRestartHint") });
+      return;
+    }
     if (busy === "restart") return;
     setBusy("restart");
     try {
@@ -710,11 +733,11 @@ export function PluginsPage({
   }
 
   useEffect(() => {
-    if (autoEnable.current || loading || addFlow || busy) return;
+    if (!canRestartLocally || autoEnable.current || loading || addFlow || busy) return;
     if (!state?.available || (state.restart_required ?? []).length === 0) return;
     autoEnable.current = true;
     void enablePending(false);
-  }, [addFlow, busy, loading, state]);
+  }, [addFlow, busy, canRestartLocally, loading, state]);
 
   function rowFixKind(row: Row) {
     const types = row.entry?.runtime?.connector_types ?? [];
@@ -722,7 +745,7 @@ export function PluginsPage({
     return fixKind({
       enabled: Boolean(row.entry?.enabled),
       runtimeFailed: row.entry?.runtime?.status === "failed",
-      restartPending: restartIds.includes(row.id),
+      restartPending: canRestartLocally && restartIds.includes(row.id),
       needsSetup: row.added && row.connectionMode !== "none" && types.length > 0 && !isConnectionReady(row, own),
       needsAttention: own.some((item) => item.status === "needs_attention"),
     });
@@ -761,6 +784,10 @@ export function PluginsPage({
         { id, aliases: item.aliases },
       ))?.[1];
       if (entry?.runtime?.status === "failed" || (row.kind !== "app" && types.length === 0)) {
+        if (!canRestartLocally) {
+          setNotice({ tone: "ok", text: t("plugins.remoteRestartHint") });
+          return;
+        }
         setAddFlow({ step: "working", row, message: t("plugins.restarting") });
         await restartKernel();
         await waitForRuntime(row, true);
@@ -865,10 +892,10 @@ export function PluginsPage({
 
       {showRestart ? (
         <div className="plugins-banner" role="status">
-          <span>{busy === "restart" ? t("plugins.restarting") : t("plugins.restartBanner", { count: restartIds.length })}</span>
-          <button type="button" className="primary" disabled={busy === "restart"} onClick={() => void enablePending(true)}>
+          <span>{!canRestartLocally ? t("plugins.remoteRestartHint") : busy === "restart" ? t("plugins.restarting") : t("plugins.restartBanner", { count: restartIds.length })}</span>
+          {canRestartLocally ? <button type="button" className="primary" disabled={busy === "restart"} onClick={() => void enablePending(true)}>
             {busy === "restart" ? t("plugins.restarting") : t("plugins.actionRestart")}
-          </button>
+          </button> : null}
         </div>
       ) : null}
 
@@ -1029,8 +1056,8 @@ export function PluginsPage({
                     <button
                       type="button"
                       className={action === "open" && row.hasUpdate ? "ghost" : "primary"}
-                      disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only"}
-                      title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : undefined}
+                      disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote"}
+                      title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : action === "restart_remote" ? t("plugins.remoteRestartHint") : undefined}
                       onClick={() => runPrimary(row)}
                     >
                       {actionLabel(action, row, t)}
@@ -1160,6 +1187,7 @@ export function PluginsPage({
           row={detail}
           action={actionFor(detail)}
           restartPending={restartIds.includes(detail.id)}
+          restartRemote={!canRestartLocally}
           changesOpen={changesOpen}
           onToggleChanges={() => setChangesOpen((open) => !open)}
           onClose={() => { setDetailId(null); setConfigMode(null); }}
@@ -1421,6 +1449,7 @@ function PluginDrawer({
   row,
   action,
   restartPending,
+  restartRemote,
   changesOpen,
   onToggleChanges,
   onClose,
@@ -1429,6 +1458,7 @@ function PluginDrawer({
   row: Row;
   action: PrimaryAction;
   restartPending: boolean;
+  restartRemote: boolean;
   changesOpen: boolean;
   onToggleChanges: () => void;
   onClose: () => void;
@@ -1490,15 +1520,15 @@ function PluginDrawer({
           ) : null}
           {action === "machine_only" ? <p className="plugins-inline-hint">{t("plugins.machineRemoteHint")}</p> : null}
           {action === "local_only" ? <p className="plugins-inline-hint">{t("plugins.localOnlyHint")}</p> : null}
-          {restartPending ? <p className="plugins-inline-hint">{t("plugins.restarting")}</p> : null}
+          {restartPending ? <p className="plugins-inline-hint">{t(restartRemote ? "plugins.remoteRestartHint" : "plugins.restarting")}</p> : null}
         </div>
 
         <footer className="plugins-drawer-foot">
           <button
             type="button"
             className="primary"
-            disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only"}
-            title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : undefined}
+            disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote"}
+            title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : action === "restart_remote" ? t("plugins.remoteRestartHint") : undefined}
             onClick={onPrimary}
           >
             {actionLabel(action, row, t)}

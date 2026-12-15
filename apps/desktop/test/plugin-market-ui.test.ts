@@ -5,6 +5,7 @@ import {
   connectionReady,
   directSetupType,
   fixKind,
+  canRestartPluginKernel,
   friendlyActionError,
   hasMarketUpdate,
   marketListNotice,
@@ -298,5 +299,28 @@ describe("friendly copy", () => {
   it("hides kernel errors from the form", () => {
     assert.equal(friendlyActionError("Cannot register plugin with the kernel", "再试一次"), "再试一次");
     assert.equal(friendlyActionError("密码不对", "再试一次"), "密码不对");
+  });
+});
+
+describe("remote plugin restart policy", () => {
+  it("only restarts a desktop-owned local kernel", () => {
+    assert.equal(canRestartPluginKernel("local", "local"), true);
+    assert.equal(canRestartPluginKernel("server", "local"), false);
+    assert.equal(canRestartPluginKernel("server", "custom"), false);
+    assert.equal(canRestartPluginKernel("local", "custom"), false);
+    assert.equal(canRestartPluginKernel(undefined, "local"), false);
+  });
+
+  it("shows pending remote changes without offering a local restart", () => {
+    assert.equal(primaryAction({ added: true, enabled: true, compatible: true,
+      restartPending: true, restartRemote: true }), "restart_remote");
+    assert.equal(primaryAction({ added: true, enabled: true, compatible: true,
+      restartPending: true, restartRemote: false }), "restart");
+  });
+
+  it("keeps a disabled remote connector enableable while restart is pending", () => {
+    assert.equal(primaryAction({ added: true, enabled: false, compatible: true,
+      restartPending: true, restartRemote: true }), "fix");
+    assert.equal(fixKind({ enabled: false, restartPending: false }), "enable");
   });
 });

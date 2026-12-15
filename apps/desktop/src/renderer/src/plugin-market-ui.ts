@@ -8,6 +8,7 @@ export type PrimaryAction =
   | "open"
   | "fix"
   | "restart"
+  | "restart_remote"
   | "incompatible"
   | "blocked"
   | "local_only"
@@ -173,6 +174,7 @@ export function primaryAction(input: {
   machineOnly?: boolean;
   busy?: boolean;
   restartPending?: boolean;
+  restartRemote?: boolean;
   runtimeFailed?: boolean;
   needsSetup?: boolean;
   needsAttention?: boolean;
@@ -184,7 +186,10 @@ export function primaryAction(input: {
   }
   if (!input.compatible) return "incompatible";
   if (!input.added) return "add";
-  if (input.restartPending) return "restart";
+  if (input.restartPending) {
+    if (input.restartRemote && !input.enabled) return "fix";
+    return input.restartRemote ? "restart_remote" : "restart";
+  }
   if (!input.enabled || input.runtimeFailed || input.needsAttention) return "fix";
   if (input.needsSetup) return "setup";
   return "open";
@@ -252,4 +257,9 @@ export function localizedReleaseSummaries(
     const line = localizedAppText(release.summaries, locale);
     return line ? [line] : [];
   });
+}
+
+/** Only a desktop-owned local kernel can be restarted by this desktop. */
+export function canRestartPluginKernel(deployment?: string, desktopMode?: string): boolean {
+  return deployment === "local" && desktopMode === "local";
 }
