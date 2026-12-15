@@ -93,7 +93,7 @@ interface ApprovalPolicy {
 
 | `reason` | 来源 |
 | --- | --- |
-| `agent_question` | 运行中提问。提问本身仍按 RFC 0008 不入库；回答时写一条已解决的 Handoff |
+| `agent_question` | 运行中提问。按[个人代理 X2 提案](PERSONAL_AGENT.md#run-questions)保存运行问题，不写入渠道 Event。Handoff 引用运行与问题 ID，确认接受后才记为已解决 |
 | `approval_required` | 发送前审批 |
 | `result_review` | 结果复核 |
 
@@ -164,7 +164,7 @@ interface Authorship {
 
 ### 3.6 执行器协议
 
-- HTTP 执行器：`GET /v1/runs/:id` 可返回 `status: "awaiting_input"` 和 `ThreadPrompt[]`（与 RFC 0008 同形）；回答走已有的 `POST /v1/runs/:id/resume`，请求体为 `PromptAnswer`。
+- HTTP 执行器：`GET /v1/runs/:id` 可返回 `status: "waiting_human"` 和 `ThreadPrompt[]`（与 RFC 0008 同形）；回答走已有的 `POST /v1/runs/:id/resume`，请求体的 `answer` 字段为 `PromptAnswer`。
 - 新增 `POST /v1/runs/:id/cancel`，供 `stop` 使用。执行器在 `capabilities()` 中声明 `prompts` 与 `cancel`。
 - 不支持 `resume` 的执行器，驳回一律开新运行。
 
@@ -177,7 +177,7 @@ interface Authorship {
 | POST | `/v1/me/interventions/:id/resolve` | 提交动作，请求体为 `InterventionResolution` 的输入部分 |
 | POST | `/v1/me/work-runs/:id/stop` | 停止运行中的执行 |
 
-现有 `POST /v1/me/conversations/prompts` 保留，内部转为对 `agent_question` 的 resolve。
+运行问题的 resolve 与按运行回答共用一次提交和同一份回执。打开卡片只表示看过。提交结果未知时保留待核对状态。现有 `POST /v1/me/conversations/prompts` 保留，只有归属唯一的运行问题才转交上述操作。渠道自己的问题仍由渠道处理。
 
 ### 3.8 界面
 
