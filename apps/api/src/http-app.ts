@@ -4,6 +4,7 @@ import {
   isPersonalApiEnabled,
   type AppEnv,
 } from "@regenic/config";
+import { PluginApplyService } from "./plugin-apply.service";
 import { AppModule } from "./app.module";
 import { startPersonalBackgroundWork } from "./personal-background";
 
@@ -32,6 +33,7 @@ export async function createHttpApp(
     },
   });
   app.useBodyParser("urlencoded", { limit: JSON_BODY_LIMIT, extended: true });
+  app.use(app.get(PluginApplyService).middleware);
   return app;
 }
 

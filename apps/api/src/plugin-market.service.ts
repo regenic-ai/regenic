@@ -9,6 +9,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
 import {
@@ -32,6 +33,7 @@ import {
 } from "@regenic/plugin-manager";
 
 import { ConnectorMarketService, type MarketFreshness } from "./connector-market.service";
+import { PluginApplyService } from "./plugin-apply.service";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
@@ -149,6 +151,7 @@ export class PluginMarketService {
     private readonly plugins: PersonalPluginService,
     @Inject(ConnectorMarketService)
     private readonly npmMarket: ConnectorMarketService,
+    @Optional() @Inject(PluginApplyService) private readonly apply?: PluginApplyService,
   ) {}
 
   async catalog(refresh = false, env: NodeJS.ProcessEnv = process.env): Promise<{
@@ -236,6 +239,7 @@ export class PluginMarketService {
       plugins,
       plugin_dir: this.plugins.managedPluginDirectory(env),
       restart_required: [...this.restartNeeded],
+      ...(this.apply ? await this.apply.state() : {}),
     };
   }
 
@@ -459,7 +463,10 @@ export class PluginMarketService {
   ): MarketInstallResult {
     const restart = installRestartRequired(entry, this.plugins.runtime(id, entry.aliases));
     if (restart) this.restartNeeded.add(id);
-    else this.restartNeeded.delete(id);
+    else {
+      this.restartNeeded.delete(id);
+      this.apply?.noteHotApplied(id, entry as PluginEntry);
+    }
     return { id, version, restart_required: restart, notes };
   }
 
