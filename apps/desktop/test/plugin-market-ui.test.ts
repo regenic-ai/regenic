@@ -96,6 +96,31 @@ describe("primaryAction", () => {
     assert.equal(primaryAction({ added: false, enabled: false, compatible: true }), "add");
   });
 
+  it("keeps a remote connector installable and explains a page that only opens locally", () => {
+    assert.equal(primaryAction({
+      added: false,
+      enabled: false,
+      compatible: true,
+      blocked: null,
+      localOnly: false,
+    }), "add");
+    assert.equal(primaryAction({
+      added: false,
+      enabled: false,
+      compatible: true,
+      blocked: "这个应用要打开页面",
+      localOnly: true,
+    }), "local_only");
+    assert.equal(primaryAction({
+      added: true,
+      enabled: true,
+      compatible: true,
+      blocked: "这个应用要打开页面",
+      localOnly: true,
+      needsSetup: true,
+    }), "local_only");
+  });
+
   it("asks for setup when a connector has no account yet", () => {
     assert.equal(primaryAction({
       added: true,

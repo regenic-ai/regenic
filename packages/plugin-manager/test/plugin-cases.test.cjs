@@ -261,7 +261,12 @@ describe("plugin cases", () => {
   it("M1-3.05 监听非回环地址，或 REGENIC_KERNEL_MODE=server", () => {
     assert.equal(deploymentMode({ REGENIC_KERNEL_MODE: "server" }, "127.0.0.1"), "server");
     assert.equal(authorizePluginWrite("server", "personal", false), false);
+    assert.equal(authorizePluginWrite("server", "personal", true, "machine"), false);
+    assert.equal(authorizePluginWrite("server", "personal", true, "package"), true);
+    assert.equal(authorizePluginWrite("server", "personal", false, "package"), true);
     assert.equal(authorizePluginWrite("server", "cli", false), true);
+    assert.equal(authorizePluginWrite("server", "cli", true, "package"), false);
+    assert.equal(authorizePluginWrite("local", "personal", false, "machine"), true);
   });
 
   it("M1-3.06 REGENIC_KERNEL_MODE=local 但监听非回环地址", () => {

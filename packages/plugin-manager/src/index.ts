@@ -6,6 +6,7 @@ export {
   authorizePluginWrite,
   cliCredential,
   deploymentMode,
+  pluginWriteDeniedMessage,
   hasProxyHeaders,
   isLoopbackAddress,
   isLoopbackHost,
@@ -13,6 +14,7 @@ export {
   pluginAccessError,
   pluginWriteIsRemote,
   type DeploymentMode,
+  type PluginWriteScope,
 } from "./deploy";
 export {
   findRecordKey,

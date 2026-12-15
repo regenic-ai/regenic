@@ -128,6 +128,7 @@ const ACTION_KEYS: Record<PrimaryAction, MessageKey> = {
   restart: "plugins.actionRestart",
   incompatible: "plugins.incompatible",
   blocked: "plugins.incompatible",
+  local_only: "plugins.localOnly",
 };
 
 const CONFIRM_BODY_KEYS: Record<AppPurpose, MessageKey> = {
@@ -433,6 +434,7 @@ export function PluginsPage({
       enabled: Boolean(row.entry?.enabled),
       compatible,
       blocked: row.catalog?.install_blocked,
+      localOnly: row.catalog?.local_only,
       busy: busy === `install:${row.id}` || busy === `toggle:${row.id}` || busy === `fix:${row.id}`
         || (addFlow?.step === "working" && addFlow.row.id === row.id),
       restartPending: restartIds.includes(row.id),
@@ -1025,7 +1027,8 @@ export function PluginsPage({
                     <button
                       type="button"
                       className={action === "open" && row.hasUpdate ? "ghost" : "primary"}
-                      disabled={action === "adding" || action === "incompatible" || action === "blocked"}
+                      disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only"}
+                      title={action === "local_only" ? t("plugins.localOnlyHint") : undefined}
                       onClick={() => runPrimary(row)}
                     >
                       {actionLabel(action, row, t)}
@@ -1067,7 +1070,7 @@ export function PluginsPage({
                         </button>
                         {menuId === row.id ? (
                           <div className="plugins-menu" role="menu">
-                            {row.hasUpdate ? (
+                            {row.hasUpdate && !row.catalog?.install_blocked ? (
                               <button type="button" role="menuitem" onClick={() => { setMenuId(null); askConfirm("install", row); }}>
                                 {t("plugins.update")}
                               </button>
@@ -1361,7 +1364,7 @@ export function PluginsPage({
                       {current ? <span className="plugins-pill">{t("plugins.currentVersion")}</span> : null}
                       {summary ? <p className="muted">{summary}</p> : null}
                     </div>
-                    {current || !release.compatible ? null : (
+                    {current || !release.compatible || historyRow.catalog?.install_blocked ? null : (
                       <button
                         type="button"
                         className="ghost"
@@ -1483,6 +1486,7 @@ function PluginDrawer({
               ) : null}
             </section>
           ) : null}
+          {action === "local_only" ? <p className="plugins-inline-hint">{t("plugins.localOnlyHint")}</p> : null}
           {restartPending ? <p className="plugins-inline-hint">{t("plugins.restarting")}</p> : null}
         </div>
 
@@ -1490,7 +1494,8 @@ function PluginDrawer({
           <button
             type="button"
             className="primary"
-            disabled={action === "adding" || action === "incompatible" || action === "blocked"}
+            disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only"}
+            title={action === "local_only" ? t("plugins.localOnlyHint") : undefined}
             onClick={onPrimary}
           >
             {actionLabel(action, row, t)}
@@ -1755,10 +1760,9 @@ function KernelAccountList({
 
 function actionLabel(
   action: PrimaryAction,
-  row: Row,
+  _row: Row,
   t: (key: MessageKey) => string,
 ): string {
-  if (action === "blocked") return t("plugins.incompatible");
   return t(ACTION_KEYS[action]);
 }
 

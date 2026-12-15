@@ -18,7 +18,9 @@ import {
   authorizePluginWrite,
   cliCredential,
   pluginAccessError,
+  pluginWriteDeniedMessage,
   pluginWriteIsRemote,
+  type PluginWriteScope,
 } from "@regenic/plugin-manager";
 import { PersonalApiGuard } from "./personal-api.guard";
 import { PersonalPluginService } from "./personal-plugin.service";
@@ -37,15 +39,16 @@ async function authorizeWrite(
   plugins: PersonalPluginService,
   headers: HeaderMap,
   peerAddress: string | undefined,
+  scope: PluginWriteScope,
   host?: string,
 ): Promise<void> {
   proxied(plugins, headers, host);
   const presented = headerValue(headers, "x-regenic-cli-token");
   const expected = presented.trim() ? await plugins.cliToken() : null;
   const credential = cliCredential(presented, expected);
-  if (!authorizePluginWrite(plugins.deployment(), credential, pluginWriteIsRemote(peerAddress, headers))) {
+  if (!authorizePluginWrite(plugins.deployment(), credential, pluginWriteIsRemote(peerAddress, headers), scope)) {
     throw new ForbiddenException({
-      error: { code: "server_write_forbidden", message: "个人密钥不能修改服务器上的插件。请在服务器本机使用命令行。" },
+      error: { code: "server_write_forbidden", message: pluginWriteDeniedMessage(scope, credential) },
     });
   }
 }
@@ -114,7 +117,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { id?: unknown; version?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     const id = requiredString(body?.id, "invalid_plugin", "A plugin id is required.");
     const version = typeof body?.version === "string" && body.version.trim() ? body.version.trim() : undefined;
     return this.market.install(id, version);
@@ -128,7 +131,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { path?: unknown; mode?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "machine", host);
     const source = requiredString(body?.path, "invalid_path", "A directory path is required.");
     const mode = body?.mode === "link" ? "link" : "copy";
     return this.plugins.installDirectory(source, mode);
@@ -137,14 +140,14 @@ export class PluginAdminController {
   @Post("check-updates")
   @HttpCode(200)
   async checkUpdates(@Req() request: Request, @Headers() headers: HeaderMap, @Headers("host") host?: string) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "machine", host);
     return this.market.checkUpdates();
   }
 
   @Post("disable-all")
   @HttpCode(200)
   async disableAll(@Req() request: Request, @Headers() headers: HeaderMap, @Headers("host") host?: string) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     return this.market.disableAllNonBuiltin();
   }
 
@@ -156,7 +159,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { path?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "machine", host);
     return this.market.addSource(requiredString(body?.path, "invalid_path", "A directory path is required."));
   }
 
@@ -168,7 +171,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { path?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "machine", host);
     return this.market.removeSource(requiredString(body?.path, "invalid_path", "A directory path is required."));
   }
 
@@ -181,7 +184,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { confirmed?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     await this.plugins.rollbackManaged(decodeURIComponent(id), body?.confirmed === true);
     return { id: decodeURIComponent(id), rolled_back: true };
   }
@@ -194,7 +197,7 @@ export class PluginAdminController {
     @Headers() headers: HeaderMap,
     @Headers("host") host?: string,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     return this.plugins.cancelManaged(decodeURIComponent(id));
   }
 
@@ -207,7 +210,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { purge_data?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     return this.market.uninstall(decodeURIComponent(id), body?.purge_data === true);
   }
 
@@ -220,11 +223,16 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { enabled?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     return this.market.setEnabled(decodeURIComponent(id), body?.enabled !== false);
   }
 
-  private writeGate(request: Request, headers: HeaderMap, host?: string): Promise<void> {
-    return authorizeWrite(this.plugins, headers, request.socket.remoteAddress, host);
+  private writeGate(
+    request: Request,
+    headers: HeaderMap,
+    scope: PluginWriteScope,
+    host?: string,
+  ): Promise<void> {
+    return authorizeWrite(this.plugins, headers, request.socket.remoteAddress, scope, host);
   }
 }

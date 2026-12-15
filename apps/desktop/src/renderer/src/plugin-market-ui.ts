@@ -9,7 +9,8 @@ export type PrimaryAction =
   | "fix"
   | "restart"
   | "incompatible"
-  | "blocked";
+  | "blocked"
+  | "local_only";
 
 /** Whole-list fallback, one stale app, or no list at all. */
 export function marketListNotice(
@@ -166,6 +167,8 @@ export function primaryAction(input: {
   enabled: boolean;
   compatible: boolean;
   blocked?: string | null;
+  /** App pages open only on a kernel running on this computer. */
+  localOnly?: boolean;
   busy?: boolean;
   restartPending?: boolean;
   runtimeFailed?: boolean;
@@ -173,7 +176,7 @@ export function primaryAction(input: {
   needsAttention?: boolean;
 }): PrimaryAction {
   if (input.busy) return "adding";
-  if (input.blocked) return "blocked";
+  if (input.blocked) return input.localOnly ? "local_only" : "blocked";
   if (!input.compatible) return "incompatible";
   if (!input.added) return "add";
   if (input.restartPending) return "restart";
