@@ -10,7 +10,9 @@ import {
   DueWorkClaimLimiter,
   type CopyLocale,
   isBlobReservationConflict,
+  isReadinessGap,
   isSyncSoftMiss,
+  READINESS_GAP_IDLE_MS,
   asConnectorHost,
   SyncPlaneGate,
   type SyncPlane,
@@ -1379,6 +1381,15 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       this.state.streamPulling.delete(input.key);
       this.state.streamPullingHistory.delete(input.key);
       this.state.streamPullingMedia.delete(input.key);
+      return;
+    }
+    if (input.error && isReadinessGap(input.error)) {
+      this.streamErrors.delete(input.key);
+      this.state.streamCatchingUp.delete(input.key);
+      this.state.streamPulling.delete(input.key);
+      this.state.streamPullingHistory.delete(input.key);
+      this.state.streamPullingMedia.delete(input.key);
+      this.streamIdleUntil.set(input.key, Date.now() + READINESS_GAP_IDLE_MS);
       return;
     }
     const softMiss = input.error != null && isSyncSoftMiss(input.error);

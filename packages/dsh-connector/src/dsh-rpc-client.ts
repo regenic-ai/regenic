@@ -495,8 +495,8 @@ function httpStatusError(
   }
   if (status === 404) {
     return new DshApiError(
-      "DSH does not expose the requested API route (HTTP 404). Update DSH to a compatible version.",
-      "not_found",
+      "DSH does not expose the requested API route. Update DSH to a compatible version.",
+      "helper_outdated",
     );
   }
   return new DshApiError(`DSH HTTP ${status}`, "internal");

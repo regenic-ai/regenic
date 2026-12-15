@@ -1,5 +1,6 @@
 import {
   clearLocalNetwork,
+  isReadinessGap,
   isSyncSoftMiss,
   isTransportFailure,
   watchLocalFetchFailure,
@@ -98,7 +99,7 @@ export async function applyPullOutcome(
   errors: unknown[],
   options: { env?: NodeJS.ProcessEnv; connect?: TcpConnect } = {},
 ): Promise<void> {
-  const durable = errors.filter((item) => !isSyncSoftMiss(item));
+  const durable = errors.filter((item) => !isSyncSoftMiss(item) && !isReadinessGap(item));
   if (durable.length === 0) {
     pullStatus.last_error = null;
     pullStatus.last_error_hint = null;

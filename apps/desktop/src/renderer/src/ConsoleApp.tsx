@@ -159,6 +159,7 @@ const SIDEBAR_COLLAPSED_KEY = "regenic.sidebar.collapsed";
 export function ConsoleApp() {
   const { t, locale } = useLocale();
   const [nav, setNav] = useState<NavId>("inbox");
+  const [engineTab, setEngineTab] = useState<"sources" | "handlers">("handlers");
   const [pluginFocus, setPluginFocus] = useState<(PluginFocus & { at: number }) | null>(null);
   const [extensions, setExtensions] = useState<Array<{
     id: string;
@@ -1493,6 +1494,20 @@ export function ConsoleApp() {
   const alerts = bannerAlerts(anomalies);
   const chip = engineChip(engine, reachability, alerts.length > 0);
   const alert = alerts[0];
+  const reviewConnection = (installationId?: string | null) => {
+    const installation = installationId
+      ? engine?.installations.find((item) => item.id === installationId)
+      : undefined;
+    setExtensionPage(null);
+    setPluginFocus(installation
+      ? {
+          connectorType: installation.connector_type,
+          installationId: installation.id,
+          at: Date.now(),
+        }
+      : { tab: "mine", at: Date.now() });
+    setNav("plugins");
+  };
   const shellStatus = buildShellStatus(
     engine,
     host,
@@ -1988,6 +2003,7 @@ export function ConsoleApp() {
           }
           setNav(next);
         }}
+        onReviewConnections={() => reviewConnection(shellStatus.alerts[0]?.installationId)}
         extensions={extensions.flatMap((extension) =>
           extension.status === "ready" ? extension.pages.flatMap((page) => {
             const label = extensionNavLabel(page.label, page.labels, locale);
@@ -2028,7 +2044,7 @@ export function ConsoleApp() {
                   : ""}
               </span>
             </div>
-            <button type="button" className="ghost" onClick={() => setNav("engine")}>
+            <button type="button" className="ghost" onClick={() => reviewConnection(alert.installationId)}>
               {t("chrome.connectorAlertAction")}
             </button>
           </div>
@@ -2127,7 +2143,11 @@ export function ConsoleApp() {
               setNav("search");
             }}
             onRevealFind={(hit) => selectedId ? revealFind(selectedId, hit) : Promise.resolve(false)}
-            onOpenConnections={() => setNav("engine")}
+            onOpenConnections={() => {
+              setExtensionPage(null);
+              setPluginFocus({ tab: "mine", at: Date.now() });
+              setNav("plugins");
+            }}
           />
         ) : null}
         {!extensionPage && nav === "recipes" ? (
@@ -2155,6 +2175,7 @@ export function ConsoleApp() {
           <EnginePage
             engine={engine}
             error={error}
+            initialTab={engineTab}
             onChanged={refresh}
             onOpenPlugins={(focus) => {
               setPluginFocus(focus ? { ...focus, at: Date.now() } : null);
@@ -2183,7 +2204,10 @@ export function ConsoleApp() {
           </div>
         ) : null}
         {!extensionPage && nav === "status" ? (
-          <StatusPage status={shellStatus} onOpenConnections={() => setNav("engine")} />
+          <StatusPage
+            status={shellStatus}
+            onOpenConnections={() => reviewConnection(shellStatus.alerts[0]?.installationId)}
+          />
         ) : null}
         {!extensionPage && nav === "plugins" ? (
           <PluginsPage
@@ -2194,6 +2218,11 @@ export function ConsoleApp() {
             onOpenExtension={(page) => {
               setExtensionNotice(null);
               setExtensionPage(page);
+            }}
+            onOpenAgents={() => {
+              setEngineTab("handlers");
+              setExtensionPage(null);
+              setNav("engine");
             }}
           />
         ) : null}

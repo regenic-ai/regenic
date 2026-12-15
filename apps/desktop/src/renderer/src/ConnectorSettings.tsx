@@ -22,7 +22,7 @@ import {
   catalogInstallConfirm,
   matchesCatalogFieldWhen,
 } from "./connector-install-guard";
-import { setupTerminalScript, visibleSetupSteps } from "./connector-setup";
+import { helperVersionFact, setupTerminalScript, visibleSetupSteps } from "./connector-setup";
 import { pickSetupFields } from "./plugin-market-ui";
 import {
   attemptSummary,
@@ -677,19 +677,30 @@ function PrerequisiteList({ items }: { items: ConnectorCatalogItem["prerequisite
   }
   return (
     <ul className="prereq-list">
-      {items.map((item) => (
-        <li key={`${item.kind}:${item.key}`}>
-          <span className={`chip ${item.ready ? "running" : item.required ? "stopped" : ""}`.trim()}>
-            {item.ready
-              ? t("connector.ready")
-              : item.required
-                ? t("connector.needed")
-                : t("connector.optional")}
-          </span>
-          {` ${item.label}`}
-          {item.hint ? ` · ${item.hint}` : ""}
-        </li>
-      ))}
+      {items.map((item) => {
+        const version = helperVersionFact(item);
+        const versionText = version
+          ? version.found
+            ? t("connector.versionGap", { required: version.required, found: version.found })
+            : t("connector.versionRequired", { required: version.required })
+          : "";
+        return (
+          <li key={`${item.kind}:${item.key}`}>
+            <span className={`chip ${item.ready ? "running" : (item.required || item.phase === "outdated") ? "stopped" : ""}`.trim()}>
+              {item.phase === "outdated"
+                ? t("connector.outdated")
+                : item.ready
+                  ? t("connector.ready")
+                  : item.required
+                    ? t("connector.needed")
+                    : t("connector.optional")}
+            </span>
+            {` ${item.label}`}
+            {versionText ? ` · ${versionText}` : ""}
+            {item.hint ? ` · ${item.hint}` : ""}
+          </li>
+        );
+      })}
     </ul>
   );
 }

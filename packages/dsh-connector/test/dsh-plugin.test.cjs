@@ -548,12 +548,17 @@ describe("dshSessionPlugin", () => {
 
   it("advertises local and hosted setup steps on the Engine catalog", () => {
     const local = dshSessionDriver.installCatalog({ env: {} });
-    assert.match(local.setup_steps[1].command, /dsh web --port 3080/);
-    assert.match(local.setup_steps[1].command, /--noproxy '\*'/);
-    assert.match(local.setup_steps[1].command, /\[ "\$code" = 200 \] \|\| \[ "\$code" = 401 \]/);
-    assert.equal(local.setup_steps[1].command.includes("\n"), false);
-    assert.equal(local.setup_steps[1].body, "setup.web.body");
-    assert.equal(local.setup_steps[1].when_service, "dsh-web");
+    const web = local.setup_steps.find((step) => step.body === "setup.web.body");
+    assert.ok(web);
+    assert.match(web.command, /dsh web --port 3080/);
+    assert.match(web.command, /--noproxy '\*'/);
+    assert.match(web.command, /\[ "\$code" = 200 \] \|\| \[ "\$code" = 401 \]/);
+    assert.equal(web.command.includes("\n"), false);
+    assert.equal(web.when_service, "dsh-web");
+    assert.equal(
+      local.setup_steps.some((step) => step.when_phase === "outdated" && step.when_service === "dsh-cli"),
+      true,
+    );
     assert.equal(local.setup_steps.at(-1).visible_when.value, "cli");
     assert.equal(local.fields.find((field) => field.key === "token").secret, true);
     const hosted = dshSessionDriver.installCatalog({

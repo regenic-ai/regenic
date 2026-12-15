@@ -23,6 +23,7 @@ import {
 import { ConnectorSettingsForm } from "./ConnectorSettings";
 import { Dialog } from "./Dialog";
 import { connectionSetupPlan } from "./connector-setup";
+import { appIsOnKernel, kernelSurfaces } from "./installed-apps";
 import { installationStatusLabel } from "./format";
 import { MoreIcon } from "./Icons";
 import { useLocale } from "./LocaleContext";
@@ -64,9 +65,12 @@ type AddFlow =
   | { step: "done"; row: Row; text: string; openInbox?: boolean; openPage?: { extensionId: string; pageId: string } };
 
 export interface PluginFocus {
-  connectorType: string;
+  connectorType?: string;
   installationId?: string;
+  tab?: "mine";
 }
+
+type AccountsTarget = { pluginId: string } | { connectorType: string };
 
 interface PluginsPageProps {
   engine: PersonalEngineView | null;
@@ -74,6 +78,7 @@ interface PluginsPageProps {
   onChanged?: () => Promise<void>;
   onOpenInbox?: () => void;
   onOpenExtension?: (page: { extensionId: string; pageId: string }) => void;
+  onOpenAgents?: () => void;
 }
 
 interface Row {
@@ -155,11 +160,13 @@ export function PluginsPage({
   onChanged,
   onOpenInbox,
   onOpenExtension,
+  onOpenAgents,
 }: PluginsPageProps) {
   const { t, locale } = useLocale();
   const [tab, setTab] = useState<PluginTab>("discover");
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [accountsTarget, setAccountsTarget] = useState<AccountsTarget | null>(null);
   const [catalog, setCatalog] = useState<PluginCatalog>({ plugins: [], sources: [] });
   const [state, setState] = useState<ManagedPluginState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -177,7 +184,6 @@ export function PluginsPage({
   const [menuId, setMenuId] = useState<string | null>(null);
   const [configMode, setConfigMode] = useState<ConfigMode>(null);
   const [changesOpen, setChangesOpen] = useState(false);
-  const [accountsOpen, setAccountsOpen] = useState(false);
   const [historyRow, setHistoryRow] = useState<Row | null>(null);
   const appliedFocus = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -230,19 +236,27 @@ export function PluginsPage({
   const marketNotice = marketListNotice(catalog.freshness, officialError);
   const staleNames = staleMarketNames(catalog.plugins, catalog.stale_ids ?? [], locale.startsWith("zh") ? "、" : ", ");
   const rows = useMemo(() => buildRows(catalog.plugins, state?.plugins ?? {}, locale), [catalog, state, locale]);
+  const installedTypes = useMemo(
+    () => new Set((engine?.installations ?? []).map((item) => item.connector_type)),
+    [engine],
+  );
+  const onKernel = useCallback((row: Row) => appIsOnKernel(
+    row.entry?.runtime?.connector_types ?? [],
+    installedTypes,
+  ), [installedTypes]);
   const counts = useMemo(() => ({
-    mine: rows.filter((row) => row.added).length,
+    mine: rows.filter((row) => row.added || onKernel(row)).length,
     updates: rows.filter((row) => row.hasUpdate).length,
-  }), [rows]);
+  }), [onKernel, rows]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return rows.filter((row) => {
-      if (!showAppInTab(tab, row.added, Boolean(needle))) return false;
+      if (!showAppInTab(tab, row.added, Boolean(needle), onKernel(row))) return false;
       if (!needle) return true;
       return searchableText(row).includes(needle);
     });
-  }, [query, rows, tab]);
+  }, [onKernel, query, rows, tab]);
 
   const groups = useMemo(() => {
     const buckets = new Map<AppPurpose, Row[]>();
@@ -256,15 +270,70 @@ export function PluginsPage({
       .map((purpose) => ({ purpose, rows: buckets.get(purpose)! }));
   }, [visible]);
 
-  const selected = rows.find((row) => row.id === selectedId) ?? null;
-  const connectorTypes = selected?.entry?.runtime?.connector_types ?? [];
-  const connections = (engine?.installations ?? []).filter((item) => connectorTypes.includes(item.connector_type));
+  const detail = rows.find((row) => row.id === detailId) ?? null;
+  const accountsRow = accountsTarget && "pluginId" in accountsTarget
+    ? rows.find((row) => row.id === accountsTarget.pluginId) ?? null
+    : null;
+  const accountTypes = !accountsTarget
+    ? []
+    : "pluginId" in accountsTarget
+      ? (accountsRow?.entry?.runtime?.connector_types ?? [])
+      : [accountsTarget.connectorType];
+  const accountKinds = accountTypes
+    .map((type) => engine?.catalog?.find((item) => item.connector_type === type))
+    .filter((item): item is ConnectorCatalogItem => Boolean(item));
+  const accountInstallations = (engine?.installations ?? []).filter((item) =>
+    accountTypes.includes(item.connector_type),
+  );
+  const coveredTypes = useMemo(() => {
+    const covered = new Set<string>();
+    for (const row of rows) {
+      if (!row.added && !appIsOnKernel(row.entry?.runtime?.connector_types ?? [], installedTypes)) continue;
+      for (const type of row.entry?.runtime?.connector_types ?? []) covered.add(type);
+    }
+    return covered;
+  }, [installedTypes, rows]);
+  const coveredPluginIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of rows) {
+      if (!row.added && !appIsOnKernel(row.entry?.runtime?.connector_types ?? [], installedTypes)) continue;
+      ids.add(row.id);
+      for (const alias of row.entry?.aliases ?? []) ids.add(alias);
+    }
+    return ids;
+  }, [installedTypes, rows]);
+  const kernel = useMemo(() => kernelSurfaces({
+    installations: (engine?.installations ?? []).map((item) => ({
+      id: item.id,
+      connectorType: item.connector_type,
+      label: item.label,
+      status: item.status,
+    })),
+    catalog: (engine?.catalog ?? []).map((item) => ({
+      connectorType: item.connector_type,
+      title: item.title,
+    })),
+    plugins: (engine?.plugins ?? []).map((item) => ({
+      id: item.id,
+      name: item.display_name || item.package_name || item.id,
+      origin: item.origin,
+      installSource: item.install_source,
+      drivers: item.drivers,
+    })),
+    coveredTypes,
+    coveredPluginIds,
+  }), [coveredPluginIds, coveredTypes, engine]);
+  const kernelVisible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return kernel;
+    return kernel.filter((surface) => surface.name.toLowerCase().includes(needle));
+  }, [kernel, query]);
   const restartIds = state?.restart_required ?? [];
   const showRestart = restartIds.length > 0;
 
   useEffect(() => {
     setChangesOpen(false);
-  }, [selected?.id]);
+  }, [detail?.id]);
 
   function askConfirm(kind: ConfirmKind, row: Row): void {
     setPendingRow(row);
@@ -272,20 +341,37 @@ export function PluginsPage({
   }
 
   useEffect(() => {
-    if (!focus || appliedFocus.current === focus.at || rows.length === 0) return;
-    const row = rows.find((candidate) =>
-      candidate.entry?.runtime?.connector_types.includes(focus.connectorType));
-    if (!row) return;
-    appliedFocus.current = focus.at;
-    setTab("mine");
-    setSelectedId(row.id);
-    if (focus.installationId) {
-      setAccountsOpen(true);
-      setConfigMode({ kind: "edit", installationId: focus.installationId });
+    if (!focus || appliedFocus.current === focus.at) return;
+    const connectorType = focus.connectorType;
+    if (!connectorType) {
+      appliedFocus.current = focus.at;
+      setTab("mine");
+      setDetailId(null);
+      setAccountsTarget(null);
+      setConfigMode(null);
       return;
     }
-    setAddFlow({ step: "setup", row, connectorType: focus.connectorType });
-  }, [focus, rows]);
+    if (loading && rows.length === 0) return;
+    appliedFocus.current = focus.at;
+    setTab("mine");
+    setDetailId(null);
+    const row = rows.find((candidate) =>
+      candidate.entry?.runtime?.connector_types.includes(connectorType));
+    const mode = focus.installationId
+      ? { kind: "edit" as const, installationId: focus.installationId }
+      : null;
+    if (!row) {
+      setAccountsTarget({ connectorType });
+      setConfigMode(mode);
+      return;
+    }
+    if (focus.installationId) {
+      setAccountsTarget({ pluginId: row.id });
+      setConfigMode(mode);
+      return;
+    }
+    setAddFlow({ step: "setup", row, connectorType });
+  }, [focus, loading, rows]);
 
   function openSetup(row: Row, connectorType?: string): void {
     const types = row.entry?.runtime?.connector_types ?? [];
@@ -294,9 +380,9 @@ export function PluginsPage({
       ? types.filter((type) => !installed.has(type))
       : types;
     const type = connectorType ?? directSetupType(candidates, row.primaryConnectorType);
-    setSelectedId(row.id);
     if (!type) {
-      setAccountsOpen(true);
+      setDetailId(null);
+      setAccountsTarget({ pluginId: row.id });
       setConfigMode(null);
       return;
     }
@@ -453,8 +539,8 @@ export function PluginsPage({
     setTab("mine");
     if (next === "accounts") {
       setAddFlow(null);
-      setSelectedId(row.id);
-      setAccountsOpen(true);
+      setDetailId(null);
+      setAccountsTarget({ pluginId: row.id });
       setConfigMode(null);
       return;
     }
@@ -556,7 +642,10 @@ export function PluginsPage({
     await run(`uninstall:${row.id}`, async () => {
       await uninstallPlugin(row.id, false);
       setNotice({ tone: "ok", text: t("plugins.uninstalledNotice", { name: row.name }) });
-      if (selectedId === row.id) setSelectedId(null);
+      if (detailId === row.id) setDetailId(null);
+      if (accountsTarget && "pluginId" in accountsTarget && accountsTarget.pluginId === row.id) {
+        setAccountsTarget(null);
+      }
     });
   }
 
@@ -713,11 +802,16 @@ export function PluginsPage({
           </button>
           <button type="button" role="tab" aria-selected={tab === "mine"} className={tab === "mine" ? "active" : ""} onClick={() => setTab("mine")}>
             {t("plugins.mine")}
-            {counts.mine > 0 ? <span className="page-tab-count">{counts.mine}</span> : null}
+            {counts.mine + kernel.length > 0 ? <span className="page-tab-count">{counts.mine + kernel.length}</span> : null}
             {counts.updates > 0 ? <span className="plugins-dot" aria-label={t("plugins.updates")} /> : null}
           </button>
         </div>
         <div className="plugins-toolbar-end">
+          {onOpenAgents ? (
+            <button type="button" className="ghost" onClick={onOpenAgents}>
+              {t("plugins.manageAgents")}
+            </button>
+          ) : null}
           <div className="plugins-search">
             <SearchIcon />
             <input
@@ -859,7 +953,7 @@ export function PluginsPage({
 
       {loading && rows.length === 0 ? <p className="plugins-empty">{t("plugins.loading")}</p> : null}
 
-      {!loading && visible.length === 0 ? (
+      {!loading && visible.length === 0 && (tab !== "mine" || kernelVisible.length === 0) ? (
         <div className="plugins-empty-card">
           {tab === "mine" ? (
             <>
@@ -871,7 +965,7 @@ export function PluginsPage({
             </>
           ) : query.trim() ? (
             <p>{t("plugins.emptyMarket")}</p>
-          ) : counts.mine > 0 ? (
+          ) : counts.mine + kernel.length > 0 ? (
             <>
               <p>{t("plugins.emptyDiscoverAdded")}</p>
               <button type="button" className="primary" onClick={() => setTab("mine")}>
@@ -891,8 +985,8 @@ export function PluginsPage({
             {group.rows.map((row) => {
               const action = actionFor(row);
               return (
-                <article key={row.id} className={`plugins-card${selected?.id === row.id ? " active" : ""}`}>
-                  <button type="button" className="plugins-card-main" onClick={() => setSelectedId(row.id)}>
+                <article key={row.id} className={`plugins-card${detail?.id === row.id ? " active" : ""}`}>
+                  <button type="button" className="plugins-card-main" onClick={() => { setAccountsTarget(null); setDetailId(row.id); }}>
                     <PluginIcon purpose={row.purpose} iconUrl={row.iconUrl} />
                     <span className="plugins-card-copy">
                       <span className="plugins-card-title">
@@ -922,6 +1016,19 @@ export function PluginsPage({
                         {t("plugins.update")}
                       </button>
                     ) : null}
+                    {!row.added && onKernel(row) && (row.entry?.runtime?.connector_types.length ?? 0) > 0 ? (
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => {
+                          setDetailId(null);
+                          setAccountsTarget({ pluginId: row.id });
+                          setConfigMode(null);
+                        }}
+                      >
+                        {t("plugins.accounts")}
+                      </button>
+                    ) : null}
                     {row.added ? (
                       <div className="plugins-more" ref={menuId === row.id ? menuRef : undefined}>
                         <button
@@ -942,7 +1049,7 @@ export function PluginsPage({
                               </button>
                             ) : null}
                             {row.kind !== "app" && (row.entry?.runtime?.connector_types.length ?? 0) > 0 ? (
-                              <button type="button" role="menuitem" onClick={() => { setMenuId(null); setSelectedId(row.id); setAccountsOpen(true); }}>
+                              <button type="button" role="menuitem" onClick={() => { setMenuId(null); setDetailId(null); setAccountsTarget({ pluginId: row.id }); setConfigMode(null); }}>
                                 {t("plugins.accounts")}
                               </button>
                             ) : null}
@@ -982,15 +1089,52 @@ export function PluginsPage({
         </section>
       ))}
 
-      {selected && !addFlow && !accountsOpen && !historyRow ? (
+      {tab === "mine" && kernelVisible.length > 0 ? (
+        <section className="plugins-section">
+          <h2>{t("plugins.onKernel")}</h2>
+          <div className="plugins-grid">
+            {kernelVisible.map((surface) => {
+              const connectorType = surface.connectorType;
+              return (
+              <article key={surface.key} className="plugins-card">
+                <div className="plugins-card-main">
+                  <PluginIcon purpose="tools" />
+                  <span className="plugins-card-copy">
+                    <span className="plugins-card-title">{surface.name}</span>
+                    <span className="plugins-card-desc">{t("plugins.onKernelHint")}</span>
+                  </span>
+                </div>
+                {connectorType ? (
+                  <div className="plugins-card-foot">
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => {
+                        setDetailId(null);
+                        setAccountsTarget({ connectorType });
+                        setConfigMode(null);
+                      }}
+                    >
+                      {t("plugins.accounts")}
+                    </button>
+                  </div>
+                ) : null}
+              </article>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {detail && !addFlow && !accountsTarget && !historyRow ? (
         <PluginDrawer
-          row={selected}
-          action={actionFor(selected)}
-          restartPending={restartIds.includes(selected.id)}
+          row={detail}
+          action={actionFor(detail)}
+          restartPending={restartIds.includes(detail.id)}
           changesOpen={changesOpen}
           onToggleChanges={() => setChangesOpen((open) => !open)}
-          onClose={() => { setSelectedId(null); setConfigMode(null); }}
-          onPrimary={() => runPrimary(selected)}
+          onClose={() => { setDetailId(null); setConfigMode(null); }}
+          onPrimary={() => runPrimary(detail)}
         />
       ) : null}
 
@@ -1141,8 +1285,8 @@ export function PluginsPage({
                               });
                               if (!ready) {
                                 setAddFlow(null);
-                                setSelectedId(addFlow.row.id);
-                                setAccountsOpen(true);
+                                setDetailId(null);
+                                setAccountsTarget({ pluginId: addFlow.row.id });
                                 setConfigMode(null);
                                 return;
                               }
@@ -1213,24 +1357,31 @@ export function PluginsPage({
         </Dialog>
       ) : null}
 
-      {accountsOpen && selected ? (
+      {accountsTarget ? (
         <Dialog
           title={t("plugins.accounts")}
           wide
           closeLabel={t("plugins.dismiss")}
-          onClose={() => { setAccountsOpen(false); setConfigMode(null); }}
+          onClose={() => { setAccountsTarget(null); setConfigMode(null); }}
         >
-            <ConnectionPanel
-              kinds={connectorTypes
-                .map((type) => engine?.catalog?.find((item) => item.connector_type === type))
-                .filter((item): item is ConnectorCatalogItem => Boolean(item))}
-              installations={connections}
-              mode={configMode}
-              onMode={setConfigMode}
-              onChanged={async () => {
-                await onChanged?.();
-              }}
-            />
+            {accountKinds.length > 0 ? (
+              <ConnectionPanel
+                kinds={accountKinds}
+                installations={accountInstallations}
+                mode={configMode}
+                onMode={setConfigMode}
+                onChanged={async () => {
+                  await onChanged?.();
+                }}
+              />
+            ) : (
+              <KernelAccountList
+                installations={accountInstallations}
+                onChanged={async () => {
+                  await onChanged?.();
+                }}
+              />
+            )}
         </Dialog>
       ) : null}
     </div>
@@ -1533,6 +1684,48 @@ function ConnectionPanel({
         );
       })}
     </div>
+  );
+}
+
+function KernelAccountList({
+  installations,
+  onChanged,
+}: {
+  installations: EngineInstallationView[];
+  onChanged: () => Promise<void>;
+}) {
+  const { t } = useLocale();
+  const [busy, setBusy] = useState<string | null>(null);
+  if (installations.length === 0) {
+    return <p className="muted">{t("plugins.configEmpty")}</p>;
+  }
+  return (
+    <ul className="plugins-config-list">
+      {installations.map((installation) => (
+        <li key={installation.id}>
+          <div className="plugins-config-row">
+            <div className="plugins-config-name">
+              <strong>{installation.label || installation.connector_type}</strong>
+              <span className="plugins-pill">{installationStatusLabel(installation.status)}</span>
+            </div>
+            <button
+              type="button"
+              className="ghost danger"
+              disabled={busy !== null}
+              onClick={() => {
+                if (!window.confirm(t("plugins.configDeleteConfirm"))) return;
+                setBusy(installation.id);
+                void uninstallConnector(installation.id)
+                  .then(() => onChanged())
+                  .finally(() => setBusy(null));
+              }}
+            >
+              {t("plugins.configDelete")}
+            </button>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 

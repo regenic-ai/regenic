@@ -5,7 +5,9 @@ import {
   probeLocalCommand as probeCommandPresent,
   watchLocalFetchFailure,
   type ConnectorCatalogProbe,
+  type ConnectorCatalogServiceState,
   type CopyRef,
+  type LocalServicePhase,
   type LocalNetworkKind,
   type TcpConnect,
 } from "@regenic/connector-contract";
@@ -128,11 +130,18 @@ export async function probeDshCatalog(options: {
   const probe = await probeDshWeb(options);
   const cli = await resolveDshCli(probe, options);
   const services: ConnectorCatalogProbe["services"] = {
-    "dsh-web": {
-      ready: probe.up && probe.auth_required !== true,
-      hint: dshWebCatalogHint(probe),
+    "dsh-web": webService(probe, cli.version),
+    "dsh-cli": {
+      ready: cli.ready,
+      hint: cli.hint,
+      phase: cli.phase,
+      ...(cli.phase === "outdated"
+        ? {
+            required_version: DSH_CLI_VERSION,
+            ...(cli.version ? { found_version: cli.version } : {}),
+          }
+        : {}),
     },
-    "dsh-cli": cli,
   };
   services["dsh-token"] = probe.auth_required
     ? {
@@ -171,23 +180,71 @@ async function resolveDshCli(
     probeCommand?: (command: string) => Promise<boolean>;
     probeVersion?: () => Promise<string | undefined>;
   },
-): Promise<{ ready: boolean; hint: CopyRef }> {
+): Promise<{
+  ready: boolean;
+  hint: CopyRef;
+  phase: LocalServicePhase;
+  version?: string;
+}> {
   if (probe.hosted) {
-    return { ready: true, hint: dshCliCatalogHint(true) };
+    return { ready: true, hint: dshCliCatalogHint(true), phase: "ready" };
   }
   if (options.probeVersion) {
-    const version = await options.probeVersion();
-    const hint = dshCliVersionHint(version);
-    return { ready: hint === "probe.cliReady", hint };
+    return cliFromVersion(await options.probeVersion());
   }
   if (options.probeCommand) {
-    if (probe.up) return { ready: true, hint: dshCliCatalogHint(true) };
+    if (probe.up) return { ready: true, hint: dshCliCatalogHint(true), phase: "ready" };
     const present = await options.probeCommand("dsh");
-    return { ready: present, hint: dshCliCatalogHint(present) };
+    return {
+      ready: present,
+      hint: dshCliCatalogHint(present),
+      phase: present ? "ready" : "missing",
+    };
   }
-  const version = await probeInstalledDshVersion();
+  return cliFromVersion(await probeInstalledDshVersion());
+}
+
+function cliFromVersion(version: string | undefined): {
+  ready: boolean;
+  hint: CopyRef;
+  phase: LocalServicePhase;
+  version?: string;
+} {
   const hint = dshCliVersionHint(version);
-  return { ready: hint === "probe.cliReady", hint };
+  if (!version || hint === "probe.cliMissing") {
+    return { ready: false, hint, phase: "missing" };
+  }
+  if (hint === "probe.cliVersion") {
+    return { ready: false, hint, phase: "outdated", version };
+  }
+  return { ready: true, hint, phase: "ready", version };
+}
+
+function webService(
+  probe: DshWebProbe,
+  foundVersion: string | undefined,
+): ConnectorCatalogServiceState {
+  const phase = webPhase(probe);
+  const found = foundVersion && foundVersion !== DSH_CLI_VERSION ? foundVersion : undefined;
+  return {
+    ready: probe.up && probe.auth_required !== true && probe.api_incompatible !== true,
+    hint: dshWebCatalogHint(probe),
+    ...(phase ? { phase } : {}),
+    ...(phase === "outdated"
+      ? {
+          required_version: DSH_CLI_VERSION,
+          ...(found ? { found_version: found } : {}),
+        }
+      : {}),
+  };
+}
+
+function webPhase(probe: DshWebProbe): LocalServicePhase | undefined {
+  if (probe.api_incompatible) return "outdated";
+  if (probe.auth_required) return "signed_out";
+  if (probe.up) return "ready";
+  if (!probe.hosted && !probe.command_present) return "missing";
+  return undefined;
 }
 
 export async function probeInstalledDshVersion(
@@ -307,7 +364,7 @@ async function probeLocalService(
     if (error instanceof DshApiError && error.code === "unauthorized") {
       return { up: true, auth_required: true };
     }
-    if (error instanceof DshApiError && error.code === "not_found") {
+    if (error instanceof DshApiError && error.code === "helper_outdated") {
       return { up: false, api_incompatible: true };
     }
     return { up: false, error };

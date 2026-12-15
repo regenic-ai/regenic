@@ -3,6 +3,8 @@ import { installationSyncAllowed } from "./plugin-installation-owner";
 import {
   DeadlineExceededError,
   isBlobReservationConflict,
+  isReadinessGap,
+  READINESS_GAP_IDLE_MS,
   asConnectorHost,
   connectorSyncTimeoutMs,
   driverPolls,
@@ -342,7 +344,8 @@ export async function executeClaimedDueWork(
       acceptedCount += polled.accepted;
       retryCount += polled.retry_count;
     } catch (error) {
-      errors.push(error);
+      const readiness = isReadinessGap(error);
+      if (!readiness) errors.push(error);
       retryCount += work.length;
       if (looksLikeSyncPressure(error)) {
         pressure = true;
@@ -357,10 +360,16 @@ export async function executeClaimedDueWork(
           owner: state.dueWorkOwner,
           now: retryAt,
           outcome: "retry",
-          next_due_at: timedOut
-            ? retryAt
-            : nextDueAfterFailure(item.attempts, retryAt),
-          error_code: timedOut ? undefined : safeErrorCode(error),
+          next_due_at: readiness
+            ? new Date(Date.parse(retryAt) + READINESS_GAP_IDLE_MS).toISOString()
+            : timedOut
+              ? retryAt
+              : nextDueAfterFailure(item.attempts, retryAt),
+          error_code: readiness
+            ? "helper_outdated"
+            : timedOut
+              ? undefined
+              : safeErrorCode(error),
         });
       }
     }
@@ -814,14 +823,22 @@ async function pollClaimedDueWorkStreams(
         );
         const now = new Date().toISOString();
         const blobContention = isBlobReservationConflict(error);
+        const readiness = isReadinessGap(error);
         await settleDueWork(state, store, item, {
           now,
-          nextDueAt: blobContention
-            ? nextDueAfterBlobContention(now)
-            : nextDueAfterFailure(item.attempts, now),
+          nextDueAt: readiness
+            ? new Date(Date.parse(now) + READINESS_GAP_IDLE_MS).toISOString()
+            : blobContention
+              ? nextDueAfterBlobContention(now)
+              : nextDueAfterFailure(item.attempts, now),
           // Shared body writes are not a failure streak. A later real error
           // starts its backoff from the next claim, not from dozens of pages.
-          errorCode: blobContention ? undefined : safeErrorCode(error),
+          // A helper version gap waits out the readiness idle instead of a sync retry.
+          errorCode: readiness
+            ? "helper_outdated"
+            : blobContention
+              ? undefined
+              : safeErrorCode(error),
         });
       } finally {
         state.streamPulling.delete(key);

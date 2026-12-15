@@ -11,6 +11,7 @@ export * from "./content-resolution";
 export * from "./channel-driver";
 export * from "./copy-catalog";
 export * from "./connector-host";
+export * from "./readiness-gap";
 export {
   livePushIntervalMs,
   nudgeConnectorLivePush,

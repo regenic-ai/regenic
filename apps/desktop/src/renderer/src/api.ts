@@ -1014,7 +1014,10 @@ function catalogSetupSteps(
         ...(typeof step.when_service === "string" && step.when_service.trim()
           ? { when_service: step.when_service.trim() }
           : {}),
-        ...(step.when_phase === "missing" || step.when_phase === "signed_out"
+        ...(step.when_phase === "missing"
+          || step.when_phase === "signed_out"
+          || step.when_phase === "ready"
+          || step.when_phase === "outdated"
           ? { when_phase: step.when_phase }
           : {}),
       },

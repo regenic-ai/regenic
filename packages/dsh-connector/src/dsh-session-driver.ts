@@ -386,6 +386,23 @@ export const dshSessionDriver: ChannelDriver = {
           when_phase: "missing" as const,
         },
         {
+          title: "setup.update.title",
+          body: "setup.update.body",
+          command: DSH_CLI_INSTALL_COMMAND,
+          href: "https://www.npmjs.com/package/@deepseek-ai/dsh",
+          when_service: "dsh-cli",
+          when_phase: "outdated" as const,
+        },
+        {
+          title: "setup.update.title",
+          body: "setup.update.body",
+          command: DSH_CLI_INSTALL_COMMAND,
+          href: "https://www.npmjs.com/package/@deepseek-ai/dsh",
+          when_service: "dsh-web",
+          when_phase: "outdated" as const,
+          visible_when: { field: "transport", value: "web" },
+        },
+        {
           title: "setup.web.title",
           body: "setup.web.body",
           command: DSH_WEB_START_COMMAND,

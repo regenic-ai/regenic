@@ -7,7 +7,7 @@ import {
 import { catalogInstallConfirm, matchesCatalogFieldWhen } from "./connector-install-guard.ts";
 import type { ConnectorCatalogItem, ConnectorPrerequisite, ConnectorSetupStep } from "./types.ts";
 
-export type CliPhase = "missing" | "signed_out" | "ready";
+export type CliPhase = "missing" | "signed_out" | "ready" | "outdated";
 
 export type ConnectionSetupPlan =
   | { action: "install"; config: Record<string, unknown> }
@@ -26,7 +26,9 @@ export function connectionSetupPlan(kind: ConnectorCatalogItem): ConnectionSetup
     .some((item) => item.required && !item.ready);
   const needsAck = catalogInstallConfirm(kind, values) !== undefined;
   const steps = visibleSetupSteps(kind.setup_steps ?? [], values, kind.prerequisites ?? []);
-  const waiting = steps.some((step) => step.when_phase === "missing" || step.when_phase === "signed_out");
+  const waiting = steps.some((step) =>
+    step.when_phase === "missing" || step.when_phase === "signed_out" || step.when_phase === "outdated",
+  );
   if (!missing && !invalid && !blocked && !needsAck && !waiting) {
     return { action: "install", config: connectorFormPayload(kind.fields, values) };
   }
@@ -37,6 +39,7 @@ export function connectionSetupPlan(kind: ConnectorCatalogItem): ConnectionSetup
 export function cliPhase(items: ConnectorPrerequisite[]): CliPhase | undefined {
   const local = items.filter((item) => item.kind === "local_service" && item.phase);
   if (local.some((item) => item.phase === "missing")) return "missing";
+  if (local.some((item) => item.phase === "outdated")) return "outdated";
   if (local.some((item) => item.phase === "signed_out")) return "signed_out";
   if (local.length > 0 && local.every((item) => item.phase === "ready")) return "ready";
   return undefined;
@@ -59,7 +62,7 @@ export function visibleSetupSteps(
       if (!step.when_phase) {
         // A start step tied to a service stays hidden once that service is up,
         // including when it is up but still waiting for a token.
-        return item.ready !== true && item.phase !== "signed_out";
+        return item.ready !== true && item.phase !== "signed_out" && item.phase !== "outdated";
       }
       return !item.phase || item.phase === step.when_phase;
     }
@@ -70,10 +73,24 @@ export function visibleSetupSteps(
     const role = setupCommandRole(step.command);
     if (!role) return true;
     if (phase === "ready") return false;
-    if (phase === "missing") return role === "install";
+    if (phase === "missing" || phase === "outdated") return role === "install";
     if (phase === "signed_out") return role === "login";
     return true;
   });
+}
+
+/** Version fact for a helper the connector marked outdated. Absent when the card should keep its own hint. */
+export function helperVersionFact(item: {
+  phase?: string;
+  required_version?: string;
+  found_version?: string;
+}): { required: string; found: string | null } | null {
+  if (item.phase !== "outdated") return null;
+  const required = item.required_version?.trim() ?? "";
+  if (!required) return null;
+  const found = item.found_version?.trim() ?? "";
+  if (!found || found === required) return { required, found: null };
+  return { required, found };
 }
 
 function setupCommandRole(command: string | undefined): "install" | "login" | null {

@@ -826,7 +826,9 @@ export interface ConnectorPrerequisite {
   required: boolean;
   hint?: string;
   ready: boolean;
-  phase?: "missing" | "signed_out" | "ready";
+  phase?: "missing" | "signed_out" | "ready" | "outdated";
+  required_version?: string;
+  found_version?: string;
   visible_when?: ConnectorFieldWhen;
 }
 
@@ -837,7 +839,7 @@ export interface ConnectorSetupStep {
   href?: string;
   visible_when?: ConnectorFieldWhen;
   when_service?: string;
-  when_phase?: "missing" | "signed_out";
+  when_phase?: "missing" | "signed_out" | "ready" | "outdated";
 }
 
 export interface ConnectorImportFiles {
