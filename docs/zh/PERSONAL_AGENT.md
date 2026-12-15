@@ -102,7 +102,7 @@
 | 没有链路的例外 | 内核内部可以用 `prepareAuxiliaryExecution` 合成系统链路（线程 `system:<purpose>:<id>`），只用于检索问答 | `personal-work.service.ts:1083-1155` |
 | 运行中追加 | 没有接口 | — |
 | 过程 | 中间输出和完整对话记录不写进 `WorkRun`；SSE `work.updated` 只带 `work_item_id`；桌面端靠轮询 | `packages/domain/src/work-transition.ts:1309-1319`、`packages/domain/src/personal-events.ts:1-15` |
-| 问题 | PR #498 把最新问题写入 WorkRun.prompts。DSH 实时列表来自内存，重启后首次轮询可能在订阅重放前清空快照 | `packages/dsh-connector/src/dsh-prompt-store.ts` |
+| 问题 | PR #498 把最新问题写入 WorkRun.prompts。DSH 实时列表来自内存，空缓存不覆盖已保存的快照。完整快照的重连对账仍待实现 | `packages/dsh-connector/src/dsh-prompt-store.ts` |
 | 历史 | 同一工单的更早运行会按新到旧整理成文字，作为下一次运行的输入 | `executor.ts`（`WorkConversationEvidence.history`）、`packages/domain/src/executor.ts` |
 | 代理自己查上下文 | 运行期间可用的只读 MCP：`read_task_conversation`、`read_conversation_window`、`search_conversations`，凭证按运行签发 | `apps/api/src/personal-agent-context.controller.ts:48-121` |
 | 隐藏 | 执行器开出的会话属于隐藏线程，不进收件箱，也不触发链路 | `packages/domain/src/ingestion-service.ts:999-1013` |

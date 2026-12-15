@@ -107,7 +107,13 @@ export function createSessionTaskExecutor(meta?: {
           throw new Error("Session connector rejected the prompt answer");
         }
       }
-      return this.status(input.run, ctx);
+      const run = input.answer
+        ? { ...input.run, prompts: input.run.prompts?.filter((prompt) => prompt.prompt_id !== input.answer?.prompt_id) }
+        : input.run;
+      const handle = await this.status(run, ctx);
+      return input.answer && handle.prompts === undefined
+        ? { ...handle, prompts: run.prompts ?? [] }
+        : handle;
     },
 
     async status(
@@ -130,10 +136,11 @@ export function createSessionTaskExecutor(meta?: {
       }
       const prompts = await ctx.listPrompts(thread);
       const transcript = await ctx.readTranscript(sysoutId);
-      return handleFromWait(waitFromAbsentee({ prompts, transcript }), {
+      const handle = handleFromWait(waitFromAbsentee({ prompts, transcript }), {
         external_run_id: sysoutId,
         sysout_id: sysoutId,
       });
+      return prompts.length === 0 ? { ...handle, prompts: undefined } : handle;
     },
   };
 }

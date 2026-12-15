@@ -188,7 +188,13 @@ export const dshTaskExecutor: TaskExecutor = {
         throw new Error("DSH rejected the prompt answer");
       }
     }
-    return this.status(input.run, ctx);
+    const run = input.answer
+      ? { ...input.run, prompts: input.run.prompts?.filter((prompt) => prompt.prompt_id !== input.answer?.prompt_id) }
+      : input.run;
+    const handle = await this.status(run, ctx);
+    return input.answer && handle.prompts === undefined
+      ? { ...handle, prompts: run.prompts ?? [] }
+      : handle;
   },
 
   async status(run: WorkRun, ctx: ExecutorContext): Promise<ExecutorRunHandle> {
@@ -211,10 +217,11 @@ export const dshTaskExecutor: TaskExecutor = {
     }
     const prompts = await ctx.listPrompts(thread);
     const transcript = await ctx.readTranscript(sysoutId);
-    const handle = handleFromWait(waitFromAbsentee({ prompts, transcript }), {
+    const observed = handleFromWait(waitFromAbsentee({ prompts, transcript }), {
       external_run_id: sysoutId,
       sysout_id: sysoutId,
     });
+    const handle = prompts.length === 0 ? { ...observed, prompts: undefined } : observed;
     restoreDshUsageBaseline(thread.target, run.id, run.checkpoint);
     if (handle.status === "completed" || handle.status === "failed") {
       return attachUsageCheckpoint(await withRunUsage(handle, thread.target, run.id), thread.target, run);

@@ -2281,6 +2281,30 @@ describe("durable executor start", () => {
     );
   });
 
+  it("preserves saved questions across an empty cache and publishes replacement questions", async (t) => {
+    const f = await fixture(t);
+    const prompt = (id) => ({
+      prompt_id: id, presentation: "choice",
+      questions: [{ id: "q1", prompt: "Continue?" }],
+    });
+    const run = await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    let notifications = 0;
+    f.hooks.prompts = () => [prompt("first")];
+    f.hooks.transcript = () => ({ kind: "assistant", activity: "awaiting_user" });
+    const supervise = f.supervise(() => notifications++);
+    await supervise.refreshRuns();
+    notifications = 0;
+    f.reopen();
+    f.hooks.prompts = () => [];
+    await supervise.refreshRuns();
+    assert.deepEqual((await f.ports.authority.getWorkRun(ORG, run.id)).prompts, [prompt("first")]);
+    assert.equal(notifications, 0);
+    f.hooks.prompts = () => [prompt("second")];
+    await supervise.refreshRuns();
+    assert.deepEqual((await f.ports.authority.getWorkRun(ORG, run.id)).prompts, [prompt("second")]);
+    assert.equal(notifications, 1);
+  });
+
   it("routes an agent prompt answer through executor resume", async (t) => {
     const f = await fixture(t);
     const answered = [];

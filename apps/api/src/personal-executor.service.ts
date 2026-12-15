@@ -968,6 +968,11 @@ export class PersonalExecutorService {
     } else {
       detail = "Connector missing";
     }
+    const executor = this.runtime.requireHost().get("executors").get(row.id);
+    const runsOn = connector?.id ??
+      (row.kind === "local_connector" && !pin ? this.defaultCreatableId(connectors) : undefined);
+    const selectedConnector = connectors.find((item) => item.id === runsOn);
+    const capabilities = executor?.capabilities();
     return {
       id: row.id,
       kind: row.kind,
@@ -977,20 +982,12 @@ export class PersonalExecutorService {
       detail,
       connector_id: pin || undefined,
       capabilities: {
-        prompts:
-          row.kind === "http" ||
-          Boolean(
-            connector &&
-            this.drivers
-              .get(connector.connector_type)
-              ?.capabilities(connector).prompts,
-          ),
-        cancel:
-          row.kind === "http" ||
-          Boolean(connector && this.localBinding(connector)?.plugin?.cancel),
+        prompts: capabilities?.prompts === true &&
+          (!selectedConnector || this.localBinding(selectedConnector)?.plugin?.catalog().attach !== "absentee" ||
+            this.drivers.get(selectedConnector.connector_type)?.capabilities(selectedConnector).prompts === true),
+        cancel: typeof executor?.cancel === "function",
       },
-      runs_on: connector?.id ??
-        (row.kind === "local_connector" && !pin ? this.defaultCreatableId(connectors) : undefined),
+      runs_on: runsOn,
       base_url:
         row.kind === "http"
           ? executorConfigText(row.config, "base_url") || undefined

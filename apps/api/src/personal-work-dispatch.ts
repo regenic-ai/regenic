@@ -1131,7 +1131,7 @@ export class PersonalWorkDispatch {
       const runMode = mode === "auxiliary" ? "interactive" : "unattended";
       const instruction = taskInstructionOf(frozenRecipe.executor_config);
       const injectUnattendedRules =
-        runMode === "unattended" && recipeWantsUnattended(frozenRecipe);
+        run.reply_protocol === true;
       handle = await executor.start(
         {
           run_id: run.id,

@@ -258,7 +258,7 @@ function parseHttpPrompts(value: unknown): ThreadPrompt[] | undefined {
       typeof (item as ThreadPrompt).prompt_id === "string" &&
       Array.isArray((item as ThreadPrompt).questions),
   );
-  return prompts.length > 0 ? prompts : undefined;
+  return prompts.length === value.length ? prompts : undefined;
 }
 
 function asRecord(value: unknown): Record<string, JsonValue> {

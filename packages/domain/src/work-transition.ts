@@ -1329,7 +1329,10 @@ export function planWorkObservation(input: {
     agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
     status: handle.status,
     result: run.status === "completed" ? run.result : handle.result ?? run.result,
-    prompts: handle.prompts?.length ? handle.prompts : undefined,
+    prompts: !isActiveWorkStatus(workStatusFromRun(handle.status))
+      ? undefined
+      : handle.prompts === undefined ? run.prompts
+        : handle.prompts.length ? handle.prompts : undefined,
     updated_at: now,
     ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
   };
@@ -1370,5 +1373,6 @@ function workRunChanged(before: WorkRun, after: WorkRun): boolean {
     || (before.start_state !== after.start_state && before.start_state !== "submitted")
     || before.external_run_id !== after.external_run_id
     || before.agent_thread_id !== after.agent_thread_id
+    || !sameJson(before.prompts, after.prompts)
     || JSON.stringify(before.result) !== JSON.stringify(after.result);
 }

@@ -103,7 +103,12 @@ export function decorateInboxItem(
   const surface = messageSurfaceOf(item.event, visible);
   const thread = threadOf(item.event);
   const threadId = threadIdOf(thread);
-  const prompts = promptsByThread.get(threadId) ?? [];
+  const livePrompts = promptsByThread.get(threadId) ?? [];
+  const liveIds = new Set(livePrompts.map((prompt) => prompt.prompt_id));
+  const prompts = [
+    ...livePrompts,
+    ...(workFace?.extra_prompts ?? []).filter((prompt) => !liveIds.has(prompt.prompt_id)),
+  ];
   const canReceipt = drivers.canReceipt(installations, thread);
   const attention = computeThreadUnread({
     source: attentionByThread.get(threadId),

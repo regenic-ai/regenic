@@ -1897,16 +1897,6 @@ export class PersonalInboxService implements OnModuleDestroy {
       [...resolved, ...receiptPage.extras].map((row) => row.threadId),
       livePrompts,
     );
-    for (const [threadId, face] of faces) {
-      if (face.extra_prompts?.length) {
-        mergePromptMap(
-          livePrompts,
-          new Map([[threadId, face.extra_prompts]]),
-          threadId,
-          threadId,
-        );
-      }
-    }
     const views = [...resolved, ...receiptPage.extras].flatMap(
       ({ item, threadId, body }) => {
         if (query.heads === true && hidden.has(threadId)) {
@@ -2257,7 +2247,7 @@ export class PersonalInboxService implements OnModuleDestroy {
     }
     try {
       if (executionOwnsPrompt) {
-        await this.work.afterPrompt(threadId, answer);
+        await this.work.afterPrompt(threadId, answer, workRun?.id);
         return {
           accepted: true,
           thread_id: threadId,

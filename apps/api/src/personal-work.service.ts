@@ -1874,7 +1874,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
   }
 
-  async afterPrompt(threadId: string, answer?: PromptAnswer): Promise<void> {
+  async afterPrompt(threadId: string, answer?: PromptAnswer, expectedRunId?: string): Promise<void> {
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const item = await host.get("authority").getWorkItemByThread(orgId, threadId);
@@ -1898,6 +1898,9 @@ export class PersonalWorkService implements OnModuleDestroy {
         );
       }
       return;
+    }
+    if (expectedRunId && run.id !== expectedRunId) {
+      throw new PersonalConnectorError("execution_observation_conflict", "The active run changed. Refresh the conversation.", 409);
     }
     this.assertStartConfirmed(run);
     const recipe = item.recipe_id

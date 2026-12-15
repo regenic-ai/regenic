@@ -326,6 +326,7 @@ export interface ExecutorRunHandle {
   status: WorkRunStatus;
   result?: ResultEnvelope;
   checkpoint?: RunCheckpoint;
+  /** Complete snapshot when present. Omission leaves the last observation intact. */
   prompts?: ThreadPrompt[];
   transcript?: Transcript;
 }
