@@ -36,7 +36,6 @@ export async function acquireLock(name: string, holder: string): Promise<HeldLoc
         holder,
         async release() {
           await new Promise<void>((resolve) => server.close(() => resolve()));
-          await unlink(file).catch(() => undefined);
         },
         async drop() {
           await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -61,7 +60,7 @@ export async function readLockHolder(name: string): Promise<string | null> {
   return readHolder(socketPath(name));
 }
 
-export function lockKey(directory: string, kind: "kernel" | "commit"): string {
+export function lockKey(directory: string, kind: "kernel" | "commit" | "apply"): string {
   const digest = createHash("sha256").update(directory).digest("hex").slice(0, 24);
   return `regenic-${kind}-${digest}`;
 }

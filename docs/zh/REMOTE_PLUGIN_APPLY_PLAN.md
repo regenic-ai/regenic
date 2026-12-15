@@ -1,6 +1,6 @@
 # Regenic 远程插件一键应用方案
 
-状态：已按四层实现；保留原方案说明，实际接口与支持范围见文末。基于 PR #502 的 5c7ef0d1。
+当前实现涵盖插件配置快照、修订和应用操作日志。进程管理器、API 协调器和桌面流程见后续实施拆分。
 
 ## 1. 目标与范围
 
@@ -149,20 +149,6 @@ runner 的 IPC 仅绑定自己启动的子进程，操作只引用服务端已�
 
 发布门槛：支持部署可从一次用户确认自动到达明确终态；未成功应用不能显示更新完成；未支持部署明确提示人工方式；其他功能的短暂中断被准确说明。
 
-## 实现与部署
+## 当前实现
 
-实现入口：`apps/api/src/plugin-apply.service.ts`、`packages/plugin-manager/src/apply.ts`、`apps/api/src/kernel-runner.ts`。单实例 SQLite 核心且进程管理器通过私有 IPC 握手时，返回 `automatic`；其他拓扑保留 `manual`。操作查询实际路径为 `GET /v1/admin/plugins/operations/:id`，与应用操作共用所有者鉴权。幂等键通过 JSON body 的 `idempotency_key` 传递，兼容已有桌面 CORS 配置。
-
-已有安装可用 `pnpm --filter @regenic/api start:managed` 启动。容器使用独立的 `deploy/Dockerfile.managed` 和 `deploy/compose.managed.yml`，显式设置 `REGENIC_PERSONAL_API_KEY` 后运行 `docker compose -f deploy/compose.managed.yml up --build -d`。不修改旧部署的入口，不挂载 Docker socket，数据卷同时保存数据库、插件和操作日志。不要同时启动两个核心指向同一数据目录。
-
-桌面本机 sidecar 通过相同的私有协议接入现有 Electron 进程管理器。更新先准备文件，用户确认应用整批变更后才重启；页面重新打开时从服务端恢复活动操作。业务写入在维护阶段返回 `plugin_maintenance`，桌面操作监控只重试读取，不自动重放安装、发送或重启请求。
-
-
-## 验证记录与限制
-
-- 完整桌面测试 583 项通过；插件管理器测试 144 项通过；API HTTP 回归 107 项通过、3 项环境相关测试跳过。
-- 真实 API + runner 端到端验证：暂存新版后仅一次重启、新 bootId、经过现有稳定窗口再成功；新版导入失败时恢复旧版并返回 rolled_back。
-- 额外覆盖操作日志损坏、幂等冲突、活动任务阻止应用、维护期间写入拒绝、旧请求排空、桌面断线恢复、错误核心识别以及本机/远程恢复次数限制。
-- 本地已完成 API/桌面类型检查及桌面生产构建。当前环境无 Docker，容器文件未执行镜像构建或部署；不能据此声明容器已完成验收。
-- 第一版自动应用仅支持受管理的单实例 SQLite personal 核心。PostgreSQL/多实例和未接入管理器的部署保留人工方式。已有在执行或等待人工处理的任务会阻止本次应用，避免强行中断。
-- 已停用且存在暂存更新的插件，需先启用再应用；这是当前插件启动机制的限制，会在接受操作前明确拒绝，避免无期限等待。
+`packages/plugin-manager` 提供配置快照、修订计算和持久化操作日志。插件配置及 pending 状态仍由现有插件状态文件管理。协调器可在日志的独占锁内读取配置并接受操作，进程管理器可按同一插件目录读取或更新操作状态。日志保留最近 128 条操作，幂等键随对应记录保留。
