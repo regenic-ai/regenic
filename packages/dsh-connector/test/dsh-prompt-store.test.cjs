@@ -141,6 +141,25 @@ describe("DSH thread prompts", () => {
     assert.equal(store.list("sess-2")[0].prompt_id, questionPromptId("rpc-live"));
   });
 
+  it("reconciles questions only after a complete snapshot for the reconnected session", () => {
+    const store = new DshPromptStore();
+    const subscribed = (sessionId, pending) =>
+      store.applyEnvelope("", { type: "session/subscribed", sessionId, pending });
+    subscribed("session", [{
+      type: "question/requested", rpcId: "old",
+      questions: [{ id: "go", question: "Continue?" }],
+    }]);
+    assert.deepEqual(store.snapshot("session").map((prompt) => prompt.prompt_id), ["q:old"]);
+    store.invalidateSnapshots();
+    subscribed("other-session", []);
+    subscribed("session", undefined);
+    assert.equal(store.snapshot("session"), undefined);
+    subscribed("session", [{ type: "unexpected" }]);
+    assert.equal(store.snapshot("session"), undefined);
+    subscribed("session", []);
+    assert.deepEqual(store.snapshot("session"), []);
+  });
+
   it("answers a live prompt through respond and treats not-pending as settled", async () => {
     dropDshPromptStore("dsh-1");
     const store = dshPromptStoreFor("dsh-1");

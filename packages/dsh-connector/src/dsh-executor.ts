@@ -192,9 +192,12 @@ export const dshTaskExecutor: TaskExecutor = {
       ? { ...input.run, prompts: input.run.prompts?.filter((prompt) => prompt.prompt_id !== input.answer?.prompt_id) }
       : input.run;
     const handle = await this.status(run, ctx);
-    return input.answer && handle.prompts === undefined
-      ? { ...handle, prompts: run.prompts ?? [] }
-      : handle;
+    if (!input.answer || handle.prompts !== undefined) return handle;
+    const remaining = new Map(
+      [...(run.prompts ?? []), ...(handle.prompt_updates ?? [])]
+        .map((prompt) => [prompt.prompt_id, prompt]),
+    );
+    return { ...handle, prompts: [...remaining.values()] };
   },
 
   async status(run: WorkRun, ctx: ExecutorContext): Promise<ExecutorRunHandle> {
@@ -215,13 +218,18 @@ export const dshTaskExecutor: TaskExecutor = {
         status: "failed",
       };
     }
-    const prompts = await ctx.listPrompts(thread);
+    const snapshot = await ctx.promptSnapshot?.(thread);
+    const prompts = snapshot === undefined ? await ctx.listPrompts(thread) : [...snapshot];
     const transcript = await ctx.readTranscript(sysoutId);
     const observed = handleFromWait(waitFromAbsentee({ prompts, transcript }), {
       external_run_id: sysoutId,
       sysout_id: sysoutId,
     });
-    const handle = prompts.length === 0 ? { ...observed, prompts: undefined } : observed;
+    const handle = snapshot === undefined
+      ? ctx.promptSnapshot
+        ? { ...observed, prompts: undefined, prompt_updates: prompts }
+        : prompts.length ? observed : { ...observed, prompts: undefined }
+      : { ...observed, prompts };
     restoreDshUsageBaseline(thread.target, run.id, run.checkpoint);
     if (handle.status === "completed" || handle.status === "failed") {
       return attachUsageCheckpoint(await withRunUsage(handle, thread.target, run.id), thread.target, run);

@@ -1321,6 +1321,12 @@ export function planWorkObservation(input: {
   if (completedResultChanged(run, handle)) {
     throw new Error("Completed work results are immutable; start a new attempt to change the result");
   }
+  const prompts = handle.prompts ?? (
+    handle.prompt_updates?.length
+      ? [...new Map([...(run.prompts ?? []), ...handle.prompt_updates]
+        .map((prompt) => [prompt.prompt_id, prompt])).values()]
+      : run.prompts
+  );
   const nextRun: WorkRun = {
     ...run,
     version: (run.version ?? 0) + 1,
@@ -1331,8 +1337,7 @@ export function planWorkObservation(input: {
     result: run.status === "completed" ? run.result : handle.result ?? run.result,
     prompts: !isActiveWorkStatus(workStatusFromRun(handle.status))
       ? undefined
-      : handle.prompts === undefined ? run.prompts
-        : handle.prompts.length ? handle.prompts : undefined,
+      : prompts?.length ? prompts : undefined,
     updated_at: now,
     ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
   };

@@ -171,6 +171,22 @@ describe("dshTaskExecutor", () => {
     );
   });
 
+  it("distinguishes partial observations from a confirmed empty snapshot", async () => {
+    const run = { id: "run-1", agent_thread_id: "dsh:session-1", status: "waiting_human" };
+    const question = { prompt_id: "p2", presentation: "choice", questions: [] };
+    const partial = await dshTaskExecutor.status(run, ctx({
+      promptSnapshot: async () => undefined,
+      listPrompts: async () => [question],
+    }));
+    assert.equal(partial.prompts, undefined);
+    assert.deepEqual(partial.prompt_updates, [question]);
+    const complete = await dshTaskExecutor.status(run, ctx({
+      promptSnapshot: async () => [],
+      listPrompts: async () => { throw new Error("complete snapshots take precedence"); },
+    }));
+    assert.deepEqual(complete.prompts, []);
+  });
+
   it("maps a live prompt to waiting_human and DSH turn/end to exit", async () => {
     const waiting = await dshTaskExecutor.status(
       { id: "run-1", agent_thread_id: "dsh:session-1", status: "running" },

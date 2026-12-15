@@ -175,6 +175,7 @@ export interface ExecutorContext {
   }): Promise<ConversationThread>;
   writeStdin(thread: ConversationThread, text: string): Promise<void>;
   listPrompts(thread: ConversationThread): Promise<ThreadPrompt[]>;
+  promptSnapshot?(thread: ConversationThread): Promise<readonly ThreadPrompt[] | undefined>;
   /**
    * Answer a structured prompt owned by the spawned agent thread. Executors
    * call this from resume; orchestration must not know the connector protocol.
@@ -328,6 +329,8 @@ export interface ExecutorRunHandle {
   checkpoint?: RunCheckpoint;
   /** Complete snapshot when present. Omission leaves the last observation intact. */
   prompts?: ThreadPrompt[];
+  /** Observed questions that do not replace other pending questions. */
+  prompt_updates?: ThreadPrompt[];
   transcript?: Transcript;
 }
 

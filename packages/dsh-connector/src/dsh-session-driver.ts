@@ -453,6 +453,12 @@ export const dshSessionDriver: ChannelDriver = {
     return probeDshCatalog({ env });
   },
 
+  promptSnapshot(installation, thread) {
+    return this.capabilities(installation).prompts
+      ? dshPromptStoreFor(installation.id).snapshot(thread.target)
+      : undefined;
+  },
+
   async listPrompts(installation, thread) {
     if (!this.capabilities(installation).prompts) {
       return [];

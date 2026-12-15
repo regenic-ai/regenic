@@ -752,6 +752,22 @@ describe("work start checkpoint planning", () => {
 });
 
 describe("work observation transitions", () => {
+  it("merges partial question observations and clears on a complete empty snapshot", () => {
+    const input = fixture();
+    const prompt = (id) => ({ prompt_id: id, presentation: "choice", questions: [] });
+    input.run.status = input.item.status = input.handle.status = "waiting_human";
+    input.run.prompts = [prompt("first")];
+    input.handle.prompt_updates = [prompt("second")];
+    const partial = planWorkObservation(input);
+    assert.deepEqual(partial.run.prompts, [prompt("first"), prompt("second")]);
+    assert.equal(partial.changed, true);
+    const complete = planWorkObservation({
+      ...input, run: partial.run, handle: { ...input.handle, prompts: [] },
+    });
+    assert.equal(complete.run.prompts, undefined);
+    assert.equal(complete.changed, true);
+  });
+
   it("keeps the executor configuration immutable for a run", () => {
     const { run } = fixture();
     run.executor_config = { prompt: "Original", limits: { retries: 2 } };

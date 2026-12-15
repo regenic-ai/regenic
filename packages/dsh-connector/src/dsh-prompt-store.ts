@@ -18,6 +18,17 @@ export function dropDshPromptStore(installationId: string): void {
 export class DshPromptStore {
   private readonly bySession = new Map<string, Map<string, ThreadPrompt>>();
   private revision = 0;
+  private readonly synchronized = new Set<string>();
+
+  invalidateSnapshots(): void {
+    this.synchronized.clear();
+    this.bySession.clear();
+    this.revision += 1;
+  }
+
+  snapshot(sessionId: string): ThreadPrompt[] | undefined {
+    return this.synchronized.has(sessionId) ? this.list(sessionId) : undefined;
+  }
 
   generation(): string {
     return String(this.revision);
@@ -57,6 +68,11 @@ export class DshPromptStore {
       return;
     }
     if (type === "session/subscribed") {
+      if (hasCompletePendingSnapshot(frame)) {
+        this.bySession.delete(sessionId);
+        this.synchronized.add(sessionId);
+        this.revision += 1;
+      }
       replaySubscribed(this, sessionId, frame);
       return;
     }
@@ -311,6 +327,14 @@ function firstDetail(questions: unknown): string | undefined {
     }
   }
   return undefined;
+}
+
+function hasCompletePendingSnapshot(frame: Record<string, unknown>): boolean {
+  return Array.isArray(frame.pending) && frame.pending.every((item) =>
+    isObject(item) && typeof item.rpcId === "string" && item.rpcId.length > 0 &&
+    (item.type === "question/requested" ? Boolean(questionPrompt(item.rpcId, item))
+      : item.type === "approval/requested" && Boolean(approvalPrompt(item.rpcId, item))),
+  );
 }
 
 function replaySubscribed(

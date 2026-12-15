@@ -117,6 +117,7 @@ export class DshMuxSubscriber {
 
   private scheduleReconnect(): void {
     this.socket = null;
+    this.store.invalidateSnapshots();
     if (this.stopped || this.reconnectTimer) {
       return;
     }
