@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -13,6 +14,7 @@ import { CONNECTOR_PROTOCOL } from "@regenic/domain";
 import {
   DIVERGENCE_NOTICE,
   appPluginInstallError,
+  pluginWriteDeniedMessage,
   exportPluginManifest,
   hashText,
   installedPackageDirectory,
@@ -242,7 +244,12 @@ export class PluginMarketService {
     return exportPluginManifest(state.plugins as Record<string, PluginEntry>);
   }
 
-  async install(id: string, version: string | undefined, env: NodeJS.ProcessEnv = process.env): Promise<MarketInstallResult> {
+  async install(
+    id: string,
+    version: string | undefined,
+    env: NodeJS.ProcessEnv = process.env,
+    authorizeDirectory?: () => Promise<void>,
+  ): Promise<MarketInstallResult> {
     const { plugins } = await this.catalog(false, env);
     const item = resolveIdentity(
       id,
@@ -261,6 +268,15 @@ export class PluginMarketService {
       return this.installFromMarket(item.id, version, env);
     }
 
+    // Source resolution, rather than the route name, determines directory access.
+    if (authorizeDirectory) {
+      await authorizeDirectory();
+    } else if (this.plugins.deployment(env) === "server") {
+      throw new ForbiddenException({ error: {
+        code: "server_write_forbidden",
+        message: pluginWriteDeniedMessage("machine", "personal"),
+      } });
+    }
     const directory = item.source.path;
     if (!directory) {
       throw new ConflictException({
@@ -506,7 +522,8 @@ export class PluginMarketService {
       homepage: manifest.homepage ?? null,
       legacy_ids: [],
       local_only: kind === "app",
-      install_blocked: appPluginInstallError(kind, this.plugins.deployment())?.message ?? null,
+      install_blocked: appPluginInstallError(kind, this.plugins.deployment())?.message
+        ?? (this.plugins.deployment() === "server" ? pluginWriteDeniedMessage("machine", "personal") : null),
     };
   }
 

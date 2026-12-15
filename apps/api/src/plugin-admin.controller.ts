@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import {
   BadRequestException,
   Body,
@@ -22,6 +23,7 @@ import {
   pluginWriteIsRemote,
   type PluginWriteScope,
 } from "@regenic/plugin-manager";
+import { PersonalApiKeyService } from "./personal-api-key.service";
 import { PersonalApiGuard } from "./personal-api.guard";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { PluginMarketService } from "./plugin-market.service";
@@ -40,12 +42,22 @@ async function authorizeWrite(
   headers: HeaderMap,
   peerAddress: string | undefined,
   scope: PluginWriteScope,
+  personalKey: string | null,
   host?: string,
 ): Promise<void> {
   proxied(plugins, headers, host);
   const presented = headerValue(headers, "x-regenic-cli-token");
   const expected = presented.trim() ? await plugins.cliToken() : null;
   const credential = cliCredential(presented, expected);
+  if (plugins.deployment() === "server" && credential === "personal") {
+    const provided = Buffer.from(headerValue(headers, "x-regenic-personal-key").trim());
+    const owner = Buffer.from(personalKey?.trim() ?? "");
+    if (!owner.length || provided.length !== owner.length || !timingSafeEqual(provided, owner)) {
+      throw new ForbiddenException({
+        error: { code: "personal_api_unauthorized", message: "A valid personal key is required to manage server plugins." },
+      });
+    }
+  }
   if (!authorizePluginWrite(plugins.deployment(), credential, pluginWriteIsRemote(peerAddress, headers), scope)) {
     throw new ForbiddenException({
       error: { code: "server_write_forbidden", message: pluginWriteDeniedMessage(scope, credential) },
@@ -103,6 +115,8 @@ export class PluginStateController {
 @UseGuards(PersonalApiGuard)
 export class PluginAdminController {
   constructor(
+    @Inject(PersonalApiKeyService)
+    private readonly keys: PersonalApiKeyService,
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
     @Inject(PluginMarketService)
@@ -120,7 +134,7 @@ export class PluginAdminController {
     await this.writeGate(request, headers, "package", host);
     const id = requiredString(body?.id, "invalid_plugin", "A plugin id is required.");
     const version = typeof body?.version === "string" && body.version.trim() ? body.version.trim() : undefined;
-    return this.market.install(id, version);
+    return this.market.install(id, version, process.env, () => this.writeGate(request, headers, "machine", host));
   }
 
   @Post("install-directory")
@@ -233,6 +247,6 @@ export class PluginAdminController {
     scope: PluginWriteScope,
     host?: string,
   ): Promise<void> {
-    return authorizeWrite(this.plugins, headers, request.socket.remoteAddress, scope, host);
+    return authorizeWrite(this.plugins, headers, request.socket.remoteAddress, scope, this.keys.expectedKey(), host);
   }
 }

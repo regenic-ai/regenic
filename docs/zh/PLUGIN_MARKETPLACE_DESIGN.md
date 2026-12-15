@@ -296,7 +296,7 @@ flowchart TB
 | 部署形态 | 判定 | 个人密钥的插件权限 |
 |---|---|---|
 | `local` | `REGENIC_KERNEL_MODE=local`，或未设置且只监听回环地址（`127.0.0.1`、`::1`） | 所有者 |
-| `server` | `REGENIC_KERNEL_MODE=server`，或监听了任何非回环地址 | 角色模型落地前只能读；之后按角色 |
+| `server` | `REGENIC_KERNEL_MODE=server`，或监听了任何非回环地址 | 验证个人密钥后可管理市场包；目录操作仅本机命令行 |
 
 - 设置了 `local` 却监听非回环地址时，内核拒绝启动并报错，防止把所有者权限暴露到网络上。
 - 只看监听地址不够：内核监听回环地址、前面再挂一个反向代理对外提供服务，也会被判成 `local`。因此 `local` 形态额外要求：
@@ -304,6 +304,8 @@ flowchart TB
   - 请求不能带 `Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Real-IP` 中的任何一个。
   不满足就返回 403，并在日志里提示「这台内核经过了代理，请设置 `REGENIC_KERNEL_MODE=server`」。
 - 服务器部署文档要求显式设置 `REGENIC_KERNEL_MODE=server`，不依赖自动判定。
+- `server` 的包写操作必须验证实际个人密钥；即使只监听回环、前接反向代理，也不能沿用通用个人 API 对无 Origin 请求的本机放行。
+- 市场安装接口在解析来源后判断权限：npm 包可远程安装，目录源的拉取、构建、链接安装仍要求本机命令行。桌面提前提示目录限制，并从批量更新中排除；已安装目录源连接器仍可配置、启停和卸载。
 - 部署形态写进 `GET /v1/me/plugins` 的响应，桌面端据此显示「本机」或服务器地址，以及按钮是否可用。
 - 兼容保留的旧写接口（`POST /v1/me/plugins/reload`、`/v1/me/connector-market/*` 的写操作）按 `/v1/admin/plugins/*` 的同一套规则鉴权，`server` 形态下个人密钥同样不能调用。
 
@@ -1647,7 +1649,7 @@ stateDiagram-v2
 | 卸载仍有连接实例的连接器 | 接口拒绝，实例和插件目录都还在 |
 | 回滚到上一版本 | `current` 指向旧版本，新版本目录保留到 `.trash` 或历史版本槽 |
 | 只监听回环地址、未设置 `REGENIC_KERNEL_MODE` | 部署形态为 `local`，个人密钥安装成功 |
-| 监听非回环地址，或 `REGENIC_KERNEL_MODE=server` | 部署形态为 `server`，个人密钥调用安装被拒绝；带 `.cli-token` 的本机请求成功 |
+| 监听非回环地址，或 `REGENIC_KERNEL_MODE=server` | 部署形态为 `server`，有效个人密钥可安装市场连接器；目录源安装被拒绝；带 `.cli-token` 的本机请求成功 |
 | `REGENIC_KERNEL_MODE=local` 但监听非回环地址 | 内核拒绝启动 |
 | `.cli-token` 从非回环地址发来 | 拒绝 |
 | 内核退出 | `.cli-token` 被删除 |

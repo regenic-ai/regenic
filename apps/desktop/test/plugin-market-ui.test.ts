@@ -121,6 +121,16 @@ describe("primaryAction", () => {
     }), "local_only");
   });
 
+  it("explains server directory sources before an install or update", () => {
+    const directory = { compatible: true, blocked: "Run folder actions on the core", machineOnly: true };
+    assert.equal(primaryAction({ ...directory, added: false, enabled: false }), "machine_only");
+    assert.equal(primaryAction({ ...directory, added: true, enabled: true }), "open");
+    assert.equal(primaryAction({ ...directory, added: true, enabled: true, needsSetup: true }), "setup");
+    assert.equal(primaryAction({ ...directory, added: true, enabled: false }), "fix");
+    assert.equal(primaryAction({ added: false, enabled: false, compatible: true,
+      blocked: null, machineOnly: true }), "add");
+  });
+
   it("asks for setup when a connector has no account yet", () => {
     assert.equal(primaryAction({
       added: true,

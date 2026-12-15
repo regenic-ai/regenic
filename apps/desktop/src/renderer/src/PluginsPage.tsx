@@ -129,6 +129,7 @@ const ACTION_KEYS: Record<PrimaryAction, MessageKey> = {
   incompatible: "plugins.incompatible",
   blocked: "plugins.incompatible",
   local_only: "plugins.localOnly",
+  machine_only: "plugins.machineOnly",
 };
 
 const CONFIRM_BODY_KEYS: Record<AppPurpose, MessageKey> = {
@@ -435,6 +436,7 @@ export function PluginsPage({
       compatible,
       blocked: row.catalog?.install_blocked,
       localOnly: row.catalog?.local_only,
+      machineOnly: row.catalog?.source.type === "directory",
       busy: busy === `install:${row.id}` || busy === `toggle:${row.id}` || busy === `fix:${row.id}`
         || (addFlow?.step === "working" && addFlow.row.id === row.id),
       restartPending: restartIds.includes(row.id),
@@ -1027,13 +1029,13 @@ export function PluginsPage({
                     <button
                       type="button"
                       className={action === "open" && row.hasUpdate ? "ghost" : "primary"}
-                      disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only"}
-                      title={action === "local_only" ? t("plugins.localOnlyHint") : undefined}
+                      disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only"}
+                      title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : undefined}
                       onClick={() => runPrimary(row)}
                     >
                       {actionLabel(action, row, t)}
                     </button>
-                    {row.hasUpdate && action === "open" ? (
+                    {row.hasUpdate && action === "open" && !row.catalog?.install_blocked ? (
                       <button
                         type="button"
                         className="ghost"
@@ -1486,6 +1488,7 @@ function PluginDrawer({
               ) : null}
             </section>
           ) : null}
+          {action === "machine_only" ? <p className="plugins-inline-hint">{t("plugins.machineRemoteHint")}</p> : null}
           {action === "local_only" ? <p className="plugins-inline-hint">{t("plugins.localOnlyHint")}</p> : null}
           {restartPending ? <p className="plugins-inline-hint">{t("plugins.restarting")}</p> : null}
         </div>
@@ -1494,8 +1497,8 @@ function PluginDrawer({
           <button
             type="button"
             className="primary"
-            disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only"}
-            title={action === "local_only" ? t("plugins.localOnlyHint") : undefined}
+            disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only"}
+            title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : undefined}
             onClick={onPrimary}
           >
             {actionLabel(action, row, t)}
@@ -1832,7 +1835,7 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
       catalog: plugin,
       entry,
       added,
-      hasUpdate: hasMarketUpdate({
+      hasUpdate: !plugin.install_blocked && hasMarketUpdate({
         added,
         catalogVersion: plugin.version,
         installedVersion: entry?.version ?? "",

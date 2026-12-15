@@ -10,7 +10,8 @@ export type PrimaryAction =
   | "restart"
   | "incompatible"
   | "blocked"
-  | "local_only";
+  | "local_only"
+  | "machine_only";
 
 /** Whole-list fallback, one stale app, or no list at all. */
 export function marketListNotice(
@@ -169,6 +170,7 @@ export function primaryAction(input: {
   blocked?: string | null;
   /** App pages open only on a kernel running on this computer. */
   localOnly?: boolean;
+  machineOnly?: boolean;
   busy?: boolean;
   restartPending?: boolean;
   runtimeFailed?: boolean;
@@ -176,7 +178,10 @@ export function primaryAction(input: {
   needsAttention?: boolean;
 }): PrimaryAction {
   if (input.busy) return "adding";
-  if (input.blocked) return input.localOnly ? "local_only" : "blocked";
+  // Directory restrictions cover installation; existing connectors can still be configured and enabled.
+  if (input.blocked && (!input.machineOnly || !input.added || input.localOnly)) {
+    return input.localOnly ? "local_only" : input.machineOnly ? "machine_only" : "blocked";
+  }
   if (!input.compatible) return "incompatible";
   if (!input.added) return "add";
   if (input.restartPending) return "restart";
