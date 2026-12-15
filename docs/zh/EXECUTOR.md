@@ -87,7 +87,7 @@ Session 类执行器在 `resume` 中调用 `ExecutorContext.answerPrompt`；HTTP
 
 DSH 断线后将本地缓存标为未同步。收到同一会话的 `session/subscribed` 且携带可识别的完整 `pending` 列表后，用该列表替换落盘问题，显式空列表表示全部撤回。只收到单条提问时按 ID 合并，缺少完整列表的连接继续保留原问题。
 
-[个人代理 X2 提案](PERSONAL_AGENT.md#run-questions)定义了问题身份、快照完整性、并发提交和回执核对。执行器需明确区分接受、拒绝和无法确认。现有 DSH 将 `not-pending` 视作成功，无法单凭该响应确认本次回答；适配器需保留这一区别。以上扩展尚未成为现行协议。
+[个人代理 X2 提案](PERSONAL_AGENT.md#run-questions)定义了问题身份、快照完整性、并发提交和回执核对。执行器需明确区分接受、拒绝和无法确认。DSH 返回 `not-pending` 时会移除实时缓存中的过期问题，并向调用方报告答案未被接受。以上扩展尚未成为现行协议。
 
 ## 要求
 

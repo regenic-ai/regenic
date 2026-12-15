@@ -89,6 +89,9 @@ export class DshMuxSubscriber {
       this.live?.notifyReconnect();
     } else if (frame.type === "projection" && typeof frame.sessionId === "string") {
       this.live?.notify(frame.sessionId);
+    } else if (frame.type === "session/subscribed" && typeof frame.sessionId === "string") {
+      this.store.applyEnvelope("", frame);
+      this.live?.notify(frame.sessionId);
     }
     return true;
   }
