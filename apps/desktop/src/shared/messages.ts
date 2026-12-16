@@ -1346,6 +1346,8 @@ export const en = {
   "settings.applying": "Applying…",
   "settings.readError": "Cannot read desktop settings",
   "settings.applyError": "Could not apply kernel address",
+  "settings.semanticNeedsInstall":
+    "Switched to this computer. Download and install the semantic model before semantic search can run.",
   "settings.unavailable": "Desktop settings are not available",
   "settings.store": "Local data",
   "settings.storeLead":
@@ -2052,6 +2054,14 @@ export type MessageKey = keyof typeof en;
 
 export function isMessageKey(value: string): value is MessageKey {
   return Object.prototype.hasOwnProperty.call(en, value);
+}
+
+/** Electron IPC wraps a thrown message key as `Error invoking remote method '...': Error: <key>`. */
+export function messageKeyInError(message: string): MessageKey | undefined {
+  if (isMessageKey(message)) return message;
+  const matched = /(?:^|:\s)Error: ([a-z][\w.-]*)$/.exec(message);
+  const key = matched?.[1];
+  return key && isMessageKey(key) ? key : undefined;
 }
 
 export const zh: Record<MessageKey, string> = {
@@ -3377,6 +3387,8 @@ export const zh: Record<MessageKey, string> = {
   "settings.applying": "应用中…",
   "settings.readError": "读不到桌面设置",
   "settings.applyError": "内核地址应用失败",
+  "settings.semanticNeedsInstall":
+    "已切换到本机。语义模型下载安装后，语义检索才会可用。",
   "settings.unavailable": "桌面设置不可用",
   "settings.store": "本机数据",
   "settings.storeLead":
