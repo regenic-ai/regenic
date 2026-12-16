@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const {
   assertWorkRunWrite, planWorkObservation, prepareWorkRunStartCheckpoint, canClaimWorkRunStartItem,
+  openRunQuestions,
   prepareWorkAcknowledgment,
   prepareWorkRunStartFailure,
   prepareWorkItemCreation,
@@ -766,6 +767,47 @@ describe("work observation transitions", () => {
     });
     assert.equal(complete.run.prompts, undefined);
     assert.equal(complete.changed, true);
+  });
+
+  it("assigns a new question id when a closed prompt body is asked again", () => {
+    const input = fixture();
+    const prompt = {
+      prompt_id: "p1",
+      presentation: "choice",
+      questions: [{ id: "q", prompt: "Pick", options: [{ label: "Yes" }] }],
+    };
+    input.run.status = input.item.status = input.handle.status = "waiting_human";
+    input.handle.prompts = [prompt];
+    const opened = planWorkObservation(input);
+    const first = openRunQuestions(opened.run)[0].question_id;
+    const closed = planWorkObservation({
+      ...input,
+      run: opened.run,
+      handle: { ...input.handle, prompts: [] },
+    });
+    assert.equal(openRunQuestions(closed.run).length, 0);
+    const again = planWorkObservation({
+      ...input,
+      run: closed.run,
+      handle: { ...input.handle, prompts: [prompt] },
+    });
+    const second = openRunQuestions(again.run)[0].question_id;
+    assert.notEqual(second, first);
+    const replay = planWorkObservation({
+      ...input,
+      run: again.run,
+      handle: { ...input.handle, prompts: [prompt] },
+    });
+    assert.equal(openRunQuestions(replay.run)[0].question_id, second);
+    const omitted = planWorkObservation({
+      ...input,
+      run: again.run,
+      handle: {
+        status: "waiting_human",
+        external_run_id: again.run.external_run_id,
+      },
+    });
+    assert.equal(openRunQuestions(omitted.run)[0].question_id, second);
   });
 
   it("keeps the executor configuration immutable for a run", () => {

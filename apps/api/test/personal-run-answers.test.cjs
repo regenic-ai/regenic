@@ -216,6 +216,23 @@ describe("run question receipts", () => {
         `${origin}/v1/me/runs/${third.run_id}/answers/c-1`,
       )).json();
       assert.equal(oldReceipt.status, "checking");
+
+      snapshot = "full";
+      let reopened;
+      await waitFor(async () => {
+        reopened = await (await fetch(`${origin}/v1/me/runs/${third.run_id}`)).json();
+        return Boolean(reopened.questions?.[0]?.question_id)
+          && reopened.questions[0].question_id !== third.questions[0].question_id;
+      });
+      const reused = await post(origin, `/v1/me/runs/${third.run_id}/answer`, {
+        question_id: third.questions[0].question_id,
+        client_request_id: "c-3",
+        answers: [{ id: "q", selected: ["Yes"] }],
+      });
+      assert.equal(reused.status, 409);
+      assert.equal(reused.body.error.code, "question_closed");
+      assert.match(reused.body.error.message, new RegExp(reopened.questions[0].question_id));
+      assert.equal(resumes.length, 2);
     } finally {
       await app.close();
       server.close();

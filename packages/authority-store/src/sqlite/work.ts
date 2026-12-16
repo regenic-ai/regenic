@@ -1012,8 +1012,8 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             created_at, updated_at, version,
             write_back_required, write_back_target_json, trigger_kind, executor_config_json,
             include_context, completion_policy_version, hide_on_success, reply_protocol,
-            run_mode
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            run_mode, question_epochs_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             recipe_id = excluded.recipe_id,
             executor_type = excluded.executor_type,
@@ -1024,6 +1024,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             result_json = excluded.result_json,
             checkpoint_json = excluded.checkpoint_json,
             prompts_json = excluded.prompts_json,
+            question_epochs_json = excluded.question_epochs_json,
             updated_at = excluded.updated_at,
             version = ${advanceVersion ? "work_runs.version + 1" : "excluded.version"}
           WHERE work_runs.org_id = excluded.org_id
@@ -1067,6 +1068,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         run.hide_on_success === undefined ? null : Number(run.hide_on_success),
         run.reply_protocol === undefined ? null : Number(run.reply_protocol),
         run.run_mode ?? null,
+        run.question_epochs ? JSON.stringify(run.question_epochs) : null,
       ) as WorkRunRow | undefined;
     if (!row) throw new Error("Work run identity and write-back snapshot are immutable");
     return toWorkRun(row);
@@ -2271,6 +2273,7 @@ interface WorkRunRow {
   hide_on_success: number | null;
   reply_protocol: number | null;
   run_mode: WorkRun["run_mode"] | null;
+  question_epochs_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -2406,6 +2409,9 @@ function toWorkRun(row: WorkRunRow): WorkRun {
       : {}),
     ...(row.prompts_json
       ? { prompts: JSON.parse(row.prompts_json) as NonNullable<WorkRun["prompts"]> }
+      : {}),
+    ...(row.question_epochs_json
+      ? { question_epochs: JSON.parse(row.question_epochs_json) as NonNullable<WorkRun["question_epochs"]> }
       : {}),
     version: row.version,
     ...(row.write_back_required !== null ? { write_back_required: row.write_back_required === 1 } : {}),

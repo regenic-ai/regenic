@@ -73,21 +73,52 @@ export function runQuestionVersion(prompt: ThreadPrompt): string {
     .slice(0, 16);
 }
 
-/** Stable for one run, one executor prompt, and one question body. */
-export function runQuestionId(runId: string, prompt: ThreadPrompt): string {
+/** One closed occurrence of a prompt body. The next appearance uses the next epoch. */
+export function questionBodyKey(prompt: ThreadPrompt): string {
+  return `${prompt.prompt_id}\0${runQuestionVersion(prompt)}`;
+}
+
+/**
+ * Stable while this occurrence stays open. A content change, or the same body
+ * coming back after it was closed, gets a new id.
+ */
+export function runQuestionId(runId: string, prompt: ThreadPrompt, epoch = 0): string {
   const version = runQuestionVersion(prompt);
   return `q_${createHash("sha256")
-    .update(`${runId}\0${prompt.prompt_id}\0${version}`)
+    .update(`${runId}\0${prompt.prompt_id}\0${version}\0${epoch}`)
     .digest("hex")
     .slice(0, 24)}`;
+}
+
+export function nextQuestionEpochs(
+  previous: Readonly<Record<string, number>> | undefined,
+  previousPrompts: readonly ThreadPrompt[] | undefined,
+  nextPrompts: readonly ThreadPrompt[] | undefined,
+): Record<string, number> | undefined {
+  const epochs: Record<string, number> = { ...(previous ?? {}) };
+  const nextKeys = new Set((nextPrompts ?? []).map(questionBodyKey));
+  const closed = new Set<string>();
+  for (const prompt of previousPrompts ?? []) {
+    const key = questionBodyKey(prompt);
+    if (nextKeys.has(key) || closed.has(key)) continue;
+    closed.add(key);
+    epochs[key] = (epochs[key] ?? 0) + 1;
+  }
+  if (closed.size === 0) return previous;
+  return epochs;
 }
 
 export function openRunQuestions(run: {
   id: string;
   prompts?: readonly ThreadPrompt[];
+  question_epochs?: Readonly<Record<string, number>>;
 }): RunQuestion[] {
   return (run.prompts ?? []).map((prompt) => ({
-    question_id: runQuestionId(run.id, prompt),
+    question_id: runQuestionId(
+      run.id,
+      prompt,
+      run.question_epochs?.[questionBodyKey(prompt)] ?? 0,
+    ),
     prompt_id: prompt.prompt_id,
     version: runQuestionVersion(prompt),
     state: "open",

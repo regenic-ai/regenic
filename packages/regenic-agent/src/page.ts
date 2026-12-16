@@ -1,3 +1,45 @@
+/** Keep checked answers when a poll redraws the chat. Identical markup is left alone. */
+export function retainCardChoices(
+  chat: {
+    getAttribute(name: string): string | null;
+    setAttribute(name: string, value: string): void;
+    innerHTML: string;
+    querySelectorAll(selector: string): Iterable<{
+      value: string;
+      closest(selector: string): { getAttribute(name: string): string | null } | null;
+    }>;
+    querySelector(selector: string): null | {
+      querySelector(selector: string): null | {
+        querySelectorAll(selector: string): Iterable<{ value: string; checked: boolean }>;
+      };
+    };
+  },
+  html: string,
+): void {
+  const checks = [];
+  for (const input of chat.querySelectorAll("input:checked")) {
+    const card = input.closest("[data-card]");
+    const question = input.closest("[data-question]");
+    const cardId = card ? card.getAttribute("data-card") : "";
+    const questionId = question ? question.getAttribute("data-question") : "";
+    if (!cardId || !questionId) continue;
+    checks.push({ card: cardId, question: questionId, value: input.value });
+  }
+  if (chat.getAttribute("data-markup") === html) return;
+  chat.setAttribute("data-markup", html);
+  chat.innerHTML = html;
+  for (const item of checks) {
+    const card = chat.querySelector('[data-card="' + item.card.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]');
+    const question = card
+      ? card.querySelector('[data-question="' + item.question.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]')
+      : null;
+    if (!question) continue;
+    for (const option of question.querySelectorAll("input")) {
+      if (option.value === item.value) option.checked = true;
+    }
+  }
+}
+
 export function agentPageHtml(): string {
   return `<!doctype html>
 <html lang="zh">
@@ -40,6 +82,7 @@ export function agentPageHtml(): string {
     <button type="submit">发送</button>
   </form>
   <script>
+    const retainCardChoices = ${retainCardChoices.toString()};
     const chat = document.querySelector("#chat");
     const memory = document.querySelector("#memory");
     const executor = document.querySelector("#executor");
@@ -86,19 +129,27 @@ export function agentPageHtml(): string {
     };
     async function refresh() {
       const state = await (await fetch("/api/state")).json();
-      const known = executor.value;
-      executor.innerHTML = state.executors.filter((item) => item.interactive).map((item) =>
+      const options = state.executors.filter((item) => item.interactive).map((item) =>
         '<option value="' + escapeAttr(item.id) + '">' + escapeText(item.label) + "</option>"
       ).join("");
-      if ([...executor.options].some((option) => option.value === (known || state.executor_id))) {
-        executor.value = known || state.executor_id;
+      if (executor.getAttribute("data-markup") !== options) {
+        const known = executor.value;
+        executor.innerHTML = options;
+        executor.setAttribute("data-markup", options);
+        if ([...executor.options].some((option) => option.value === (known || state.executor_id))) {
+          executor.value = known || state.executor_id;
+        }
       }
-      chat.innerHTML = state.tasks.map((task) =>
+      retainCardChoices(chat, state.tasks.map((task) =>
         '<div class="task">' + escapeText(task.title) + " · " + escapeText(task.status_line || task.status) + "</div>"
-      ).join("") + state.bubbles.map((bubble) => renderBubble(bubble, state.cards)).join("");
-      memory.innerHTML = "<h2>关于</h2><pre>" + escapeText(state.memory.about || "（空）")
+      ).join("") + state.bubbles.map((bubble) => renderBubble(bubble, state.cards)).join(""));
+      const nextMemory = "<h2>关于</h2><pre>" + escapeText(state.memory.about || "（空）")
         + "</pre><h2>规则</h2><pre>" + escapeText(state.memory.rules || "（空）")
         + "</pre><h2>今天</h2><pre>" + escapeText(state.memory.log || "（空）") + "</pre>";
+      if (memory.getAttribute("data-markup") !== nextMemory) {
+        memory.innerHTML = nextMemory;
+        memory.setAttribute("data-markup", nextMemory);
+      }
     }
     function renderBubble(bubble, cards) {
       const card = cards.find((item) => item.bubble_id === bubble.id);

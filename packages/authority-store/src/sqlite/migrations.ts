@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 109;
+export const LATEST_SCHEMA_VERSION = 110;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2448,6 +2448,13 @@ export const MIGRATIONS = [
         created_at TEXT NOT NULL,
         PRIMARY KEY (org_id, run_id, seq)
       );
+    `,
+  },
+  {
+    version: 110,
+    sql: `
+      ALTER TABLE work_runs ADD COLUMN question_epochs_json TEXT
+        CHECK (question_epochs_json IS NULL OR json_valid(question_epochs_json));
     `,
   },
 ] as const;

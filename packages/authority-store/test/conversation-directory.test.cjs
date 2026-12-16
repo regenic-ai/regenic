@@ -247,6 +247,7 @@ describe("conversation attribute automation storage", () => {
     assert.ok(runColumns.includes("prompts_json"));
     assert.ok(runColumns.includes("reply_protocol"));
     assert.ok(runColumns.includes("run_mode"));
+    assert.ok(runColumns.includes("question_epochs_json"));
     assert.ok(answerTable);
     assert.ok(inputTable);
     assert.ok(itemTable);

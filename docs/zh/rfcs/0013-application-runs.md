@@ -117,7 +117,7 @@ running | waiting_human --POST input，执行器无 steer--> 409 steer_unsupport
 
 ### 3.4 按题回答
 
-`question_id` 由 `run_id`、执行器 `prompt_id` 和题目内容算出。同一运行上同一道题重放沿用原 id。题目内容变了，id 跟着变；用旧 id 提交返回 409 `question_closed`。
+`question_id` 由 `run_id`、执行器 `prompt_id`、题目内容和这次出现的序号算出。同一道还开着的题重放沿用原 id。题目内容变了，或这道题关闭后以同样的内容再出现，分配新 id。用旧 id 提交返回 409 `question_closed`；如果当时还有开着的题，响应里带上那些题的 id。
 
 执行器响应里没有 `prompts` 字段时，保留已经落库的问题，这是还没同步，不是撤回。完整快照不再包含该题时，问题关闭。问题消失本身不是回答已被接受的证据。
 

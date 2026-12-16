@@ -1535,11 +1535,15 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
-    const question = openRunQuestions(loaded.run).find((item) => item.question_id === input.questionId);
+    const open = openRunQuestions(loaded.run);
+    const question = open.find((item) => item.question_id === input.questionId);
     if (!question) {
+      const current = open.map((item) => item.question_id);
       throw new PersonalConnectorError(
         "question_closed",
-        "This question is no longer open. Refresh the run before answering.",
+        current.length
+          ? `This question is no longer open. Current questions: ${current.join(", ")}.`
+          : "This question is no longer open. Refresh the run before answering.",
         409,
       );
     }

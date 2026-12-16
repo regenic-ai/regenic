@@ -1080,8 +1080,8 @@ async function putWorkRun(
           created_at, updated_at, version,
           write_back_required, write_back_target_json, trigger_kind, executor_config_json,
           include_context, completion_policy_version, hide_on_success, reply_protocol,
-          run_mode
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+          run_mode, question_epochs_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
         ON CONFLICT (id) DO UPDATE SET
           recipe_id = EXCLUDED.recipe_id,
           executor_type = EXCLUDED.executor_type,
@@ -1092,6 +1092,7 @@ async function putWorkRun(
           result_json = EXCLUDED.result_json,
           checkpoint_json = EXCLUDED.checkpoint_json,
           prompts_json = EXCLUDED.prompts_json,
+          question_epochs_json = EXCLUDED.question_epochs_json,
           updated_at = EXCLUDED.updated_at,
           version = ${advanceVersion ? "work_runs.version + 1" : "EXCLUDED.version"}
         WHERE work_runs.org_id = EXCLUDED.org_id
@@ -1138,6 +1139,7 @@ async function putWorkRun(
         run.hide_on_success ?? null,
         run.reply_protocol ?? null,
         run.run_mode ?? null,
+        jsonb(run.question_epochs),
       ],
       client,
     );
@@ -2737,6 +2739,7 @@ interface WorkRunRow {
   hide_on_success: boolean | null;
   reply_protocol: boolean | null;
   run_mode: WorkRun["run_mode"] | null;
+  question_epochs_json: unknown;
   created_at: unknown;
   updated_at: unknown;
 }
@@ -2874,6 +2877,9 @@ function toWorkRun(row: WorkRunRow): WorkRun {
       : {}),
     ...(row.prompts_json
       ? { prompts: asJson<NonNullable<WorkRun["prompts"]>>(row.prompts_json) }
+      : {}),
+    ...(row.question_epochs_json
+      ? { question_epochs: asJson<NonNullable<WorkRun["question_epochs"]>>(row.question_epochs_json) }
       : {}),
     version: asNumber(row.version),
     ...(row.write_back_required !== null ? { write_back_required: row.write_back_required } : {}),

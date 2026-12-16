@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 106;
+export const PG_SCHEMA_VERSION = 107;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1273,6 +1273,10 @@ ON CONFLICT DO NOTHING;
       )
     `,
   },
+  {
+    version: 107,
+    sql: `ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS question_epochs_json JSONB`,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1568,6 +1572,7 @@ CREATE TABLE work_runs (
   result_json JSONB,
   checkpoint_json JSONB,
   prompts_json JSONB,
+  question_epochs_json JSONB,
   reply_protocol BOOLEAN,
   run_mode TEXT CHECK (run_mode IS NULL OR run_mode IN ('interactive', 'unattended')),
   write_back_required BOOLEAN,

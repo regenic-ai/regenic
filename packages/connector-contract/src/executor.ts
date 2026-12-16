@@ -81,6 +81,11 @@ export interface WorkRun {
   result?: ResultEnvelope;
   /** Latest unresolved structured prompts reported by this execution. */
   prompts?: ThreadPrompt[];
+  /**
+   * How many times each prompt body has already been closed on this run.
+   * The next time that body is asked, its question id uses this count.
+   */
+  question_epochs?: Record<string, number>;
   /** Executor notes for this attempt. Absent until the executor writes them. */
   checkpoint?: RunCheckpoint;
   /** Frozen before external start; absent only for historical runs. */

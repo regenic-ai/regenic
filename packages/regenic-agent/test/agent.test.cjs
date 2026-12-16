@@ -6,6 +6,7 @@ const { describe, it } = require("node:test");
 const { PersonalAgent } = require("../dist/agent");
 const { selectExecutor } = require("../dist/capabilities");
 const { createHttpKernel } = require("../dist/kernel");
+const { agentPageHtml, retainCardChoices } = require("../dist/page");
 const { startAgentServer } = require("../dist/server");
 
 describe("personal agent", () => {
@@ -233,6 +234,67 @@ describe("personal agent", () => {
     } finally {
       agent.close();
     }
+  });
+
+  it("keeps a checked answer when the chat is polled again", () => {
+    assert.match(agentPageHtml(), /retainCardChoices\(chat/);
+    const yes = {
+      value: "Yes",
+      checked: true,
+      closest(selector) {
+        if (selector === "[data-card]") return card;
+        if (selector === "[data-question]") return question;
+        return null;
+      },
+    };
+    const question = {
+      getAttribute(name) {
+        return name === "data-question" ? "q" : null;
+      },
+      querySelectorAll() {
+        return [yes];
+      },
+    };
+    const card = {
+      getAttribute(name) {
+        return name === "data-card" ? "card-1" : null;
+      },
+      querySelector(selector) {
+        return selector === '[data-question="q"]' ? question : null;
+      },
+    };
+    let replaced = 0;
+    const chat = {
+      markup: null,
+      html: "",
+      getAttribute(name) {
+        return name === "data-markup" ? this.markup : null;
+      },
+      setAttribute(name, value) {
+        if (name === "data-markup") this.markup = value;
+      },
+      querySelectorAll(selector) {
+        return selector === "input:checked" && yes.checked ? [yes] : [];
+      },
+      querySelector(selector) {
+        return selector === '[data-card="card-1"]' ? card : null;
+      },
+      set innerHTML(value) {
+        replaced += 1;
+        yes.checked = false;
+        this.html = value;
+      },
+      get innerHTML() {
+        return this.html;
+      },
+    };
+    const html = '<div data-card="card-1"></div>';
+    retainCardChoices(chat, html);
+    assert.equal(replaced, 1);
+    assert.equal(yes.checked, true);
+    retainCardChoices(chat, html);
+    assert.equal(replaced, 1);
+    assert.equal(yes.checked, true);
   });
 
   it("serves the page only to the extension host", async () => {
