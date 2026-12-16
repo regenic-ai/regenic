@@ -98,3 +98,28 @@ test('runner acknowledges a durable restart once and waits for the old child to 
   assert.equal(op.phase, 'succeeded');
   assert.equal(op.attempts, 1);
 });
+
+test('runner recovers when a descendant keeps the IPC descriptor open', { timeout: 15_000 }, async (t) => {
+  const { root, journal, run } = await fixture(t, `
+    const fs = require('node:fs');
+    const { spawn } = require('node:child_process');
+    const marker = __dirname + '/starts.log';
+    fs.appendFileSync(marker, process.pid + '\\n');
+    if (fs.readFileSync(marker, 'utf8').trim().split('\\n').length === 1) {
+      const descendant = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], {
+        stdio: ['ignore', 'ignore', 'ignore', 3],
+        detached: true,
+      });
+      descendant.unref();
+    }
+    process.exit(1);
+  `);
+  const op = await journal.exclusive(() => journal.accept('inherited-ipc', pluginRevision(target), target, {}, 'old'));
+  await journal.update(op.id, { phase: 'restarting', attempts: 1 });
+  const start = Date.now();
+  await run();
+  assert.ok(Date.now() - start < 4000, 'recovery waited for the descendant to close IPC');
+  const starts = (await readFile(join(root, 'starts.log'), 'utf8')).trim().split('\n');
+  assert.equal(starts.length, 2);
+  assert.equal((await journal.get(op.id)).phase, 'failed');
+});

@@ -94,8 +94,9 @@ export function superviseKernel(entry: string, env: NodeJS.ProcessEnv, policy: K
       }
     });
     child.on("error", (error) => console.error("Kernel process failed", error));
-    child.once("close", () => {
+    child.once("exit", () => {
       exited = true;
+      if (child.connected) child.disconnect();
       stopChild = undefined;
       clearTimeout(timer);
       if (stopping) {
