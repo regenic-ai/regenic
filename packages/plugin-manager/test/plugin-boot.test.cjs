@@ -1,10 +1,24 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
-const { mkdtemp, mkdir, readFile, writeFile } = require("node:fs/promises");
+const { mkdtemp, mkdir, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { describe, it } = require("node:test");
 const { PluginSystem } = require("../dist/index.js");
+
+const { writeJson } = require("../dist/json-file.js");
+
+it("publishes overlapping boot writes in call order", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "regenic-boot-write-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "boot.json");
+  const writes = Array.from({ length: 16 }, (_, sequence) =>
+    writeJson(file, { phase: "loading", sequence }),
+  );
+  writes.push(writeJson(file, { phase: "ready", sequence: 16 }));
+  await Promise.all(writes);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { phase: "ready", sequence: 16 });
+});
 
 const FIXTURE = join(__dirname, "fixtures", "boot-kernel.cjs");
 
