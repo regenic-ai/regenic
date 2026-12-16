@@ -43,6 +43,8 @@ import {
   type FlowConfig,
   type PersonalDispatchPolicy,
   type PromptAnswer,
+  openRunQuestions,
+  sameRunAnswerBody,
   createSessionTaskExecutor,
   type Recipe,
   type RecipeMatch,
@@ -65,6 +67,13 @@ import {
 import { resolveInboxBodies, resolveInboxBody } from "./inbox-body";
 import { forEachInboxSweepPage } from "./inbox-sweep-page";
 import { PersonalConnectorError, storeBusyError } from "./personal-errors";
+import {
+  answerWasRejected,
+  assertAnswerFitsPrompt,
+  parseRunAnswer,
+  runAnswerView,
+  type RunAnswerView,
+} from "./personal-run-answers";
 import { PersonalInboxService } from "./personal-inbox.service";
 import { PersonalExecutorService } from "./personal-executor.service";
 import { PersonalConnectorService } from "./personal-connector.service";
@@ -1456,6 +1465,158 @@ export class PersonalWorkService implements OnModuleDestroy {
     );
   }
 
+  async answerRun(id: string, body: unknown): Promise<RunAnswerView> {
+    const input = parseRunAnswer(body);
+    const loaded = await this.loadOwnedRun(id);
+    const authority = this.runtime.requireHost().get("authority");
+    const existing = await authority.getRunAnswer(
+      loaded.run.org_id,
+      loaded.run.id,
+      input.clientRequestId,
+    );
+    if (existing) {
+      if (!sameRunAnswerBody(existing, {
+        question_id: input.questionId,
+        prompt_id: existing.prompt_id,
+        question_version: existing.question_version,
+        answers: input.answers,
+      })) {
+        throw new PersonalConnectorError(
+          "request_conflict",
+          "This client_request_id was already used with different content.",
+          409,
+        );
+      }
+      return runAnswerView(existing);
+    }
+    if (loaded.run.status !== "running" && loaded.run.status !== "waiting_human") {
+      throw new PersonalConnectorError(
+        "run_not_answerable",
+        "This run is no longer waiting for an answer.",
+        409,
+      );
+    }
+    const question = openRunQuestions(loaded.run).find((item) => item.question_id === input.questionId);
+    if (!question) {
+      throw new PersonalConnectorError(
+        "question_closed",
+        "This question is no longer open. Refresh the run before answering.",
+        409,
+      );
+    }
+    assertAnswerFitsPrompt(question.prompt, input.answers);
+    await this.executors.ensureMounted();
+    const executor = this.runtime.requireHost().get("executors").get(loaded.run.executor_type);
+    if (!executor?.resume) {
+      throw new PersonalConnectorError(
+        "unavailable",
+        "This work cannot accept a prompt answer right now",
+        409,
+      );
+    }
+    const now = new Date().toISOString();
+    const claimed = await authority.claimRunAnswer({
+      org_id: loaded.run.org_id,
+      run_id: loaded.run.id,
+      client_request_id: input.clientRequestId,
+      question_id: question.question_id,
+      prompt_id: question.prompt_id,
+      question_version: question.version,
+      answers: input.answers,
+      now,
+    });
+    if (claimed.outcome !== "claimed") {
+      if (claimed.outcome === "replay") return runAnswerView(claimed.request);
+      throw new PersonalConnectorError(
+        claimed.request.client_request_id === input.clientRequestId
+          ? "request_conflict"
+          : "answer_conflict",
+        claimed.request.client_request_id === input.clientRequestId
+          ? "This client_request_id was already used with different content."
+          : "This question already has an answer in progress.",
+        409,
+      );
+    }
+    let handle: ExecutorRunHandle;
+    try {
+      handle = await executor.resume(
+        {
+          run: loaded.run,
+          work_item: loaded.item,
+          recipe: loaded.recipe,
+          answer: { prompt_id: question.prompt_id, answers: input.answers },
+        },
+        this.channel.contextFor(executor),
+      );
+    } catch (error) {
+      const rejected = answerWasRejected(error);
+      const settled = await authority.settleRunAnswer({
+        org_id: loaded.run.org_id,
+        run_id: loaded.run.id,
+        client_request_id: input.clientRequestId,
+        status: rejected ? "rejected" : "uncertain",
+        detail: error instanceof Error ? error.message.slice(0, 300) : undefined,
+        now: new Date().toISOString(),
+      });
+      return runAnswerView(settled ?? { ...claimed.request, status: rejected ? "rejected" : "uncertain" });
+    }
+    const accepted = await authority.settleRunAnswer({
+      org_id: loaded.run.org_id,
+      run_id: loaded.run.id,
+      client_request_id: input.clientRequestId,
+      status: "accepted",
+      now: new Date().toISOString(),
+    });
+    try {
+      await this.supervise.applyHandle(loaded.item, loaded.recipe, loaded.run, handle);
+    } catch (error) {
+      console.error("run answer observation failed", {
+        run_id: loaded.run.id,
+        client_request_id: input.clientRequestId,
+      }, error);
+    }
+    const stored = accepted ?? await authority.getRunAnswer(
+      loaded.run.org_id,
+      loaded.run.id,
+      input.clientRequestId,
+    );
+    if (stored?.status === "accepted") return runAnswerView(stored);
+    return runAnswerView(stored ?? { ...claimed.request, status: "uncertain" });
+  }
+
+  async getRunAnswer(id: string, clientRequestId: string): Promise<RunAnswerView> {
+    const loaded = await this.loadOwnedRun(id);
+    const requestId = clientRequestId.trim();
+    const receipt = requestId
+      ? await this.runtime.requireHost().get("authority").getRunAnswer(
+        loaded.run.org_id,
+        loaded.run.id,
+        requestId,
+      )
+      : null;
+    if (!receipt) {
+      throw new PersonalConnectorError("not_found", "Answer receipt not found", 404);
+    }
+    return runAnswerView(receipt);
+  }
+
+  async runsOwningPrompt(promptId: string): Promise<WorkRun[]> {
+    if (!this.runtime.isReady() || !promptId) return [];
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const items = await authority.listWorkItems(orgId, {
+      statuses: ["running", "waiting_human"],
+    });
+    const runs = await authority.listWorkRunsByIds(
+      orgId,
+      items.flatMap((item) => item.current_run_id ? [item.current_run_id] : []),
+    );
+    return runs.filter((run) =>
+      (run.status === "running" || run.status === "waiting_human")
+      && run.prompts?.some((prompt) => prompt.prompt_id === promptId),
+    );
+  }
+
   private async replayAppRun(item: WorkItem, input: ParsedAppRunCreate): Promise<AppRunView | undefined> {
     const runs = await this.runtime.requireHost().get("authority").listWorkRuns(item.org_id, item.id);
     const prior = replayedAppRun(runs, input);
@@ -1464,6 +1625,19 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const current = await this.runtime.requireHost().get("authority").getWorkItem(item.org_id, item.id);
     return appRunView(current ?? item, prior);
+  }
+
+  private async loadOwnedRun(id: string): Promise<{ item: WorkItem; run: WorkRun; recipe: Recipe }> {
+    const trimmed = id.trim();
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const run = trimmed ? await authority.getWorkRun(orgId, trimmed) : null;
+    const item = run ? await authority.getWorkItem(orgId, run.work_item_id) : null;
+    const recipe = item?.recipe_id ? await authority.getRecipe(orgId, item.recipe_id) : null;
+    if (!run || !item || !recipe) {
+      throw new PersonalConnectorError("not_found", "Run not found", 404);
+    }
+    return { item, run, recipe };
   }
 
   private async loadAppRun(id: string): Promise<{ item: WorkItem; run: WorkRun }> {

@@ -5,6 +5,7 @@ import {
   flowConfigFromRecipe,
   parseFlowConfig,
   recipeFieldsFromFlow,
+  sameRunAnswerBody,
 } from "@regenic/domain";
 import type {
   Recipe,
@@ -28,6 +29,11 @@ import type {
   ExecutorInstallation,
   AggregateFactCacheRecord,
   SearchAnswerRecord,
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  RunAnswerStatus,
+  SettleRunAnswerInput,
 } from "@regenic/domain";
 import {
   AGGREGATE_FACT_CACHE_MAX_ROWS,
@@ -2950,6 +2956,116 @@ function parseChannelReceipt(
   } catch {
     return undefined;
   }
+}
+
+interface RunAnswerRow {
+  org_id: string;
+  run_id: string;
+  client_request_id: string;
+  question_id: string;
+  prompt_id: string;
+  question_version: string;
+  answers_json: unknown;
+  status: RunAnswerStatus;
+  detail: string | null;
+  created_at: unknown;
+  updated_at: unknown;
+}
+
+export async function getRunAnswer(
+  db: PgSql,
+  orgId: string,
+  runId: string,
+  clientRequestId: string,
+  client?: PoolClient,
+): Promise<RunAnswerRequest | null> {
+  const row = await db.queryOne<RunAnswerRow>(
+    `SELECT * FROM run_answer_requests
+     WHERE org_id = $1 AND run_id = $2 AND client_request_id = $3`,
+    [orgId, runId, clientRequestId],
+    client,
+  );
+  return row ? toRunAnswer(row) : null;
+}
+
+export async function claimRunAnswer(
+  db: PgSql,
+  input: ClaimRunAnswerInput,
+): Promise<ClaimRunAnswerResult> {
+  return db.withTx(async (client) => {
+    const inserted = await db.queryOne<RunAnswerRow>(`
+      INSERT INTO run_answer_requests (
+        org_id, run_id, client_request_id, question_id, prompt_id, question_version,
+        answers_json, status, detail, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'claimed', NULL, $8, $8)
+      ON CONFLICT DO NOTHING
+      RETURNING *
+    `, [
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+      input.question_id,
+      input.prompt_id,
+      input.question_version,
+      jsonb(input.answers),
+      input.now,
+    ], client);
+    if (inserted) return { outcome: "claimed", request: toRunAnswer(inserted) };
+    const existing = await getRunAnswer(db, input.org_id, input.run_id, input.client_request_id, client);
+    if (existing) {
+      return sameRunAnswerBody(existing, input)
+        ? { outcome: "replay", request: existing }
+        : { outcome: "conflict", request: existing };
+    }
+    const open = await db.queryOne<RunAnswerRow>(`
+      SELECT * FROM run_answer_requests
+      WHERE org_id = $1 AND run_id = $2 AND question_id = $3
+        AND status IN ('claimed', 'accepted', 'uncertain')
+    `, [input.org_id, input.run_id, input.question_id], client);
+    if (!open) throw new Error("run answer claim conflicted without a stored request");
+    return { outcome: "conflict", request: toRunAnswer(open) };
+  });
+}
+
+export async function settleRunAnswer(
+  db: PgSql,
+  input: SettleRunAnswerInput,
+): Promise<RunAnswerRequest | null> {
+  return db.withTx(async (client) => {
+    const row = await db.queryOne<RunAnswerRow>(`
+      UPDATE run_answer_requests
+      SET status = $1, detail = $2, updated_at = $3
+      WHERE org_id = $4 AND run_id = $5 AND client_request_id = $6 AND status = 'claimed'
+      RETURNING *
+    `, [
+      input.status,
+      input.detail ?? null,
+      input.now,
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+    ], client);
+    if (row) return toRunAnswer(row);
+    const current = await getRunAnswer(db, input.org_id, input.run_id, input.client_request_id, client);
+    return current?.status === input.status ? current : null;
+  });
+}
+
+function toRunAnswer(row: RunAnswerRow): RunAnswerRequest {
+  const answers = asJson<RunAnswerRequest["answers"]>(row.answers_json);
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    client_request_id: row.client_request_id,
+    question_id: row.question_id,
+    prompt_id: row.prompt_id,
+    question_version: row.question_version,
+    answers,
+    status: row.status,
+    ...(row.detail ? { detail: row.detail } : {}),
+    created_at: toIso(row.created_at),
+    updated_at: toIso(row.updated_at),
+  };
 }
 
 function parseDeliveryPayload(

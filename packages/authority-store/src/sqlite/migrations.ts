@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 106;
+export const LATEST_SCHEMA_VERSION = 107;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2396,6 +2396,28 @@ export const MIGRATIONS = [
     sql: `
       ALTER TABLE work_runs ADD COLUMN run_mode TEXT
         CHECK (run_mode IS NULL OR run_mode IN ('interactive', 'unattended'));
+    `,
+  },
+  {
+    version: 107,
+    sql: `
+      CREATE TABLE IF NOT EXISTS run_answer_requests (
+        org_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        client_request_id TEXT NOT NULL,
+        question_id TEXT NOT NULL,
+        prompt_id TEXT NOT NULL,
+        question_version TEXT NOT NULL,
+        answers_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('claimed', 'accepted', 'rejected', 'uncertain')),
+        detail TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, run_id, client_request_id)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS run_answer_requests_open_question
+        ON run_answer_requests (org_id, run_id, question_id)
+        WHERE status IN ('claimed', 'accepted', 'uncertain');
     `,
   },
 ] as const;

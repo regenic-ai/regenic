@@ -621,6 +621,16 @@ export class PersonalController {
     return this.guard(() => this.work.stopAppRun(id));
   }
 
+  @Post("runs/:id/answer")
+  answerRun(@Param("id") id: string, @Body() body: unknown) {
+    return this.guard(() => this.work.answerRun(id, body));
+  }
+
+  @Get("runs/:id/answers/:requestId")
+  getRunAnswer(@Param("id") id: string, @Param("requestId") requestId: string) {
+    return this.guard(() => this.work.getRunAnswer(id, requestId));
+  }
+
   @Get("executors")
   listExecutors(
     @Query("locale") locale?: string,

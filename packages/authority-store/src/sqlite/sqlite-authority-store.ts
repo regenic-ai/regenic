@@ -108,6 +108,10 @@ import type {
   CommitWorkObservationResult,
   WorkDelivery,
   SearchAnswerRecord,
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  SettleRunAnswerInput,
   ExecutorInstallation,
   BlobRecord,
   EventAttachmentReferenceBackfill,
@@ -358,6 +362,9 @@ import {
   getExecutorInstallation,
   getRecipe,
   getSearchAnswer,
+  getRunAnswer,
+  claimRunAnswer,
+  settleRunAnswer,
   putAggregateFactCache,
   getWorkDelivery,
   getWorkDeliveryByItem,
@@ -1782,6 +1789,24 @@ export class SqliteAuthorityStore
     id: string,
   ): Promise<SearchAnswerRecord | null> {
     return getSearchAnswer(this.database, orgId, id);
+  }
+
+  async getRunAnswer(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunAnswerRequest | null> {
+    return getRunAnswer(this.database, orgId, runId, clientRequestId);
+  }
+
+  async claimRunAnswer(input: ClaimRunAnswerInput): Promise<ClaimRunAnswerResult> {
+    this.assertWritable();
+    return claimRunAnswer(this.database, input);
+  }
+
+  async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {
+    this.assertWritable();
+    return settleRunAnswer(this.database, input);
   }
 
   async putSearchAnswer(

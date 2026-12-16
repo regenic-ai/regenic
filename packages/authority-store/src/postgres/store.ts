@@ -119,6 +119,10 @@ import type {
   CommitWorkObservation,
   CommitWorkObservationResult,
   SearchAnswerRecord,
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  SettleRunAnswerInput,
   WorkDelivery,
   ExecutorInstallation,
   BlobRecord,
@@ -408,6 +412,9 @@ import {
   getExecutorInstallation,
   getRecipe,
   getSearchAnswer,
+  getRunAnswer,
+  claimRunAnswer,
+  settleRunAnswer,
   putAggregateFactCache,
   getWorkDelivery,
   getWorkDeliveryByItem,
@@ -1735,6 +1742,22 @@ export class PostgresAuthorityStore
     id: string,
   ): Promise<SearchAnswerRecord | null> {
     return getSearchAnswer(this.sql, orgId, id);
+  }
+
+  async getRunAnswer(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunAnswerRequest | null> {
+    return getRunAnswer(this.sql, orgId, runId, clientRequestId);
+  }
+
+  async claimRunAnswer(input: ClaimRunAnswerInput): Promise<ClaimRunAnswerResult> {
+    return claimRunAnswer(this.sql, input);
+  }
+
+  async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {
+    return settleRunAnswer(this.sql, input);
   }
 
   async putSearchAnswer(

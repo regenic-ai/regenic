@@ -11,6 +11,12 @@ import type { ThreadFacet } from "./thread-facet";
 import type { ConversationAttributeFilter } from "./conversation-attribute-filter";
 import type { SearchAnswerRecord } from "./search-answer";
 import type {
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  SettleRunAnswerInput,
+} from "./run-answer";
+import type {
   CommitWorkObservation, CommitWorkObservationResult,
   WorkRunStartCheckpoint, WorkRunStartCheckpointResult,
   WorkRunStartFailure, WorkRunStartFailureResult,
@@ -563,6 +569,19 @@ export interface WorkStore {
     orgId: string,
     id: string,
   ): Promise<SearchAnswerRecord | null>;
+  /** One answer attempt for a run question. Missing means it was never claimed. */
+  getRunAnswer(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunAnswerRequest | null>;
+  /**
+   * Claim a question for one client request. Same key and body replays.
+   * A different body, or another key on an unfinished question, conflicts.
+   */
+  claimRunAnswer(input: ClaimRunAnswerInput): Promise<ClaimRunAnswerResult>;
+  /** Move a claimed attempt to accepted, rejected, or uncertain. */
+  settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null>;
   putSearchAnswer(record: SearchAnswerRecord): Promise<SearchAnswerRecord>;
   deleteSearchAnswer(orgId: string, id: string): Promise<boolean>;
   getAggregateFactCache(

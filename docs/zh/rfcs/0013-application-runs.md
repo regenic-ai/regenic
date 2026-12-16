@@ -3,7 +3,7 @@
 - **状态：** Draft
 - **日期：** 2026-12-16
 - **依赖：** [RFC 0009](0009-work-orchestration.md)、[RFC 0011](0011-conversation-lifecycle.md)、[个人代理](../PERSONAL_AGENT.md)
-- **实现范围：** R1、R2、R7。R3–R6 与 X2 只定边界，不在本文的第一段实现里。
+- **实现范围：** R1、R2、R7 与 X2。R3–R6 只定边界，不在本文的实现里。
 
 ## 1. 决策
 
@@ -18,7 +18,7 @@
 | 去向 | 缺省 `deliver.kind = none`，不进投递账本。显式 `deliver.kind = thread` 时，按现有写回冻结目标会话；目标不可用返回 409 `no_sender`。交互运行不会因为模式本身自动外发 |
 | 应用访问 | 这些路由在 `/v1/me` 下，原型用个人钥匙。扩展令牌不能调用。细粒度应用令牌是后续 K1，不在本 RFC 把个人钥匙拆开 |
 | 收件箱 | 应用链使用系统配方，不进入链路列表，也不作为工作台工单展示。执行器自己的 Agent 会话仍走现有隐藏名单，不因这条 API 改道进入收件箱 |
-| 提问 | 运行上已有的 `prompts` 可以读出。按题提交、回执和恢复是 X2，沿用本文的 `run_id`，不另起一套身份。旧的来源会话回答入口保持原样 |
+| 提问 | 内核按 `run_id`、执行器 `prompt_id` 和题目内容分配稳定 `question_id`。按题提交只恢复原运行，回执可查询。旧的来源会话入口在同一 `prompt_id` 属于多条运行时不转发 |
 
 ## 2. 状态
 
@@ -75,7 +75,7 @@ running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remo
 }
 ```
 
-有未完结问题时，响应带上已落库的 `prompts`。
+有未完结问题时，响应带上已落库的 `prompts` 和 `questions`。
 
 `app_id` 以小写字母或数字开头，之后只含小写字母、数字、点、下划线和连字符，最长 64。`chain_id` 以字母或数字开头，之后只含字母、数字、点、下划线和连字符，最长 80。`task` 去掉首尾空白后为 1 到 32000 字符。`context` 若出现，必须是 JSON 值，序列化后不超过 8000 字符。它写进该次运行的证据，不写进共享配方。
 
@@ -108,6 +108,28 @@ running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remo
 
 自动选择解析到上面的安装 id。应用按这些字段降级，不按执行器名字分支。
 
+### 3.4 按题回答
+
+`question_id` 由 `run_id`、执行器 `prompt_id` 和题目内容算出。同一运行上同一道题重放沿用原 id。题目内容变了，id 跟着变；用旧 id 提交返回 409 `question_closed`。
+
+执行器响应里没有 `prompts` 字段时，保留已经落库的问题，这是还没同步，不是撤回。完整快照不再包含该题时，问题关闭。问题消失本身不是回答已被接受的证据。
+
+`POST /v1/me/runs/:id/answer`
+
+```json
+{
+  "question_id": "q_…",
+  "client_request_id": "1 到 128 字符",
+  "answers": [{ "id": "q", "selected": ["Yes"] }]
+}
+```
+
+内核在一个事务里认领。同键同内容返回原回执，不再调用 `resume`。同键不同内容返回 409 `request_conflict`。另一把钥匙抢同一道未结束的题返回 409 `answer_conflict`。
+
+认领之后只对这条运行调用 `resume`，送进去的仍是执行器的 `prompt_id`。`resume` 正常返回，回执才是 `accepted`。执行器明确拒绝时回执是 `rejected`，可以换一把新钥匙再答。超时、中断，或只知道不再等待，回执是 `checking`。`checking` 不是成功，也不会自动再提交。
+
+`GET /v1/me/runs/:id/answers/:client_request_id` 返回同一份回执，没有则 404。运行结束后，原钥匙仍能取回回执；新钥匙返回 409 `run_not_answerable`。晚到的回执不能把运行重新打开。
+
 ## 4. 兼容
 
 - 已有自动化仍以 `unattended` 运行。开关关闭时不追加规则，`reply_protocol` 为 false，`run_mode` 仍是 `unattended`。
@@ -117,4 +139,4 @@ running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remo
 
 ## 5. 还不做
 
-运行中追加（R3）、运行条目与 `run.updated`（R4）、真正续接（R5）、调用方 MCP（R6）、按题回答与回执（X2）、DSH `cancel`（X1）、应用令牌分权（K1）。进行中的应用链在本阶段由调用方排队，不在内核里追加。
+运行中追加（R3）、运行条目与 `run.updated`（R4）、真正续接（R5）、调用方 MCP（R6）、DSH `cancel`（X1）、应用令牌分权（K1）。进行中的应用链在本阶段由调用方排队，不在内核里追加。

@@ -47,7 +47,7 @@
 
 ### 3. 可靠的问题与回答：X2
 
-在 #498 的基础上，按 [X2 提案](PERSONAL_AGENT.md#run-questions) 实现：
+在 #498 的基础上，按 [X2 提案](PERSONAL_AGENT.md#run-questions) 和 [RFC 0013](rfcs/0013-application-runs.md) 第 3.4 节实现：
 
 - 为问题分配稳定的 `question_id`，保存运行、执行器问题身份、版本和未完结状态；完整快照、增量和尚未同步分别处理。
 - 提供按运行和问题提交答案的入口，在事务中认领问题并记录请求 ID；同键同内容可重放，冲突和抢答返回明确结果。

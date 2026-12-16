@@ -234,10 +234,14 @@ describe("conversation attribute automation storage", () => {
       `SELECT raw_value, number_value FROM conversation_attribute_index WHERE field_key = 'score'`,
     ).get();
     const runColumns = verified.pragma("table_info(work_runs)").map((column) => column.name);
+    const answerTable = verified.prepare(
+      `SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'run_answer_requests'`,
+    ).get();
     verified.close();
     assert.ok(runColumns.includes("prompts_json"));
     assert.ok(runColumns.includes("reply_protocol"));
     assert.ok(runColumns.includes("run_mode"));
+    assert.ok(answerTable);
     assert.equal(row.raw_value, "1-2");
     assert.equal(row.number_value, null);
   });

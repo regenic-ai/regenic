@@ -5,6 +5,7 @@ import {
   flowConfigFromRecipe,
   parseFlowConfig,
   recipeFieldsFromFlow,
+  sameRunAnswerBody,
 } from "@regenic/domain";
 import type {
   Recipe,
@@ -28,6 +29,11 @@ import type {
   ExecutorInstallation,
   AggregateFactCacheRecord,
   SearchAnswerRecord,
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  RunAnswerStatus,
+  SettleRunAnswerInput,
 } from "@regenic/domain";
 import {
   AGGREGATE_FACT_CACHE_MAX_ROWS,
@@ -2482,6 +2488,117 @@ function parseChannelReceipt(
   } catch {
     return undefined;
   }
+}
+
+interface RunAnswerRow {
+  org_id: string;
+  run_id: string;
+  client_request_id: string;
+  question_id: string;
+  prompt_id: string;
+  question_version: string;
+  answers_json: string;
+  status: RunAnswerStatus;
+  detail: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getRunAnswer(
+  db: Database.Database,
+  orgId: string,
+  runId: string,
+  clientRequestId: string,
+): RunAnswerRequest | null {
+  const row = db.prepare(
+    `SELECT * FROM run_answer_requests
+     WHERE org_id = ? AND run_id = ? AND client_request_id = ?`,
+  ).get(orgId, runId, clientRequestId) as RunAnswerRow | undefined;
+  return row ? toRunAnswer(row) : null;
+}
+
+export function claimRunAnswer(
+  db: Database.Database,
+  input: ClaimRunAnswerInput,
+): ClaimRunAnswerResult {
+  const answersJson = JSON.stringify(input.answers);
+  return db.transaction(() => {
+    const inserted = db.prepare(`
+      INSERT OR IGNORE INTO run_answer_requests (
+        org_id, run_id, client_request_id, question_id, prompt_id, question_version,
+        answers_json, status, detail, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'claimed', NULL, ?, ?)
+    `).run(
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+      input.question_id,
+      input.prompt_id,
+      input.question_version,
+      answersJson,
+      input.now,
+      input.now,
+    );
+    if (inserted.changes === 1) {
+      const claimed = getRunAnswer(db, input.org_id, input.run_id, input.client_request_id);
+      if (!claimed) throw new Error("run answer claim did not persist");
+      return { outcome: "claimed" as const, request: claimed };
+    }
+    const existing = getRunAnswer(db, input.org_id, input.run_id, input.client_request_id);
+    if (existing) {
+      return sameRunAnswerBody(existing, input)
+        ? { outcome: "replay" as const, request: existing }
+        : { outcome: "conflict" as const, request: existing };
+    }
+    const open = db.prepare(`
+      SELECT * FROM run_answer_requests
+      WHERE org_id = ? AND run_id = ? AND question_id = ?
+        AND status IN ('claimed', 'accepted', 'uncertain')
+    `).get(input.org_id, input.run_id, input.question_id) as RunAnswerRow | undefined;
+    if (!open) throw new Error("run answer claim conflicted without a stored request");
+    return { outcome: "conflict" as const, request: toRunAnswer(open) };
+  })();
+}
+
+export function settleRunAnswer(
+  db: Database.Database,
+  input: SettleRunAnswerInput,
+): RunAnswerRequest | null {
+  return db.transaction(() => {
+    const row = db.prepare(`
+      UPDATE run_answer_requests
+      SET status = ?, detail = ?, updated_at = ?
+      WHERE org_id = ? AND run_id = ? AND client_request_id = ? AND status = 'claimed'
+      RETURNING *
+    `).get(
+      input.status,
+      input.detail ?? null,
+      input.now,
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+    ) as RunAnswerRow | undefined;
+    if (row) return toRunAnswer(row);
+    const current = getRunAnswer(db, input.org_id, input.run_id, input.client_request_id);
+    return current?.status === input.status ? current : null;
+  })();
+}
+
+function toRunAnswer(row: RunAnswerRow): RunAnswerRequest {
+  const answers = JSON.parse(row.answers_json) as RunAnswerRequest["answers"];
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    client_request_id: row.client_request_id,
+    question_id: row.question_id,
+    prompt_id: row.prompt_id,
+    question_version: row.question_version,
+    answers,
+    status: row.status,
+    ...(row.detail ? { detail: row.detail } : {}),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
 }
 
 function parseDeliveryPayload(

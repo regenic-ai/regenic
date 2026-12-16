@@ -139,6 +139,10 @@ import type {
   WorkItemCreationAbort,
   WorkItemCreationAbortResult,
   SearchAnswerRecord,
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  SettleRunAnswerInput,
   WorkStore,
   ExecutorInstallation,
   ExecutorStore,
@@ -1224,6 +1228,22 @@ export class SqliteSplitAuthorityStore
     id: string,
   ): Promise<SearchAnswerRecord | null> {
     return this.reader.call("getSearchAnswer", [orgId, id]);
+  }
+
+  async getRunAnswer(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunAnswerRequest | null> {
+    return this.reader.call("getRunAnswer", [orgId, runId, clientRequestId]);
+  }
+
+  async claimRunAnswer(input: ClaimRunAnswerInput): Promise<ClaimRunAnswerResult> {
+    return this.writer.call("claimRunAnswer", [input]);
+  }
+
+  async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {
+    return this.writer.call("settleRunAnswer", [input]);
   }
 
   async putSearchAnswer(

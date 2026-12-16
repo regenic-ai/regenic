@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { openRunQuestions } from "@regenic/domain";
 import type {
   ExecutorCatalogEntry,
   ExecutorRunMode,
@@ -52,6 +53,7 @@ export interface AppRunView {
   remote_stop?: "requested" | "unsupported" | "not_running";
   result?: { summary: string };
   prompts?: ThreadPrompt[];
+  questions?: ReturnType<typeof openRunQuestions>;
   created_at: string;
   updated_at: string;
 }
@@ -170,6 +172,7 @@ export function appRunView(
     ...(remoteStop ? { remote_stop: remoteStop } : {}),
     ...(run.result?.summary ? { result: { summary: run.result.summary } } : {}),
     ...(run.prompts?.length ? { prompts: run.prompts } : {}),
+    ...(run.prompts?.length ? { questions: openRunQuestions(run) } : {}),
     created_at: run.created_at,
     updated_at: run.updated_at,
   };

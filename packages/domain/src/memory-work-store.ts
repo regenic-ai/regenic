@@ -40,6 +40,13 @@ import type {
   AggregateFactCacheRecord,
   SearchAnswerRecord,
 } from "./search-answer";
+import type {
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  SettleRunAnswerInput,
+} from "./run-answer";
+import { sameRunAnswerBody } from "./run-answer";
 import {
   prepareWorkObservation,
   prepareCancellationJobObservation,
@@ -107,6 +114,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
   private readonly deliveries = new Map<string, WorkDelivery>();
   private readonly uiPrefs = new Map<string, string>();
   private readonly searchAnswers = new Map<string, SearchAnswerRecord>();
+  private readonly runAnswers = new Map<string, RunAnswerRequest>();
   private readonly aggregateFactCache = new Map<string, AggregateFactCacheRecord>();
   private readonly dismissalCommands = new Map<string, { command: WorkDismissal; item: WorkItem }>();
   private readonly acknowledgmentCommands = new Map<string, { command: WorkAcknowledgment; item: WorkItem }>();
@@ -1238,6 +1246,66 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     return record?.org_id === orgId ? structuredClone(record) : null;
   }
 
+  async getRunAnswer(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunAnswerRequest | null> {
+    const record = this.runAnswers.get(this.runAnswerKey(orgId, runId, clientRequestId));
+    return record ? structuredClone(record) : null;
+  }
+
+  async claimRunAnswer(input: ClaimRunAnswerInput): Promise<ClaimRunAnswerResult> {
+    const key = this.runAnswerKey(input.org_id, input.run_id, input.client_request_id);
+    const existing = this.runAnswers.get(key);
+    if (existing) {
+      return sameRunAnswerBody(existing, input)
+        ? { outcome: "replay", request: structuredClone(existing) }
+        : { outcome: "conflict", request: structuredClone(existing) };
+    }
+    for (const row of this.runAnswers.values()) {
+      if (
+        row.org_id === input.org_id
+        && row.run_id === input.run_id
+        && row.question_id === input.question_id
+        && (row.status === "claimed" || row.status === "accepted" || row.status === "uncertain")
+      ) {
+        return { outcome: "conflict", request: structuredClone(row) };
+      }
+    }
+    const request: RunAnswerRequest = {
+      org_id: input.org_id,
+      run_id: input.run_id,
+      client_request_id: input.client_request_id,
+      question_id: input.question_id,
+      prompt_id: input.prompt_id,
+      question_version: input.question_version,
+      answers: structuredClone(input.answers),
+      status: "claimed",
+      created_at: input.now,
+      updated_at: input.now,
+    };
+    this.runAnswers.set(key, request);
+    return { outcome: "claimed", request: structuredClone(request) };
+  }
+
+  async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {
+    const key = this.runAnswerKey(input.org_id, input.run_id, input.client_request_id);
+    const current = this.runAnswers.get(key);
+    if (!current) return null;
+    if (current.status !== "claimed") {
+      return current.status === input.status ? structuredClone(current) : null;
+    }
+    const next: RunAnswerRequest = {
+      ...current,
+      status: input.status,
+      ...(input.detail ? { detail: input.detail } : {}),
+      updated_at: input.now,
+    };
+    this.runAnswers.set(key, next);
+    return structuredClone(next);
+  }
+
   async putSearchAnswer(
     record: SearchAnswerRecord,
   ): Promise<SearchAnswerRecord> {
@@ -1374,6 +1442,10 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     return [...this.items.values()].filter(
       (item) => item.org_id === orgId && isActiveWorkStatus(item.status),
     );
+  }
+
+  private runAnswerKey(orgId: string, runId: string, clientRequestId: string): string {
+    return `${orgId}\0${runId}\0${clientRequestId}`;
   }
 
   private recipeRunHead(run: WorkRun): RecipeRunHead {
