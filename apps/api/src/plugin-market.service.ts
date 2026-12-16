@@ -194,12 +194,11 @@ export class PluginMarketService {
       }
     }
     this.marketEntries.clear();
-    const mode = this.plugins.deployment(env);
     for (const entry of mergeCatalogs(catalogs)) {
       this.rememberMarketEntry(entry);
       if (!seen.has(entry.id)) {
         seen.add(entry.id);
-        plugins.push(catalogPlugin(entry, mode));
+        plugins.push(catalogPlugin(entry));
       }
     }
 
@@ -262,10 +261,6 @@ export class PluginMarketService {
       throw new NotFoundException({
         error: { code: "catalog_plugin_not_found", message: "这个插件不在应用市场里。" },
       });
-    }
-    const blocked = appPluginInstallError(item.kind, this.plugins.deployment(env));
-    if (blocked) {
-      throw new ConflictException({ error: { code: blocked.code, message: blocked.message } });
     }
     if (item.source.type === "npm") {
       return this.installFromMarket(item.id, version, env);
@@ -794,9 +789,8 @@ export function currentMarketRelease<T extends { channel?: string; engines: Reco
     ?? versions[0];
 }
 
-function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local"): MarketPlugin {
+function catalogPlugin(entry: CatalogPlugin): MarketPlugin {
   const latest = currentMarketRelease(entry.versions, versionCompatible);
-  const blocked = appPluginInstallError(entry.kind, mode);
   return {
     id: entry.id,
     name: entry.name,
@@ -818,7 +812,7 @@ function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local")
     source: { type: "npm", label: entry.source.label },
     legacy_ids: entry.legacy_ids,
     local_only: entry.kind === "app",
-    install_blocked: blocked?.message ?? null,
+    install_blocked: null,
     releases: entry.versions.map((release) => {
       const compatible = versionCompatible(release.engines);
       return {

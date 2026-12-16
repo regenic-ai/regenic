@@ -25,11 +25,9 @@ import { loadEnv } from "@regenic/config";
 import {
   PluginError,
   PluginSystem,
-  appPluginInstallError,
   deploymentMode,
   identityKeys,
   localRequestRejection,
-  readManifest,
   resolvePluginDataRoot,
   type DeploymentMode,
   type NpmInstallOrigin,
@@ -102,11 +100,6 @@ export class PersonalPluginService implements OnModuleDestroy {
     origin?: NpmInstallOrigin,
   ) {
     const system = this.requireManaged();
-    const manifest = await readManifest(source).catch(() => null);
-    const blocked = manifest ? appPluginInstallError(manifest.kind, this.deployment()) : null;
-    if (blocked) {
-      throw new ConflictException({ error: { code: blocked.code, message: blocked.message } });
-    }
     const entry = await system.installFromDirectory(source, mode, origin);
     this.reload();
     await this.appHost?.sync();

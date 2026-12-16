@@ -3,6 +3,14 @@ import { forwardExtensionRequest } from "@regenic/plugin-manager/access";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import { request as httpsRequest } from "node:https";
 import { basename, join } from "node:path";
 import type { BrowserWindow } from "electron";
 import { extensionPageNav, type ExtensionPageNav } from "../shared/extension-nav.ts";
@@ -39,7 +47,11 @@ interface Manifest {
 interface RunningExtension {
   manifest: Manifest;
   directory: string;
+  /** Port the page opens. A remote kernel uses a local relay, not the server's app port. */
   port: number;
+  /** Port reported by the kernel. Equal to `port` when this desktop spawned the process. */
+  upstreamPort: number;
+  relay: Server | null;
   token: string;
   pageSecret: string;
   dataDir: string;
@@ -76,11 +88,12 @@ export function installExtensionHost(next: ExtensionHostDeps): void {
 }
 
 export async function noteKernelReady(): Promise<void> {
-  if (!deps?.localKernel()) return;
+  if (!deps) return;
   kernelUp = true;
   const run = registration.then(async () => {
     if (!kernelUp) return;
     if (await adoptKernelApps()) return;
+    if (!deps?.localKernel()) return;
     loadRemoved();
     await discover();
     if (!kernelUp) return;
@@ -192,7 +205,16 @@ export async function removeExtension(id: string): Promise<void> {
 
 /** Pick up app plugins installed, enabled, disabled, or removed through the plugin manager. */
 export async function syncManagedExtensions(): Promise<void> {
-  if (!deps?.localKernel() || !kernelUp) return;
+  if (!kernelUp || !deps) return;
+  if (!deps.localKernel()) {
+    const run = registration.then(async () => {
+      if (!kernelUp) return;
+      await adoptKernelApps();
+    });
+    registration = run.then(() => undefined, () => undefined);
+    await run;
+    return;
+  }
   const run = registration.then(async () => {
     if (!kernelUp) return;
     if (await adoptKernelApps()) return;
@@ -238,7 +260,11 @@ async function readKernelApps(): Promise<{ host?: string; settled?: boolean; app
 
 async function adoptKernelApps(): Promise<boolean> {
   let body = await readKernelApps();
-  if (body?.host !== "kernel") return false;
+  if (!body) return !deps?.localKernel();
+  if (body.host !== "kernel") {
+    if (!deps?.localKernel() && kernelHostsApps) await dropHostedApps();
+    return false;
+  }
   kernelHostsApps = true;
   await applyKernelApps(body.apps ?? []);
   const deadline = Date.now() + 8_000;
@@ -256,15 +282,26 @@ async function adoptKernelApps(): Promise<boolean> {
   return true;
 }
 
+async function dropHostedApps(): Promise<void> {
+  kernelHostsApps = false;
+  for (const extension of [...extensions.values()]) {
+    await retire(extension, false);
+  }
+  extensions.clear();
+  publish();
+}
+
 async function applyKernelApps(apps: KernelApp[]): Promise<void> {
+  const remote = deps?.localKernel() === false;
   const seen = new Set<string>();
   for (const app of apps) {
     seen.add(app.id);
     const existing = extensions.get(app.id);
     const same = existing
-      && existing.port === app.port
+      && existing.upstreamPort === app.port
       && existing.pageSecret === app.page_secret
-      && existing.directory === app.directory;
+      && existing.directory === app.directory
+      && (remote ? existing.relay !== null || app.port <= 0 : existing.relay === null);
     if (same && existing) {
       existing.status = app.status;
       existing.reason = app.reason;
@@ -280,6 +317,7 @@ async function applyKernelApps(apps: KernelApp[]): Promise<void> {
       continue;
     }
     if (existing) await retire(existing, false);
+    const relay = remote && app.port > 0 ? await openPageRelay(app.id) : null;
     extensions.set(app.id, {
       manifest: {
         id: app.id,
@@ -291,7 +329,9 @@ async function applyKernelApps(apps: KernelApp[]): Promise<void> {
         summaries: app.summaries,
       },
       directory: app.directory,
-      port: app.port,
+      port: relay?.port ?? app.port,
+      upstreamPort: app.port,
+      relay: relay?.server ?? null,
       token: "",
       pageSecret: app.page_secret,
       dataDir: "",
@@ -356,6 +396,8 @@ async function discover(): Promise<void> {
       manifest,
       directory,
       port,
+      upstreamPort: port,
+      relay: null,
       token: randomBytes(32).toString("base64url"),
       pageSecret: randomBytes(32).toString("base64url"),
       dataDir,
@@ -487,6 +529,8 @@ async function attachAll(): Promise<void> {
 }
 
 async function retire(extension: RunningExtension, deleteData: boolean): Promise<void> {
+  extension.relay?.close();
+  extension.relay = null;
   const key = deps?.getPersonalKey();
   if (key && !kernelHostsApps) {
     await fetch(`${deps!.getOrigin()}/v1/me/extensions/${encodeURIComponent(extension.manifest.id)}`, {
@@ -548,6 +592,8 @@ function failed(manifest: Manifest, directory: string, reason: string, managed: 
     manifest,
     directory,
     port: 0,
+    upstreamPort: 0,
+    relay: null,
     token: "",
     pageSecret: "",
     dataDir: "",
@@ -558,6 +604,88 @@ function failed(manifest: Manifest, directory: string, reason: string, managed: 
     page: null,
     partition: `extension-${manifest.id}`,
   };
+}
+
+const RELAY_DROP = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailers",
+  "transfer-encoding",
+  "upgrade",
+  "host",
+  "x-regenic-page-secret",
+  "x-regenic-personal-key",
+  "x-regenic-plugin-token",
+  "x-regenic-cli-token",
+]);
+
+function openPageRelay(extensionId: string): Promise<{ server: Server; port: number }> {
+  const server = createServer((request, response) => {
+    forwardRelay(extensionId, request, response);
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      resolve({ server, port });
+    });
+  });
+}
+
+function forwardRelay(extensionId: string, request: IncomingMessage, response: ServerResponse): void {
+  const origin = deps?.getOrigin();
+  const key = deps?.getPersonalKey();
+  const raw = request.url ?? "/";
+  const queryAt = raw.indexOf("?");
+  const pathname = queryAt === -1 ? raw : raw.slice(0, queryAt);
+  const search = queryAt === -1 ? "" : raw.slice(queryAt + 1);
+  if (!origin || !key || !pathname.startsWith("/") || pathname.startsWith("//") || pathname.includes("\\")) {
+    response.writeHead(400);
+    response.end();
+    return;
+  }
+  let target: URL;
+  try {
+    target = new URL(origin);
+  } catch {
+    response.writeHead(502);
+    response.end();
+    return;
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") {
+    response.writeHead(502);
+    response.end();
+    return;
+  }
+  target.pathname = `/v1/me/extensions/${encodeURIComponent(extensionId)}/page${pathname}`;
+  target.search = search;
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(request.headers)) {
+    if (value == null || RELAY_DROP.has(name.toLowerCase())) continue;
+    headers[name] = Array.isArray(value) ? value.join(", ") : value;
+  }
+  headers["x-regenic-personal-key"] = key;
+  const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+  const upstream = send(target, { method: request.method, headers }, (incoming) => {
+    const responseHeaders = { ...incoming.headers };
+    delete responseHeaders["transfer-encoding"];
+    delete responseHeaders.connection;
+    response.writeHead(incoming.statusCode ?? 502, responseHeaders);
+    incoming.pipe(response);
+  });
+  upstream.on("error", () => {
+    if (response.headersSent) {
+      response.end();
+      return;
+    }
+    response.writeHead(502);
+    response.end();
+  });
+  request.pipe(upstream);
 }
 
 function extensionTheme(): ExtensionPageTheme {

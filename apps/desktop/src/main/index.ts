@@ -919,6 +919,7 @@ async function connectSavedKernel(): Promise<void> {
       });
       apiOrigin = connected.origin;
       personalApiKey = connected.key;
+      void noteKernelReady();
       return;
     } catch (error) {
       process.stderr.write(
@@ -947,6 +948,7 @@ async function applyKernelPreference(
     apiOrigin = connected.origin;
     personalApiKey = connected.key;
     broadcastOrigin();
+    void noteKernelReady();
     return;
   }
   saveKernelPreference(settingsFile(), { mode: "local" });

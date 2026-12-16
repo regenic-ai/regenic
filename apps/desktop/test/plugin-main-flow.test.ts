@@ -226,4 +226,71 @@ describe("plugin main flows", () => {
       );
     }
   });
+
+  it("远程核心上的应用页面经本机转发打开", async () => {
+    let seenPath = "";
+    let seenKey = "";
+    const server = createServer((request, response) => {
+      if (request.method === "GET" && request.url === "/v1/me/extensions") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({
+          host: "kernel",
+          settled: true,
+          apps: [{
+            id: "bioby.insights",
+            name: "观测统计",
+            status: "ready",
+            protocol: "1",
+            port: 54321,
+            page_secret: "secret",
+            directory: "/tmp/insights",
+            managed: true,
+            subscribe: ["recipe"],
+            pages: [{ id: "main", nav_label: "统计", path: "/" }],
+          }],
+        }));
+        return;
+      }
+      if (request.url?.startsWith("/v1/me/extensions/bioby.insights/page")) {
+        seenPath = request.url;
+        seenKey = String(request.headers["x-regenic-personal-key"] ?? "");
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        response.end("<html><body>Remote</body></html>");
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => `http://127.0.0.1:${port}`,
+        getPersonalKey: () => "remote-key",
+        getDataRoot: () => "/tmp",
+        getPluginDir: () => "/tmp",
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => false,
+      });
+      await noteKernelReady();
+      const pageUrl = extensionPageUrl("bioby.insights", "main", "recipe_id=a");
+      assert.ok(pageUrl);
+      const parsed = new URL(pageUrl);
+      assert.equal(parsed.hostname, "127.0.0.1");
+      assert.notEqual(parsed.port, "54321");
+      const page = await fetch(pageUrl);
+      assert.equal(page.status, 200);
+      assert.match(await page.text(), /Remote/);
+      assert.match(seenPath, /\/v1\/me\/extensions\/bioby\.insights\/page\/\?recipe_id=a$/);
+      assert.equal(seenKey, "remote-key");
+    } finally {
+      await stopExtensionHost();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+    }
+  });
 });

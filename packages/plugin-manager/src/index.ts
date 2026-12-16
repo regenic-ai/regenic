@@ -56,6 +56,11 @@ export {
 } from "./manifest";
 export { PluginSystem } from "./system";
 export {
+  appProxyTarget,
+  forwardAppPage,
+  readAppPageRequest,
+} from "./app-proxy";
+export {
   AppProcessHost,
   appLoopbackUrl,
   appProtocolSupported,
