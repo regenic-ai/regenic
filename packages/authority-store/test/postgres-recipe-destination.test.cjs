@@ -12,7 +12,7 @@ const input = {
   id: "destination-rule", org_id: "test-org", name: "Result delivery",
   match: { thread_id: "test:source" }, trigger: { kind: "manual" },
   executor_type: "test", executor_config: {}, can_write_back: true,
-  write_back_thread_id: "test:results", hide_on_success: false,
+  write_back_thread_id: "test:results", hide_on_success: false, unattended: true,
   include_context: false, enabled: true,
   created_at: now, updated_at: now,
 };
@@ -34,6 +34,9 @@ it("includes Recipe persistence fields in schema, upsert bindings and read mappi
     /ADD COLUMN IF NOT EXISTS write_back_thread_id TEXT/);
   assert.match(PG_MIGRATIONS.find(({ version }) => version === 58).sql,
     /ADD COLUMN IF NOT EXISTS hide_on_success BOOLEAN NOT NULL DEFAULT TRUE/);
+  assert.match(PG_BASELINE_SQL, /unattended BOOLEAN NOT NULL DEFAULT TRUE/);
+  assert.match(PG_MIGRATIONS.find(({ version }) => version === 101).sql,
+    /ADD COLUMN IF NOT EXISTS unattended BOOLEAN NOT NULL DEFAULT TRUE/);
   for (const destination of ["test:results", undefined]) {
     let statement;
     let args;
@@ -53,6 +56,7 @@ it("includes Recipe persistence fields in schema, upsert bindings and read mappi
       .split(",").map((column) => column.trim());
     assert.equal(args[columns.indexOf("write_back_thread_id")], destination ?? null);
     assert.equal(args[columns.indexOf("hide_on_success")], false);
+    assert.equal(args[columns.indexOf("unattended")], true);
     assert.equal(args.length, columns.length);
     assert.match(statement, /write_back_thread_id = EXCLUDED.write_back_thread_id/);
     assert.equal((await getRecipe(sql, input.org_id, input.id)).write_back_thread_id, destination);

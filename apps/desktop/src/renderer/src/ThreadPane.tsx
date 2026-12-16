@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   answerConversationPrompt,
+  ConversationPromptError,
   currentApiOrigin,
   isKernelNetworkError,
   isKernelTimeoutError,
@@ -22,7 +23,7 @@ import type { CreateTarget } from "./inbox-drafts";
 import { WorkContextStrip } from "./WorkContextStrip";
 import { ThreadRunCard } from "./ThreadRuns";
 import { PromptHandoffDock } from "./PromptHandoffDock";
-import { ThreadPromptPanel } from "./ThreadPromptPanel";
+import { promptKey, ThreadPromptPanel } from "./ThreadPromptPanel";
 import { threadSyncLabel, threadSyncTone } from "./format";
 import { ThreadAttributes } from "./ThreadAttributes";
 import { inboxListNavDelta, isTypingShortcutTarget, latestMessage, type InboxThread } from "./inbox";
@@ -183,7 +184,14 @@ export const ThreadPane = memo(function ThreadPane({
       activityNote: threadActivityNote({ ...thread, messages: source }),
     };
   }, [thread, pending, t]);
-  const prompts = thread.prompts;
+  const [retiredPrompts, setRetiredPrompts] = useState<ReadonlySet<string>>(() => new Set());
+  const [promptNotice, setPromptNotice] = useState<string | null>(null);
+  const cardIdentity = (prompt: ThreadPrompt) => JSON.stringify([thread.id, promptKey(prompt), prompt.questions]);
+  const prompts = thread.prompts.filter((prompt) => !retiredPrompts.has(cardIdentity(prompt)));
+  useEffect(() => {
+    setRetiredPrompts(new Set());
+    setPromptNotice(null);
+  }, [thread.id]);
   const locatedRef = useRef<string | null>(null);
   const [locateUnavailable, setLocateUnavailable] = useState(false);
   useEffect(() => {
@@ -319,15 +327,31 @@ export const ThreadPane = memo(function ThreadPane({
   const answerPrompt = async (prompt: ThreadPrompt, answers: PromptAnswerItem[]) => {
     setSending(true);
     setSendError(null);
+    setPromptNotice(null);
+    const identity = cardIdentity(prompt);
     try {
       await answerConversationPrompt({
         thread_id: thread.id,
         prompt_id: prompt.prompt_id,
+        prompt_run_id: prompt.prompt_run_id,
         answers,
       });
-      await onRefresh();
+      setRetiredPrompts((current) => new Set(current).add(identity));
     } catch (caught) {
-      setSendError(caught instanceof Error ? caught.message : t("error.cannotSend"));
+      if (!(caught instanceof ConversationPromptError) || ![404, 409, 410].includes(caught.status)) {
+        setSendError(caught instanceof Error ? caught.message : t("error.cannotSend"));
+        setSending(false);
+        return;
+      }
+      if (caught.status !== 409) {
+        setRetiredPrompts((current) => new Set(current).add(identity));
+      }
+      setPromptNotice(t(caught.status === 409 ? "prompt.refreshRequired" : "prompt.expired"));
+    }
+    try {
+      await onRefresh();
+    } catch {
+      // The submission outcome is known even if refreshing the conversation fails.
     } finally {
       setSending(false);
     }
@@ -884,6 +908,7 @@ export const ThreadPane = memo(function ThreadPane({
           {activityNote && prompts.length === 0 ? (
             <p className="thread-activity">{activityNote}</p>
           ) : null}
+          {promptNotice ? <p className="action-error" role="status">{promptNotice}</p> : null}
           {awaitingPrompt ? (
             <PromptHandoffDock>
               {resultSummary ? (
@@ -893,7 +918,7 @@ export const ThreadPane = memo(function ThreadPane({
                 />
               ) : null}
               <ThreadPromptPanel
-                key={`${thread.id}:${prompts[0]?.prompt_id ?? "none"}`}
+                key={thread.id}
                 prompts={prompts}
                 submitting={sending}
                 error={sendError}

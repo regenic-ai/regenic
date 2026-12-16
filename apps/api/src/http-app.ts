@@ -10,6 +10,8 @@ import {
 } from "@regenic/config";
 import { readAppPageRequest } from "@regenic/plugin-manager";
 import { AppHostService } from "./app-host.service";
+import { pluginApplyMiddleware } from "./plugin-apply-middleware";
+import { PluginApplyRequestGate } from "./plugin-apply-request-gate";
 import { AppModule } from "./app.module";
 import { PersonalApiKeyService } from "./personal-api-key.service";
 import { startPersonalBackgroundWork } from "./personal-background";
@@ -73,6 +75,7 @@ export async function createHttpApp(
     },
   });
   app.useBodyParser("urlencoded", { limit: JSON_BODY_LIMIT, extended: true });
+  app.use(pluginApplyMiddleware(app.get(PluginApplyRequestGate)));
   return app;
 }
 

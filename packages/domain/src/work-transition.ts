@@ -43,6 +43,7 @@ export function assertWorkRunSnapshot(run: WorkRun, current?: WorkRun): void {
     || current.trigger_kind !== run.trigger_kind
     || current.completion_policy_version !== run.completion_policy_version
     || current.hide_on_success !== run.hide_on_success
+    || current.reply_protocol !== run.reply_protocol
     || !sameJson(current.executor_config, run.executor_config)
     || !sameJson(current.write_back_target, run.write_back_target)
   )) {
@@ -345,7 +346,9 @@ export function prepareWorkAcknowledgment(input: WorkAcknowledgment, facts: {
     || item.acknowledged_run_id === run.id) {
     return { outcome: "conflict", reason: "not_acknowledgeable" };
   }
-  const reply = workOutboundReply(run.result?.summary);
+  const reply = workOutboundReply(run.result?.summary, {
+    protocol: run.reply_protocol !== false,
+  });
   if (completed && run.write_back_required === true
     && reply.kind !== "hold" && reply.kind !== "silent" && (
     !delivery || delivery.run_id !== run.id || delivery.status !== "acked" || delivery.write_back !== "sent"
@@ -684,8 +687,20 @@ export function prepareWorkItemCreation(input: WorkItemCreation, facts: {
   }
   const current = facts.recipe;
   const equivalent = current && sameJson(
-    { ...current, hide_on_success: current.hide_on_success === true, created_at: undefined, updated_at: undefined },
-    { ...recipe, hide_on_success: recipe.hide_on_success === true, created_at: undefined, updated_at: undefined },
+    {
+      ...current,
+      hide_on_success: current.hide_on_success === true,
+      unattended: current.unattended !== false,
+      created_at: undefined,
+      updated_at: undefined,
+    },
+    {
+      ...recipe,
+      hide_on_success: recipe.hide_on_success === true,
+      unattended: recipe.unattended !== false,
+      created_at: undefined,
+      updated_at: undefined,
+    },
   );
   if (!equivalent && !sameJson(current, expected)) return { outcome: "conflict", reason: "stale_recipe" };
   return structuredClone({
@@ -1306,6 +1321,12 @@ export function planWorkObservation(input: {
   if (completedResultChanged(run, handle)) {
     throw new Error("Completed work results are immutable; start a new attempt to change the result");
   }
+  const prompts = handle.prompts ?? (
+    handle.prompt_updates?.length
+      ? [...new Map([...(run.prompts ?? []), ...handle.prompt_updates]
+        .map((prompt) => [prompt.prompt_id, prompt])).values()]
+      : run.prompts
+  );
   const nextRun: WorkRun = {
     ...run,
     version: (run.version ?? 0) + 1,
@@ -1317,13 +1338,20 @@ export function planWorkObservation(input: {
     updated_at: now,
     ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
   };
+  if (isActiveWorkStatus(workStatusFromRun(handle.status)) && prompts?.length) {
+    nextRun.prompts = prompts;
+  } else {
+    delete nextRun.prompts;
+  }
   assertWorkRunWrite(nextRun, run);
   assertWorkRunExecutionIdentityWrite(nextRun, run);
   const status = workStatusFromRun(nextRun.status);
   const nextItem = item.status === "skipped" || item.status === status
     ? item
     : { ...item, status, version: (item.version ?? 0) + 1, updated_at: now };
-  const outbound = workOutboundReply(nextRun.result?.summary);
+  const outbound = workOutboundReply(nextRun.result?.summary, {
+    protocol: nextRun.reply_protocol !== false,
+  });
   const writeBack = run.write_back_required ?? input.can_write_back;
   const delivery: ObservedWorkDelivery = item.status === "skipped" || handle.status !== "completed" || run.status === "completed"
     ? { kind: "keep" }
@@ -1352,5 +1380,6 @@ function workRunChanged(before: WorkRun, after: WorkRun): boolean {
     || (before.start_state !== after.start_state && before.start_state !== "submitted")
     || before.external_run_id !== after.external_run_id
     || before.agent_thread_id !== after.agent_thread_id
+    || !sameJson(before.prompts, after.prompts)
     || JSON.stringify(before.result) !== JSON.stringify(after.result);
 }

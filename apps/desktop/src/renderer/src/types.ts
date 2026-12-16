@@ -148,6 +148,7 @@ export interface PromptQuestion {
 }
 
 export interface ThreadPrompt {
+  prompt_run_id?: string | null;
   prompt_id: string;
   presentation: PromptPresentation;
   title?: string;
@@ -329,6 +330,10 @@ export interface EngineExecutorView {
   context_self_serve?: boolean;
   connector_id?: string;
   runs_on?: string;
+  capabilities: {
+    prompts: boolean;
+    cancel: boolean;
+  };
   base_url?: string;
   auth_env?: string;
 }
@@ -453,6 +458,8 @@ export interface RecipeView {
   /** Optional for compatibility with older API responses. */
   hide_on_success?: boolean;
   include_context: boolean;
+  /** Optional for older API responses; missing means on. */
+  unattended?: boolean;
   max_concurrent?: number;
   enabled: boolean;
   next_run_at?: string;

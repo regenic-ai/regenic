@@ -36,6 +36,7 @@ import {
   isWorkTriggerDecision,
   isFinishedWorkTriggerDecision,
   recipeTriggerOf,
+  sameRecipeSnapshot,
   isRecipeTriggerKind,
   pullScheduleColumns,
   pullScheduleFromColumns,
@@ -158,7 +159,7 @@ export async function putRecipeIfUnchanged(
     if (
       input.expected_recipe === null
         ? current !== null
-        : !current || !isDeepStrictEqual(current, input.expected_recipe)
+        : !current || !sameRecipeSnapshot(current, input.expected_recipe)
     ) {
       return { outcome: "conflict" as const };
     }
@@ -183,7 +184,7 @@ export async function advanceRecipePullSchedule(
   return db.transaction(() => {
     const row = db.prepare(`SELECT * FROM recipes WHERE org_id = ? AND id = ?`)
       .get(input.expected_recipe.org_id, input.expected_recipe.id) as RecipeRow | undefined;
-    if (!row || !isDeepStrictEqual(toRecipe(row), input.expected_recipe)) {
+    if (!row || !sameRecipeSnapshot(toRecipe(row), input.expected_recipe)) {
       return false;
     }
     db.prepare(`UPDATE recipes SET next_run_at = ?, updated_at = ? WHERE org_id = ? AND id = ?`)
@@ -280,8 +281,8 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
             can_write_back, include_context, enabled, trigger_kind,
             trigger_interval_ms, trigger_at_minute, trigger_weekdays, trigger_monthdays, trigger_timezone,
             trigger_coalesce, max_concurrent, next_run_at, created_at, updated_at,
-            write_back_thread_id, hide_on_success, flow_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            write_back_thread_id, hide_on_success, unattended, flow_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO ${insertOnly ? "NOTHING" : `UPDATE SET
             name = excluded.name,
             match_json = excluded.match_json,
@@ -301,6 +302,7 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
             max_concurrent = excluded.max_concurrent,
             next_run_at = excluded.next_run_at,
             hide_on_success = excluded.hide_on_success,
+            unattended = excluded.unattended,
             flow_json = excluded.flow_json,
             updated_at = excluded.updated_at`}
         `,
@@ -328,6 +330,7 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
         recipe.updated_at,
         recipe.write_back_thread_id ?? null,
         recipe.hide_on_success === true ? 1 : 0,
+        recipe.unattended !== false ? 1 : 0,
         JSON.stringify(flowConfigFromRecipe(recipe)),
       );
     return result.changes > 0;
@@ -839,25 +842,31 @@ export async function listBoundPromptThreads(
   orgId: string,
 ): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
   const rows = db.prepare(`
-    SELECT thread_id, agent_thread_id FROM (
-      SELECT i.thread_id AS thread_id,
-             r.agent_thread_id AS agent_thread_id,
+    WITH ranked_items AS (
+      SELECT i.*,
              ROW_NUMBER() OVER (
                PARTITION BY i.thread_id
-               ORDER BY r.updated_at ASC, r.id DESC
-             ) AS n
-      FROM work_runs r
-      JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
-      WHERE r.org_id = ?
-        AND r.agent_thread_id IS NOT NULL
-        AND r.agent_thread_id <> ''
+               ORDER BY i.created_at DESC, i.id DESC
+             ) AS foreground_rank
+      FROM work_items i
+      WHERE i.org_id = ?
+        AND i.status IN ('open', 'running', 'waiting_human')
         AND (i.recipe_id IS NULL OR i.recipe_id NOT LIKE 'system:%')
-        AND NOT EXISTS (
-          SELECT 1 FROM work_items w
-          WHERE w.org_id = r.org_id AND w.thread_id = r.agent_thread_id
-        )
     )
-    WHERE n = 1
+    SELECT i.thread_id, r.agent_thread_id
+    FROM ranked_items i
+    JOIN work_runs r
+      ON r.org_id = i.org_id
+     AND r.work_item_id = i.id
+     AND r.id = i.current_run_id
+    WHERE i.foreground_rank = 1
+      AND r.status IN ('running', 'waiting_human')
+      AND r.agent_thread_id IS NOT NULL
+      AND r.agent_thread_id <> ''
+      AND NOT EXISTS (
+        SELECT 1 FROM work_items w
+        WHERE w.org_id = r.org_id AND w.thread_id = r.agent_thread_id
+      )
   `).all(orgId) as Array<{ thread_id: string; agent_thread_id: string }>;
   return rows;
 }
@@ -983,10 +992,11 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         `
           INSERT INTO work_runs (
             id, org_id, work_item_id, recipe_id, executor_type, external_run_id,
-            agent_thread_id, status, start_state, result_json, checkpoint_json, created_at, updated_at, version,
+            agent_thread_id, status, start_state, result_json, checkpoint_json, prompts_json,
+            created_at, updated_at, version,
             write_back_required, write_back_target_json, trigger_kind, executor_config_json,
-            include_context, completion_policy_version, hide_on_success
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            include_context, completion_policy_version, hide_on_success, reply_protocol
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             recipe_id = excluded.recipe_id,
             executor_type = excluded.executor_type,
@@ -996,6 +1006,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             start_state = excluded.start_state,
             result_json = excluded.result_json,
             checkpoint_json = excluded.checkpoint_json,
+            prompts_json = excluded.prompts_json,
             updated_at = excluded.updated_at,
             version = ${advanceVersion ? "work_runs.version + 1" : "excluded.version"}
           WHERE work_runs.org_id = excluded.org_id
@@ -1009,6 +1020,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             AND work_runs.include_context IS excluded.include_context
             AND work_runs.completion_policy_version IS excluded.completion_policy_version
             AND work_runs.hide_on_success IS excluded.hide_on_success
+            AND work_runs.reply_protocol IS excluded.reply_protocol
           RETURNING *
         `,
       )
@@ -1024,6 +1036,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         run.start_state ?? null,
         run.result ? JSON.stringify(run.result) : null,
         run.checkpoint ? JSON.stringify(run.checkpoint) : null,
+        run.prompts?.length ? JSON.stringify(run.prompts) : null,
         run.created_at,
         run.updated_at,
         run.version ?? 0,
@@ -1034,6 +1047,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         run.include_context === undefined ? null : Number(run.include_context),
         run.completion_policy_version ?? null,
         run.hide_on_success === undefined ? null : Number(run.hide_on_success),
+        run.reply_protocol === undefined ? null : Number(run.reply_protocol),
       ) as WorkRunRow | undefined;
     if (!row) throw new Error("Work run identity and write-back snapshot are immutable");
     return toWorkRun(row);
@@ -1256,7 +1270,9 @@ function finishSuccessfulWorkWithinTransaction(
         disposition_version: trigger.version + 1,
         disposition: "outside_current_work", reason: "work_completed" }), now, now);
   // A quiet answer does not send. Record it finished or the thread can never hide.
-  if (workOutboundReply(run.result?.summary).kind === "silent") {
+  if (workOutboundReply(run.result?.summary, {
+    protocol: run.reply_protocol !== false,
+  }).kind === "silent") {
     db.prepare(`UPDATE work_items SET acknowledged_run_id = ?, version = version + 1, updated_at = ?
       WHERE org_id = ? AND id = ? AND current_run_id = ?`)
       .run(run.id, now, orgId, item.id, run.id);
@@ -1582,7 +1598,7 @@ export async function claimWorkRunStart(db: Database.Database, input: WorkRunSta
       }
       const recipe = db.prepare(`SELECT * FROM recipes WHERE org_id = ? AND id = ?`)
         .get(run.org_id, run.recipe_id) as RecipeRow | undefined;
-      if (!recipe || !isDeepStrictEqual(toRecipe(recipe), input.expected_recipe)) {
+      if (!recipe || !sameRecipeSnapshot(toRecipe(recipe), input.expected_recipe)) {
         return false;
       }
     }
@@ -2143,6 +2159,7 @@ interface RecipeRow {
   write_back_thread_id: string | null;
   include_context: number;
   hide_on_success: number;
+  unattended: number;
   enabled: number;
   trigger_kind: string | null;
   trigger_interval_ms: number | null;
@@ -2224,6 +2241,7 @@ interface WorkRunRow {
   start_state: WorkRun["start_state"] | null;
   result_json: string | null;
   checkpoint_json: string | null;
+  prompts_json: string | null;
   version: number;
   write_back_required: number | null;
   write_back_target_json: string | null;
@@ -2232,6 +2250,7 @@ interface WorkRunRow {
   include_context: number | null;
   completion_policy_version: WorkRun["completion_policy_version"] | null;
   hide_on_success: number | null;
+  reply_protocol: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -2314,6 +2333,7 @@ function recipeFromColumns(row: RecipeRow): Recipe {
       : {}),
     include_context: row.include_context === 1,
     hide_on_success: row.hide_on_success === 1,
+    unattended: row.unattended !== 0,
     enabled: row.enabled === 1,
     ...(row.max_concurrent && row.max_concurrent > 0
       ? { max_concurrent: row.max_concurrent }
@@ -2364,6 +2384,9 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.checkpoint_json
       ? { checkpoint: JSON.parse(row.checkpoint_json) as WorkRun["checkpoint"] }
       : {}),
+    ...(row.prompts_json
+      ? { prompts: JSON.parse(row.prompts_json) as NonNullable<WorkRun["prompts"]> }
+      : {}),
     version: row.version,
     ...(row.write_back_required !== null ? { write_back_required: row.write_back_required === 1 } : {}),
     ...(row.write_back_target_json ? { write_back_target: JSON.parse(row.write_back_target_json) } : {}),
@@ -2374,6 +2397,7 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.include_context !== null ? { include_context: row.include_context === 1 } : {}),
     ...(row.completion_policy_version !== null ? { completion_policy_version: row.completion_policy_version } : {}),
     ...(row.hide_on_success !== null ? { hide_on_success: row.hide_on_success === 1 } : {}),
+    ...(row.reply_protocol !== null ? { reply_protocol: row.reply_protocol === 1 } : {}),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

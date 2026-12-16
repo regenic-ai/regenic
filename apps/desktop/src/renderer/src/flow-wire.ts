@@ -18,6 +18,7 @@ export interface FlowWireConfig {
   trigger: RecipeTrigger;
   hide_on_success: boolean;
   include_context: boolean;
+  unattended?: boolean;
   max_concurrent?: number;
   enabled: boolean;
 }
@@ -44,6 +45,7 @@ export function flowConfigFromFields(input: {
   write_back_thread_id?: string | null;
   hide_on_success: boolean;
   include_context: boolean;
+  unattended?: boolean;
   max_concurrent?: number | null;
   enabled: boolean;
 }): FlowWireConfig {
@@ -72,6 +74,7 @@ export function flowConfigFromFields(input: {
     trigger: input.trigger,
     hide_on_success: input.hide_on_success,
     include_context: input.include_context,
+    unattended: input.unattended !== false,
     ...(input.max_concurrent ? { max_concurrent: input.max_concurrent } : {}),
     enabled: input.enabled,
   };
@@ -86,6 +89,7 @@ export function fieldsFromFlowConfig(config: FlowWireConfig): {
   write_back_thread_id?: string;
   hide_on_success: boolean;
   include_context: boolean;
+  unattended: boolean;
   max_concurrent?: number;
   enabled: boolean;
 } {
@@ -103,6 +107,7 @@ export function fieldsFromFlowConfig(config: FlowWireConfig): {
     ...(reply && reply.thread !== "origin" ? { write_back_thread_id: reply.thread } : {}),
     hide_on_success: config.hide_on_success,
     include_context: config.include_context,
+    unattended: config.unattended !== false,
     ...(config.max_concurrent ? { max_concurrent: config.max_concurrent } : {}),
     enabled: config.enabled,
   };

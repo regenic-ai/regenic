@@ -171,6 +171,48 @@ describe("work tick queries", () => {
     store.close();
   });
 
+  it("does not fall back to an older Agent while a newer open job is foreground", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-work-tick-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const store = new SqliteAuthorityStore(path);
+    const db = new Database(path);
+    seedWorkItem(db, {
+      ...item("old-work", "waiting_human", "old"),
+      created_at: "2026-08-01T00:00:00.000Z",
+    });
+    seedWorkItem(db, {
+      ...item("new-work", "open", "new"),
+      created_at: "2026-08-02T00:00:00.000Z",
+    });
+    seedWorkRun(db, {
+      id: "run-old",
+      work_item_id: "old-work",
+      agent_thread_id: "dsh:old",
+      status: "waiting_human",
+      updated_at: "2026-08-01T00:00:00.000Z",
+    });
+    db.prepare("UPDATE work_items SET current_run_id = ? WHERE id = ?").run("run-old", "old-work");
+    db.close();
+    assert.deepEqual(await store.listBoundPromptThreads("local-owner"), []);
+    const update = new Database(path);
+    seedWorkRun(update, {
+      id: "run-new",
+      work_item_id: "new-work",
+      agent_thread_id: "dsh:new",
+      status: "waiting_human",
+      updated_at: "2026-08-03T00:00:00.000Z",
+    });
+    update.prepare(
+      "UPDATE work_items SET status = 'waiting_human', current_run_id = ? WHERE id = ?",
+    ).run("run-new", "new-work");
+    update.close();
+    assert.deepEqual(await store.listBoundPromptThreads("local-owner"), [
+      { thread_id: "slack:C1", agent_thread_id: "dsh:new" },
+    ]);
+    store.close();
+  });
+
   it("leaves an Agent's own session out of the conversation count", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-work-tick-"));
     roots.push(root);
@@ -197,6 +239,20 @@ describe("work tick queries", () => {
     store.close();
   });
 });
+
+function seedWorkRun(db, value) {
+  db.prepare(`INSERT INTO work_runs (
+    id, org_id, work_item_id, recipe_id, executor_type, agent_thread_id,
+    status, created_at, updated_at, version
+  ) VALUES (?, 'local-owner', ?, 'recipe-1', 'session', ?, ?, ?, ?, 1)`).run(
+    value.id,
+    value.work_item_id,
+    value.agent_thread_id,
+    value.status,
+    value.updated_at,
+    value.updated_at,
+  );
+}
 
 function insertCurrent(db, id, threadId, reasons) {
   const at = "2026-10-13T00:00:00.000Z";

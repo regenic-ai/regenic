@@ -8,8 +8,11 @@ export type PrimaryAction =
   | "open"
   | "fix"
   | "restart"
+  | "restart_remote"
   | "incompatible"
-  | "blocked";
+  | "blocked"
+  | "local_only"
+  | "machine_only";
 
 /** Whole-list fallback, one stale app, or no list at all. */
 export function marketListNotice(
@@ -124,6 +127,48 @@ export function shouldRestartAfterAdd(input: {
   return !input.runtimeReady;
 }
 
+/** A new install that never became live is still installed. */
+export function installNotLiveOutcome(input: {
+  mode: string | null | undefined;
+  restartPending: boolean;
+}): "apply" | "manual" | "installed" | "unavailable" {
+  if (input.mode === "unavailable") return "unavailable";
+  if (input.mode !== "automatic") return "manual";
+  return input.restartPending ? "apply" : "installed";
+}
+
+/** One sentence for the pending-update banner. Unavailable is not a restart hint. */
+export function pluginApplyStatusKey(mode: string | null | undefined):
+  "plugins.applyPrepared" | "plugins.applyUnavailable" | "plugins.remoteRestartHint" {
+  if (mode === "automatic") return "plugins.applyPrepared";
+  if (mode === "unavailable") return "plugins.applyUnavailable";
+  return "plugins.remoteRestartHint";
+}
+
+const APPLY_FAILURES = {
+  "Work is still active. Apply changes after it finishes.": "plugins.applyCancelledWork",
+  "Plugin changes changed during application. Refresh and confirm again.": "plugins.applyFailedChanged",
+  "Plugin application timed out. Check the core before retrying.": "plugins.applyFailedTimeout",
+  "Core did not become ready in time.": "plugins.applyFailedReady",
+  "Core restart did not complete within its recovery budget.": "plugins.applyFailedBudget",
+  "Operation belongs to a different core.": "plugins.applyFailedOtherCore",
+  "The requested plugin configuration could not be loaded.": "plugins.applyFailedConfig",
+} as const;
+
+/** Terminal copy is a product sentence. The operation id is the reference, not the server text. */
+export function applyOutcomeMessageKey(operation: { phase: string; error?: string | null }):
+  "plugins.applyRolledBack" | "plugins.applyCancelled" | "plugins.applyCancelledWork" | "plugins.applyFailedChanged"
+  | "plugins.applyFailedTimeout" | "plugins.applyFailedReady" | "plugins.applyFailedBudget"
+  | "plugins.applyFailedOtherCore" | "plugins.applyFailedConfig" | "plugins.actionFailed" {
+  if (operation.phase === "rolled_back") return "plugins.applyRolledBack";
+  const specific = operation.error && operation.error in APPLY_FAILURES
+    ? APPLY_FAILURES[operation.error as keyof typeof APPLY_FAILURES]
+    : undefined;
+  if (operation.phase === "cancelled") return specific ?? "plugins.applyCancelled";
+  if (operation.phase === "failed") return specific ?? "plugins.actionFailed";
+  return "plugins.actionFailed";
+}
+
 export function isDevLinked(source?: {
   type?: string;
   mode?: string;
@@ -166,17 +211,27 @@ export function primaryAction(input: {
   enabled: boolean;
   compatible: boolean;
   blocked?: string | null;
+  /** App pages open only on a kernel running on this computer. */
+  localOnly?: boolean;
+  machineOnly?: boolean;
   busy?: boolean;
   restartPending?: boolean;
+  restartRemote?: boolean;
   runtimeFailed?: boolean;
   needsSetup?: boolean;
   needsAttention?: boolean;
 }): PrimaryAction {
   if (input.busy) return "adding";
-  if (input.blocked) return "blocked";
+  // Directory restrictions cover installation; existing connectors can still be configured and enabled.
+  if (input.blocked && (!input.machineOnly || !input.added || input.localOnly)) {
+    return input.localOnly ? "local_only" : input.machineOnly ? "machine_only" : "blocked";
+  }
   if (!input.compatible) return "incompatible";
   if (!input.added) return "add";
-  if (input.restartPending) return "restart";
+  if (input.restartPending) {
+    if (!input.enabled) return "fix";
+    return input.restartRemote ? "restart_remote" : "restart";
+  }
   if (!input.enabled || input.runtimeFailed || input.needsAttention) return "fix";
   if (input.needsSetup) return "setup";
   return "open";
@@ -244,4 +299,9 @@ export function localizedReleaseSummaries(
     const line = localizedAppText(release.summaries, locale);
     return line ? [line] : [];
   });
+}
+
+/** Only a desktop-owned local kernel can be restarted by this desktop. */
+export function canRestartPluginKernel(deployment?: string, desktopMode?: string): boolean {
+  return deployment === "local" && desktopMode === "local";
 }

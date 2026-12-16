@@ -752,6 +752,22 @@ describe("work start checkpoint planning", () => {
 });
 
 describe("work observation transitions", () => {
+  it("merges partial question observations and clears on a complete empty snapshot", () => {
+    const input = fixture();
+    const prompt = (id) => ({ prompt_id: id, presentation: "choice", questions: [] });
+    input.run.status = input.item.status = input.handle.status = "waiting_human";
+    input.run.prompts = [prompt("first")];
+    input.handle.prompt_updates = [prompt("second")];
+    const partial = planWorkObservation(input);
+    assert.deepEqual(partial.run.prompts, [prompt("first"), prompt("second")]);
+    assert.equal(partial.changed, true);
+    const complete = planWorkObservation({
+      ...input, run: partial.run, handle: { ...input.handle, prompts: [] },
+    });
+    assert.equal(complete.run.prompts, undefined);
+    assert.equal(complete.changed, true);
+  });
+
   it("keeps the executor configuration immutable for a run", () => {
     const { run } = fixture();
     run.executor_config = { prompt: "Original", limits: { retries: 2 } };
@@ -1033,6 +1049,32 @@ describe("work observation transitions", () => {
       kind: "enqueue",
       payload: { summary: "请今天补上。", content: undefined },
     });
+    input.run.reply_protocol = false;
+    input.handle.result = { summary: "QUIET\n\nNOTE\n已经提交，不需要催。" };
+    assert.deepEqual(planWorkObservation(input).delivery, {
+      kind: "enqueue",
+      payload: { summary: "QUIET\n\nNOTE\n已经提交，不需要催。", content: undefined },
+    });
+    input.handle.result = { summary: "HOLD\n需要你决定。" };
+    const freeHold = planWorkObservation(input);
+    assert.deepEqual(freeHold.delivery, {
+      kind: "enqueue",
+      payload: { summary: "HOLD\n需要你决定。", content: undefined },
+    });
+    assert.equal(automaticWorkCompletionReady(
+      { ...input.item, status: "done", head_event_id: "event-1", current_run_id: input.run.id },
+      {
+        ...freeHold.run,
+        status: "completed",
+        external_run_id: "external-1",
+        completion_policy_version: 1,
+        write_back_required: true,
+        reply_protocol: false,
+        result: { summary: "QUIET\n已经提交。" },
+      },
+      null,
+    ), false);
+    delete input.run.reply_protocol;
     input.handle.result = { summary: "方方，表已经交了。\n\nNOTE\n内部口径" };
     assert.deepEqual(planWorkObservation(input).delivery, {
       kind: "enqueue",

@@ -17,7 +17,8 @@ export const DSH_LIVE_BUFFER_MAX = 200;
 /** Mux frames that mean wait(2) should fire for this inferior. */
 export function dshMuxFrameWaits(frame: Record<string, unknown>): boolean {
   const type = typeof frame.type === "string" ? frame.type : "";
-  if (type === "question/requested" || type === "approval/requested") {
+  if (type === "question/requested" || type === "approval/requested" ||
+      type === "question/resolved" || type === "approval/resolved" || type === "session/subscribed") {
     return true;
   }
   if (type !== "session/event") {

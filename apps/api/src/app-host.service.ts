@@ -79,14 +79,14 @@ export class AppHostService implements OnModuleDestroy {
   }
 
   stopBackground(): void {
-    this.onModuleDestroy();
+    void this.onModuleDestroy().catch((error) => console.error("App host shutdown failed", error));
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     const host = this.host;
     this.host = null;
     if (host) {
-      void host.stop();
+      await host.stop();
     }
   }
 }

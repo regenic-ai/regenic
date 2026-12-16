@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 103;
+export const LATEST_SCHEMA_VERSION = 106;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -147,6 +147,32 @@ export const OUTBOUND_REJECTION_MIGRATION_SQL = `
   DROP TABLE outbound_attempts;
   ALTER TABLE outbound_attempts_next RENAME TO outbound_attempts;
   CREATE INDEX outbound_attempts_event_idx ON outbound_attempts (event_id);
+`;
+
+export const RECIPE_UNATTENDED_COLUMN_SQL = `
+  ALTER TABLE recipes ADD COLUMN unattended INTEGER NOT NULL DEFAULT 1
+    CHECK (unattended IN (0, 1))
+`;
+
+export const RUN_PROMPTS_COLUMN_SQL = `
+  ALTER TABLE work_runs ADD COLUMN prompts_json TEXT
+    CHECK (prompts_json IS NULL OR json_valid(prompts_json))
+`;
+
+const AGGREGATE_FACT_CACHE_SQL = `
+  CREATE TABLE IF NOT EXISTS aggregate_fact_cache (
+    org_id TEXT NOT NULL,
+    spec_hash TEXT NOT NULL,
+    extractor_version TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    facts_json TEXT NOT NULL CHECK (json_valid(facts_json)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (org_id, spec_hash, extractor_version, event_id)
+  );
+  CREATE INDEX IF NOT EXISTS aggregate_fact_cache_event_idx
+    ON aggregate_fact_cache (org_id, event_id);
 `;
 
 export const MIGRATIONS = [
@@ -1626,21 +1652,7 @@ export const MIGRATIONS = [
   },
   {
     version: 81,
-    sql: `
-      CREATE TABLE IF NOT EXISTS aggregate_fact_cache (
-        org_id TEXT NOT NULL,
-        spec_hash TEXT NOT NULL,
-        extractor_version TEXT NOT NULL,
-        event_id TEXT NOT NULL,
-        content_hash TEXT NOT NULL,
-        facts_json TEXT NOT NULL CHECK (json_valid(facts_json)),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (org_id, spec_hash, extractor_version, event_id)
-      );
-      CREATE INDEX IF NOT EXISTS aggregate_fact_cache_event_idx
-        ON aggregate_fact_cache (org_id, event_id);
-    `,
+    sql: AGGREGATE_FACT_CACHE_SQL,
   },
   {
     version: 82,
@@ -2369,5 +2381,23 @@ export const MIGRATIONS = [
       ALTER TABLE connector_installations ADD COLUMN plugin_mark TEXT
         CHECK (plugin_mark IS NULL OR plugin_mark = '插件缺失');
     `,
+  },
+  {
+    version: 104,
+    sql: `${RECIPE_UNATTENDED_COLUMN_SQL}; ${RUN_PROMPTS_COLUMN_SQL};`,
+  },
+  {
+    version: 105,
+    sql: `
+      ALTER TABLE work_runs ADD COLUMN reply_protocol INTEGER
+        CHECK (reply_protocol IS NULL OR reply_protocol IN (0, 1));
+    `,
+  },
+  {
+    // Some local databases were already past version 81 when this table was
+    // added, so they never created it. Clear local data then fails with
+    // "no such table: aggregate_fact_cache".
+    version: 106,
+    sql: AGGREGATE_FACT_CACHE_SQL,
   },
 ] as const;

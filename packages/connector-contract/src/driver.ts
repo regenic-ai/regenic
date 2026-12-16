@@ -746,6 +746,8 @@ export interface ChannelDriver
     host: ConnectorHost,
     env: NodeJS.ProcessEnv,
   ): Promise<ThreadPrompt[]>;
+  /** Returns undefined until the connector has a complete snapshot. */
+  promptSnapshot?(installation: ConnectorInstallation, thread: ConversationThread): readonly ThreadPrompt[] | { questions_empty: true } | undefined;
   answerPrompt?(
     installation: ConnectorInstallation,
     thread: ConversationThread,

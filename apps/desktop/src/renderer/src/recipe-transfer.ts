@@ -21,6 +21,7 @@ export interface RecipeTransferItem {
   write_back_thread_id?: string;
   hide_on_success: boolean;
   include_context: boolean;
+  unattended: boolean;
   max_concurrent?: number | null;
   enabled: boolean;
 }
@@ -54,6 +55,7 @@ export function recipeToTransferItem(recipe: RecipeView): RecipeTransferItem {
     ...(recipe.write_back_thread_id ? { write_back_thread_id: recipe.write_back_thread_id } : {}),
     hide_on_success: recipe.hide_on_success === true,
     include_context: recipe.include_context,
+    unattended: recipe.unattended !== false,
     max_concurrent: recipe.max_concurrent ?? null,
     enabled: recipe.enabled,
   };
@@ -326,6 +328,9 @@ function parseFlowItem(value: unknown): RecipeTransferItem | null {
   if (!match || !trigger || typeof config.hide_on_success !== "boolean" || typeof config.include_context !== "boolean") {
     return null;
   }
+  if (config.unattended !== undefined && typeof config.unattended !== "boolean") {
+    return null;
+  }
   const destination = config.destination;
   if (destination !== undefined) {
     if (
@@ -367,6 +372,7 @@ function parseFlowItem(value: unknown): RecipeTransferItem | null {
     ...(reply && reply.thread !== "origin" ? { write_back_thread_id: String(reply.thread).trim() } : {}),
     hide_on_success: config.hide_on_success,
     include_context: config.include_context,
+    unattended: config.unattended !== false,
     max_concurrent: max,
     enabled: config.enabled !== false,
   };

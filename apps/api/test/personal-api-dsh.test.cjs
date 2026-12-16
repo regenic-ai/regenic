@@ -471,10 +471,53 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
           answers: [{ id: "go", selected: ["Yes"] }],
         }),
       });
-      assert.equal(slackPrompt.status, 501);
+      assert.equal(slackPrompt.status, 404);
     } finally {
       await app.close();
     }
+  });
+
+  it("routes same-ID questions by their displayed owner and rejects ambiguous legacy answers", async () => {
+    const { PersonalInboxService } = require("../dist/personal-inbox.service");
+    const inbox = Object.create(PersonalInboxService.prototype);
+    const sourcePrompt = { prompt_id: "p1", questions: [{ id: "source", prompt: "Source question" }] };
+    const runPrompt = { prompt_id: "p1", questions: [{ id: "run", prompt: "Run question" }] };
+    const authority = {
+      listInstallations: async () => [],
+      getWorkItemByThread: async () => ({ id: "item" }),
+      getActiveWorkRun: async () => ({ id: "run-1", prompts: [runPrompt] }),
+    };
+    const routed = [];
+    inbox.runtime = { orgId: () => "org", requireHost: () => ({ get: () => authority }) };
+    inbox.drivers = {
+      listPrompts: async () => [sourcePrompt],
+      answerPrompt: async (_installations, _thread, answer) => {
+        routed.push(["source", answer.answers[0].id]);
+        return { accepted: true };
+      },
+    };
+    inbox.work = {
+      afterPrompt: async (_threadId, answer, runId) => {
+        if (!answer) throw new Error("source answer resumed the run");
+        routed.push([runId, answer.answers[0].id]);
+      },
+    };
+    const submit = (prompt_run_id, id) => inbox.answerConversationPrompt({
+      thread_id: "dsh:source", prompt_id: "p1", prompt_run_id,
+      answers: [{ id, selected: ["Yes"] }],
+    });
+    const conflict = { code: "execution_observation_conflict" };
+    await assert.rejects(submit(undefined, "source"), conflict);
+    await assert.rejects(submit("previous-run", "run"), conflict);
+    assert.deepEqual(routed, []);
+    await submit(null, "source");
+    await submit("run-1", "run");
+    assert.deepEqual(routed, [["source", "source"], ["run-1", "run"]]);
+    const { ChannelDriverError } = require("@regenic/domain");
+    inbox.work.afterPrompt = async () => {
+      throw new ChannelDriverError("send_failed", "The question expired", "prompt_expired");
+    };
+    await assert.rejects(submit("run-1", "run"), { code: "prompt_expired", httpStatus: 410 });
   });
 
   it("answers a live DSH prompt through respond, not session.prompt", async () => {
@@ -514,6 +557,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       const sess = heads.find((item) => item.thread_id === "dsh:sess-a");
       assert.equal(sess.unread, true);
       assert.equal(sess.prompts[0].prompt_id, promptId);
+      assert.equal(sess.prompts[0].prompt_run_id, null);
 
       const answered = await fetch(`${origin}/v1/me/conversations/prompts`, {
         method: "POST",

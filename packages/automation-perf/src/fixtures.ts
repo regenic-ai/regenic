@@ -15,6 +15,7 @@ export function recipe(id: string, threadId: string, enabled = true): Recipe {
     can_write_back: false,
     hide_on_success: false,
     include_context: false,
+    unattended: true,
     enabled,
     created_at: NOW,
     updated_at: NOW,

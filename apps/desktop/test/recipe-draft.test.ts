@@ -109,6 +109,15 @@ describe("recipe draft", () => {
     assert.equal(draftFromRecipe(rule).include_context, false);
   });
 
+  it("defaults new automations to unattended and keeps a saved off switch", () => {
+    assert.equal(emptyDraft().unattended, true);
+    assert.equal(draftFromRecipe(rule).unattended, true);
+    assert.equal(draftFromRecipe({ ...rule, unattended: false }).unattended, false);
+    const legacy = { ...rule };
+    delete legacy.unattended;
+    assert.equal(draftFromRecipe(legacy).unattended, true);
+  });
+
   it("defaults new rules to keeping conversations visible and does not invent hiding", () => {
     assert.equal(emptyDraft().hide_on_success, false);
     assert.equal(draftFromRecipe(rule).hide_on_success, false);

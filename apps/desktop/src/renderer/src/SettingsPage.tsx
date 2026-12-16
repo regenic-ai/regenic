@@ -11,7 +11,7 @@ import {
   pickDataDirectory,
   resolveSourceRetention,
 } from "./api";
-import { isMessageKey, type MessageKey } from "../../shared/messages.ts";
+import { isMessageKey, messageKeyInError, type MessageKey } from "../../shared/messages.ts";
 import { SemanticSettings } from "./SemanticSettings";
 import { SyncSettings } from "./SyncSettings";
 import { DatabaseSettings } from "./DatabaseSettings";
@@ -84,6 +84,7 @@ export function SettingsPage({
   const [activeOrigin, setActiveOrigin] = useState(currentApiOrigin());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [kernelNotice, setKernelNotice] = useState<string | null>(null);
   const [store, setStore] = useState<StoreView | null>(null);
   const [storeBusy, setStoreBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -229,6 +230,7 @@ export function SettingsPage({
   const apply = async () => {
     setBusy(true);
     setError(null);
+    setKernelNotice(null);
     const previousOrigin = currentApiOrigin();
     try {
       const settings = await applyKernelSettings({
@@ -254,8 +256,20 @@ export function SettingsPage({
       } else {
         await onChanged();
       }
+      if (settings.mode === "local" && settings.databaseDriver !== "postgres") {
+        try {
+          const runtime = await window.regenic?.getSemanticRuntime?.();
+          if (runtime?.enabled && !runtime.installed) {
+            setKernelNotice(t("settings.semanticNeedsInstall"));
+          }
+        } catch {
+          // The kernel switch already succeeded. The semantic card reports its own status.
+        }
+      }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("settings.applyError"));
+      const message = caught instanceof Error ? caught.message : "";
+      const key = messageKeyInError(message);
+      setError(key ? t(key) : message || t("settings.applyError"));
     } finally {
       setBusy(false);
     }
@@ -571,7 +585,7 @@ export function SettingsPage({
                   type="button"
                   className={`choice${mode === "local" ? " active" : ""}`}
                   aria-describedby="settings-local-hint"
-                  onClick={() => setMode("local")}
+                  onClick={() => { setMode("local"); setKernelNotice(null); }}
                 >
                   <span className="choice-mark" />
                   <span><strong>{t("settings.local")}</strong></span>
@@ -583,7 +597,7 @@ export function SettingsPage({
                   type="button"
                   className={`choice${mode === "custom" ? " active" : ""}`}
                   aria-describedby="settings-custom-hint"
-                  onClick={() => setMode("custom")}
+                  onClick={() => { setMode("custom"); setKernelNotice(null); }}
                 >
                   <span className="choice-mark" />
                   <span><strong>{t("settings.custom")}</strong></span>
@@ -622,6 +636,7 @@ export function SettingsPage({
                 {t("settings.customUnused", { origin: activeOrigin })}
               </p>
             ) : null}
+            {kernelNotice ? <p className="action-hint" role="status">{kernelNotice}</p> : null}
             <div className="settings-footer">
               {error ? <span className="action-error">{error}</span> : <span />}
               <span className="install-actions">

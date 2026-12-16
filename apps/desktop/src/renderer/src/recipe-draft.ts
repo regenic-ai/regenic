@@ -201,6 +201,7 @@ export interface RecipeDraft {
   write_back_thread_id: string;
   hide_on_success: boolean;
   include_context: boolean;
+  unattended: boolean;
   max_concurrent: string;
   enabled: boolean;
 }
@@ -236,6 +237,7 @@ export function emptyDraft(executorType = ""): RecipeDraft {
     write_back_thread_id: "",
     hide_on_success: false,
     include_context: true,
+    unattended: true,
     max_concurrent: "",
     enabled: true,
   };
@@ -401,6 +403,7 @@ export function draftFromRecipe(
     write_back_thread_id: recipe.write_back_thread_id ?? "",
     hide_on_success: recipe.hide_on_success === true,
     include_context: recipe.include_context,
+    unattended: recipe.unattended !== false,
     max_concurrent:
       recipe.max_concurrent && recipe.max_concurrent > 0
         ? String(recipe.max_concurrent)
@@ -729,6 +732,7 @@ export function recipeToggleInput(recipe: RecipeView) {
     write_back_thread_id: recipe.write_back_thread_id ?? null,
     hide_on_success: recipe.hide_on_success === true,
     include_context: recipe.include_context,
+    unattended: recipe.unattended !== false,
     max_concurrent: recipe.max_concurrent ?? null,
     enabled: !recipe.enabled,
   };

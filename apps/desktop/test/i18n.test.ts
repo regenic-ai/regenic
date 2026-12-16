@@ -13,7 +13,7 @@ import {
   preferredLocale,
   resolveLocale,
 } from "../src/shared/locale.ts";
-import { translate } from "../src/shared/messages.ts";
+import { messageKeyInError, translate } from "../src/shared/messages.ts";
 
 describe("desktop locale", () => {
   it("defaults unknown values to English", () => {
@@ -21,6 +21,14 @@ describe("desktop locale", () => {
     assert.equal(parseLocale("fr"), "en");
     assert.equal(parseLocale("zh"), "zh");
     assert.equal(DEFAULT_LOCALE, "en");
+  });
+
+  it("translates a semantic install failure wrapped by Electron IPC", () => {
+    const wrapped = "Error invoking remote method 'regenic:set-kernel-settings': Error: semantic.installFirst";
+    assert.equal(messageKeyInError(wrapped), "semantic.installFirst");
+    assert.equal(messageKeyInError("semantic.installFirst"), "semantic.installFirst");
+    assert.equal(messageKeyInError("kernel refused the connection"), undefined);
+    assert.equal(translate("zh", "settings.semanticNeedsInstall"), "已切换到本机。语义模型下载安装后，语义检索才会可用。");
   });
 
   it("keeps language-option copy on the selected catalog", () => {
@@ -50,6 +58,8 @@ describe("desktop locale", () => {
     assert.equal(translate("en", "recipes.prompt"), "Prompt");
     assert.equal(translate("zh", "recipes.includeContextCheck"), "带上上下文");
     assert.equal(translate("en", "recipes.includeContextCheck"), "Include conversation context");
+    assert.equal(translate("zh", "recipes.unattendedCheck"), "无人值守完成");
+    assert.equal(translate("en", "recipes.unattendedCheck"), "Finish unattended");
     assert.equal(translate("zh", "recipes.maxConcurrent"), "同时处理");
     assert.equal(translate("en", "recipes.maxConcurrentUnlimited"), "No limit");
     assert.equal(translate("zh", "recipes.triggerPull"), "定时查看");

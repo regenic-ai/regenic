@@ -637,7 +637,7 @@ export function parseRespondReceipt(body: unknown): {
   if (body.accepted === false) {
     return {
       accepted: false,
-      reason: typeof body.reason === "string" ? body.reason : "not-pending",
+      ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
     };
   }
   throw new DshApiError("DSH respond receipt is invalid");

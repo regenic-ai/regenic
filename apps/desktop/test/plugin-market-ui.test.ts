@@ -5,6 +5,7 @@ import {
   connectionReady,
   directSetupType,
   fixKind,
+  canRestartPluginKernel,
   friendlyActionError,
   hasMarketUpdate,
   marketListNotice,
@@ -16,6 +17,9 @@ import {
   localizedAppText,
   pickSetupFields,
   primaryAction,
+  applyOutcomeMessageKey,
+  installNotLiveOutcome,
+  pluginApplyStatusKey,
   shouldRestartAfterAdd,
   showAppInTab,
   waitUntil,
@@ -94,6 +98,41 @@ describe("connection readiness", () => {
 describe("primaryAction", () => {
   it("is add until the app is present", () => {
     assert.equal(primaryAction({ added: false, enabled: false, compatible: true }), "add");
+  });
+
+  it("keeps a remote connector installable and explains a page that only opens locally", () => {
+    assert.equal(primaryAction({
+      added: false,
+      enabled: false,
+      compatible: true,
+      blocked: null,
+      localOnly: false,
+    }), "add");
+    assert.equal(primaryAction({
+      added: false,
+      enabled: false,
+      compatible: true,
+      blocked: "这个应用要打开页面",
+      localOnly: true,
+    }), "local_only");
+    assert.equal(primaryAction({
+      added: true,
+      enabled: true,
+      compatible: true,
+      blocked: "这个应用要打开页面",
+      localOnly: true,
+      needsSetup: true,
+    }), "local_only");
+  });
+
+  it("explains server directory sources before an install or update", () => {
+    const directory = { compatible: true, blocked: "Run folder actions on the core", machineOnly: true };
+    assert.equal(primaryAction({ ...directory, added: false, enabled: false }), "machine_only");
+    assert.equal(primaryAction({ ...directory, added: true, enabled: true }), "open");
+    assert.equal(primaryAction({ ...directory, added: true, enabled: true, needsSetup: true }), "setup");
+    assert.equal(primaryAction({ ...directory, added: true, enabled: false }), "fix");
+    assert.equal(primaryAction({ added: false, enabled: false, compatible: true,
+      blocked: null, machineOnly: true }), "add");
   });
 
   it("asks for setup when a connector has no account yet", () => {
@@ -225,6 +264,27 @@ describe("shouldRestartAfterAdd", () => {
   });
 });
 
+describe("installNotLiveOutcome", () => {
+  it("keeps a successful install off the add-failed path", () => {
+    assert.equal(installNotLiveOutcome({ mode: "manual", restartPending: false }), "manual");
+    assert.equal(installNotLiveOutcome({ mode: "unavailable", restartPending: true }), "unavailable");
+    assert.equal(installNotLiveOutcome({ mode: "automatic", restartPending: true }), "apply");
+    assert.equal(installNotLiveOutcome({ mode: "automatic", restartPending: false }), "installed");
+  });
+});
+
+describe("plugin apply copy", () => {
+  it("uses one status sentence and keeps server text out of the headline", () => {
+    assert.equal(pluginApplyStatusKey("automatic"), "plugins.applyPrepared");
+    assert.equal(pluginApplyStatusKey("unavailable"), "plugins.applyUnavailable");
+    assert.equal(pluginApplyStatusKey("manual"), "plugins.remoteRestartHint");
+    assert.equal(applyOutcomeMessageKey({ phase: "rolled_back", error: "Update failed; the previous plugin configuration was restored." }), "plugins.applyRolledBack");
+    assert.equal(applyOutcomeMessageKey({ phase: "cancelled", error: "Work is still active. Apply changes after it finishes." }), "plugins.applyCancelledWork");
+    assert.equal(applyOutcomeMessageKey({ phase: "failed", error: "Core restart did not complete within its recovery budget." }), "plugins.applyFailedBudget");
+    assert.equal(applyOutcomeMessageKey({ phase: "failed", error: "something internal" }), "plugins.actionFailed");
+  });
+});
+
 describe("helpers", () => {
   it("treats linked directories as in-development", () => {
     assert.equal(isDevLinked({ type: "directory", mode: "link" }), true);
@@ -263,5 +323,28 @@ describe("friendly copy", () => {
   it("hides kernel errors from the form", () => {
     assert.equal(friendlyActionError("Cannot register plugin with the kernel", "再试一次"), "再试一次");
     assert.equal(friendlyActionError("密码不对", "再试一次"), "密码不对");
+  });
+});
+
+describe("remote plugin restart policy", () => {
+  it("only restarts a desktop-owned local kernel", () => {
+    assert.equal(canRestartPluginKernel("local", "local"), true);
+    assert.equal(canRestartPluginKernel("server", "local"), false);
+    assert.equal(canRestartPluginKernel("server", "custom"), false);
+    assert.equal(canRestartPluginKernel("local", "custom"), false);
+    assert.equal(canRestartPluginKernel(undefined, "local"), false);
+  });
+
+  it("shows pending remote changes without offering a local restart", () => {
+    assert.equal(primaryAction({ added: true, enabled: true, compatible: true,
+      restartPending: true, restartRemote: true }), "restart_remote");
+    assert.equal(primaryAction({ added: true, enabled: true, compatible: true,
+      restartPending: true, restartRemote: false }), "restart");
+  });
+
+  it("keeps a disabled remote connector enableable while restart is pending", () => {
+    assert.equal(primaryAction({ added: true, enabled: false, compatible: true,
+      restartPending: true, restartRemote: true }), "fix");
+    assert.equal(fixKind({ enabled: false, restartPending: false }), "enable");
   });
 });

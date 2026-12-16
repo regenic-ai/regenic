@@ -179,6 +179,13 @@ export class PersonalWorkSupervise {
         409,
       );
     }
+    if (JSON.stringify(freshRun.prompts) !== JSON.stringify(run.prompts)) {
+      throw new PersonalConnectorError(
+        "execution_observation_conflict",
+        "The run questions changed during observation. Read a fresh executor status.",
+        409,
+      );
+    }
     return { item: freshItem, run: freshRun };
   }
 
