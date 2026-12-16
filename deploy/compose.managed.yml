@@ -1,0 +1,26 @@
+# docker compose -f deploy/compose.managed.yml up --build -d
+services:
+  core:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.managed
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      LISTEN_HOST: 0.0.0.0
+      PORT: "3000"
+      REGENIC_KERNEL_MODE: server
+      REGENIC_REPLICAS: "1"
+      REGENIC_PERSONAL_API: "1"
+      REGENIC_PERSONAL_API_KEY: ${REGENIC_PERSONAL_API_KEY:?Set the personal API key before starting}
+      REGENIC_AUTHORITY_DRIVER: sqlite
+      REGENIC_DATABASE: /data/core.sqlite
+      REGENIC_BLOB_ROOT: /data/blobs
+      REGENIC_PLUGIN_DIR: /data/plugins
+    volumes:
+      - core-data:/data
+volumes:
+  core-data:

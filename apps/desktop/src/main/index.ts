@@ -1,3 +1,4 @@
+import { attachPluginKernelControl, pluginApplyBlocksKernelRestart } from "./plugin-kernel-control";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -224,6 +225,11 @@ async function changeSemantic(
   }).finally(() => { semanticJob = undefined; });
 }
 
+async function assertPluginApplyIdle(): Promise<void> {
+  const directory = join(currentDataPaths().dataRoot, "plugins");
+  if (await pluginApplyBlocksKernelRestart(directory)) throw new Error("semantic.pluginApply");
+}
+
 async function saveSemanticStartupSettings(visualEnabled?: boolean, launchSettings?: ReturnType<typeof semanticLaunchSettings>): Promise<void> {
   const preference = loadDesktopPreference(settingsFile());
   const visual = visualEnabled ?? preference.semanticVisualEnabled === true;
@@ -243,6 +249,7 @@ async function saveSemanticStartupSettings(visualEnabled?: boolean, launchSettin
     stopModel: () => managedSemantic().stop(),
     startModel: () => managedSemantic().start(),
     restartKernel: async () => {
+      await assertPluginApplyIdle();
       await stopOwnedSidecarAndWait();
       releaseOwnedStoreLock();
       await startLocalKernel({ forceSpawn: true });
@@ -264,6 +271,7 @@ async function changeSemanticVisual(enabled: boolean): Promise<void> {
   semanticActionError = undefined;
   semanticJob = (async () => {
     if (retrying) {
+      await assertPluginApplyIdle();
       await stopOwnedSidecarAndWait();
       releaseOwnedStoreLock();
       await startLocalKernel({ forceSpawn: true });
@@ -273,6 +281,7 @@ async function changeSemanticVisual(enabled: boolean): Promise<void> {
     if (preference.semanticEnabled && managedSemantic().view(true, true).installed &&
       !managedSemantic().endpoint()) {
       await managedSemantic().start();
+      await assertPluginApplyIdle();
       await stopOwnedSidecarAndWait();
       releaseOwnedStoreLock();
       await startLocalKernel({ forceSpawn: true });
@@ -738,9 +747,11 @@ function spawnSidecar(port: number): ChildProcess {
   personalApiKey = randomBytes(32).toString("base64url");
   const child = spawn(nodeBinary(), [apiEntry], {
     env: sidecarEnv(port, database, blobRoot),
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
   sidecar = child;
+  const pluginControl = attachPluginKernelControl(child, join(currentDataPaths().dataRoot, "plugins"),
+    () => sidecar === child && !quitting && !kernelMutation && !semanticJob, (active) => { kernelMutation = active; });
   lastOwnedSidecarPid = child.pid ?? null;
   if (ownedStoreRoot && lastOwnedSidecarPid) {
     noteStoreLockSidecar(ownedStoreRoot, process.pid, lastOwnedSidecarPid);
@@ -751,7 +762,7 @@ function spawnSidecar(port: number): ChildProcess {
   child.stderr?.on("data", (chunk) => {
     process.stderr.write(`[kernel] ${chunk}`);
   });
-  child.on("exit", (code, signal) => {
+  child.on("exit", async (code, signal) => {
     const unexpected = sidecar === child;
     if (!quitting) {
       process.stderr.write(`[kernel] ${unexpected ? "exited unexpectedly" : "stopped (requested)"} code=${code ?? "null"} signal=${signal ?? "none"}\n`);
@@ -764,7 +775,10 @@ function spawnSidecar(port: number): ChildProcess {
       sidecarStableTimer = null;
     }
     if (sidecarRestartArmed && !quitting) {
+      const restartAllowed = await pluginControl.afterExit();
+      if (sidecar !== null || quitting) return;
       noteKernelLost();
+      if (!restartAllowed) { sidecarRestartArmed = false; return; }
       scheduleSidecarRestart(port);
     }
   });

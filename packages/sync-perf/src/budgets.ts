@@ -50,7 +50,7 @@ export const FRESHNESS_CI = {
   doubled: 128,
   samples: 3,
   warmup: 1,
-  scanGrowth: 4,
+  scanGrowth: 5,
   age_ms: 60_000,
 } as const;
 

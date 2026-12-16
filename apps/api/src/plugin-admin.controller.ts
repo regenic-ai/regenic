@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import {
   BadRequestException,
+  HttpException,
+  Optional,
   Body,
   Controller,
   ForbiddenException,
@@ -17,12 +19,17 @@ import {
 import type { Request } from "express";
 import {
   authorizePluginWrite,
+  installRestartRequired,
+  readManifest,
   cliCredential,
   pluginAccessError,
   pluginWriteDeniedMessage,
   pluginWriteIsRemote,
   type PluginWriteScope,
 } from "@regenic/plugin-manager";
+import { PluginLoadBaseline } from "./plugin-load-baseline";
+import { PluginApplyService } from "./plugin-apply.service";
+import { PluginApplyError } from "./plugin-apply-journal";
 import { PersonalApiKeyService } from "./personal-api-key.service";
 import { PersonalApiGuard } from "./personal-api.guard";
 import { PersonalPluginService } from "./personal-plugin.service";
@@ -86,12 +93,14 @@ export class PluginStateController {
     private readonly plugins: PersonalPluginService,
     @Inject(PluginMarketService)
     private readonly market: PluginMarketService,
+    @Optional() @Inject(PluginApplyService) private readonly applyService?: PluginApplyService,
   ) {}
 
   @Get("plugins/state")
-  state(@Headers() headers: HeaderMap, @Headers("host") host?: string) {
+  async state(@Headers() headers: HeaderMap, @Headers("host") host?: string) {
     proxied(this.plugins, headers, host);
-    return this.market.state();
+    const state = await this.market.state();
+    return { ...state, ...await this.applyService?.state() };
   }
 
   @Get("plugins/catalog")
@@ -121,6 +130,8 @@ export class PluginAdminController {
     private readonly plugins: PersonalPluginService,
     @Inject(PluginMarketService)
     private readonly market: PluginMarketService,
+    @Optional() @Inject(PluginApplyService) private readonly applyService?: PluginApplyService,
+    @Optional() @Inject(PluginLoadBaseline) private readonly baseline?: PluginLoadBaseline,
   ) {}
 
   @Post("install")
@@ -148,7 +159,12 @@ export class PluginAdminController {
     await this.writeGate(request, headers, "machine", host);
     const source = requiredString(body?.path, "invalid_path", "A directory path is required.");
     const mode = body?.mode === "link" ? "link" : "copy";
-    return this.plugins.installDirectory(source, mode);
+    const entry = await this.plugins.installDirectory(source, mode);
+    const manifest = await readManifest(source);
+    if (!installRestartRequired(entry, this.plugins.runtime(manifest.id, entry.aliases))) {
+      this.baseline?.noteHotApplied(manifest.id, entry);
+    }
+    return entry;
   }
 
   @Post("check-updates")
@@ -239,6 +255,37 @@ export class PluginAdminController {
   ) {
     await this.writeGate(request, headers, "package", host);
     return this.market.setEnabled(decodeURIComponent(id), body?.enabled !== false);
+  }
+
+  @Post("apply")
+  @HttpCode(202)
+  async applyChanges(
+    @Req() request: Request, @Headers() headers: HeaderMap,
+    @Body() body: { expected_revision?: unknown; idempotency_key?: unknown } | undefined,
+  ) {
+    await this.writeGate(request, headers, "package", headerValue(headers, "host"));
+    const key = requiredString(body?.idempotency_key, "invalid_operation", "An operation key is required.");
+    const revision = requiredString(body?.expected_revision, "invalid_revision", "A plugin revision is required.");
+    if (key.length > 128 || revision.length !== 64) throw new BadRequestException("Invalid application request.");
+    try {
+      if (!this.applyService) throw new PluginApplyError("plugin_apply_unavailable", "Plugin application is unavailable.", 503);
+      return await this.applyService.accept(key, revision);
+    } catch (error) {
+      if (error instanceof PluginApplyError) throw new HttpException({ error: { code: error.code, message: error.message } }, error.status);
+      throw error;
+    }
+  }
+
+  @Get("operations/:id")
+  async operation(@Req() request: Request, @Headers() headers: HeaderMap, @Param("id") id: string) {
+    await this.writeGate(request, headers, "package", headerValue(headers, "host"));
+    try {
+      if (!this.applyService) throw new PluginApplyError("plugin_apply_unavailable", "Plugin application is unavailable.", 503);
+      return await this.applyService.operation(id);
+    } catch (error) {
+      if (error instanceof PluginApplyError) throw new HttpException({ error: { code: error.code, message: error.message } }, error.status);
+      throw error;
+    }
   }
 
   private writeGate(

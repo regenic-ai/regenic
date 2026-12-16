@@ -354,12 +354,16 @@ export class PersonalPluginService implements OnModuleDestroy {
     this.started = false;
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     this.stopBackground();
     const managed = this.managed;
     this.managed = undefined;
     if (managed) {
-      void managed.requestStop("ready").finally(() => managed.close());
+      try {
+        await managed.requestStop("ready");
+      } finally {
+        await managed.close();
+      }
     }
   }
 

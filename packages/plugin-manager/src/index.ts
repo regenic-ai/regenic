@@ -114,3 +114,27 @@ export {
   connectorTrafficAllowed,
   pluginScheduleAllowed,
 } from "./plugin-pause";
+
+export {
+  PluginApplyJournal,
+  PluginApplyError,
+  APPLY_BUDGET_ERROR,
+  acceptKernelHandover,
+  applyDeadline,
+  applyTiming,
+  atomicApplyJson,
+  claimKernelSpawn,
+  kernelExitContinues,
+  terminalApply,
+  type PluginApplyOperation,
+  type PluginApplyPatch,
+  type KernelSpawnDecision,
+  type ApplyPhase,
+} from "./apply";
+export {
+  changedPlugins,
+  pluginRevision,
+  pluginSnapshot,
+  type PluginSnapshot,
+  type PluginSnapshotEntry,
+} from "./apply-snapshot";

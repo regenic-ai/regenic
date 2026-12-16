@@ -325,10 +325,10 @@ export class PersonalWorkService implements OnModuleDestroy {
     this.stopBackground();
   }
 
-  async pauseForMaintenance(): Promise<void> {
+  async pauseForMaintenance(timeoutMs = 10_000): Promise<void> {
     this.maintenanceHold = true;
     try {
-      await this.waitForQuiet();
+      await this.waitForQuiet(timeoutMs);
     } catch (error) {
       this.maintenanceHold = false;
       throw error;
@@ -337,6 +337,17 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   resumeAfterMaintenance(): void {
     this.maintenanceHold = false;
+  }
+
+  /** Human waits are already stored. Wait out executions that a restart would cut off. */
+  async externalExecutionSettled(deadline: number): Promise<boolean> {
+    for (;;) {
+      const running = await this.runtime.requireHost().get("authority")
+        .listWorkItems(this.runtime.orgId(), { statuses: ["running"] });
+      if (running.length === 0) return true;
+      if (Date.now() >= deadline) return false;
+      await delay(50);
+    }
   }
 
   private async waitForQuiet(timeoutMs = 10_000): Promise<void> {

@@ -1,3 +1,6 @@
+import type { PluginApplyOperation } from "../../shared/plugin-apply";
+import { PluginApplyConnectionError } from "../../shared/plugin-apply";
+import { t } from "../../shared/i18n";
 import type {
   AgentContextRead,
   ConversationPrefView,
@@ -139,13 +142,32 @@ export function isKernelNetworkError(error: unknown): boolean {
   );
 }
 
+class PluginMaintenanceError extends Error {
+  constructor() {
+    super(t("plugins.applyMaintenance"));
+    this.name = "PluginMaintenanceError";
+  }
+}
+
 async function kernelFetch(path: string, init?: RequestInit): Promise<Response> {
   try {
-    return await fetch(`${origin()}${path}`, {
+    const response = await fetch(`${origin()}${path}`, {
       ...init,
       signal: init?.signal ?? AbortSignal.timeout(KERNEL_FETCH_MS),
     });
+    if (response.status === 503) {
+      let code = "";
+      try {
+        const payload = await response.clone().json() as { error?: { code?: string } };
+        code = payload?.error?.code ?? "";
+      } catch {
+        code = "";
+      }
+      if (code === "plugin_maintenance") throw new PluginMaintenanceError();
+    }
+    return response;
   } catch (error) {
+    if (error instanceof PluginMaintenanceError) throw error;
     if (isKernelTimeoutError(error)) {
       const wrapped = new Error(`The kernel is still handling this send at ${origin()}`);
       wrapped.name = "KernelTimeoutError";
@@ -655,6 +677,14 @@ export interface ManagedPluginState {
   plugins: Record<string, ManagedPluginEntry>;
   plugin_dir: string | null;
   restart_required: string[];
+  core_id?: string;
+  boot_id?: string;
+  desired_revision?: string;
+  applied_revision?: string;
+  apply_capability?: { mode: "automatic" | "manual" | "unavailable"; controller?: string | null; reason?: string | null };
+  active_operation?: PluginApplyOperation | null;
+  latest_operation?: PluginApplyOperation | null;
+  pending_changes?: Array<{ id: string; from: unknown; to: unknown }>;
 }
 
 export interface CatalogPlugin {
@@ -712,13 +742,14 @@ export interface PluginInstallResult {
   notes: string[];
 }
 
-async function pluginRequest<T>(path: string, body?: unknown): Promise<T> {
+async function pluginRequest<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await kernelFetch(path, body === undefined
-    ? undefined
+    ? { signal }
     : {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
+        signal,
       });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: { message?: string } } | null;
@@ -727,8 +758,8 @@ async function pluginRequest<T>(path: string, body?: unknown): Promise<T> {
   return response.json().catch(() => undefined) as Promise<T>;
 }
 
-export async function fetchPluginState(): Promise<ManagedPluginState> {
-  const body = await pluginRequest<Partial<ManagedPluginState>>("/v1/me/plugins/state");
+export async function fetchPluginState(signal?: AbortSignal): Promise<ManagedPluginState> {
+  const body = await pluginRequest<Partial<ManagedPluginState>>("/v1/me/plugins/state", undefined, signal);
   return {
     available: body.available === true,
     error: typeof body.error === "string" ? body.error : undefined,
@@ -736,6 +767,10 @@ export async function fetchPluginState(): Promise<ManagedPluginState> {
     plugins: body.plugins && typeof body.plugins === "object" ? body.plugins : {},
     plugin_dir: typeof body.plugin_dir === "string" ? body.plugin_dir : null,
     restart_required: Array.isArray(body.restart_required) ? body.restart_required : [],
+    core_id: body.core_id, boot_id: body.boot_id,
+    desired_revision: body.desired_revision, applied_revision: body.applied_revision,
+    apply_capability: body.apply_capability, active_operation: body.active_operation,
+    latest_operation: body.latest_operation, pending_changes: body.pending_changes,
   };
 }
 
@@ -2387,4 +2422,43 @@ export async function setConnectorStatus(
     );
   }
   return body as EngineInstallationView;
+}
+
+export async function applyPluginChanges(revision: string, key: string): Promise<PluginApplyOperation> {
+  try {
+    const response = await kernelFetch("/v1/admin/plugins/apply", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expected_revision: revision, idempotency_key: key }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if ([502, 504].includes(response.status)) throw new PluginApplyConnectionError("Core disconnected during submission.");
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      throw new Error(payload?.error?.message || `plugins ${response.status}`);
+    }
+    return await response.json().catch(() => {
+      throw new PluginApplyConnectionError("Core disconnected during submission.");
+    });
+  } catch (error) {
+    if (isKernelNetworkError(error) || isKernelTimeoutError(error)) {
+      throw new PluginApplyConnectionError("Core disconnected during submission.");
+    }
+    throw error;
+  }
+}
+export async function readPluginApplication(id: string, signal?: AbortSignal): Promise<{ operation: PluginApplyOperation; coreId: string; bootId: string }> {
+  const read = async (path: string) => {
+    let response: Response;
+    const timeout = AbortSignal.timeout(5_000);
+    try { response = await kernelFetch(path, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }); }
+    catch { throw new PluginApplyConnectionError("Core is reconnecting."); }
+    if (response.status === 503 || response.status === 502 || response.status === 504) throw new PluginApplyConnectionError("Core is starting.");
+    if (!response.ok) throw new Error(`Could not read plugin operation (${response.status}). Check the core connection and key.`);
+    try { return await response.json(); }
+    catch { throw new PluginApplyConnectionError("Core disconnected while reading application progress."); }
+  };
+  const operation = await read(`/v1/admin/plugins/operations/${encodeURIComponent(id)}`);
+  const state = await read("/v1/me/plugins/state");
+  return { operation, coreId: state.core_id, bootId: state.boot_id };
 }
