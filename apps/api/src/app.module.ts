@@ -1,4 +1,6 @@
 import { Module } from "@nestjs/common";
+import { APP_INTERCEPTOR } from "@nestjs/core";
+import { PluginMutationInterceptor } from "./plugin-mutation.interceptor";
 import {
   ChannelDriverRegistry,
   LocalExecutorPluginRegistry,
@@ -91,6 +93,7 @@ import { PluginMarketService } from "./plugin-market.service";
     ConnectorMarketService,
     PluginMarketService,
     PluginApplyService,
+    { provide: APP_INTERCEPTOR, useClass: PluginMutationInterceptor },
     PluginApplyRequestGate,
     PluginLoadBaseline,
     { provide: PLUGIN_APPLY_RUNTIME, useClass: PersonalPluginApplyRuntime },

@@ -6,7 +6,6 @@ import {
 } from "@regenic/config";
 import { pluginApplyMiddleware } from "./plugin-apply-middleware";
 import { PluginApplyRequestGate } from "./plugin-apply-request-gate";
-import { PluginApplyService } from "./plugin-apply.service";
 import { AppModule } from "./app.module";
 import { startPersonalBackgroundWork } from "./personal-background";
 
@@ -35,7 +34,7 @@ export async function createHttpApp(
     },
   });
   app.useBodyParser("urlencoded", { limit: JSON_BODY_LIMIT, extended: true });
-  app.use(pluginApplyMiddleware(app.get(PluginApplyRequestGate), app.get(PluginApplyService)));
+  app.use(pluginApplyMiddleware(app.get(PluginApplyRequestGate)));
   return app;
 }
 

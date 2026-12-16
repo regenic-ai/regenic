@@ -92,17 +92,17 @@ export class PluginApplyService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Serialize plugin mutations with operation acceptance. */
-  async withPluginMutation(run: () => Promise<void>): Promise<void> {
+  async withPluginMutation<T>(run: () => Promise<T>): Promise<T> {
     const journal = this.journal;
     if (!journal) return run();
     if (this.journalError) {
       throw new PluginApplyError("plugin_apply_unavailable", "Plugin application metadata requires repair before changing plugins.", 503);
     }
-    await journal.exclusive(async () => {
+    return journal.exclusive(async () => {
       if (await journal.active()) {
         throw new PluginApplyError("plugin_apply_busy", "Wait for the active plugin operation to finish.");
       }
-      await run();
+      return run();
     });
   }
 

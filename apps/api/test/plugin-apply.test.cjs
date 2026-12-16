@@ -6,6 +6,8 @@ const { tmpdir } = require('node:os');
 const { pluginApplyMiddleware } = require('../dist/plugin-apply-middleware');
 const { PluginApplyRequestGate } = require('../dist/plugin-apply-request-gate');
 const { PersonalPluginApplyRuntime } = require('../dist/personal-plugin-apply-runtime');
+const { PluginMutationInterceptor } = require('../dist/plugin-mutation.interceptor');
+const { lastValueFrom, of } = require('rxjs');
 const { PluginLoadBaseline } = require('../dist/plugin-load-baseline');
 const { PluginApplyService } = require('../dist/plugin-apply.service');
 const { pluginSnapshot, pluginRevision } = require('../dist/plugin-apply-journal');
@@ -22,12 +24,15 @@ async function fixture() {
  const adapter=new PersonalPluginApplyRuntime(plugins,runtime,work,connectors,storeMaintenance);
  const requests=new PluginApplyRequestGate();
  const service=new PluginApplyService(adapter,requests,new PluginLoadBaseline());
- const middleware=pluginApplyMiddleware(requests,service);
+ const interceptor=new PluginMutationInterceptor(requests,service);
+ const middleware=pluginApplyMiddleware(requests);
+ const invoke=(path, handler=()=>of(undefined)) => lastValueFrom(interceptor.intercept(
+  {switchToHttp:()=>({getRequest:()=>({method:'POST',path})})}, {handle:handler}));
  if(original===undefined) delete process.env.REGENIC_PLUGIN_DIR;else process.env.REGENIC_PLUGIN_DIR=original;
  await writeFile(join(root,'state.json'),JSON.stringify({plugins:{demo:entry('1')}}));
  await service.onModuleInit();
  service.capability=()=>({mode:'automatic',controller:'runner'});
- return {root,service,middleware,requests,plugins,runtime,work,connectors,storeMaintenance,resumed,close:()=>rm(root,{recursive:true,force:true})};
+ return {root,service,middleware,invoke,requests,plugins,runtime,work,connectors,storeMaintenance,resumed,close:()=>rm(root,{recursive:true,force:true})};
 }
 
 test('a prepared change survives service restart and cold snapshots do not claim activation before verification',async()=>{
@@ -98,9 +103,7 @@ test('an accepted operation locks out plugin writes, but reads remain available'
  const { EventEmitter }=require('node:events');const f=await fixture();try{
   await writeFile(join(f.root,'state.json'),JSON.stringify({plugins:{demo:entry('2')}}));
   await f.service.accept('freeze',(await f.service.state()).desired_revision);
-  const blocked=Object.assign(new EventEmitter(),{status(code){this.code=code;return this;},json(value){this.value=value;}});
-  await f.middleware({method:'POST',path:'/V1/admin/plugins/disable-all/'},blocked,()=>assert.fail('plugin writes frozen'));
-  assert.equal(blocked.code,409);
+  await assert.rejects(f.invoke('/V1/admin/plugins/disable-all/'), error => error.status === 409);
   let read=false;await f.middleware({method:'GET',path:'/v1/me/plugins/state'},new EventEmitter(),()=>{read=true;});assert.equal(read,true);
  }finally{await f.close();}
 });
@@ -113,9 +116,7 @@ test('corrupt optional operation metadata disables plugin writes without taking 
   f.service.capability=PluginApplyService.prototype.capability.bind(f.service);
   assert.equal((await f.service.state()).apply_capability.reason,'apply_journal_unavailable');
   let business=false;await f.middleware({method:'POST',path:'/v1/me/replies'},new EventEmitter(),()=>{business=true;});assert.equal(business,true);
-  const blocked=Object.assign(new EventEmitter(),{status(code){this.code=code;return this;},json(value){this.value=value;}});
-  await f.middleware({method:'POST',path:'/v1/admin/plugins/disable-all'},blocked,()=>assert.fail('corrupt journal must not allow plugin changes'));
-  assert.equal(blocked.code,503);
+  await assert.rejects(f.invoke('/v1/admin/plugins/disable-all'), error => error.status === 503);
  }finally{await f.close();}
 });
 
@@ -140,4 +141,44 @@ test('a failed store-maintenance drain leaves its work and connector holds alone
  } finally {
   await f.close();
  }
+});
+
+test('disconnecting a client does not release a running plugin mutation', async () => {
+ const { from } = require('rxjs');
+ const f = await fixture();
+ try {
+  let complete;
+  const pending = new Promise(resolve => { complete = resolve; });
+  const interceptor = new PluginMutationInterceptor(f.requests, f.service);
+  const mutation = interceptor.intercept(
+   {switchToHttp:()=>({getRequest:()=>({method:'POST',path:'/v1/admin/plugins/disable-all'})})},
+   {handle:()=>from(pending)},
+  ).subscribe();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  mutation.unsubscribe();
+  await writeFile(join(f.root, 'state.json'), JSON.stringify({ plugins: { demo: entry('2') } }));
+  await assert.rejects(
+   f.service.accept('after-disconnect', (await f.service.state()).desired_revision),
+   { code: 'plugin_apply_busy' },
+  );
+  complete('done');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await f.service.accept('after-disconnect', (await f.service.state()).desired_revision)).phase, 'prepared');
+ } finally {
+  await f.close();
+ }
+});
+
+test('plugin shutdown closes managed resources when stop fails', async () => {
+ const { PersonalPluginService } = require('../dist/personal-plugin.service');
+ let closed = false;
+ const service = {
+  stopBackground() {},
+  managed: {
+   requestStop: async () => { throw new Error('stop failed'); },
+   close: async () => { closed = true; },
+  },
+ };
+ await assert.rejects(PersonalPluginService.prototype.onModuleDestroy.call(service), /stop failed/);
+ assert.equal(closed, true);
 });
