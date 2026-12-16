@@ -275,7 +275,7 @@ describe("extraChannelDrivers", () => {
 
 describe("first-party channel plugins", () => {
   it("discovers kernel dependencies that declare regenic.plugin", () => {
-    assert.deepEqual(firstPartyPluginSpecs(), [
+    assert.deepEqual(firstPartyPluginSpecs(join(__dirname, "..", "package.json")), [
       "@regenicapi/dsh-connector",
       "@regenicapi/feishu-connector",
       "@regenicapi/cursor-connector",

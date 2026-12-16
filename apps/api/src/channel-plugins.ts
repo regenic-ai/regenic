@@ -14,12 +14,15 @@ import {
   BUILTIN_CONNECTOR_SPECS,
   builtinDriverBindings,
   builtinExecutorBindings,
+  configureLegacyConnectorResolution,
 } from "@regenic/connector-host";
 import { managedLoadPathsSync } from "@regenic/plugin-manager";
 import { shareHostModules } from "./plugin-host-modules";
 import { resolvePluginDirectory } from "./plugin-directory";
 
 const nodeRequire = createRequire(__filename);
+const KERNEL_PACKAGE_JSON = path.join(__dirname, "..", "package.json");
+configureLegacyConnectorResolution(KERNEL_PACKAGE_JSON);
 const DEFAULT_CATALOG_ORDER = 1_000;
 const MARKET_PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
 const MARKET_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
@@ -173,14 +176,14 @@ export function firstPartyChannelDrivers(env: NodeJS.ProcessEnv = process.env): 
   if (!builtinPluginsEnabled(env)) {
     return [];
   }
-  return firstPartyPlugins().drivers;
+  return firstPartyPlugins(KERNEL_PACKAGE_JSON).drivers;
 }
 
 export function firstPartyTaskExecutors(env: NodeJS.ProcessEnv = process.env): TaskExecutor[] {
   if (!builtinPluginsEnabled(env)) {
     return [];
   }
-  return firstPartyPlugins().executors;
+  return firstPartyPlugins(KERNEL_PACKAGE_JSON).executors;
 }
 
 export function extraChannelDrivers(
@@ -381,10 +384,12 @@ export function firstPartyPlugins(
     }
     for (const spec of BUILTIN_CONNECTOR_SPECS) {
       const driver = driverBySpec.get(spec);
+      const executorsForSpec = executorsBySpec.get(spec) ?? [];
+      const hasBinding = Boolean(driver) || executorsForSpec.length > 0;
       recordInventory(spec, undefined, "first_party", {
-        status: "loaded",
+        status: hasBinding ? "loaded" : "failed",
         drivers: driver ? [driver.connector_type] : [],
-        executors: (executorsBySpec.get(spec) ?? []).flatMap((executor) => {
+        executors: executorsForSpec.flatMap((executor) => {
           const source = executor.catalog().source?.trim();
           return source ? [source] : [];
         }),
@@ -407,10 +412,12 @@ export function firstPartyPluginSpecs(
   const pkg = nodeRequire(kernelPackageJson) as {
     dependencies?: Record<string, string>;
     optionalDependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
   };
   const names = Object.keys({
     ...pkg.dependencies,
     ...pkg.optionalDependencies,
+    ...(process.env.NODE_ENV === "production" ? {} : pkg.devDependencies),
   });
   const found: Array<{ spec: string; order: number }> = [];
   for (const name of names) {
@@ -698,7 +705,7 @@ function collectPlugins(
 }
 
 function kernelPackageJsonPath(): string {
-  return path.join(__dirname, "..", "package.json");
+  return KERNEL_PACKAGE_JSON;
 }
 
 function readPluginPackage(spec: string): PluginPackage | undefined {

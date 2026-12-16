@@ -1,6 +1,8 @@
 import type { ChannelDriver, TaskExecutor } from "@regenic/domain";
 import { createDshHostRpcServices } from "./dsh-host-services";
-import { legacyExport } from "./legacy-connectors";
+import { configureLegacyConnectorResolution, legacyExport } from "./legacy-connectors";
+
+export { configureLegacyConnectorResolution };
 
 export { createDshHostRpcServices };
 
@@ -61,8 +63,18 @@ export function builtinExecutorBindings(): BuiltinExecutorBinding[] {
   });
 }
 
-function dshRpcHandle(...args: unknown[]) {
-  const handle = legacyExport<(...inner: unknown[]) => unknown>(
+function dshRpcHandle(
+  ...args: Parameters<
+    NonNullable<
+      typeof import("@regenicapi/dsh-connector")["handleDshPublicRpc"]
+    >
+  >
+): ReturnType<
+  NonNullable<typeof import("@regenicapi/dsh-connector")["handleDshPublicRpc"]>
+> {
+  const handle = legacyExport<
+    NonNullable<typeof import("@regenicapi/dsh-connector")["handleDshPublicRpc"]>
+  >(
     DSH_SPEC,
     "handleDshPublicRpc",
   );

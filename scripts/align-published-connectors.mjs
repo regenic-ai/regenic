@@ -6,6 +6,10 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 const repo = join(import.meta.dirname, "..");
+const workspaceSdk = join(repo, "packages", "connector-contract", "package.json");
+if (!existsSync(workspaceSdk)) {
+  process.exit(0);
+}
 const pnpmRoot = join(repo, "node_modules", ".pnpm");
 if (!existsSync(pnpmRoot)) {
   process.exit(0);
