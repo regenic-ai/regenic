@@ -227,8 +227,9 @@ export class ConnectorMarketService {
    * Official catalog. A list read returns the newest local document immediately
    * (fresh memory, the last npm snapshot on disk, or the committed seed) and
    * continues one npm round in the background. `refresh` and `wait` join that
-   * round instead of starting a second one. With nothing local, the read waits.
-   * A failed round keeps the last success, then the seed.
+   * round instead of starting a second one. A fresh cache still reports
+   * `refreshing` when a round is already running, and `wait` joins it.
+   * With nothing local, the read waits. A failed round keeps the last success, then the seed.
    */
   private async readOfficialIndex(
     refresh: boolean,
@@ -237,7 +238,18 @@ export class ConnectorMarketService {
     wait: boolean,
   ): Promise<IndexDocumentRead> {
     if (!refresh && this.freshOfficial()) {
-      return { document: this.cachedOfficial(), refreshing: false, freshness: this.freshness, staleIds: [...this.staleIds] };
+      const pending = this.officialJob;
+      if (wait && pending) {
+        const settled = await pending;
+        return { ...settled, refreshing: false };
+      }
+      this.refreshing = pending !== null;
+      return {
+        document: this.cachedOfficial(),
+        refreshing: pending !== null,
+        freshness: this.freshness,
+        staleIds: [...this.staleIds],
+      };
     }
     const local = refresh ? null : await this.localOfficial(env);
     const job = this.startOfficialJob(env, fetchImpl);
@@ -264,7 +276,6 @@ export class ConnectorMarketService {
   private cachedOfficial(): unknown {
     this.freshness = this.cache?.freshness ?? "live";
     this.staleIds = this.cache?.staleIds ?? [];
-    this.refreshing = false;
     this.fetchedUrl = null;
     return this.cache?.document;
   }

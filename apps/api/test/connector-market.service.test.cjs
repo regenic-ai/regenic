@@ -263,6 +263,46 @@ describe("ConnectorMarketService", () => {
     }
   });
 
+  it("reports an in-flight refresh while a fresh cache is still shown", async () => {
+    const root = tempMarket(savedPlugin("@regenic/connector-demo"));
+    const service = new ConnectorMarketService();
+    const env = { REGENIC_REPO_ROOT: root };
+    let release = () => {};
+    const versionOf = (document) => document.plugins[0].versions[0].version;
+    try {
+      await service.getMarket(true, env, async () => jsonResponse(demoPackument("1.0.0")));
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      let calls = 0;
+      const refreshFetch = async () => {
+        calls += 1;
+        await gate;
+        return jsonResponse(demoPackument("2.0.0"));
+      };
+      const refreshing = service.getMarket(true, env, refreshFetch);
+      const fast = await service.readIndexDocument(false, env, refreshFetch);
+      assert.equal(fast.refreshing, true);
+      assert.equal(versionOf(fast.document), "1.0.0");
+      const waited = service.readIndexDocument(false, env, refreshFetch, true);
+      const tooSoon = await Promise.race([
+        waited.then(() => "done", () => "done"),
+        new Promise((resolve) => setTimeout(() => resolve("waiting"), 40)),
+      ]);
+      assert.equal(tooSoon, "waiting");
+      assert.equal(calls, 1);
+      release();
+      await refreshing;
+      const settled = await waited;
+      assert.equal(settled.refreshing, false);
+      assert.equal(versionOf(settled.document), "2.0.0");
+      assert.equal(calls, 1);
+    } finally {
+      release();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("serves the saved seed when npm has never succeeded", async () => {
     const service = new ConnectorMarketService();
     const root = path.resolve(__dirname, "../../..");
