@@ -25,6 +25,8 @@ export interface PluginApplyOperation {
   attempts: number;
   error?: string;
 }
+type OperationChange = Partial<Pick<PluginApplyOperation, "phase" | "error" | "attempts">>;
+
 interface Journal {
   format: 1;
   core_id: string;
@@ -149,45 +151,57 @@ export class PluginApplyJournal {
     return op;
   }
 
-  /** Caller holds exclusive() across target-state reading and acceptance. */
-  async accept(key: string, expected: string, current: PluginSnapshot, before: PluginSnapshot, boot: string): Promise<PluginApplyOperation> {
-    const data = await this.read();
-    const previous = data.operations.find((op) => op.key === key);
-    if (previous) {
-      if (previous.revision !== expected) throw new PluginApplyError("idempotency_conflict", "This operation key was used for different changes.");
-      return previous;
-    }
-    if (data.operations.some((op) => !terminalApply(op.phase))) throw new PluginApplyError("plugin_apply_busy", "An application is already in progress.");
-    if (expected !== pluginRevision(current)) throw new PluginApplyError("plugin_revision_conflict", "Plugin changes have changed. Refresh and confirm them again.");
-    const now = this.now();
-    data.core_id ||= randomUUID();
-    const op: PluginApplyOperation = {
-      id: randomUUID(),
-      key,
-      core_id: data.core_id,
-      boot_id: boot,
-      revision: expected,
-      before,
-      target: current,
-      phase: changedPlugins(before, current).length ? "prepared" : "succeeded",
-      created_at: now,
-      updated_at: now,
-      deadline: now + applyTimeoutMs,
-      attempts: 0,
-    };
-    data.operations.push(op);
-    data.operations = data.operations.slice(-historyLimit);
-    await atomicApplyJson(this.file, data);
-    return op;
+  /** Prepare the desired configuration under the same lock used to record it. */
+  async accept(
+    request: { key: string; expectedRevision: string },
+    prepare: () => Promise<{ target: PluginSnapshot; before: PluginSnapshot; bootId: string }>,
+  ): Promise<PluginApplyOperation> {
+    const { key, expectedRevision } = request;
+    return this.exclusive(async () => {
+      const data = await this.read();
+      const previous = data.operations.find((op) => op.key === key);
+      if (previous) {
+        if (previous.revision !== expectedRevision) throw new PluginApplyError("idempotency_conflict", "This operation key was used for different changes.");
+        return previous;
+      }
+      if (data.operations.some((op) => !terminalApply(op.phase))) throw new PluginApplyError("plugin_apply_busy", "An application is already in progress.");
+      const { target, before, bootId } = await prepare();
+      if (expectedRevision !== pluginRevision(target)) throw new PluginApplyError("plugin_revision_conflict", "Plugin changes have changed. Refresh and confirm them again.");
+      const now = this.now();
+      data.core_id ||= randomUUID();
+      const op: PluginApplyOperation = {
+        id: randomUUID(),
+        key,
+        core_id: data.core_id,
+        boot_id: bootId,
+        revision: expectedRevision,
+        before,
+        target,
+        phase: changedPlugins(before, target).length ? "prepared" : "succeeded",
+        created_at: now,
+        updated_at: now,
+        deadline: now + applyTimeoutMs,
+        attempts: 0,
+      };
+      data.operations.push(op);
+      data.operations = data.operations.slice(-historyLimit);
+      await atomicApplyJson(this.file, data);
+      return op;
+    });
   }
 
-  async update(id: string, change: Partial<Pick<PluginApplyOperation, "phase" | "error" | "attempts">>): Promise<PluginApplyOperation> {
+  /** The function form checks the latest operation and computes its update under the lock. */
+  async update(
+    id: string,
+    change: OperationChange | ((current: Readonly<PluginApplyOperation>) => OperationChange),
+  ): Promise<PluginApplyOperation> {
     return this.exclusive(async () => {
       const data = await this.read();
       const op = data.operations.find((item) => item.id === id);
       if (!op) throw new PluginApplyError("plugin_apply_not_found", "Plugin operation not found.", 404);
+      const next = typeof change === "function" ? change(op) : change;
       if (terminalApply(op.phase)) return op;
-      Object.assign(op, change, { updated_at: this.now() });
+      Object.assign(op, next, { updated_at: this.now() });
       await atomicApplyJson(this.file, data);
       return op;
     });

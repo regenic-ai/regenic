@@ -25,14 +25,15 @@ test('journal recovers active work and deduplicates accepted requests across boo
   const before = pluginSnapshot({ demo: entry('1') });
   const target = pluginSnapshot({ demo: entry('2') });
   const revision = pluginRevision(target);
-  const operation = await first.exclusive(() => first.accept('once', revision, target, before, 'boot-1'));
+  const operation = await first.accept({ key: 'once', expectedRevision: revision }, async () => ({ target, before, bootId: 'boot-1' }));
 
   const second = new PluginApplyJournal(root);
   const accept = (key, expected = revision) =>
-    second.exclusive(() => second.accept(key, expected, target, before, 'boot-2'));
+    second.accept({ key, expectedRevision: expected }, async () => ({ target, before, bootId: 'boot-2' }));
   assert.equal(await second.initialize(), coreId);
   assert.deepEqual(await second.active(), operation);
-  assert.deepEqual(await accept('once'), operation);
+  assert.deepEqual(await second.accept({ key: 'once', expectedRevision: revision }, async () =>
+    assert.fail('a stored acceptance does not prepare again')), operation);
   await assert.rejects(accept('once', 'different'), { code: 'idempotency_conflict' });
   await assert.rejects(accept('another'), { code: 'plugin_apply_busy' });
 
@@ -105,8 +106,9 @@ test('corrupt journals preserve on-disk metadata and fail closed', async (t) => 
   const journal = new PluginApplyJournal(root);
   await journal.initialize();
   const target = pluginSnapshot({ demo: entry('1') });
-  const operation = await journal.exclusive(() =>
-    journal.accept('once', pluginRevision(target), target, {}, 'boot-1'));
+  const operation = await journal.accept({ key: 'once', expectedRevision: pluginRevision(target) }, async () => ({
+    target, before: {}, bootId: 'boot-1',
+  }));
   const tornRecord = { ...operation, target: null };
   for (const invalid of [
     '{broken',
@@ -116,4 +118,28 @@ test('corrupt journals preserve on-disk metadata and fail closed', async (t) => 
     await assert.rejects(journal.initialize());
     assert.equal(await readFile(file, 'utf8'), invalid);
   }
+});
+
+test('acceptance prepares under the journal lock and phase updates inspect current state', async (t) => {
+  const root = await journalDirectory(t);
+  const journal = new PluginApplyJournal(root);
+  const contender = new PluginApplyJournal(root);
+  const target = pluginSnapshot({ demo: entry('1') });
+  const operation = await journal.accept({ key: 'once', expectedRevision: pluginRevision(target) }, async () => {
+    await assert.rejects(contender.exclusive(() => assert.fail('acceptance holds the lock')), {
+      code: 'plugin_apply_busy',
+    });
+    return { target, before: {}, bootId: 'boot-1' };
+  });
+  const transition = (op) => {
+    assert.equal(op.phase, 'prepared');
+    return { phase: 'restarting', attempts: op.attempts + 1 };
+  };
+  const results = await Promise.allSettled([
+    journal.update(operation.id, transition),
+    contender.update(operation.id, transition),
+  ]);
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+  await assert.rejects(contender.update(operation.id, transition));
+  assert.equal((await journal.get(operation.id)).attempts, 1);
 });
