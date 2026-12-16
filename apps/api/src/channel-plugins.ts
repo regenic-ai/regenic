@@ -17,6 +17,7 @@ import {
 } from "@regenic/connector-host";
 import { managedLoadPathsSync } from "@regenic/plugin-manager";
 import { shareHostModules } from "./plugin-host-modules";
+import { resolvePluginDirectory } from "./plugin-directory";
 
 const nodeRequire = createRequire(__filename);
 const DEFAULT_CATALOG_ORDER = 1_000;
@@ -433,25 +434,7 @@ export function resolvePluginSpecs(
   return [...new Set([...explicitPluginSpecs(env), ...pluginDirSpecs(env)])];
 }
 
-export function defaultPluginDirectory(
-  env: NodeJS.ProcessEnv = process.env,
-): string | null {
-  const home = env.HOME?.trim() || env.USERPROFILE?.trim();
-  if (!home) {
-    return null;
-  }
-  return path.join(home, ".regenic", "plugins");
-}
-
-export function resolvePluginDirectory(
-  env: NodeJS.ProcessEnv = process.env,
-): string | null {
-  const explicit = env.REGENIC_PLUGIN_DIR?.trim();
-  if (explicit) {
-    return explicit;
-  }
-  return defaultPluginDirectory(env);
-}
+export { defaultPluginDirectory, resolvePluginDirectory } from "./plugin-directory";
 
 export function ensurePluginDirectory(
   env: NodeJS.ProcessEnv = process.env,

@@ -1,23 +1,100 @@
-const assert=require('node:assert/strict');
-const {test}=require('node:test');
-const {spawn}=require('node:child_process');
-const {once}=require('node:events');
-const {mkdtemp,writeFile,readFile,rm}=require('node:fs/promises');
-const {tmpdir}=require('node:os');const {join}=require('node:path');
-const {PluginApplyJournal,pluginRevision}=require('../dist/plugin-apply-journal');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { mkdtemp, writeFile, readFile, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { test } = require('node:test');
 
-test('runner recovery has a persistent budget and never loops forever on a crashing core',{timeout:15000},async()=>{
- const root=await mkdtemp(join(tmpdir(),'regenic-runner-crash-'));let child;
- try{
-  const journal=new PluginApplyJournal(root);await journal.initialize();
-  const target={demo:{version:'2',enabled:true,source:'npm'}};
-  const op=await journal.exclusive(()=>journal.accept('crash',pluginRevision(target),target,{},'old'));
-  await journal.update(op.id,{phase:'restarting',attempts:1});
-  const fixture=join(root,'crash.cjs');const marker=join(root,'starts.log');
-  await writeFile(fixture,`require('node:fs').appendFileSync(${JSON.stringify(marker)},String(process.pid)+String.fromCharCode(10));process.exit(1);`);
-  child=spawn(process.execPath,['--experimental-sqlite','-e','require(process.argv[1]).runKernelRunner(process.argv[2]);',require.resolve('../dist/kernel-runner'),fixture],{env:{...process.env,REGENIC_PLUGIN_DIR:root},stdio:['ignore','ignore','pipe']});
-  const [code]=await once(child,'exit');assert.equal(code,1);
-  const starts=(await readFile(marker,'utf8')).split('\n').filter(Boolean);assert.equal(starts.length,2);
-  assert.equal((await journal.get(op.id)).phase,'failed');assert.equal(await journal.active(),null);
- }finally{child?.kill('SIGKILL');await rm(root,{recursive:true,force:true});}
+const journalPath = require.resolve('../dist/plugin-apply-journal');
+const controlPath = require.resolve('../dist/kernel-control');
+const runnerPath = require.resolve('../dist/kernel-runner');
+const { PluginApplyJournal, pluginRevision } = require(journalPath);
+const target = { demo: { version: '2', enabled: true, source: 'npm' } };
+
+async function fixture(t, script) {
+  const root = await mkdtemp(join(tmpdir(), 'regenic-runner-'));
+  const kernel = join(root, 'kernel.cjs');
+  const launcher = join(root, 'launch.cjs');
+  const journal = new PluginApplyJournal(root);
+  await journal.initialize();
+  let child;
+  t.after(async () => {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
+      child.kill('SIGTERM');
+      await exited;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  await writeFile(kernel, script);
+  await writeFile(launcher, 'require(process.argv[2]).runKernelRunner(process.argv[3]);');
+  return {
+    root,
+    journal,
+    async run() {
+      child = spawn(process.execPath, [launcher, runnerPath, kernel], {
+        env: { ...process.env, REGENIC_PLUGIN_DIR: root },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let stderr = '';
+      child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+      const [code] = await once(child, 'close');
+      assert.equal(code, 1, stderr);
+    },
+  };
+}
+
+test('runner persists a finite recovery budget across supervisor boots', { timeout: 15_000 }, async (t) => {
+  const { root, journal, run } = await fixture(t, `
+    require('node:fs').appendFileSync(__dirname + '/starts.log', process.pid + '\\n');
+    process.exit(1);
+  `);
+  const op = await journal.exclusive(() => journal.accept('crash', pluginRevision(target), target, {}, 'old'));
+  await journal.update(op.id, { phase: 'restarting', attempts: 1 });
+  await run();
+  const starts = (await readFile(join(root, 'starts.log'), 'utf8')).trim().split('\n');
+  assert.equal(starts.length, 2);
+  assert.equal((await journal.get(op.id)).phase, 'failed');
+  assert.equal(await journal.active(), null);
+});
+
+test('runner acknowledges a durable restart once and waits for the old child to exit', { timeout: 15_000 }, async (t) => {
+  const { journal, run, root } = await fixture(t, `
+    const assert = require('node:assert/strict');
+    const { writeFile } = require('node:fs/promises');
+    const { PluginApplyJournal, pluginRevision } = require(${JSON.stringify(journalPath)});
+    const { initializeKernelControl, kernelController, kernelControlRequest } = require(${JSON.stringify(controlPath)});
+    const journal = new PluginApplyJournal(__dirname);
+    (async () => {
+      await initializeKernelControl();
+      assert.equal(kernelController(), 'runner');
+      await kernelControlRequest('ready');
+      const active = await journal.active();
+      if (active) {
+        assert.equal(active.phase, 'restarting');
+        assert.equal(active.attempts, 1);
+        assert.throws(() => process.kill(Number(active.boot_id), 0), { code: 'ESRCH' });
+        await journal.update(active.id, { phase: 'succeeded' });
+        process.exit(0);
+      }
+      const target = ${JSON.stringify(target)};
+      const op = await journal.exclusive(() => journal.accept('restart', pluginRevision(target), target, {}, String(process.pid)));
+      await journal.update(op.id, { phase: 'draining' });
+      const replies = await Promise.allSettled([
+        kernelControlRequest('restart', op.id),
+        kernelControlRequest('restart', op.id),
+      ]);
+      assert.deepEqual(replies.map((reply) => reply.status).sort(), ['fulfilled', 'rejected']);
+      assert.equal((await journal.get(op.id)).phase, 'restarting');
+      await writeFile(__dirname + '/ack', 'durable');
+      process.exit(0);
+    })().catch((error) => { console.error(error); process.exit(1); });
+  `);
+  await run();
+  assert.equal(await readFile(join(root, 'ack'), 'utf8'), 'durable');
+  const op = await journal.latest();
+  assert.equal(op.phase, 'succeeded');
+  assert.equal(op.attempts, 1);
 });

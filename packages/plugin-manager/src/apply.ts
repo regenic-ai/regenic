@@ -21,6 +21,8 @@ export interface PluginApplyOperation {
   attempts: number;
   error?: string;
 }
+type OperationChange = Partial<Pick<PluginApplyOperation, "phase" | "error" | "attempts">>;
+
 interface Journal {
   format: 1;
   core_id: string;
@@ -117,13 +119,16 @@ export class PluginApplyJournal {
     await atomicApplyJson(this.file, data);
     return op;
   }
-  async update(id: string, change: Partial<Pick<PluginApplyOperation, "phase" | "error" | "attempts">>): Promise<PluginApplyOperation> {
+  /** A conditional transition evaluates the current operation while holding the journal lock. */
+  async update(id: string, change: OperationChange | ((operation: Readonly<PluginApplyOperation>) => OperationChange | null)): Promise<PluginApplyOperation> {
     return this.exclusive(async () => {
       const data = await this.read();
       const op = data.operations.find((item) => item.id === id);
       if (!op) throw new PluginApplyError("plugin_apply_not_found", "Plugin operation not found.", 404);
       if (terminalApply(op.phase)) return op;
-      Object.assign(op, change, { updated_at: this.now() });
+      const patch = typeof change === "function" ? change(op) : change;
+      if (!patch) return op;
+      Object.assign(op, patch, { updated_at: this.now() });
       await atomicApplyJson(this.file, data);
       return op;
     });
