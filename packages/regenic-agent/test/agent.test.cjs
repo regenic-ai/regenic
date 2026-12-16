@@ -241,16 +241,15 @@ describe("personal agent", () => {
     const page = agentPageHtml();
     assert.match(page, /retainCardChoices\(chat/);
     assert.match(page, /validateAnswers\(/);
-    const composer = page.slice(page.indexOf("onsubmit = async"), page.indexOf("chat.onclick"));
+    const composer = page.slice(page.indexOf("onsubmit = "), page.indexOf("chat.onclick"));
     const fetchAt = composer.indexOf("await fetch");
-    const okAt = composer.indexOf("response.ok");
     const clearAt = composer.indexOf('draft.value = ""');
-    assert.ok(fetchAt > 0 && okAt > fetchAt && clearAt > okAt);
-    assert.match(composer, /dataset\.clientId/);
-    assert.match(composer, /pendingText/);
-    assert.match(page, /没有发出去，可以再试一次/);
-    assert.match(page, /id="send-retry"/);
-    assert.match(page, /#send-note\[hidden\] \{ display: none; \}/);
+    assert.ok(clearAt > 0 && fetchAt > clearAt);
+    assert.match(page, /let outgoing = \[\]/);
+    assert.match(composer, /outgoing\.push\(item\)/);
+    assert.equal(composer.includes("sending"), false);
+    assert.match(composer, /client_id: item\.clientId/);
+    assert.match(composer, /没有发出去，重试/);
     const answerClick = page.slice(page.indexOf("chat.onclick"), page.indexOf("async function refresh"));
     const hintAt = answerClick.indexOf("note.textContent");
     const stopAt = answerClick.indexOf("return;", hintAt);
@@ -688,6 +687,95 @@ describe("personal agent", () => {
     }
   });
 
+  it("links a front run again when the process stopped after marking the message running", async () => {
+    const { agent, kernel, dataDir } = await openAgent();
+    await agent.postMessage("在吗", "c1");
+    assert.equal(kernel.starts.length, 1);
+    agent.close();
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(join(dataDir, "agent.db"));
+    db.prepare(`DELETE FROM runs`).run();
+    db.close();
+    const restarted = new PersonalAgent({
+      dataDir,
+      kernel,
+      now: () => new Date("2026-12-16T07:00:00.000Z"),
+    });
+    await restarted.start();
+    assert.equal(kernel.starts.length, 1);
+    assert.equal(restarted.snapshot().bubbles.find((bubble) => bubble.client_id === "c1").turn_state, "running");
+    kernel.complete(kernel.starts[0].returned.run_id, "SAY\n在的");
+    await restarted.poll();
+    assert.equal(restarted.snapshot().bubbles.some((bubble) => bubble.body === "在的"), true);
+    restarted.close();
+  });
+
+  it("keeps chatting and continues another task while one task result is stuck", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("两件事", "c1");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票\nTASK 订房\n选酒店");
+      await agent.poll();
+      const invoice = kernel.starts.find((item) => item.task.includes("汇总发票"));
+      const room = kernel.starts.find((item) => item.task.includes("选酒店"));
+      kernel.complete(invoice.returned.run_id, "SAY\n合计\nTASK 归档\n保存");
+      kernel.failNextStart = true;
+      await agent.poll();
+      assert.equal(kernel.starts.some((item) => item.task.includes("保存")), false);
+      await agent.postMessage("另外问一句", "aside");
+      assert.equal(kernel.starts.some((item) => item.task.includes("另外问一句")), true);
+      kernel.complete(room.returned.run_id, "ASK\n选房型？\n- 大床");
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.payload.items?.[0]?.prompt === "选房型？");
+      await agent.answer(card.id, [{ id: "choice", selected: ["大床"] }]);
+      const follow = kernel.starts.filter((item) => item.chainId === room.chainId);
+      assert.equal(follow.length, 2);
+      assert.match(follow[1].task, /答案：大床/);
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("stores a second message while the first turn is still starting", async () => {
+    const { agent, kernel } = await openAgent();
+    const server = await startAgentServer({ agent, pageSecret: "page-secret", port: 0, pollMs: 60_000 });
+    let release;
+    kernel.holdStart = new Promise((resolve) => { release = resolve; });
+    try {
+      const headers = {
+        "content-type": "application/json",
+        "x-regenic-page-secret": "page-secret",
+      };
+      const first = await fetch(`${server.url}/api/messages`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: "一", client_id: "a" }),
+      });
+      assert.equal(first.status, 201);
+      for (let i = 0; i < 50 && !kernel.holdStarted; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(kernel.holdStarted, true);
+      const second = await fetch(`${server.url}/api/messages`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: "二", client_id: "b" }),
+      });
+      assert.equal(second.status, 201);
+      const saved = await second.json();
+      assert.deepEqual(saved.bubbles.filter((bubble) => bubble.role === "user").map((bubble) => bubble.body), ["一", "二"]);
+      assert.equal(kernel.starts.length, 0);
+      release();
+      await agent.poll();
+      assert.equal(kernel.starts.length, 1);
+      assert.match(kernel.starts[0].task, /一/);
+    } finally {
+      release();
+      await server.close();
+      agent.close();
+    }
+  });
+
   it("continues a foreground protocol question on the same chain", async () => {
     const { agent, kernel } = await openAgent();
     try {
@@ -816,6 +904,11 @@ class FakeKernel {
   }
 
   async startRun(input) {
+    if (this.holdStart) {
+      this.holdStarted = true;
+      await this.holdStart;
+      this.holdStart = null;
+    }
     if (this.failNextStart) {
       this.failNextStart = false;
       throw new KernelRequestError(502, "unavailable", "连接中断");

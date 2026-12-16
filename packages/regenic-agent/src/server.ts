@@ -63,7 +63,7 @@ async function handle(
     const body = request.method === "POST" ? await readJson(request) : {};
     const card = url.pathname.match(/^\/api\/cards\/([^/]+)\/(answer|confirm|cancel)$/);
     if (request.method === "POST" && url.pathname === "/api/messages") {
-      await agent.postMessage(stringField(body.text), stringField(body.client_id));
+      await agent.acceptMessage(stringField(body.text), stringField(body.client_id));
       send(response, 201, agent.snapshot());
       return;
     }

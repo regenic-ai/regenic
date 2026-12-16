@@ -85,8 +85,7 @@ export function agentPageHtml(): string {
     .card { max-width: 560px; border: 1px solid #d8dee6; }
     .task { font: 12px/16px ui-monospace, monospace; color: #57606a; padding: 0 16px; }
     form { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px; }
-    #send-note { flex-basis: 100%; color: #9a3412; opacity: 1; }
-    #send-note[hidden] { display: none; }
+    .bubble.user button { margin-top: 8px; }
     textarea { flex: 1; min-height: 48px; border-radius: 8px; border: 1px solid #d8dee6; padding: 8px; }
     #memory { padding: 0 16px 24px; }
     pre { white-space: pre-wrap; background: white; border-radius: 8px; padding: 12px; }
@@ -105,7 +104,6 @@ export function agentPageHtml(): string {
   <form id="composer">
     <textarea id="draft" placeholder="交代一件事"></textarea>
     <button type="submit">发送</button>
-    <div id="send-note" class="note" hidden>没有发出去，可以再试一次 <button class="quiet" id="send-retry" type="button">重试</button></div>
   </form>
   <script>
     const retainCardChoices = ${retainCardChoices.toString()};
@@ -126,58 +124,56 @@ export function agentPageHtml(): string {
       });
       await refresh();
     };
-    let outgoing = null;
-    let sending = false;
-    const sendNote = document.querySelector("#send-note");
-    document.querySelector("#send-retry").onclick = () => {
-      document.querySelector("#composer").requestSubmit();
-    };
-    document.querySelector("#composer").onsubmit = async (event) => {
+    let outgoing = [];
+    document.querySelector("#composer").onsubmit = (event) => {
       event.preventDefault();
       const text = draft.value.trim();
-      if (!text || sending) return;
-      if (draft.dataset.pendingText !== text) {
-        draft.dataset.clientId = crypto.randomUUID();
-        draft.dataset.pendingText = text;
-      }
-      const clientId = draft.dataset.clientId;
-      outgoing = { clientId, text, failed: false };
-      sending = true;
-      sendNote.hidden = true;
+      if (!text) return;
+      const item = { clientId: crypto.randomUUID(), text, failed: false };
+      outgoing.push(item);
+      draft.value = "";
       renderOutgoing();
+      void deliver(item);
+    };
+    async function deliver(item) {
       try {
         const response = await fetch("/api/messages", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text, client_id: clientId }),
+          body: JSON.stringify({ text: item.text, client_id: item.clientId }),
         });
         if (!response.ok) throw new Error("send failed");
-        if (draft.value.trim() === text) draft.value = "";
-        delete draft.dataset.clientId;
-        delete draft.dataset.pendingText;
-        outgoing = null;
-        sendNote.hidden = true;
+        item.failed = false;
         await refresh();
       } catch {
-        outgoing = { clientId, text, failed: true };
-        sendNote.hidden = false;
+        item.failed = true;
         renderOutgoing();
-      } finally {
-        sending = false;
       }
-    };
+    }
     function renderOutgoing() {
-      const existing = chat.querySelector("[data-outgoing]");
-      if (existing) existing.remove();
-      if (!outgoing) return;
-      if ([...chat.querySelectorAll(".bubble")].some((node) => node.getAttribute("data-client") === outgoing.clientId)) {
-        return;
+      for (const node of chat.querySelectorAll("[data-outgoing]")) node.remove();
+      for (const item of outgoing) {
+        if ([...chat.querySelectorAll("[data-client]")].some((node) => node.getAttribute("data-client") === item.clientId)) {
+          continue;
+        }
+        const node = document.createElement("div");
+        node.className = "bubble user";
+        node.dataset.outgoing = item.clientId;
+        node.textContent = item.text;
+        if (item.failed) {
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "quiet";
+          retry.textContent = "没有发出去，重试";
+          retry.onclick = () => {
+            item.failed = false;
+            renderOutgoing();
+            void deliver(item);
+          };
+          node.appendChild(retry);
+        }
+        chat.appendChild(node);
       }
-      const node = document.createElement("div");
-      node.className = "bubble user";
-      node.dataset.outgoing = outgoing.clientId;
-      node.textContent = outgoing.text;
-      chat.appendChild(node);
     }
     chat.onclick = async (event) => {
       const button = event.target.closest("button[data-act]");
@@ -234,13 +230,7 @@ export function agentPageHtml(): string {
       retainCardChoices(chat, state.tasks.map((task) =>
         '<div class="task">' + escapeText(task.title) + " · " + escapeText(task.status_line || task.status) + "</div>"
       ).join("") + state.bubbles.map((bubble) => renderBubble(bubble, state.cards)).join(""));
-      if (outgoing && state.bubbles.some((bubble) => bubble.client_id === outgoing.clientId)) {
-        if (draft.value.trim() === outgoing.text) draft.value = "";
-        delete draft.dataset.clientId;
-        delete draft.dataset.pendingText;
-        outgoing = null;
-        sendNote.hidden = true;
-      }
+      outgoing = outgoing.filter((item) => !state.bubbles.some((bubble) => bubble.client_id === item.clientId));
       renderOutgoing();
       const nextMemory = "<h2>关于</h2><pre>" + escapeText(state.memory.about || "（空）")
         + "</pre><h2>规则</h2><pre>" + escapeText(state.memory.rules || "（空）")

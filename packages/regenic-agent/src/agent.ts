@@ -51,6 +51,9 @@ export class PersonalAgent {
   private readonly memory: MemoryFiles;
   private readonly kernel: KernelPort;
   private gate: Promise<void> = Promise.resolve();
+  private releaseCurrent: (() => void) | null = null;
+  private scheduled: Promise<void> | null = null;
+  private followUp = false;
   private executors: ExecutorChoice[] = [];
   private sequence = 0;
 
@@ -75,21 +78,29 @@ export class PersonalAgent {
   }
 
   async start(): Promise<void> {
-    await this.enqueue(() => this.refreshOpenRuns());
+    await this.poll();
   }
 
-  async postMessage(text: string, clientId: string): Promise<void> {
+  /** Store the message and return. The turn is scheduled after the caller is released. */
+  async acceptMessage(text: string, clientId: string): Promise<void> {
     const body = text.trim();
     if (!body) throw new AgentError("消息是空的");
     await this.enqueue(async () => {
       if (this.store.bubbleByClient(clientId)) return;
       this.store.insertBubble(this.userBubble(body, clientId));
-      await this.pump();
+      this.followUp = true;
     });
+    this.kick();
+  }
+
+  async postMessage(text: string, clientId: string): Promise<void> {
+    await this.acceptMessage(text, clientId);
+    await this.poll();
   }
 
   async poll(): Promise<void> {
-    await this.enqueue(() => this.refreshOpenRuns());
+    this.kick();
+    if (this.scheduled) await this.scheduled;
   }
 
   async answer(cardId: string, answers: QuestionAnswer[]): Promise<void> {
@@ -117,13 +128,15 @@ export class PersonalAgent {
       }
       if (!card.run_id || !card.question_id) throw new AgentError("这张卡片没有对应的运行");
       const requestId = `ans-${card.id}-${this.createId()}`;
+      const runId = card.run_id;
+      const questionId = card.question_id;
       this.store.updateCard(card.id, { status: "submitting", client_request_id: requestId });
       try {
-        const receipt = await this.kernel.answerRun(card.run_id, {
-          questionId: card.question_id,
+        const receipt = await this.step(() => this.kernel.answerRun(runId, {
+          questionId,
           clientRequestId: requestId,
           answers: clean,
-        });
+        }));
         this.applyReceipt(card.id, receipt);
       } catch (error) {
         this.settleAnswerError(card.id, error);
@@ -138,13 +151,15 @@ export class PersonalAgent {
       const payload = JSON.parse(card.payload) as { thread_id?: string; text?: string };
       if (!payload.thread_id || !payload.text) throw new AgentError("发送草稿不完整");
       const requestId = card.client_request_id ?? `send-${card.id}`;
+      const threadId = payload.thread_id;
+      const text = payload.text;
       this.store.updateCard(card.id, { status: "submitting", client_request_id: requestId });
       try {
-        await this.kernel.sendReply({
-          threadId: payload.thread_id,
-          text: payload.text,
+        await this.step(() => this.kernel.sendReply({
+          threadId,
+          text,
           clientRequestId: requestId,
-        });
+        }));
         this.store.updateCard(card.id, { status: "done" });
       } catch (error) {
         this.store.updateCard(card.id, { status: "failed" });
@@ -163,7 +178,7 @@ export class PersonalAgent {
 
   async switchExecutor(executorId: string): Promise<void> {
     await this.enqueue(async () => {
-      if (this.executors.length === 0) this.executors = await this.kernel.listExecutors();
+      if (this.executors.length === 0) this.executors = await this.step(() => this.kernel.listExecutors());
       const chosen = selectExecutor(this.executors, executorId);
       if (!chosen) throw new AgentError("这个执行器不能用来对话");
       if (chosen.id === this.store.meta("executor_id")) return;
@@ -182,7 +197,7 @@ export class PersonalAgent {
         ? this.store.runs().find((item) => item.run_id === task.run_id)
         : undefined;
       if (!task || !run || TERMINAL.has(run.status)) return;
-      const stopped = await this.kernel.stopRun(run.run_id);
+      const stopped = await this.step(() => this.kernel.stopRun(run.run_id));
       this.store.updateRun(run.run_id, { status: stopped.status });
       this.store.updateTask(task.id, { status_line: remoteStopLine(stopped.remote_stop) });
       if (TERMINAL.has(stopped.status)) this.finishRun(run);
@@ -204,24 +219,24 @@ export class PersonalAgent {
   }
 
   private async refreshOpenRuns(): Promise<void> {
-    this.executors = await this.kernel.listExecutors();
+    this.executors = await this.step(() => this.kernel.listExecutors());
     this.ensureExecutor();
     for (const card of this.store.cards()) {
       if ((card.status !== "checking" && card.status !== "submitting") || !card.run_id || !card.client_request_id) {
         continue;
       }
-      const receipt = await this.kernel.getAnswer(card.run_id, card.client_request_id);
+      const receipt = await this.step(() => this.kernel.getAnswer(card.run_id!, card.client_request_id!));
       if (receipt) this.applyReceipt(card.id, receipt);
     }
     for (const bubble of this.store.bubbles()) {
       if (bubble.turn_state !== "held" || !bubble.steer_run_id || !bubble.client_request_id) continue;
-      const receipt = await this.kernel.getInput(bubble.steer_run_id, bubble.client_request_id);
+      const receipt = await this.step(() => this.kernel.getInput(bubble.steer_run_id!, bubble.client_request_id!));
       if (receipt) this.applySteer(bubble.id, receipt);
     }
     for (const run of this.store.runs()) {
       if (TERMINAL.has(run.status) && run.applied) continue;
       try {
-        await this.observe(await this.kernel.getRun(run.run_id));
+        await this.observe(await this.step(() => this.kernel.getRun(run.run_id)));
       } catch (error) {
         const current = this.store.runs().find((item) => item.run_id === run.run_id) ?? run;
         if (error instanceof KernelRequestError && error.httpStatus === 404 && !current.applied) {
@@ -233,6 +248,7 @@ export class PersonalAgent {
         }
       }
     }
+    await this.recoverFrontRuns();
     await this.continueProtocolAnswers();
     await this.pump();
   }
@@ -258,17 +274,15 @@ export class PersonalAgent {
       await this.steerOrQueue(active);
       return;
     }
-    if (this.resultPending()) return;
     const next = this.store.nextPending();
     if (!next) return;
+    const savedChain = next.start_request ? parseStartRequest(next.start_request)?.chainId : null;
+    if (this.chainPending(savedChain ?? this.store.meta("front_chain"))) return;
     const request = this.frontStart(next);
     if (!request) return;
     try {
-      const run = await this.kernel.startRun(request);
-      this.store.setTurn(next.id, "running");
-      if (!this.store.runs().some((item) => item.run_id === run.run_id)) {
-        this.rememberRun(run, "front", next.id, null);
-      }
+      const run = await this.step(() => this.kernel.startRun(request));
+      this.commitFrontRun(next.id, run);
       await this.observe(run);
     } catch (error) {
       if (error instanceof KernelRequestError && error.code === "chain_busy") return;
@@ -282,9 +296,43 @@ export class PersonalAgent {
     }
   }
 
-  /** A finished run whose summary is still being written blocks the next instruction. */
-  private resultPending(): boolean {
-    return this.store.runs().some((run) => TERMINAL.has(run.status) && !run.applied);
+  /** A finished run blocks only the next instruction on its own chain. */
+  private chainPending(chainId: string | null): boolean {
+    if (!chainId) return false;
+    return this.store.runs().some((run) =>
+      run.chain_id === chainId && TERMINAL.has(run.status) && !run.applied);
+  }
+
+  private commitFrontRun(bubbleId: string, run: RunSnapshot): void {
+    this.store.transaction(() => {
+      this.store.setTurn(bubbleId, "running");
+      if (!this.store.runs().some((item) => item.run_id === run.run_id)) {
+        this.rememberRun(run, "front", bubbleId, null);
+      }
+    });
+  }
+
+  /** A running message with no local run is retried from the request saved before the send. */
+  private async recoverFrontRuns(): Promise<void> {
+    for (const bubble of this.store.bubbles()) {
+      if (bubble.role !== "user" || bubble.turn_state !== "running" || !bubble.start_request) continue;
+      if (this.store.runs().some((run) => run.bubble_id === bubble.id)) continue;
+      const request = parseStartRequest(bubble.start_request);
+      if (!request) continue;
+      try {
+        const run = await this.step(() => this.kernel.startRun(request));
+        this.commitFrontRun(bubble.id, run);
+        await this.observe(run);
+      } catch (error) {
+        if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
+          this.store.setTurn(bubble.id, "done");
+          this.system("text", error.message || "这一轮没有开始");
+          continue;
+        }
+        const detail = error instanceof Error && error.message ? error.message : "连接中断";
+        this.store.updateBubble(bubble.id, { note: `${START_WAIT_NOTE}：${detail}` });
+      }
+    }
   }
 
   private frontStart(bubble: BubbleRecord): StartRunInput | null {
@@ -322,7 +370,9 @@ export class PersonalAgent {
     if (run.role !== "front") return;
     for (const bubble of this.store.bubbles()) {
       if (bubble.role !== "user" || bubble.turn_state !== "pending") continue;
-      this.store.updateBubble(bubble.id, { note: "等上一轮结果写完" });
+      const saved = bubble.start_request ? parseStartRequest(bubble.start_request) : null;
+      const chainId = saved?.chainId ?? this.store.meta("front_chain");
+      if (chainId === run.chain_id) this.store.updateBubble(bubble.id, { note: "等上一轮结果写完" });
     }
   }
 
@@ -359,10 +409,10 @@ export class PersonalAgent {
         steer_run_id: current.run_id,
       });
       try {
-        const receipt = await this.kernel.steerRun(current.run_id, {
+        const receipt = await this.step(() => this.kernel.steerRun(current.run_id, {
           text: next.body,
           clientRequestId: requestId,
-        });
+        }));
         this.applySteer(next.id, receipt);
         if (receipt.status !== "delivered") return;
       } catch (error) {
@@ -555,7 +605,7 @@ export class PersonalAgent {
       return;
     }
     try {
-      const started = await this.kernel.startRun(request);
+      const started = await this.step(() => this.kernel.startRun(request));
       this.store.transaction(() => {
         if (!this.store.runs().some((item) => item.run_id === started.run_id)) {
           this.rememberRun(started, "task", null, taskId);
@@ -638,7 +688,7 @@ export class PersonalAgent {
   }
 
   private async pullItems(run: RunRecord): Promise<void> {
-    const page = await this.kernel.listItems(run.run_id, run.items_cursor);
+    const page = await this.step(() => this.kernel.listItems(run.run_id, run.items_cursor));
     if (page.cursor !== run.items_cursor) {
       this.store.updateRun(run.run_id, { items_cursor: page.cursor });
       run.items_cursor = page.cursor;
@@ -699,7 +749,7 @@ export class PersonalAgent {
 
   /** A text-protocol answer starts the next turn on the chain that asked. */
   private async continueProtocolAnswers(): Promise<void> {
-    if (this.executors.length === 0) this.executors = await this.kernel.listExecutors();
+    if (this.executors.length === 0) this.executors = await this.step(() => this.kernel.listExecutors());
     for (const card of this.store.cards()) {
       if (card.type !== "question" || card.status !== "continuing") continue;
       const payload = this.readQuestion(card);
@@ -712,7 +762,7 @@ export class PersonalAgent {
       if (!chainId) continue;
       const onChain = this.store.runs().filter((run) => run.chain_id === chainId);
       if (onChain.some((run) => !TERMINAL.has(run.status))) continue;
-      if (onChain.some((run) => !run.applied) || this.resultPending()) {
+      if (this.chainPending(chainId)) {
         this.saveQuestion(card.id, { notice: APPLY_WAIT_NOTE });
         continue;
       }
@@ -722,7 +772,7 @@ export class PersonalAgent {
       if (!card.client_request_id) this.store.updateCard(card.id, { client_request_id: requestId });
       const request = this.protocolStart(card.id, chainId, executorId, requestId, payload);
       try {
-        const started = await this.kernel.startRun(request);
+        const started = await this.step(() => this.kernel.startRun(request));
         if (!this.store.runs().some((run) => run.run_id === started.run_id)) {
           this.rememberRun(started, taskId ? "task" : "front", null, taskId);
         }
@@ -862,10 +912,53 @@ export class PersonalAgent {
     return `${this.now().toISOString()}#${String(this.sequence).padStart(6, "0")}`;
   }
 
-  private enqueue(work: () => Promise<void>): Promise<void> {
-    const run = this.gate.then(work, work);
-    this.gate = run.then(() => undefined, () => undefined);
-    return run;
+  private kick(): void {
+    if (this.scheduled) return;
+    this.scheduled = this.enqueue(async () => {
+      try {
+        do {
+          this.followUp = false;
+          await this.refreshOpenRuns();
+        } while (this.followUp);
+      } finally {
+        this.scheduled = null;
+        if (this.followUp) this.kick();
+      }
+    }).catch((error: unknown) => {
+      console.error("agent poll failed", error);
+    });
+  }
+
+  private async enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const previous = this.gate;
+    let release!: () => void;
+    this.gate = new Promise((resolve) => { release = resolve; });
+    await previous;
+    this.releaseCurrent = release;
+    try {
+      return await work();
+    } finally {
+      const unlock = this.releaseCurrent ?? release;
+      this.releaseCurrent = null;
+      unlock();
+    }
+  }
+
+  /** Let a stored message land while the executor call is still running. */
+  private async step<T>(work: () => Promise<T>): Promise<T> {
+    const unlock = this.releaseCurrent;
+    if (!unlock) return work();
+    this.releaseCurrent = null;
+    unlock();
+    try {
+      return await work();
+    } finally {
+      const previous = this.gate;
+      let release!: () => void;
+      this.gate = new Promise((resolve) => { release = resolve; });
+      await previous;
+      this.releaseCurrent = release;
+    }
   }
 }
 
