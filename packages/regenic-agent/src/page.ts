@@ -61,6 +61,58 @@ export function retainCardChoices(
   }
 }
 
+export interface OutgoingDraft {
+  clientId: string;
+  text: string;
+  seq: number;
+  failed: boolean;
+}
+
+/** Drafts that have not been confirmed stay here, so leaving the page can restore them. */
+export function readOutbox(storage: { getItem(key: string): string | null }): OutgoingDraft[] {
+  const raw = storage.getItem("regenic.agent.outbox");
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const record = item as Record<string, unknown>;
+      const clientId = typeof record.clientId === "string" ? record.clientId : "";
+      const text = typeof record.text === "string" ? record.text : "";
+      const seq = typeof record.seq === "number" ? record.seq : 0;
+      if (!clientId || !text || !Number.isInteger(seq) || seq < 1) return [];
+      return [{ clientId, text, seq, failed: record.failed === true }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function writeOutbox(
+  storage: { setItem(key: string, value: string): void },
+  items: OutgoingDraft[],
+): void {
+  storage.setItem("regenic.agent.outbox", JSON.stringify(items.map((item) => ({
+    clientId: item.clientId,
+    text: item.text,
+    seq: item.seq,
+    failed: item.failed === true,
+  }))));
+}
+
+/** Next send order, after messages already stored and drafts still waiting. */
+export function allocateSeq(
+  bubbles: Array<{ seq?: number | null }>,
+  outgoing: Array<{ seq?: number | null }>,
+): number {
+  const maxOf = (rows: Array<{ seq?: number | null }>) => rows.reduce(
+    (max, row) => Math.max(max, typeof row.seq === "number" ? row.seq : 0),
+    0,
+  );
+  return Math.max(maxOf(bubbles), maxOf(outgoing), 0) + 1;
+}
+
 export function agentPageHtml(): string {
   return `<!doctype html>
 <html lang="zh">
@@ -108,6 +160,9 @@ export function agentPageHtml(): string {
   <script>
     const retainCardChoices = ${retainCardChoices.toString()};
     const validateAnswers = ${validateAnswers.toString()};
+    const readOutbox = ${readOutbox.toString()};
+    const writeOutbox = ${writeOutbox.toString()};
+    const allocateSeq = ${allocateSeq.toString()};
     const chat = document.querySelector("#chat");
     const memory = document.querySelector("#memory");
     const executor = document.querySelector("#executor");
@@ -124,29 +179,59 @@ export function agentPageHtml(): string {
       });
       await refresh();
     };
-    let outgoing = [];
+    let known = [];
+    let outgoing = readOutbox(localStorage);
+    let flushing = false;
     document.querySelector("#composer").onsubmit = (event) => {
       event.preventDefault();
       const text = draft.value.trim();
       if (!text) return;
-      const item = { clientId: crypto.randomUUID(), text, failed: false };
+      const item = {
+        clientId: crypto.randomUUID(),
+        text,
+        seq: allocateSeq(known, outgoing),
+        failed: false,
+        inflight: false,
+      };
       outgoing.push(item);
+      outgoing.sort((left, right) => left.seq - right.seq);
+      writeOutbox(localStorage, outgoing);
       draft.value = "";
       renderOutgoing();
-      void deliver(item);
+      void flush();
     };
+    async function flush() {
+      if (flushing) return;
+      flushing = true;
+      try {
+        while (true) {
+          const item = outgoing.find((entry) => !entry.failed);
+          if (!item) break;
+          if (outgoing.some((earlier) => earlier.seq < item.seq && earlier.failed)) break;
+          item.inflight = true;
+          renderOutgoing();
+          await deliver(item);
+          if (item.failed) break;
+        }
+      } finally {
+        flushing = false;
+      }
+    }
     async function deliver(item) {
       try {
         const response = await fetch("/api/messages", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text: item.text, client_id: item.clientId }),
+          body: JSON.stringify({ text: item.text, client_id: item.clientId, seq: item.seq }),
         });
         if (!response.ok) throw new Error("send failed");
         item.failed = false;
+        item.inflight = false;
         await refresh();
       } catch {
         item.failed = true;
+        item.inflight = false;
+        writeOutbox(localStorage, outgoing);
         renderOutgoing();
       }
     }
@@ -167,10 +252,16 @@ export function agentPageHtml(): string {
           retry.textContent = "没有发出去，重试";
           retry.onclick = () => {
             item.failed = false;
+            writeOutbox(localStorage, outgoing);
             renderOutgoing();
-            void deliver(item);
+            void flush();
           };
           node.appendChild(retry);
+        } else {
+          const note = document.createElement("span");
+          note.className = "note";
+          note.textContent = item.inflight ? "正在发送" : "等前一条发出去";
+          node.appendChild(note);
         }
         chat.appendChild(node);
       }
@@ -227,10 +318,12 @@ export function agentPageHtml(): string {
           executor.value = known || state.executor_id;
         }
       }
+      known = state.bubbles;
       retainCardChoices(chat, state.tasks.map((task) =>
         '<div class="task">' + escapeText(task.title) + " · " + escapeText(task.status_line || task.status) + "</div>"
       ).join("") + state.bubbles.map((bubble) => renderBubble(bubble, state.cards)).join(""));
       outgoing = outgoing.filter((item) => !state.bubbles.some((bubble) => bubble.client_id === item.clientId));
+      writeOutbox(localStorage, outgoing);
       renderOutgoing();
       const nextMemory = "<h2>关于</h2><pre>" + escapeText(state.memory.about || "（空）")
         + "</pre><h2>规则</h2><pre>" + escapeText(state.memory.rules || "（空）")
@@ -289,6 +382,7 @@ export function agentPageHtml(): string {
         if (card.status === "done") return "已发送";
         if (card.status === "cancelled") return "已取消";
         if (card.status === "submitting") return "正在发送";
+        if (card.status === "checking") return "正在核对";
         return card.status;
       }
       const labels = {
@@ -305,7 +399,8 @@ export function agentPageHtml(): string {
       return String(value ?? "").replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[char]));
     }
     function escapeAttr(value) { return escapeText(value).replace(/"/g, "&quot;"); }
-    refresh();
+    renderOutgoing();
+    refresh().then(() => flush());
     setInterval(refresh, 1000);
   </script>
 </body>

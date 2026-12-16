@@ -6,7 +6,7 @@ const { describe, it } = require("node:test");
 const { PersonalAgent } = require("../dist/agent");
 const { selectExecutor } = require("../dist/capabilities");
 const { createHttpKernel, KernelRequestError } = require("../dist/kernel");
-const { agentPageHtml, retainCardChoices } = require("../dist/page");
+const { agentPageHtml, allocateSeq, readOutbox, retainCardChoices, writeOutbox } = require("../dist/page");
 const { validateAnswers } = require("../dist/questions");
 const { startAgentServer } = require("../dist/server");
 
@@ -245,11 +245,17 @@ describe("personal agent", () => {
     const fetchAt = composer.indexOf("await fetch");
     const clearAt = composer.indexOf('draft.value = ""');
     assert.ok(clearAt > 0 && fetchAt > clearAt);
-    assert.match(page, /let outgoing = \[\]/);
+    assert.match(page, /readOutbox\(localStorage\)/);
+    assert.match(page, /writeOutbox\(localStorage, outgoing\)/);
     assert.match(composer, /outgoing\.push\(item\)/);
+    assert.match(composer, /void flush\(\)/);
+    assert.equal(composer.includes("void deliver"), false);
     assert.equal(composer.includes("sending"), false);
     assert.match(composer, /client_id: item\.clientId/);
-    assert.match(composer, /没有发出去，重试/);
+    assert.match(composer, /seq: item\.seq/);
+    assert.match(page, /没有发出去，重试/);
+    assert.match(page, /等前一条发出去/);
+    assert.match(page, /正在发送/);
     const answerClick = page.slice(page.indexOf("chat.onclick"), page.indexOf("async function refresh"));
     const hintAt = answerClick.indexOf("note.textContent");
     const stopAt = answerClick.indexOf("return;", hintAt);
@@ -736,6 +742,63 @@ describe("personal agent", () => {
     }
   });
 
+  it("keeps an unsent draft after the page storage is read again", () => {
+    const storage = {
+      value: null,
+      getItem() { return this.value; },
+      setItem(_key, value) { this.value = value; },
+    };
+    const seq = allocateSeq([], []);
+    writeOutbox(storage, [{ clientId: "c-1", text: "还没送到", seq, failed: true }]);
+    const restored = readOutbox(storage);
+    assert.equal(restored.length, 1);
+    assert.equal(restored[0].clientId, "c-1");
+    assert.equal(restored[0].text, "还没送到");
+    assert.equal(restored[0].failed, true);
+    assert.equal(allocateSeq([{ seq: 4 }], restored), 5);
+  });
+
+  it("starts the earlier message when its request arrives second", async () => {
+    const { agent, kernel } = await openAgent();
+    const server = await startAgentServer({ agent, pageSecret: "page-secret", port: 0, pollMs: 60_000 });
+    const headers = {
+      "content-type": "application/json",
+      "x-regenic-page-secret": "page-secret",
+    };
+    try {
+      const later = await fetch(`${server.url}/api/messages`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: "后写的", client_id: "b", seq: 2 }),
+      });
+      assert.equal(later.status, 201);
+      await agent.poll();
+      assert.equal(kernel.starts.length, 0);
+      assert.equal(agent.snapshot().bubbles.find((bubble) => bubble.client_id === "b").note, "等更早发出的消息");
+      const earlier = await fetch(`${server.url}/api/messages`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: "先写的", client_id: "a", seq: 1 }),
+      });
+      assert.equal(earlier.status, 201);
+      const saved = await earlier.json();
+      assert.deepEqual(
+        saved.bubbles.filter((bubble) => bubble.role === "user").map((bubble) => bubble.body),
+        ["先写的", "后写的"],
+      );
+      await agent.poll();
+      assert.equal(kernel.starts.length, 1);
+      assert.match(kernel.starts[0].task, /先写的/);
+      kernel.complete(kernel.starts[0].returned.run_id, "SAY\n好");
+      await agent.poll();
+      assert.equal(kernel.starts.length, 2);
+      assert.match(kernel.starts[1].task, /后写的/);
+    } finally {
+      await server.close();
+      agent.close();
+    }
+  });
+
   it("stores a second message while the first turn is still starting", async () => {
     const { agent, kernel } = await openAgent();
     const server = await startAgentServer({ agent, pageSecret: "page-secret", port: 0, pollMs: 60_000 });
@@ -793,6 +856,175 @@ describe("personal agent", () => {
       assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.role === "user" && bubble.body === "继续"), false);
       assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "done");
     } finally {
+      agent.close();
+    }
+  });
+
+  it("rejects cancel once a send has started, and checks again when the result is lost", async () => {
+    const { agent, kernel } = await openAgent();
+    const send = await openSend(agent, kernel);
+    const hold = holdKernel(kernel, "send");
+    const pending = agent.confirmSend(send.id);
+    try {
+      await hold.ready();
+      assert.equal(agent.snapshot().cards.find((card) => card.id === send.id).status, "submitting");
+      await agent.cancelSend(send.id);
+      await agent.confirmSend(send.id);
+      assert.equal(agent.snapshot().cards.find((card) => card.id === send.id).status, "submitting");
+      assert.equal(kernel.replies.length, 0);
+      await agent.acceptMessage("先记下来", "aside");
+      assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.body === "先记下来"), true);
+      hold.release();
+      await pending;
+      assert.equal(kernel.replies.length, 1);
+      assert.equal(agent.snapshot().cards.find((card) => card.id === send.id).status, "done");
+      await agent.poll();
+    } finally {
+      hold.release();
+      agent.close();
+    }
+
+    const again = await openAgent();
+    const lost = await openSend(again.agent, again.kernel);
+    again.kernel.loseNextSend = true;
+    await again.agent.confirmSend(lost.id);
+    assert.equal(again.agent.snapshot().cards.find((card) => card.id === lost.id).status, "checking");
+    assert.equal(again.agent.snapshot().bubbles.some((bubble) => bubble.body.includes("发送失败")), false);
+    await again.agent.cancelSend(lost.id);
+    assert.equal(again.agent.snapshot().cards.find((card) => card.id === lost.id).status, "checking");
+    again.agent.close();
+    const restarted = new PersonalAgent({
+      dataDir: again.dataDir,
+      kernel: again.kernel,
+      now: () => new Date("2026-12-16T07:00:00.000Z"),
+    });
+    await restarted.start();
+    assert.equal(restarted.snapshot().cards.find((card) => card.id === lost.id).status, "done");
+    assert.equal(again.kernel.replies.length, 1);
+    restarted.close();
+  });
+
+  it("shows a failed send when the channel rejects it", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      const send = await openSend(agent, kernel);
+      kernel.failNextSend = new KernelRequestError(400, "invalid_reply", "发送内容无效");
+      await agent.confirmSend(send.id);
+      assert.equal(agent.snapshot().cards.find((card) => card.id === send.id).status, "failed");
+      assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.body.includes("发送失败")), true);
+      assert.equal(kernel.replies.length, 0);
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("ignores a second answer while the first is still being submitted", async () => {
+    const { agent, kernel } = await openAgent();
+    const hold = holdKernel(kernel, "answer");
+    try {
+      await agent.postMessage("还有一个问题", "ask");
+      const run = kernel.runs.get(kernel.starts[0].returned.run_id);
+      run.status = "waiting_human";
+      run.questions = [{
+        question_id: "q_aaaaaaaaaaaaaaaaaaaaaaaa",
+        prompt: "金额对吗？",
+        options: ["对"],
+        items: [{ id: "q", prompt: "金额对吗？", options: ["对"] }],
+      }];
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.question_id);
+      const pending = agent.answer(card.id, [{ id: "q", selected: ["对"] }]);
+      await hold.ready();
+      await agent.answer(card.id, [{ id: "q", selected: ["对"] }]);
+      assert.equal(kernel.answers.length, 0);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "submitting");
+      await agent.acceptMessage("另外问一句", "aside");
+      assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.body === "另外问一句"), true);
+      hold.release();
+      await pending;
+      assert.equal(kernel.answers.length, 1);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "done");
+      await agent.poll();
+    } finally {
+      hold.release();
+      agent.close();
+    }
+  });
+
+  it("ignores a second stop while the first stop is still in flight", async () => {
+    const { agent, kernel } = await openAgent();
+    const hold = holdKernel(kernel, "stop");
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 汇总发票\n读报销");
+      await agent.poll();
+      const task = agent.snapshot().tasks.find((item) => item.title === "汇总发票");
+      const pending = agent.stopTask(task.id);
+      await hold.ready();
+      await agent.stopTask(task.id);
+      await agent.acceptMessage("另外问一句", "aside");
+      assert.equal(kernel.stops.length, 0);
+      assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.body === "另外问一句"), true);
+      hold.release();
+      await pending;
+      assert.equal(kernel.stops.length, 1);
+      assert.equal(kernel.runs.get(task.run_id).status, "cancelled");
+      await agent.poll();
+    } finally {
+      hold.release();
+      agent.close();
+    }
+  });
+
+  it("keeps an in-flight turn on the executor it already started with", async () => {
+    const { agent, kernel } = await openAgent();
+    let release = () => {};
+    kernel.holdStart = new Promise((resolve) => { release = resolve; });
+    try {
+      const pending = agent.postMessage("先说", "a");
+      for (let i = 0; i < 50 && !kernel.holdStarted; i += 1) {
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      assert.equal(kernel.holdStarted, true);
+      await agent.switchExecutor("inst-b");
+      assert.equal(agent.snapshot().executor_id, "inst-b");
+      release();
+      await pending;
+      assert.equal(kernel.starts[0].executorId, "inst-a");
+      kernel.complete(kernel.starts[0].returned.run_id, "SAY\n好");
+      await agent.poll();
+      await agent.postMessage("再说", "b");
+      assert.equal(kernel.starts.at(-1).executorId, "inst-b");
+      assert.match(kernel.starts.at(-1).task, /再说/);
+    } finally {
+      release();
+      agent.close();
+    }
+  });
+
+  it("stores a message while executors are loading and then uses the one that was chosen", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "regenic-agent-"));
+    const kernel = new FakeKernel();
+    const agent = new PersonalAgent({
+      dataDir,
+      kernel,
+      now: () => new Date("2026-12-16T07:00:00.000Z"),
+    });
+    const hold = holdKernel(kernel, "list");
+    try {
+      const pending = agent.switchExecutor("inst-b");
+      await hold.ready();
+      await agent.acceptMessage("插一句", "early");
+      assert.equal(kernel.starts.length, 0);
+      assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.body === "插一句"), true);
+      hold.release();
+      await pending;
+      await agent.poll();
+      assert.equal(agent.snapshot().executor_id, "inst-b");
+      assert.equal(kernel.starts[0].executorId, "inst-b");
+      assert.match(kernel.starts[0].task, /插一句/);
+    } finally {
+      hold.release();
       agent.close();
     }
   });
@@ -871,6 +1103,31 @@ describe("kernel http client", () => {
   });
 });
 
+function holdKernel(kernel, name) {
+  let release = () => {};
+  const promise = new Promise((resolve) => { release = resolve; });
+  kernel.holds[name] = promise;
+  return {
+    ready: async () => {
+      for (let i = 0; i < 50 && kernel.gated !== name; i += 1) {
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      assert.equal(kernel.gated, name);
+    },
+    release: () => {
+      kernel.holds[name] = null;
+      release();
+    },
+  };
+}
+
+async function openSend(agent, kernel) {
+  await agent.postMessage("发给财务", "send");
+  kernel.complete(kernel.starts[0].returned.run_id, "SEND demo:room\n本周合计 200");
+  await agent.poll();
+  return agent.snapshot().cards.find((card) => card.type === "send");
+}
+
 async function openAgent() {
   const dataDir = await mkdtemp(join(tmpdir(), "regenic-agent-"));
   const kernel = new FakeKernel();
@@ -891,12 +1148,26 @@ class FakeKernel {
     this.itemLog = new Map();
     this.itemReads = [];
     this.replies = [];
+    this.stops = [];
     this.steerStatus = "delivered";
     this.runs = new Map();
     this.sequence = 0;
+    this.holds = {};
+  }
+
+  async gate(name) {
+    const hold = this.holds[name];
+    if (!hold) return;
+    this.gated = name;
+    try {
+      await hold;
+    } finally {
+      if (this.gated === name) this.gated = null;
+    }
   }
 
   async listExecutors() {
+    await this.gate("list");
     return [
       { id: "inst-a", label: "DSH", interactive: true, steer: false, continue: false, cancel: false, prompts: true },
       { id: "inst-b", label: "Cursor", interactive: true, steer: true, continue: true, cancel: true, prompts: true },
@@ -961,6 +1232,8 @@ class FakeKernel {
   }
 
   async stopRun(runId) {
+    await this.gate("stop");
+    this.stops.push(runId);
     const run = await this.getRun(runId);
     run.status = "cancelled";
     run.remote_stop = "unsupported";
@@ -978,6 +1251,7 @@ class FakeKernel {
   }
 
   async answerRun(runId, input) {
+    await this.gate("answer");
     this.answers.push({ runId, input });
     if (this.answerError) {
       const error = this.answerError;
@@ -992,7 +1266,19 @@ class FakeKernel {
   }
 
   async sendReply(input) {
+    await this.gate("send");
+    if (this.failNextSend) {
+      const error = this.failNextSend;
+      this.failNextSend = null;
+      throw error;
+    }
+    const prior = this.replies.find((item) => item.clientRequestId === input.clientRequestId);
+    if (prior) return { accepted: true };
     this.replies.push(input);
+    if (this.loseNextSend) {
+      this.loseNextSend = false;
+      throw new KernelRequestError(502, "unavailable", "连接中断");
+    }
     return { accepted: true };
   }
 

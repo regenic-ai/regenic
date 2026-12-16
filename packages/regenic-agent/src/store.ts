@@ -15,6 +15,8 @@ export interface BubbleRecord {
   steer_run_id: string | null;
   /** Exact front-turn start saved before the first send. */
   start_request: string | null;
+  /** Send order assigned by the page. Null when the caller did not choose one. */
+  seq: number | null;
   created_at: string;
 }
 
@@ -79,6 +81,7 @@ export class AgentStore {
         client_request_id TEXT,
         steer_run_id TEXT,
         start_request TEXT,
+        seq INTEGER,
         created_at TEXT NOT NULL
       );
       CREATE UNIQUE INDEX IF NOT EXISTS bubbles_client
@@ -124,6 +127,7 @@ export class AgentStore {
     );
     this.ensureColumn("tasks", "start_request", "ALTER TABLE tasks ADD COLUMN start_request TEXT");
     this.ensureColumn("bubbles", "start_request", "ALTER TABLE bubbles ADD COLUMN start_request TEXT");
+    this.ensureColumn("bubbles", "seq", "ALTER TABLE bubbles ADD COLUMN seq INTEGER");
   }
 
   transaction(work: () => void): void {
@@ -174,11 +178,12 @@ export class AgentStore {
     this.db.prepare(`
       INSERT INTO bubbles (
         id, role, kind, body, client_id, task_id, turn_state, note, client_request_id, steer_run_id,
-        start_request, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        start_request, seq, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       row.id, row.role, row.kind, row.body, row.client_id, row.task_id,
-      row.turn_state, row.note, row.client_request_id, row.steer_run_id, row.start_request, row.created_at,
+      row.turn_state, row.note, row.client_request_id, row.steer_run_id, row.start_request,
+      row.seq, row.created_at,
     );
   }
 
@@ -211,12 +216,39 @@ export class AgentStore {
     );
   }
 
+  /** The next user message that may run. A later sequence waits until every earlier one is stored. */
   nextPending(): BubbleRecord | null {
-    return this.one<BubbleRecord>(`
-      SELECT * FROM bubbles
-      WHERE role = 'user' AND turn_state = 'pending'
-      ORDER BY created_at, id LIMIT 1
-    `);
+    return this.pendingPlan().next;
+  }
+
+  /** Messages whose earlier sequence has not arrived yet. */
+  blockedPending(): BubbleRecord[] {
+    return this.pendingPlan().waiting;
+  }
+
+  private pendingPlan(): { next: BubbleRecord | null; waiting: BubbleRecord[] } {
+    const pending = this.bubbles().filter((row) => row.role === "user" && row.turn_state === "pending");
+    const seqs = this.bubbles()
+      .filter((row) => row.role === "user" && row.seq != null)
+      .map((row) => row.seq!);
+    let missing: number | null = null;
+    if (seqs.length > 0) {
+      const have = new Set(seqs);
+      const max = Math.max(...seqs);
+      for (let value = 1; value <= max; value += 1) {
+        if (!have.has(value)) {
+          missing = value;
+          break;
+        }
+      }
+    }
+    const waiting = missing == null
+      ? []
+      : pending.filter((row) => row.seq != null && row.seq >= missing);
+    const waitingIds = new Set(waiting.map((row) => row.id));
+    const runnable = pending.filter((row) => !waitingIds.has(row.id));
+    runnable.sort((left, right) => comparePending(left, right));
+    return { next: runnable[0] ?? null, waiting };
   }
 
   insertRun(row: RunRecord): void {
@@ -332,4 +364,12 @@ export class AgentStore {
   private one<T>(sql: string, ...params: string[]): T | null {
     return (this.db.prepare(sql).get(...params) as T | undefined) ?? null;
   }
+}
+
+function comparePending(left: BubbleRecord, right: BubbleRecord): number {
+  if (left.seq != null && right.seq != null && left.seq !== right.seq) return left.seq - right.seq;
+  if (left.seq != null && right.seq == null) return -1;
+  if (left.seq == null && right.seq != null) return 1;
+  if (left.created_at !== right.created_at) return left.created_at < right.created_at ? -1 : 1;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
 }

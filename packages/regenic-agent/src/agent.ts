@@ -25,6 +25,7 @@ const NEXT_TURN_NOTE = "这一轮结束后接着处理";
 const CHECKING_NOTE = "正在核对";
 const APPLY_WAIT_NOTE = "结果还没写完，正在重试";
 const START_WAIT_NOTE = "还没发出去，正在重试";
+const SEQUENCE_WAIT_NOTE = "等更早发出的消息";
 const FRONT_TURN_LIMIT = 200;
 
 export class AgentError extends Error {
@@ -54,6 +55,9 @@ export class PersonalAgent {
   private releaseCurrent: (() => void) | null = null;
   private scheduled: Promise<void> | null = null;
   private followUp = false;
+  private readonly sending = new Set<string>();
+  private readonly stopping = new Set<string>();
+  private preferredExecutor: string | null = null;
   private executors: ExecutorChoice[] = [];
   private sequence = 0;
 
@@ -82,19 +86,25 @@ export class PersonalAgent {
   }
 
   /** Store the message and return. The turn is scheduled after the caller is released. */
-  async acceptMessage(text: string, clientId: string): Promise<void> {
+  async acceptMessage(text: string, clientId: string, seq?: number | null): Promise<void> {
     const body = text.trim();
     if (!body) throw new AgentError("消息是空的");
+    if (seq != null && (!Number.isInteger(seq) || seq < 1 || seq > 1_000_000)) {
+      throw new AgentError("消息顺序无效");
+    }
     await this.enqueue(async () => {
       if (this.store.bubbleByClient(clientId)) return;
-      this.store.insertBubble(this.userBubble(body, clientId));
+      if (seq != null && this.store.bubbles().some((item) => item.seq === seq)) {
+        throw new AgentError("这个顺序已经有消息了");
+      }
+      this.store.insertBubble(this.userBubble(body, clientId, seq ?? null));
       this.followUp = true;
     });
     this.kick();
   }
 
-  async postMessage(text: string, clientId: string): Promise<void> {
-    await this.acceptMessage(text, clientId);
+  async postMessage(text: string, clientId: string, seq?: number | null): Promise<void> {
+    await this.acceptMessage(text, clientId, seq);
     await this.poll();
   }
 
@@ -148,45 +158,51 @@ export class PersonalAgent {
     await this.enqueue(async () => {
       const card = this.requireCard(cardId, "send");
       if (card.status === "cancelled" || card.status === "done") return;
+      if (card.status === "submitting" || card.status === "checking") {
+        await this.deliverSend(card.id);
+        return;
+      }
       const payload = JSON.parse(card.payload) as { thread_id?: string; text?: string };
       if (!payload.thread_id || !payload.text) throw new AgentError("发送草稿不完整");
       const requestId = card.client_request_id ?? `send-${card.id}`;
-      const threadId = payload.thread_id;
-      const text = payload.text;
       this.store.updateCard(card.id, { status: "submitting", client_request_id: requestId });
-      try {
-        await this.step(() => this.kernel.sendReply({
-          threadId,
-          text,
-          clientRequestId: requestId,
-        }));
-        this.store.updateCard(card.id, { status: "done" });
-      } catch (error) {
-        this.store.updateCard(card.id, { status: "failed" });
-        this.system("text", error instanceof Error ? `发送失败：${error.message}` : "发送失败");
-      }
+      await this.deliverSend(card.id);
     });
   }
 
   async cancelSend(cardId: string): Promise<void> {
     await this.enqueue(async () => {
       const card = this.requireCard(cardId, "send");
-      if (card.status === "done") return;
+      if (card.status === "done" || card.status === "cancelled") return;
+      if (card.status === "submitting" || card.status === "checking" || this.sending.has(card.id)) return;
       this.store.updateCard(card.id, { status: "cancelled" });
     });
   }
 
   async switchExecutor(executorId: string): Promise<void> {
     await this.enqueue(async () => {
-      if (this.executors.length === 0) this.executors = await this.step(() => this.kernel.listExecutors());
-      const chosen = selectExecutor(this.executors, executorId);
-      if (!chosen) throw new AgentError("这个执行器不能用来对话");
-      if (chosen.id === this.store.meta("executor_id")) return;
-      this.store.setMeta("executor_id", chosen.id);
-      this.store.setMeta("front_chain", `front-${this.createId()}`);
-      this.store.setMeta("front_chain_day", chainDay(this.now()));
-      this.store.setMeta("executor_notice", "");
-      this.system("handover", `从这里起由 ${chosen.label} 接手`);
+      this.preferredExecutor = executorId;
+      let yielded = false;
+      try {
+        if (this.executors.length === 0) {
+          this.executors = await this.step(() => this.kernel.listExecutors());
+          yielded = true;
+        }
+        const chosen = selectExecutor(this.executors, executorId);
+        if (!chosen) throw new AgentError("这个执行器不能用来对话");
+        if (chosen.id === this.store.meta("executor_id")) {
+          if (yielded) this.followUp = true;
+          return;
+        }
+        this.store.setMeta("executor_id", chosen.id);
+        this.store.setMeta("front_chain", `front-${this.createId()}`);
+        this.store.setMeta("front_chain_day", chainDay(this.now()));
+        this.store.setMeta("executor_notice", "");
+        this.system("handover", `从这里起由 ${chosen.label} 接手`);
+        this.followUp = true;
+      } finally {
+        this.preferredExecutor = null;
+      }
     });
   }
 
@@ -196,11 +212,16 @@ export class PersonalAgent {
       const run = task?.run_id
         ? this.store.runs().find((item) => item.run_id === task.run_id)
         : undefined;
-      if (!task || !run || TERMINAL.has(run.status)) return;
-      const stopped = await this.step(() => this.kernel.stopRun(run.run_id));
-      this.store.updateRun(run.run_id, { status: stopped.status });
-      this.store.updateTask(task.id, { status_line: remoteStopLine(stopped.remote_stop) });
-      if (TERMINAL.has(stopped.status)) this.finishRun(run);
+      if (!task || !run || TERMINAL.has(run.status) || this.stopping.has(run.run_id)) return;
+      this.stopping.add(run.run_id);
+      try {
+        const stopped = await this.step(() => this.kernel.stopRun(run.run_id));
+        this.store.updateRun(run.run_id, { status: stopped.status });
+        this.store.updateTask(task.id, { status_line: remoteStopLine(stopped.remote_stop) });
+        if (TERMINAL.has(stopped.status)) this.finishRun(run);
+      } finally {
+        this.stopping.delete(run.run_id);
+      }
     });
   }
 
@@ -208,7 +229,7 @@ export class PersonalAgent {
     return {
       executor_id: this.store.meta("executor_id"),
       executors: this.executors,
-      bubbles: this.store.bubbles(),
+      bubbles: orderBubbles(this.store.bubbles()),
       tasks: this.store.tasks(),
       cards: this.store.cards().map((card) => ({
         ...card,
@@ -222,12 +243,14 @@ export class PersonalAgent {
     this.executors = await this.step(() => this.kernel.listExecutors());
     this.ensureExecutor();
     for (const card of this.store.cards()) {
+      if (card.type === "send") continue;
       if ((card.status !== "checking" && card.status !== "submitting") || !card.run_id || !card.client_request_id) {
         continue;
       }
       const receipt = await this.step(() => this.kernel.getAnswer(card.run_id!, card.client_request_id!));
       if (receipt) this.applyReceipt(card.id, receipt);
     }
+    await this.resumeSends();
     for (const bubble of this.store.bubbles()) {
       if (bubble.turn_state !== "held" || !bubble.steer_run_id || !bubble.client_request_id) continue;
       const receipt = await this.step(() => this.kernel.getInput(bubble.steer_run_id!, bubble.client_request_id!));
@@ -254,6 +277,7 @@ export class PersonalAgent {
   }
 
   private ensureExecutor(): void {
+    if (this.preferredExecutor) return;
     if (!this.store.meta("front_chain")) {
       this.store.setMeta("front_chain", `front-${this.createId()}`);
       this.store.setMeta("front_chain_day", chainDay(this.now()));
@@ -269,6 +293,7 @@ export class PersonalAgent {
   }
 
   private async pump(): Promise<void> {
+    this.noteSequenceWait();
     const active = this.store.runs().find((run) => run.role === "front" && !TERMINAL.has(run.status));
     if (active) {
       await this.steerOrQueue(active);
@@ -276,6 +301,7 @@ export class PersonalAgent {
     }
     const next = this.store.nextPending();
     if (!next) return;
+    if (next.note === SEQUENCE_WAIT_NOTE) this.store.updateBubble(next.id, { note: null });
     const savedChain = next.start_request ? parseStartRequest(next.start_request)?.chainId : null;
     if (this.chainPending(savedChain ?? this.store.meta("front_chain"))) return;
     const request = this.frontStart(next);
@@ -335,7 +361,15 @@ export class PersonalAgent {
     }
   }
 
+  private noteSequenceWait(): void {
+    for (const bubble of this.store.blockedPending()) {
+      if (bubble.note === SEQUENCE_WAIT_NOTE) continue;
+      this.store.updateBubble(bubble.id, { note: SEQUENCE_WAIT_NOTE });
+    }
+  }
+
   private frontStart(bubble: BubbleRecord): StartRunInput | null {
+    if (this.preferredExecutor) return null;
     const stored = bubble.start_request ? parseStartRequest(bubble.start_request) : null;
     if (stored) return stored;
     const executor = selectExecutor(this.executors, this.store.meta("executor_id") ?? undefined);
@@ -427,8 +461,9 @@ export class PersonalAgent {
   }
 
   private markWaiting(runId: string): void {
+    const blocked = new Set(this.store.blockedPending().map((item) => item.id));
     for (const bubble of this.store.bubbles()) {
-      if (bubble.role !== "user" || bubble.turn_state !== "pending") continue;
+      if (bubble.role !== "user" || bubble.turn_state !== "pending" || blocked.has(bubble.id)) continue;
       this.store.updateBubble(bubble.id, { note: NEXT_TURN_NOTE, steer_run_id: runId });
     }
   }
@@ -716,6 +751,55 @@ export class PersonalAgent {
     this.store.updateTask(task.id, { status: "done" });
   }
 
+  /** A send that has entered submitting stays there until the channel answers. Cancel no longer applies. */
+  private async resumeSends(): Promise<void> {
+    for (const card of this.store.cards()) {
+      if (card.type !== "send") continue;
+      if (card.status !== "submitting" && card.status !== "checking") continue;
+      await this.deliverSend(card.id);
+    }
+  }
+
+  private async deliverSend(cardId: string): Promise<void> {
+    if (this.sending.has(cardId)) return;
+    const card = this.store.card(cardId);
+    if (!card || card.type !== "send") return;
+    if (card.status !== "submitting" && card.status !== "checking") return;
+    const payload = JSON.parse(card.payload) as { thread_id?: string; text?: string };
+    if (!payload.thread_id || !payload.text) throw new AgentError("发送草稿不完整");
+    const requestId = card.client_request_id ?? `send-${card.id}`;
+    const threadId = payload.thread_id;
+    const text = payload.text;
+    if (!card.client_request_id) this.store.updateCard(card.id, { client_request_id: requestId });
+    this.sending.add(card.id);
+    try {
+      await this.step(() => this.kernel.sendReply({
+        threadId,
+        text,
+        clientRequestId: requestId,
+      }));
+      const current = this.store.card(card.id);
+      if (current && (current.status === "submitting" || current.status === "checking")) {
+        this.store.updateCard(card.id, { status: "done" });
+      }
+    } catch (error) {
+      this.settleSendError(card.id, error);
+    } finally {
+      this.sending.delete(card.id);
+    }
+  }
+
+  private settleSendError(cardId: string, error: unknown): void {
+    const current = this.store.card(cardId);
+    if (!current || current.status === "done" || current.status === "cancelled") return;
+    if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
+      this.store.updateCard(cardId, { status: "failed" });
+      this.system("text", `发送失败：${error.message || "发送没有被接受"}`);
+      return;
+    }
+    this.store.updateCard(cardId, { status: "checking" });
+  }
+
   private applyReceipt(cardId: string, receipt: AnswerReceipt): void {
     if (receipt.status === "accepted") {
       this.store.updateCard(cardId, { status: "done" });
@@ -862,7 +946,7 @@ export class PersonalAgent {
     return card;
   }
 
-  private userBubble(body: string, clientId: string): BubbleRecord {
+  private userBubble(body: string, clientId: string, seq: number | null): BubbleRecord {
     return {
       id: `b-${this.createId()}`,
       role: "user",
@@ -875,6 +959,7 @@ export class PersonalAgent {
       client_request_id: null,
       steer_run_id: null,
       start_request: null,
+      seq,
       created_at: this.stamp(),
     };
   }
@@ -901,6 +986,7 @@ export class PersonalAgent {
       client_request_id: null,
       steer_run_id: null,
       start_request: null,
+      seq: null,
       created_at: this.stamp(),
     };
     this.store.insertBubble(row);
@@ -960,6 +1046,28 @@ export class PersonalAgent {
       this.releaseCurrent = release;
     }
   }
+}
+
+/** Keep the user's send order when a later message is stored first. */
+function orderBubbles(rows: BubbleRecord[]): BubbleRecord[] {
+  if (!rows.some((row) => row.seq != null)) return rows;
+  const sequenced = rows
+    .filter((row) => row.seq != null)
+    .sort((left, right) => (left.seq! - right.seq!)
+      || left.created_at.localeCompare(right.created_at)
+      || left.id.localeCompare(right.id));
+  const plain = rows.filter((row) => row.seq == null);
+  const ordered: BubbleRecord[] = [];
+  let index = 0;
+  for (const bubble of plain) {
+    while (index < sequenced.length && sequenced[index]!.created_at <= bubble.created_at) {
+      ordered.push(sequenced[index]!);
+      index += 1;
+    }
+    ordered.push(bubble);
+  }
+  while (index < sequenced.length) ordered.push(sequenced[index++]!);
+  return ordered;
 }
 
 function chainDay(now: Date): string {
