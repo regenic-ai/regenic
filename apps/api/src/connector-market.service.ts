@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
+import { parseCatalog } from "@regenic/plugin-manager";
 import { assembleOfficialCatalog, parsePackageList, pluginsById } from "./official-market-catalog";
 
 const INDEX_TIMEOUT_MS = 8_000;
@@ -85,13 +87,14 @@ export class ConnectorMarketService {
     refresh = false,
     env: NodeJS.ProcessEnv = process.env,
     fetchImpl: typeof fetch = fetch,
+    wait = false,
   ): Promise<ConnectorMarketView> {
     const configuredUrl = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim();
     if (configuredUrl?.toLowerCase() === "off") {
       return { configured: false, title: null, connectors: [] };
     }
     try {
-      const document = await this.readIndexDocument(refresh, env, fetchImpl);
+      const document = await this.readIndexDocument(refresh, env, fetchImpl, wait);
       const index = parseMarketIndex(document);
       if (this.fetchedUrl) {
         this.cache = {
@@ -255,7 +258,7 @@ export class ConnectorMarketService {
       const assembled = await assembleOfficialCatalog({
         packages: parsePackageList(text),
         fetchImpl,
-        previous: local?.plugins ?? new Map(),
+        previous: local && local.freshness !== "seed" ? local.plugins : new Map(),
         seed: pluginsById(seed),
       });
       this.cache = {
@@ -269,9 +272,12 @@ export class ConnectorMarketService {
       this.freshness = assembled.freshness;
       this.staleIds = assembled.staleIds;
       this.fetchedUrl = null;
-      await writeOfficialDisk(env, assembled.document, assembled.staleIds).catch((error: unknown) => {
-        console.warn("regenic connector market: did not save the catalog", error);
-      });
+      if (assembled.freshness !== "seed") {
+        const identity = await marketIdentity(env, text);
+        await writeOfficialDisk(env, assembled.document, assembled.staleIds, identity).catch((error: unknown) => {
+          console.warn("regenic connector market: did not save the catalog", error);
+        });
+      }
       return assembled.document;
     } catch (error) {
       console.warn("regenic connector market: npm catalog refresh failed", error);
@@ -342,6 +348,48 @@ function officialDiskPath(env: NodeJS.ProcessEnv): string | null {
   return path.join(directory, OFFICIAL_DISK_CACHE);
 }
 
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** Hashes of the shipped allowlist and seed. Both are null when this process has neither file. */
+async function localMarketIdentity(env: NodeJS.ProcessEnv): Promise<{ allowlist: string | null; seed: string | null }> {
+  const marketDir = officialMarketDirectory(env);
+  if (!marketDir) return { allowlist: null, seed: null };
+  const allowlistFile = path.join(marketDir, "connectors.txt");
+  const seedFile = path.join(marketDir, "connectors.json");
+  const allowlist = existsSync(allowlistFile) ? sha256(await readFile(allowlistFile, "utf8")) : null;
+  const seed = existsSync(seedFile) ? sha256(await readFile(seedFile, "utf8")) : null;
+  return { allowlist, seed };
+}
+
+async function marketIdentity(
+  env: NodeJS.ProcessEnv,
+  allowlistText: string,
+): Promise<{ allowlist: string; seed: string | null }> {
+  const local = await localMarketIdentity(env);
+  return { allowlist: local.allowlist ?? sha256(allowlistText), seed: local.seed };
+}
+
+function snapshotMatches(
+  parsed: Record<string, unknown>,
+  identity: { allowlist: string | null; seed: string | null },
+): boolean {
+  if (typeof parsed.allowlist_sha256 !== "string") return false;
+  const seedHash = parsed.seed_sha256 == null ? null : parsed.seed_sha256;
+  if (seedHash !== null && typeof seedHash !== "string") return false;
+  if (identity.allowlist === null && identity.seed === null) return true;
+  return parsed.allowlist_sha256 === identity.allowlist && seedHash === identity.seed;
+}
+
+function usableOfficialDocument(document: unknown): boolean {
+  try {
+    return parseCatalog(document, { id: "official", label: "npm", rank: "official" }).plugins.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 async function readOfficialDisk(env: NodeJS.ProcessEnv): Promise<{
   document: unknown;
   staleIds: string[];
@@ -351,22 +399,42 @@ async function readOfficialDisk(env: NodeJS.ProcessEnv): Promise<{
   if (!file || !existsSync(file)) return null;
   try {
     const info = await stat(file);
-    if (!info.isFile() || info.size > MAX_OFFICIAL_DISK_BYTES) return null;
+    if (!info.isFile() || info.size > MAX_OFFICIAL_DISK_BYTES) {
+      await rm(file, { force: true });
+      return null;
+    }
     const parsed = JSON.parse(await readFile(file, "utf8")) as unknown;
-    if (!isRecord(parsed) || parsed.format !== 1 || !isRecord(parsed.document)) return null;
+    if (!isRecord(parsed) || parsed.format !== 1 || !usableOfficialDocument(parsed.document)) {
+      await rm(file, { force: true });
+      return null;
+    }
+    const identity = await localMarketIdentity(env);
+    if (!snapshotMatches(parsed, identity)) return null;
     const staleIds = Array.isArray(parsed.stale_ids)
       ? parsed.stale_ids.filter((id): id is string => typeof id === "string")
       : [];
     return { document: parsed.document, staleIds, plugins: pluginsById(parsed.document) };
   } catch {
+    await rm(file, { force: true }).catch(() => undefined);
     return null;
   }
 }
 
-async function writeOfficialDisk(env: NodeJS.ProcessEnv, document: unknown, staleIds: string[]): Promise<void> {
+async function writeOfficialDisk(
+  env: NodeJS.ProcessEnv,
+  document: unknown,
+  staleIds: string[],
+  identity: { allowlist: string; seed: string | null },
+): Promise<void> {
   const file = officialDiskPath(env);
   if (!file) return;
-  const body = `${JSON.stringify({ format: 1, stale_ids: staleIds, document })}\n`;
+  const body = `${JSON.stringify({
+    format: 1,
+    allowlist_sha256: identity.allowlist,
+    seed_sha256: identity.seed,
+    stale_ids: staleIds,
+    document,
+  })}\n`;
   if (Buffer.byteLength(body) > MAX_OFFICIAL_DISK_BYTES) return;
   await mkdir(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;

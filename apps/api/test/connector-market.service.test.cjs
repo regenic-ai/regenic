@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { describe, it } = require("node:test");
@@ -345,6 +345,126 @@ describe("ConnectorMarketService", () => {
       const updated = await again.getMarket(false, env, secondFetch);
       assert.equal(updated.connectors[0].versions[0].version, "7.0.0");
       assert.equal(secondCalls, 1);
+    } finally {
+      release();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores a snapshot built from an older seed", async () => {
+    const root = tempMarket(savedPlugin("@regenic/connector-demo"));
+    const pluginDir = path.join(root, "plugins");
+    mkdirSync(pluginDir);
+    const file = path.join(pluginDir, "official-market-cache.json");
+    const stale = savedPlugin("@regenic/connector-demo");
+    stale.plugins[0].versions[0].version = "8.0.0";
+    writeFileSync(file, JSON.stringify({
+      format: 1,
+      allowlist_sha256: "old-allowlist",
+      seed_sha256: "old-seed",
+      stale_ids: [],
+      document: stale,
+    }));
+    const service = new ConnectorMarketService();
+    let release = () => {};
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const env = { REGENIC_REPO_ROOT: root, REGENIC_PLUGIN_DIR: pluginDir };
+    const fetchImpl = async () => {
+      await gate;
+      return jsonResponse(demoPackument("9.9.9"));
+    };
+    const settled = service.getMarket(false, env, fetchImpl, true);
+    try {
+      const market = await service.getMarket(false, env, fetchImpl);
+      assert.equal(market.freshness, "seed");
+      assert.equal(market.connectors[0].versions[0].version, "0.1.0");
+      assert.equal(existsSync(file), true);
+      release();
+      await settled;
+    } finally {
+      release();
+      await settled.catch(() => undefined);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("drops a snapshot that is not a catalog and shows the seed", async () => {
+    const root = tempMarket(savedPlugin("@regenic/connector-demo"));
+    const pluginDir = path.join(root, "plugins");
+    mkdirSync(pluginDir);
+    const file = path.join(pluginDir, "official-market-cache.json");
+    writeFileSync(file, JSON.stringify({
+      format: 1,
+      allowlist_sha256: "abc",
+      seed_sha256: "def",
+      document: { format: 2, plugins: [{}] },
+    }));
+    const service = new ConnectorMarketService();
+    let release = () => {};
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const env = { REGENIC_REPO_ROOT: root, REGENIC_PLUGIN_DIR: pluginDir };
+    const fetchImpl = async () => {
+      await gate;
+      return jsonResponse(demoPackument("9.9.9"));
+    };
+    const settled = service.getMarket(false, env, fetchImpl, true);
+    try {
+      const market = await service.getMarket(false, env, fetchImpl);
+      assert.equal(market.freshness, "seed");
+      assert.equal(market.connectors[0].versions[0].version, "0.1.0");
+      assert.equal(existsSync(file), false);
+      release();
+      await settled;
+    } finally {
+      release();
+      await settled.catch(() => undefined);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not save a snapshot that only reproduces the seed", async () => {
+    const root = tempMarket(savedPlugin("@regenic/connector-demo"));
+    const pluginDir = path.join(root, "plugins");
+    mkdirSync(pluginDir);
+    const service = new ConnectorMarketService();
+    const env = { REGENIC_REPO_ROOT: root, REGENIC_PLUGIN_DIR: pluginDir };
+    try {
+      const market = await service.getMarket(true, env, async () => {
+        throw new Error("npm unavailable");
+      });
+      assert.equal(market.freshness, "seed");
+      assert.equal(existsSync(path.join(pluginDir, "official-market-cache.json")), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a settled connector-market read waiting for npm", async () => {
+    const root = tempMarket(savedPlugin("@regenic/connector-demo"));
+    const service = new ConnectorMarketService();
+    let release = () => {};
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const env = { REGENIC_REPO_ROOT: root };
+    const pending = service.getMarket(false, env, async () => {
+      await gate;
+      return jsonResponse(demoPackument("9.9.9"));
+    }, true);
+    try {
+      const tooSoon = await Promise.race([
+        pending.then(() => "done"),
+        new Promise((resolve) => setTimeout(() => resolve("waiting"), 40)),
+      ]);
+      assert.equal(tooSoon, "waiting");
+      release();
+      const market = await pending;
+      assert.equal(market.connectors[0].versions[0].version, "9.9.9");
+      assert.equal(market.freshness, "live");
     } finally {
       release();
       rmSync(root, { recursive: true, force: true });

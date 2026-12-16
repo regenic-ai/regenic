@@ -421,7 +421,7 @@ export class PersonalController {
 
   @Get("connector-market")
   getConnectorMarket(@Query("refresh") refresh?: string) {
-    return this.connectorMarket.getMarket(refresh === "1");
+    return this.connectorMarket.getMarket(refresh === "1", process.env, fetch, true);
   }
 
   @Get("store")
