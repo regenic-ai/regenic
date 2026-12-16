@@ -37,7 +37,7 @@ export function superviseKernel(entry: string, env: NodeJS.ProcessEnv, policy: K
   const start = () => {
     if (stopping) return;
     const child = fork(entry, [], {
-      env,
+      env: { ...env, REGENIC_MANAGED_PARENT_PID: String(process.pid) },
       execArgv: process.execArgv.filter((arg) => !arg.startsWith("--test")),
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     });

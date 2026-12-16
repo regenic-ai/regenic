@@ -123,3 +123,73 @@ test('runner recovers when a descendant keeps the IPC descriptor open', { timeou
   assert.equal(starts.length, 2);
   assert.equal((await journal.get(op.id)).phase, 'failed');
 });
+
+test('a replacement waits for the orphaned Core to finish shutdown', { timeout: 15_000 }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'regenic-runner-handover-'));
+  const kernel = join(root, 'kernel.cjs');
+  const launcher = join(root, 'launch.cjs');
+  const log = join(root, 'events.log');
+  const lifetimePath = require.resolve('../dist/managed-lifetime');
+  const processes = [];
+  t.after(async () => {
+    for (const child of processes) {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM');
+        await once(child, 'exit');
+      }
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeFile(launcher, 'require(process.argv[2]).runKernelRunner(process.argv[3]);');
+  await writeFile(kernel, `
+    const fs = require('node:fs');
+    const net = require('node:net');
+    const { startManagedLifetime } = require(${JSON.stringify(lifetimePath)});
+    const lifetime = startManagedLifetime(process.env);
+    const log = ${JSON.stringify(log)};
+    (async () => {
+      await lifetime.acquire();
+      const server = net.createServer();
+      await new Promise((resolve) => server.listen(Number(process.env.TEST_PORT), '127.0.0.1', resolve));
+      fs.appendFileSync(log, 'started ' + process.pid + '\\n');
+      lifetime.onParentExit(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await new Promise((resolve) => server.close(resolve));
+        fs.appendFileSync(log, 'stopped ' + process.pid + '\\n');
+      });
+    })().catch((error) => { console.error(error); process.exit(1); });
+  `);
+  const net = require('node:net');
+  const reservation = net.createServer();
+  await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
+  const port = reservation.address().port;
+  await new Promise((resolve) => reservation.close(resolve));
+  const start = () => {
+    const child = spawn(process.execPath, [launcher, runnerPath, kernel], {
+      env: { ...process.env, REGENIC_PLUGIN_DIR: root, TEST_PORT: String(port) },
+      stdio: ['ignore', 'ignore', 'ignore'],
+    });
+    processes.push(child);
+    return child;
+  };
+  async function waitForLines(count) {
+    const deadline = Date.now() + 7000;
+    while (Date.now() < deadline) {
+      const lines = (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
+      if (lines.length >= count) return lines;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.fail('timed out waiting for Core handover');
+  }
+
+  const first = start();
+  const [started] = await waitForLines(1);
+  const exited = once(first, 'exit');
+  first.kill('SIGKILL');
+  await exited;
+  start();
+  const events = await waitForLines(3);
+  assert.equal(events[1], started.replace('started', 'stopped'));
+  assert.match(events[2], /^started /);
+  assert.notEqual(events[2], started);
+});
