@@ -131,6 +131,11 @@ export class PersonalAgent {
       const card = this.requireCard(cardId, "question");
       if (card.status === "done" || card.status === "expired" || card.status === "cancelled") return;
       if (card.status === "checking" || card.status === "submitting" || card.status === "continuing") return;
+      if (this.onStoppedTask(card)) {
+        this.store.updateCard(card.id, { status: "expired" });
+        this.saveQuestion(card.id, { notice: "任务已停止，这道题不用再答" });
+        return;
+      }
       const payload = this.readQuestion(card);
       const problems = validateAnswers(payload.items, answers);
       if (problems.length > 0) {
@@ -222,15 +227,21 @@ export class PersonalAgent {
   async stopTask(taskId: string): Promise<void> {
     await this.enqueue(async () => {
       const task = this.store.tasks().find((item) => item.id === taskId);
-      const run = task?.run_id
+      if (!task || task.status === "stopped" || task.status === "done" || task.status === "failed" || task.status === "stopping") return;
+      const run = task.run_id
         ? this.store.runs().find((item) => item.run_id === task.run_id)
         : undefined;
-      if (!task || !run || TERMINAL.has(run.status) || this.stopping.has(run.run_id)) return;
+      if (!run || TERMINAL.has(run.status)) {
+        this.releaseStoppedQuestions(task.id, run?.run_id ?? "");
+        this.store.updateTask(task.id, { status: "stopped", status_line: "已停止" });
+        return;
+      }
+      if (this.stopping.has(run.run_id)) return;
       this.stopping.add(run.run_id);
       try {
         const stopped = await this.step(() => this.kernel.stopRun(run.run_id));
         this.store.updateRun(run.run_id, { status: stopped.status });
-        this.expireRunQuestions(run.run_id);
+        this.releaseStoppedQuestions(task.id, run.run_id);
         if (TERMINAL.has(stopped.status)) this.finishRun(run);
         this.store.updateTask(task.id, {
           status: TERMINAL.has(stopped.status) ? "stopped" : "stopping",
@@ -860,13 +871,31 @@ export class PersonalAgent {
     }
   }
 
-  /** A question that has not been submitted can no longer be answered. One already sent keeps its receipt. */
-  private expireRunQuestions(runId: string): void {
+  /** An unsent question closes. A follow-up that was about to start does not stay “正在继续”. */
+  private releaseStoppedQuestions(taskId: string, runId: string): void {
     for (const card of this.store.cards()) {
-      if (card.type !== "question" || card.run_id !== runId || card.status !== "open") continue;
-      this.store.updateCard(card.id, { status: "expired" });
-      this.saveQuestion(card.id, { notice: "任务已停止，这道题不用再答" });
+      if (card.type !== "question" || !this.questionBelongsTo(card, taskId, runId)) continue;
+      if (card.status === "open") {
+        this.store.updateCard(card.id, { status: "expired" });
+        this.saveQuestion(card.id, { notice: "任务已停止，这道题不用再答" });
+      } else if (card.status === "continuing") {
+        this.store.updateCard(card.id, { status: "done" });
+        this.saveQuestion(card.id, { notice: "任务已停止，不再继续" });
+      }
     }
+  }
+
+  private questionBelongsTo(card: CardRecord, taskId: string, runId: string): boolean {
+    if (card.run_id === runId) return true;
+    return this.readQuestion(card).task_id === taskId;
+  }
+
+  private onStoppedTask(card: CardRecord): boolean {
+    const taskId = this.readQuestion(card).task_id
+      ?? (card.run_id ? this.store.runs().find((run) => run.run_id === card.run_id)?.task_id : null);
+    if (!taskId) return false;
+    const task = this.store.task(taskId);
+    return task?.status === "stopping" || task?.status === "stopped";
   }
 
   /** The channel already said this attempt cannot be settled by sending it again. */
@@ -889,6 +918,12 @@ export class PersonalAgent {
       return;
     }
     if (receipt.status === "rejected") {
+      const card = this.store.card(cardId);
+      if (card && this.onStoppedTask(card)) {
+        this.store.updateCard(cardId, { status: "expired" });
+        this.saveQuestion(cardId, { notice: "任务已停止，这道题不用再答" });
+        return;
+      }
       this.store.updateCard(cardId, { status: "open", client_request_id: null });
       this.saveQuestion(cardId, { notice: "回答没有被接受，可以修改后再提交" });
       return;
@@ -906,6 +941,12 @@ export class PersonalAgent {
       return;
     }
     if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
+      const card = this.store.card(cardId);
+      if (card && this.onStoppedTask(card)) {
+        this.store.updateCard(cardId, { status: "expired" });
+        this.saveQuestion(cardId, { notice: "任务已停止，这道题不用再答" });
+        return;
+      }
       this.store.updateCard(cardId, { status: "open", client_request_id: null });
       this.saveQuestion(cardId, { notice: error.message || "回答没有被接受" });
       return;
@@ -927,7 +968,11 @@ export class PersonalAgent {
       const taskId = payload.task_id ?? origin?.task_id ?? null;
       if (!chainId) continue;
       const task = taskId ? this.store.task(taskId) : null;
-      if (task && (task.status === "stopping" || task.status === "stopped")) continue;
+      if (task && (task.status === "stopping" || task.status === "stopped")) {
+        this.store.updateCard(card.id, { status: "done" });
+        this.saveQuestion(card.id, { notice: "任务已停止，不再继续" });
+        continue;
+      }
       const onChain = this.store.runs().filter((run) => run.chain_id === chainId);
       if (onChain.some((run) => !TERMINAL.has(run.status))) continue;
       if (this.chainPending(chainId)) {

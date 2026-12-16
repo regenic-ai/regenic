@@ -1528,6 +1528,63 @@ describe("personal agent", () => {
     }
   });
 
+  it("stops showing a received answer as still continuing after the task stops", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      await agent.poll();
+      const task = agent.snapshot().tasks.find((item) => item.title === "报销");
+      kernel.complete(task.run_id, "ASK\n要继续吗\n- 要");
+      await agent.poll();
+      kernel.failNextStart = true;
+      const card = agent.snapshot().cards.find((item) => item.type === "question");
+      const starts = kernel.starts.length;
+      await agent.answer(card.id, [{ id: "choice", selected: ["要"] }]);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "continuing");
+      await agent.stopTask(task.id);
+      await agent.poll();
+      const settled = agent.snapshot().cards.find((item) => item.id === card.id);
+      assert.equal(settled.status, "done");
+      assert.match(settled.payload.notice, /不再继续/);
+      assert.equal(kernel.starts.length, starts);
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("does not reopen a rejected answer after the task has stopped", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      await agent.poll();
+      const task = agent.snapshot().tasks.find((item) => item.title === "报销");
+      kernel.setQuestions(task.run_id, [{
+        question_id: "q_aaaaaaaaaaaaaaaaaaaaaaaa",
+        prompt: "金额对吗？",
+        options: ["对"],
+        items: [{ id: "q", prompt: "金额对吗？", options: ["对"] }],
+      }]);
+      kernel.runs.get(task.run_id).status = "waiting_human";
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.question_id);
+      kernel.answerError = new KernelRequestError(502, "unavailable", "连接中断");
+      await agent.answer(card.id, [{ id: "q", selected: ["对"] }]);
+      await agent.stopTask(task.id);
+      kernel.answerReceipt = { status: "rejected" };
+      await agent.poll();
+      const retired = agent.snapshot().cards.find((item) => item.id === card.id);
+      assert.equal(retired.status, "expired");
+      assert.match(retired.payload.notice, /不用再答/);
+      const answers = kernel.answers.length;
+      await agent.answer(card.id, [{ id: "q", selected: ["对"] }]);
+      assert.equal(kernel.answers.length, answers);
+    } finally {
+      agent.close();
+    }
+  });
+
   it("keeps an in-flight turn on the executor it already started with", async () => {
     const { agent, kernel } = await openAgent();
     let release = () => {};
