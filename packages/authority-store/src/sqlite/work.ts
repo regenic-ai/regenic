@@ -36,6 +36,7 @@ import {
   isWorkTriggerDecision,
   isFinishedWorkTriggerDecision,
   recipeTriggerOf,
+  sameRecipeSnapshot,
   isRecipeTriggerKind,
   pullScheduleColumns,
   pullScheduleFromColumns,
@@ -158,7 +159,7 @@ export async function putRecipeIfUnchanged(
     if (
       input.expected_recipe === null
         ? current !== null
-        : !current || !isDeepStrictEqual(current, input.expected_recipe)
+        : !current || !sameRecipeSnapshot(current, input.expected_recipe)
     ) {
       return { outcome: "conflict" as const };
     }
@@ -183,7 +184,7 @@ export async function advanceRecipePullSchedule(
   return db.transaction(() => {
     const row = db.prepare(`SELECT * FROM recipes WHERE org_id = ? AND id = ?`)
       .get(input.expected_recipe.org_id, input.expected_recipe.id) as RecipeRow | undefined;
-    if (!row || !isDeepStrictEqual(toRecipe(row), input.expected_recipe)) {
+    if (!row || !sameRecipeSnapshot(toRecipe(row), input.expected_recipe)) {
       return false;
     }
     db.prepare(`UPDATE recipes SET next_run_at = ?, updated_at = ? WHERE org_id = ? AND id = ?`)
@@ -1597,7 +1598,7 @@ export async function claimWorkRunStart(db: Database.Database, input: WorkRunSta
       }
       const recipe = db.prepare(`SELECT * FROM recipes WHERE org_id = ? AND id = ?`)
         .get(run.org_id, run.recipe_id) as RecipeRow | undefined;
-      if (!recipe || !isDeepStrictEqual(toRecipe(recipe), input.expected_recipe)) {
+      if (!recipe || !sameRecipeSnapshot(toRecipe(recipe), input.expected_recipe)) {
         return false;
       }
     }

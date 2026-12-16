@@ -36,6 +36,7 @@ import {
   isWorkTriggerDecision,
   isFinishedWorkTriggerDecision,
   recipeTriggerOf,
+  sameRecipeSnapshot,
   isRecipeTriggerKind,
   pullScheduleColumns,
   pullScheduleFromColumns,
@@ -170,7 +171,7 @@ export async function putRecipeIfUnchanged(
     if (
       input.expected_recipe === null
         ? current !== null
-        : !current || !isDeepStrictEqual(current, input.expected_recipe)
+        : !current || !sameRecipeSnapshot(current, input.expected_recipe)
     ) {
       return { outcome: "conflict" };
     }
@@ -205,7 +206,7 @@ export async function advanceRecipePullSchedule(
       [input.expected_recipe.org_id, input.expected_recipe.id],
       client,
     );
-    if (!row || !isDeepStrictEqual(toRecipe(row), input.expected_recipe)) {
+    if (!row || !sameRecipeSnapshot(toRecipe(row), input.expected_recipe)) {
       return false;
     }
     await db.execute(
@@ -2006,7 +2007,7 @@ export async function claimWorkRunStart(db: PgSql, input: WorkRunStartClaim): Pr
     if (input.expected_recipe !== undefined && (
       input.expected_recipe.id !== run.recipe_id ||
       input.expected_recipe.org_id !== run.org_id ||
-      !isDeepStrictEqual(toRecipe(recipe), input.expected_recipe)
+      !sameRecipeSnapshot(toRecipe(recipe), input.expected_recipe)
     )) return false;
     const item = await db.queryOne<WorkItemRow>(`
       SELECT * FROM work_items WHERE org_id = $1 AND id = $2

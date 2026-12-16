@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutorInstallation, ExecutorStore } from "./executor-installation";
 import { currentJobOnSession } from "./job-control";
+import { sameRecipeSnapshot } from "./recipe-trigger";
 import type {
   Recipe,
   RecipeWrite,
@@ -197,7 +198,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     if (
       input.expected_recipe === null
         ? current !== undefined
-        : !current || !isDeepStrictEqual(current, input.expected_recipe)
+        : !current || !sameRecipeSnapshot(current, input.expected_recipe)
     ) {
       return { outcome: "conflict" };
     }
@@ -218,7 +219,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     updated_at: string;
   }): Promise<boolean> {
     const current = this.recipes.get(input.expected_recipe.id);
-    if (!current || !isDeepStrictEqual(current, input.expected_recipe)) {
+    if (!current || !sameRecipeSnapshot(current, input.expected_recipe)) {
       return false;
     }
     this.recipes.set(current.id, {
@@ -990,7 +991,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       (input.expected_recipe !== undefined &&
         (input.expected_recipe.id !== run.recipe_id ||
           input.expected_recipe.org_id !== run.org_id ||
-          !isDeepStrictEqual(recipe, input.expected_recipe))) ||
+          !sameRecipeSnapshot(recipe, input.expected_recipe))) ||
       (input.visibility_intent_version !== undefined &&
         visibilityVersion !== input.visibility_intent_version) ||
       [...this.deliveries.values()].some((delivery) =>
