@@ -14,11 +14,13 @@ export type PrimaryAction =
   | "local_only"
   | "machine_only";
 
-/** Whole-list fallback, one stale app, or no list at all. */
+/** Whole-list fallback, one stale app, or no list at all. A refresh still in flight is not a failure. */
 export function marketListNotice(
   freshness?: string,
   officialError = false,
+  refreshing = false,
 ): "stale" | "partial" | "unavailable" | null {
+  if (refreshing) return null;
   if (freshness === "mixed") return "partial";
   if (freshness === "cached" || freshness === "seed") return "stale";
   if (officialError) return "unavailable";

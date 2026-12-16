@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { CONNECTOR_PROTOCOL } from "@regenic/domain";
@@ -16,6 +16,8 @@ const SHA512_INTEGRITY = /^sha512-[A-Za-z0-9+/]+={0,2}$/u;
 const CACHE_TTL_MS = 60_000;
 const OFFICIAL_CACHE_TTL_MS = 15 * 60 * 1000;
 const OFFICIAL_CACHE_KEY = "official-npm";
+const OFFICIAL_DISK_CACHE = "official-market-cache.json";
+const MAX_OFFICIAL_DISK_BYTES = 8 * 1024 * 1024;
 /** Reviewed package names. Versions come from npm, not from this file. */
 export const OFFICIAL_CONNECTOR_ALLOWLIST_URL =
   "https://raw.githubusercontent.com/regenic-ai/regenic/main/market/connectors.txt";
@@ -62,12 +64,22 @@ interface CacheEntry {
   pluginsById?: Map<string, unknown>;
 }
 
+interface LocalOfficial {
+  document: unknown;
+  freshness: MarketFreshness;
+  staleIds: string[];
+  plugins: Map<string, unknown>;
+}
+
 @Injectable()
 export class ConnectorMarketService {
   private cache: CacheEntry | undefined;
   private fetchedUrl: string | null = null;
+  private officialJob: Promise<unknown> | null = null;
   freshness: MarketFreshness = "live";
   staleIds: string[] = [];
+  /** True while a list read returned local data and npm is still in flight. */
+  refreshing = false;
 
   async getMarket(
     refresh = false,
@@ -109,15 +121,36 @@ export class ConnectorMarketService {
     }
   }
 
-  /** Raw catalog JSON. The plugin catalog parses this directly. */
+  /**
+   * Raw catalog JSON. The plugin catalog parses this directly.
+   * `wait` blocks on the official npm round already started for a fast read.
+   */
   async readIndexDocument(
     refresh = false,
     env: NodeJS.ProcessEnv = process.env,
     fetchImpl: typeof fetch = fetch,
+    wait = false,
   ): Promise<unknown> {
     const configuredUrl = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim();
-    if (configuredUrl) return this.readConfiguredIndex(refresh, configuredUrl, fetchImpl);
-    return this.readOfficialIndex(refresh, env, fetchImpl);
+    if (configuredUrl) {
+      this.refreshing = false;
+      return this.readConfiguredIndex(refresh, configuredUrl, fetchImpl);
+    }
+    return this.readOfficialIndex(refresh, env, fetchImpl, wait);
+  }
+
+  /**
+   * Waits for the current official npm round when the memory cache is stale.
+   * A deployment that overrides the index does not use that round.
+   */
+  async settleOfficial(
+    env: NodeJS.ProcessEnv = process.env,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<void> {
+    const configured = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim();
+    if (configured) return;
+    if (this.freshOfficial()) return;
+    await this.readOfficialIndex(false, env, fetchImpl, true);
   }
 
   /** Deployment override: a static HTTPS index, cached for one minute. */
@@ -166,23 +199,55 @@ export class ConnectorMarketService {
   }
 
   /**
-   * Official catalog: query npm for the reviewed package list.
-   * A failed refresh keeps the last success. The committed JSON is only the
-   * first-launch seed, used when npm has never succeeded in this process.
+   * Official catalog. A list read returns the newest local document immediately
+   * (fresh memory, the last npm snapshot on disk, or the committed seed) and
+   * continues one npm round in the background. `refresh` and `wait` join that
+   * round instead of starting a second one. With nothing local, the read waits.
+   * A failed round keeps the last success, then the seed.
    */
   private async readOfficialIndex(
     refresh: boolean,
     env: NodeJS.ProcessEnv,
     fetchImpl: typeof fetch,
+    wait: boolean,
   ): Promise<unknown> {
-    if (!refresh && this.cache?.url === OFFICIAL_CACHE_KEY && this.cache.expiresAt > Date.now()) {
-      this.freshness = this.cache.freshness ?? "live";
-      this.staleIds = this.cache.staleIds ?? [];
-      this.fetchedUrl = null;
-      return this.cache.document;
-    }
+    if (!refresh && this.freshOfficial()) return this.cachedOfficial();
+    const local = refresh ? null : await this.localOfficial(env);
+    const job = this.startOfficialJob(env, fetchImpl);
+    if (refresh || wait || !local) return job;
+    this.freshness = local.freshness;
+    this.staleIds = local.staleIds;
+    this.refreshing = true;
+    this.fetchedUrl = null;
+    return local.document;
+  }
+
+  private freshOfficial(): boolean {
+    return this.cache?.url === OFFICIAL_CACHE_KEY && this.cache.expiresAt > Date.now();
+  }
+
+  private cachedOfficial(): unknown {
+    this.freshness = this.cache?.freshness ?? "live";
+    this.staleIds = this.cache?.staleIds ?? [];
+    this.refreshing = false;
+    this.fetchedUrl = null;
+    return this.cache?.document;
+  }
+
+  private startOfficialJob(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<unknown> {
+    if (this.officialJob) return this.officialJob;
+    const job = this.runOfficialJob(env, fetchImpl).finally(() => {
+      if (this.officialJob === job) this.officialJob = null;
+      this.refreshing = false;
+    });
+    this.officialJob = job;
+    return job;
+  }
+
+  private async runOfficialJob(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<unknown> {
     const marketDir = officialMarketDirectory(env);
     const seed = await readOfficialSeed(marketDir);
+    const local = await this.localOfficial(env);
     try {
       const text = marketDir
         ? await readFile(path.join(marketDir, "connectors.txt"), "utf8")
@@ -190,7 +255,7 @@ export class ConnectorMarketService {
       const assembled = await assembleOfficialCatalog({
         packages: parsePackageList(text),
         fetchImpl,
-        previous: this.cache?.url === OFFICIAL_CACHE_KEY ? this.cache.pluginsById ?? new Map() : new Map(),
+        previous: local?.plugins ?? new Map(),
         seed: pluginsById(seed),
       });
       this.cache = {
@@ -204,30 +269,52 @@ export class ConnectorMarketService {
       this.freshness = assembled.freshness;
       this.staleIds = assembled.staleIds;
       this.fetchedUrl = null;
+      await writeOfficialDisk(env, assembled.document, assembled.staleIds).catch((error: unknown) => {
+        console.warn("regenic connector market: did not save the catalog", error);
+      });
       return assembled.document;
     } catch (error) {
       console.warn("regenic connector market: npm catalog refresh failed", error);
-      if (this.cache?.url === OFFICIAL_CACHE_KEY) {
-        console.warn("regenic connector market: serving the last npm result");
-        this.freshness = "cached";
-        this.staleIds = [];
-        this.fetchedUrl = null;
-        return this.cache.document;
+      const disk = this.cache?.url === OFFICIAL_CACHE_KEY ? null : await readOfficialDisk(env);
+      const fallback = this.cache?.url === OFFICIAL_CACHE_KEY
+        ? { document: this.cache.document, freshness: "cached" as const, staleIds: this.cache.staleIds ?? [] }
+        : disk
+          ? { document: disk.document, freshness: "cached" as const, staleIds: disk.staleIds }
+          : seed
+            ? { document: seed, freshness: "seed" as const, staleIds: [] as string[] }
+            : null;
+      if (!fallback) {
+        throw new ServiceUnavailableException({
+          error: {
+            code: "connector_market_unavailable",
+            message: "The connector market is temporarily unavailable.",
+          },
+        });
       }
-      if (seed) {
-        console.warn("regenic connector market: serving the saved seed");
-        this.freshness = "seed";
-        this.staleIds = [];
-        this.fetchedUrl = null;
-        return seed;
-      }
-      throw new ServiceUnavailableException({
-        error: {
-          code: "connector_market_unavailable",
-          message: "The connector market is temporarily unavailable.",
-        },
-      });
+      console.warn(`regenic connector market: serving the ${fallback.freshness === "seed" ? "saved seed" : "last npm result"}`);
+      this.freshness = fallback.freshness;
+      this.staleIds = fallback.staleIds;
+      this.fetchedUrl = null;
+      return fallback.document;
     }
+  }
+
+  private async localOfficial(env: NodeJS.ProcessEnv): Promise<LocalOfficial | null> {
+    if (this.cache?.url === OFFICIAL_CACHE_KEY) {
+      return {
+        document: this.cache.document,
+        freshness: "cached",
+        staleIds: this.cache.staleIds ?? [],
+        plugins: this.cache.pluginsById ?? pluginsById(this.cache.document),
+      };
+    }
+    const disk = await readOfficialDisk(env);
+    if (disk) {
+      return { document: disk.document, freshness: "cached", staleIds: disk.staleIds, plugins: disk.plugins };
+    }
+    const seed = await readOfficialSeed(officialMarketDirectory(env));
+    if (!seed) return null;
+    return { document: seed, freshness: "seed", staleIds: [], plugins: pluginsById(seed) };
   }
 }
 
@@ -247,6 +334,49 @@ async function readOfficialSeed(marketDir: string | null): Promise<unknown | nul
   const file = path.join(marketDir, "connectors.json");
   if (!existsSync(file)) return null;
   return JSON.parse(await readFile(file, "utf8")) as unknown;
+}
+
+function officialDiskPath(env: NodeJS.ProcessEnv): string | null {
+  const directory = env.REGENIC_PLUGIN_DIR?.trim();
+  if (!directory) return null;
+  return path.join(directory, OFFICIAL_DISK_CACHE);
+}
+
+async function readOfficialDisk(env: NodeJS.ProcessEnv): Promise<{
+  document: unknown;
+  staleIds: string[];
+  plugins: Map<string, unknown>;
+} | null> {
+  const file = officialDiskPath(env);
+  if (!file || !existsSync(file)) return null;
+  try {
+    const info = await stat(file);
+    if (!info.isFile() || info.size > MAX_OFFICIAL_DISK_BYTES) return null;
+    const parsed = JSON.parse(await readFile(file, "utf8")) as unknown;
+    if (!isRecord(parsed) || parsed.format !== 1 || !isRecord(parsed.document)) return null;
+    const staleIds = Array.isArray(parsed.stale_ids)
+      ? parsed.stale_ids.filter((id): id is string => typeof id === "string")
+      : [];
+    return { document: parsed.document, staleIds, plugins: pluginsById(parsed.document) };
+  } catch {
+    return null;
+  }
+}
+
+async function writeOfficialDisk(env: NodeJS.ProcessEnv, document: unknown, staleIds: string[]): Promise<void> {
+  const file = officialDiskPath(env);
+  if (!file) return;
+  const body = `${JSON.stringify({ format: 1, stale_ids: staleIds, document })}\n`;
+  if (Buffer.byteLength(body) > MAX_OFFICIAL_DISK_BYTES) return;
+  await mkdir(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    await writeFile(temp, body, { flag: "w" });
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 async function readOfficialAllowlist(fetchImpl: typeof fetch): Promise<string> {

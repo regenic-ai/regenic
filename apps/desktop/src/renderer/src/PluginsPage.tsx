@@ -199,6 +199,7 @@ export function PluginsPage({
   const [changesOpen, setChangesOpen] = useState(false);
   const [historyRow, setHistoryRow] = useState<Row | null>(null);
   const appliedFocus = useRef<number | null>(null);
+  const catalogEpoch = useRef(0);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [applyLaterKey, setApplyLaterKey] = useState<string | null>(null);
   const [applyConfirmIds, setApplyConfirmIds] = useState<string[] | null>(null);
@@ -206,10 +207,12 @@ export function PluginsPage({
   const applyStatusKey = pluginApplyStatusKey(state?.apply_capability?.mode);
 
   const reload = useCallback(async (refresh = false) => {
+    const epoch = ++catalogEpoch.current;
     const [nextCatalog, nextState] = await Promise.all([
       fetchPluginCatalog(refresh),
       fetchPluginState(),
     ]);
+    if (catalogEpoch.current !== epoch) return nextCatalog;
     setCatalog(nextCatalog);
     setState(nextState);
     if (nextState.available) {
@@ -219,20 +222,32 @@ export function PluginsPage({
       setLoadError(t("plugins.unavailable"));
       setLoadDetail(nextState.error ?? null);
     }
+    return nextCatalog;
   }, [t]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     reload()
+      .then((next) => {
+        if (cancelled) return;
+        setLoading(false);
+        if (!next?.refreshing) return;
+        const epoch = catalogEpoch.current;
+        void fetchPluginCatalog(false, true).then((settled) => {
+          if (cancelled || catalogEpoch.current !== epoch) return;
+          setCatalog(settled);
+        }).catch(() => {
+          if (cancelled || catalogEpoch.current !== epoch) return;
+          setCatalog((current) => ({ ...current, refreshing: false }));
+        });
+      })
       .catch((cause: unknown) => {
         if (!cancelled) {
           setLoadError(t("plugins.unavailable"));
           setLoadDetail(errorText(cause));
+          setLoading(false);
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -249,7 +264,7 @@ export function PluginsPage({
   }, [menuId]);
 
   const officialError = catalog.sources.some((source) => source.type === "npm" && !source.path && source.error);
-  const marketNotice = marketListNotice(catalog.freshness, officialError);
+  const marketNotice = marketListNotice(catalog.freshness, officialError, catalog.refreshing);
   const staleNames = staleMarketNames(catalog.plugins, catalog.stale_ids ?? [], locale.startsWith("zh") ? "、" : ", ");
   const rows = useMemo(() => buildRows(catalog.plugins, state?.plugins ?? {}, locale), [catalog, state, locale]);
   const installedTypes = useMemo(
@@ -995,6 +1010,12 @@ export function PluginsPage({
               ×
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {catalog.refreshing ? (
+        <div className="plugins-notice plugins-banner" role="status">
+          <p>{t("plugins.marketRefreshing")}</p>
         </div>
       ) : null}
 

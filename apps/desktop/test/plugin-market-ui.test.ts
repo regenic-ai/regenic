@@ -28,6 +28,7 @@ import {
 describe("market updates", () => {
   it("marks a saved official list as not the current npm result", () => {
     assert.equal(marketListNotice("live"), null);
+    assert.equal(marketListNotice("seed", false, true), null);
     assert.equal(marketListNotice("cached"), "stale");
     assert.equal(marketListNotice("seed"), "stale");
     assert.equal(marketListNotice("mixed"), "partial");

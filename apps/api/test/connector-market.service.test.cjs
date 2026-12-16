@@ -128,7 +128,7 @@ describe("ConnectorMarketService", () => {
     const service = new ConnectorMarketService();
     let requested;
     try {
-      const market = await service.getMarket(false, { REGENIC_REPO_ROOT: root }, async (url) => {
+      const market = await service.getMarket(true, { REGENIC_REPO_ROOT: root }, async (url) => {
         requested = url.href;
         return jsonResponse(demoPackument("9.9.9"));
       });
@@ -148,7 +148,7 @@ describe("ConnectorMarketService", () => {
     const root = tempMarket(savedPlugin(failed), "@regenic/connector-demo\n@regenic/connector-other\n");
     const service = new ConnectorMarketService();
     try {
-      const market = await service.getMarket(false, { REGENIC_REPO_ROOT: root }, async (url) => {
+      const market = await service.getMarket(true, { REGENIC_REPO_ROOT: root }, async (url) => {
         if (String(url).includes("connector-other")) throw new Error("registry down");
         return jsonResponse(demoPackument("9.9.9"));
       });
@@ -266,9 +266,11 @@ describe("ConnectorMarketService", () => {
   it("serves the saved seed when npm has never succeeded", async () => {
     const service = new ConnectorMarketService();
     const root = path.resolve(__dirname, "../../..");
-    const market = await service.getMarket(false, { REGENIC_REPO_ROOT: root }, async () => {
+    const env = { REGENIC_REPO_ROOT: root };
+    const fetchImpl = async () => {
       throw new Error("npm unavailable");
-    });
+    };
+    const market = await service.getMarket(false, env, fetchImpl);
     assert.equal(market.freshness, "seed");
     assert.deepEqual(
       market.connectors.map((connector) => connector.name).sort(),
@@ -289,6 +291,64 @@ describe("ConnectorMarketService", () => {
     assert.ok(copilot.versions.some((version) => /GitHub Copilot/.test(version.changelog_md)));
     const insights = catalog.plugins.find((plugin) => plugin.id === "@regenicapi/regenic-insights");
     assert.equal(insights.versions[0].engines.regenic, "1.0");
+    await service.settleOfficial(env, fetchImpl);
+    assert.equal(service.refreshing, false);
+  });
+
+  it("returns a saved catalog without waiting for npm, then joins that one refresh", async () => {
+    const root = tempMarket(savedPlugin("@regenic/connector-demo"));
+    const pluginDir = path.join(root, "plugins");
+    mkdirSync(pluginDir);
+    const service = new ConnectorMarketService();
+    let release = () => {};
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const env = { REGENIC_REPO_ROOT: root, REGENIC_PLUGIN_DIR: pluginDir };
+    const fetchImpl = async () => {
+      calls += 1;
+      await gate;
+      return jsonResponse(demoPackument("9.9.9"));
+    };
+    try {
+      const first = await service.getMarket(false, env, fetchImpl);
+      assert.equal(first.freshness, "seed");
+      assert.equal(first.connectors[0].versions[0].version, "0.1.0");
+      assert.equal(service.refreshing, true);
+      const waited = service.readIndexDocument(false, env, fetchImpl, true);
+      release();
+      await waited;
+      const live = await service.getMarket(false, env, fetchImpl);
+      assert.equal(calls, 1);
+      assert.equal(service.refreshing, false);
+      assert.equal(live.freshness, "live");
+      assert.equal(live.connectors[0].versions[0].version, "9.9.9");
+      const again = new ConnectorMarketService();
+      let secondCalls = 0;
+      let secondRelease = () => {};
+      const secondGate = new Promise((resolve) => {
+        secondRelease = resolve;
+      });
+      const secondFetch = async () => {
+        secondCalls += 1;
+        await secondGate;
+        return jsonResponse(demoPackument("7.0.0"));
+      };
+      const disk = await again.getMarket(false, env, secondFetch);
+      assert.equal(disk.freshness, "cached");
+      assert.equal(disk.connectors[0].versions[0].version, "9.9.9");
+      assert.equal(again.refreshing, true);
+      secondRelease();
+      await again.settleOfficial(env, secondFetch);
+      assert.equal(secondCalls, 1);
+      const updated = await again.getMarket(false, env, secondFetch);
+      assert.equal(updated.connectors[0].versions[0].version, "7.0.0");
+      assert.equal(secondCalls, 1);
+    } finally {
+      release();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps the last npm result when a later refresh fails", async () => {
@@ -296,7 +356,7 @@ describe("ConnectorMarketService", () => {
     const service = new ConnectorMarketService();
     const env = { REGENIC_REPO_ROOT: root };
     try {
-      await service.getMarket(false, env, async () => jsonResponse(demoPackument("4.5.6")));
+      await service.getMarket(true, env, async () => jsonResponse(demoPackument("4.5.6")));
       service.cache.expiresAt = 0;
       const market = await service.getMarket(true, env, async () => {
         throw new Error("npm unavailable");
