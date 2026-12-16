@@ -21,7 +21,7 @@ test('desktop handoff acknowledges only durable eligible operations and releases
  const root=await mkdtemp(join(tmpdir(),'regenic-desktop-apply-'));
  try {
   const journal=new PluginApplyJournal(root);await journal.initialize();const target={demo:{version:'2',enabled:true,source:'npm'}};
-  const op=await journal.exclusive(()=>journal.accept('once',pluginRevision(target),target,{},'old'));
+  const op=await journal.accept({key:'once',expectedRevision:pluginRevision(target)},async()=>({target,before:{},bootId:'old'}));
   await journal.update(op.id,{phase:'draining'});
   const child=new Child();const reservations:boolean[]=[];
   const control=attachPluginKernelControl(child as unknown as ChildProcess,root,()=>true,active=>reservations.push(active));
