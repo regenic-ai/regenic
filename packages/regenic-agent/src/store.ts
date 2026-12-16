@@ -13,6 +13,8 @@ export interface BubbleRecord {
   note: string | null;
   client_request_id: string | null;
   steer_run_id: string | null;
+  /** Exact front-turn start saved before the first send. */
+  start_request: string | null;
   created_at: string;
 }
 
@@ -76,6 +78,7 @@ export class AgentStore {
         note TEXT,
         client_request_id TEXT,
         steer_run_id TEXT,
+        start_request TEXT,
         created_at TEXT NOT NULL
       );
       CREATE UNIQUE INDEX IF NOT EXISTS bubbles_client
@@ -120,6 +123,7 @@ export class AgentStore {
       "ALTER TABLE runs ADD COLUMN apply_cursor INTEGER NOT NULL DEFAULT 0",
     );
     this.ensureColumn("tasks", "start_request", "ALTER TABLE tasks ADD COLUMN start_request TEXT");
+    this.ensureColumn("bubbles", "start_request", "ALTER TABLE bubbles ADD COLUMN start_request TEXT");
   }
 
   transaction(work: () => void): void {
@@ -169,11 +173,12 @@ export class AgentStore {
   insertBubble(row: BubbleRecord): void {
     this.db.prepare(`
       INSERT INTO bubbles (
-        id, role, kind, body, client_id, task_id, turn_state, note, client_request_id, steer_run_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, role, kind, body, client_id, task_id, turn_state, note, client_request_id, steer_run_id,
+        start_request, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       row.id, row.role, row.kind, row.body, row.client_id, row.task_id,
-      row.turn_state, row.note, row.client_request_id, row.steer_run_id, row.created_at,
+      row.turn_state, row.note, row.client_request_id, row.steer_run_id, row.start_request, row.created_at,
     );
   }
 
@@ -188,19 +193,20 @@ export class AgentStore {
 
   updateBubble(
     id: string,
-    patch: Partial<Pick<BubbleRecord, "turn_state" | "note" | "client_request_id" | "steer_run_id">>,
+    patch: Partial<Pick<BubbleRecord, "turn_state" | "note" | "client_request_id" | "steer_run_id" | "start_request">>,
   ): void {
     const current = this.one<BubbleRecord>(`SELECT * FROM bubbles WHERE id = ?`, id);
     if (!current) return;
     this.db.prepare(`
       UPDATE bubbles
-      SET turn_state = ?, note = ?, client_request_id = ?, steer_run_id = ?
+      SET turn_state = ?, note = ?, client_request_id = ?, steer_run_id = ?, start_request = ?
       WHERE id = ?
     `).run(
       patch.turn_state ?? current.turn_state,
       patch.note === undefined ? current.note : patch.note,
       patch.client_request_id === undefined ? current.client_request_id : patch.client_request_id,
       patch.steer_run_id === undefined ? current.steer_run_id : patch.steer_run_id,
+      patch.start_request === undefined ? current.start_request : patch.start_request,
       id,
     );
   }

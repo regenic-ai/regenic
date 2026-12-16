@@ -23,6 +23,8 @@ import {
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const NEXT_TURN_NOTE = "这一轮结束后接着处理";
 const CHECKING_NOTE = "正在核对";
+const APPLY_WAIT_NOTE = "结果还没写完，正在重试";
+const START_WAIT_NOTE = "还没发出去，正在重试";
 const FRONT_TURN_LIMIT = 200;
 
 export class AgentError extends Error {
@@ -221,10 +223,13 @@ export class PersonalAgent {
       try {
         await this.observe(await this.kernel.getRun(run.run_id));
       } catch (error) {
-        if (error instanceof KernelRequestError && error.httpStatus === 404 && !run.applied) {
-          if (run.summary) await this.applyText(run, run.summary);
-          this.finishRun(run);
-          this.store.updateRun(run.run_id, { status: "failed", applied: 1 });
+        const current = this.store.runs().find((item) => item.run_id === run.run_id) ?? run;
+        if (error instanceof KernelRequestError && error.httpStatus === 404 && !current.applied) {
+          if (current.summary) await this.applyText(current, current.summary);
+          this.finishRun(current);
+          this.store.updateRun(current.run_id, { status: "failed", applied: 1 });
+        } else if (TERMINAL.has(current.status) && !current.applied) {
+          this.noteApplyWait(current, error);
         }
       }
     }
@@ -253,9 +258,38 @@ export class PersonalAgent {
       await this.steerOrQueue(active);
       return;
     }
-    if (this.store.runs().some((run) => run.role === "front" && !run.applied)) return;
+    if (this.resultPending()) return;
     const next = this.store.nextPending();
     if (!next) return;
+    const request = this.frontStart(next);
+    if (!request) return;
+    try {
+      const run = await this.kernel.startRun(request);
+      this.store.setTurn(next.id, "running");
+      if (!this.store.runs().some((item) => item.run_id === run.run_id)) {
+        this.rememberRun(run, "front", next.id, null);
+      }
+      await this.observe(run);
+    } catch (error) {
+      if (error instanceof KernelRequestError && error.code === "chain_busy") return;
+      if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
+        this.store.setTurn(next.id, "done");
+        this.system("text", error.message || "这一轮没有开始");
+        return;
+      }
+      const detail = error instanceof Error && error.message ? error.message : "连接中断";
+      this.store.updateBubble(next.id, { note: `${START_WAIT_NOTE}：${detail}` });
+    }
+  }
+
+  /** A finished run whose summary is still being written blocks the next instruction. */
+  private resultPending(): boolean {
+    return this.store.runs().some((run) => TERMINAL.has(run.status) && !run.applied);
+  }
+
+  private frontStart(bubble: BubbleRecord): StartRunInput | null {
+    const stored = bubble.start_request ? parseStartRequest(bubble.start_request) : null;
+    if (stored) return stored;
     const executor = selectExecutor(this.executors, this.store.meta("executor_id") ?? undefined);
     const turn = this.frontTurn(executor);
     if (!executor || !turn) {
@@ -263,26 +297,32 @@ export class PersonalAgent {
         this.system("text", "还没有能对话的执行器");
         this.store.setMeta("executor_notice", "missing");
       }
-      return;
+      return null;
     }
-    try {
-      const envelope = chatEnvelope(this.now(), next.body);
-      const run = await this.kernel.startRun({
-        chainId: turn.chainId,
-        executorId: executor.id,
-        task: turn.resume
-          ? envelope
-          : composeInstruction({ memory: this.memory.pack(), envelope }),
-        clientRequestId: `turn-${next.id}`,
-        ...(turn.resume ? { continue: true } : {}),
-      });
-      this.store.setTurn(next.id, "running");
-      this.rememberRun(run, "front", next.id, null);
-      await this.observe(run);
-    } catch (error) {
-      if (error instanceof KernelRequestError && error.code === "chain_busy") return;
-      this.store.setTurn(next.id, "done");
-      this.system("text", error instanceof Error ? error.message : "这一轮没有开始");
+    const envelope = chatEnvelope(this.now(), bubble.body);
+    const request: StartRunInput = {
+      chainId: turn.chainId,
+      executorId: executor.id,
+      task: turn.resume ? envelope : composeInstruction({ memory: this.memory.pack(), envelope }),
+      clientRequestId: `turn-${bubble.id}`,
+      ...(turn.resume ? { continue: true } : {}),
+    };
+    this.store.updateBubble(bubble.id, { start_request: JSON.stringify(request) });
+    return request;
+  }
+
+  private noteApplyWait(run: RunRecord, error: unknown): void {
+    const detail = error instanceof Error && error.message ? error.message : "连接中断";
+    const line = `${APPLY_WAIT_NOTE}：${detail}`;
+    if (run.bubble_id) {
+      const bubble = this.store.bubble(run.bubble_id);
+      if (bubble && bubble.turn_state !== "done") this.store.updateBubble(bubble.id, { note: line });
+    }
+    if (run.task_id) this.store.updateTask(run.task_id, { status_line: line });
+    if (run.role !== "front") return;
+    for (const bubble of this.store.bubbles()) {
+      if (bubble.role !== "user" || bubble.turn_state !== "pending") continue;
+      this.store.updateBubble(bubble.id, { note: "等上一轮结果写完" });
     }
   }
 
@@ -548,7 +588,7 @@ export class PersonalAgent {
     action: Extract<AgentAction, { type: "task" }>,
   ): StartRunInput | null {
     const saved = this.store.task(taskId);
-    const stored = saved?.start_request ? parseTaskStart(saved.start_request) : null;
+    const stored = saved?.start_request ? parseStartRequest(saved.start_request) : null;
     if (stored) return stored;
     const executor = selectExecutor(this.executors, this.store.meta("executor_id") ?? undefined);
     if (!executor) return null;
@@ -670,24 +710,19 @@ export class PersonalAgent {
       const chainId = payload.chain_id ?? origin?.chain_id ?? null;
       const taskId = payload.task_id ?? origin?.task_id ?? null;
       if (!chainId) continue;
-      const active = this.store.runs().find((run) => run.chain_id === chainId && !TERMINAL.has(run.status));
-      if (active) continue;
+      const onChain = this.store.runs().filter((run) => run.chain_id === chainId);
+      if (onChain.some((run) => !TERMINAL.has(run.status))) continue;
+      if (onChain.some((run) => !run.applied) || this.resultPending()) {
+        this.saveQuestion(card.id, { notice: APPLY_WAIT_NOTE });
+        continue;
+      }
       const executorId = origin?.executor_id ?? this.store.meta("executor_id");
       if (!executorId) continue;
       const requestId = card.client_request_id ?? `follow-${card.id}-${this.createId()}`;
       if (!card.client_request_id) this.store.updateCard(card.id, { client_request_id: requestId });
-      const executor = this.executors.find((item) => item.id === executorId);
-      const prior = this.store.runs().some((run) => run.chain_id === chainId);
-      const resume = Boolean(executor?.continue) && prior;
-      const envelope = protocolFollowUp(payload.items, payload.answer);
+      const request = this.protocolStart(card.id, chainId, executorId, requestId, payload);
       try {
-        const started = await this.kernel.startRun({
-          chainId,
-          executorId,
-          task: resume ? envelope : composeInstruction({ memory: this.memory.pack(), envelope }),
-          clientRequestId: requestId,
-          ...(resume ? { continue: true } : {}),
-        });
+        const started = await this.kernel.startRun(request);
         if (!this.store.runs().some((run) => run.run_id === started.run_id)) {
           this.rememberRun(started, taskId ? "task" : "front", null, taskId);
         }
@@ -705,14 +740,47 @@ export class PersonalAgent {
         if (error instanceof KernelRequestError && error.code === "chain_busy") continue;
         if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
           this.store.updateCard(card.id, { status: "open", client_request_id: null });
+          this.savePayload(card.id, { start_request: null });
           this.saveQuestion(card.id, { notice: error.message || "这一轮没有继续" });
           continue;
         }
-        this.saveQuestion(card.id, {
-          notice: error instanceof Error ? error.message : "这一轮没有继续",
-        });
+        const detail = error instanceof Error && error.message ? error.message : "连接中断";
+        this.saveQuestion(card.id, { notice: `${START_WAIT_NOTE}：${detail}` });
       }
     }
+  }
+
+  private protocolStart(
+    cardId: string,
+    chainId: string,
+    executorId: string,
+    requestId: string,
+    payload: QuestionPayload,
+  ): StartRunInput {
+    const card = this.store.card(cardId);
+    const raw = card ? (JSON.parse(card.payload) as { start_request?: unknown }).start_request : null;
+    const stored = typeof raw === "string" ? parseStartRequest(raw) : null;
+    if (stored && stored.clientRequestId === requestId) return stored;
+    const executor = this.executors.find((item) => item.id === executorId);
+    const prior = this.store.runs().some((run) => run.chain_id === chainId);
+    const resume = Boolean(executor?.continue) && prior;
+    const envelope = protocolFollowUp(payload.items, payload.answer ?? []);
+    const request: StartRunInput = {
+      chainId,
+      executorId,
+      task: resume ? envelope : composeInstruction({ memory: this.memory.pack(), envelope }),
+      clientRequestId: requestId,
+      ...(resume ? { continue: true } : {}),
+    };
+    this.savePayload(cardId, { start_request: JSON.stringify(request) });
+    return request;
+  }
+
+  private savePayload(cardId: string, patch: Record<string, unknown>): void {
+    const card = this.store.card(cardId);
+    if (!card) return;
+    const current = JSON.parse(card.payload) as Record<string, unknown>;
+    this.store.updateCard(cardId, { payload: JSON.stringify({ ...current, ...patch }) });
   }
 
   private readQuestion(card: CardRecord): QuestionPayload {
@@ -756,6 +824,7 @@ export class PersonalAgent {
       note: null,
       client_request_id: null,
       steer_run_id: null,
+      start_request: null,
       created_at: this.stamp(),
     };
   }
@@ -781,6 +850,7 @@ export class PersonalAgent {
       note: null,
       client_request_id: null,
       steer_run_id: null,
+      start_request: null,
       created_at: this.stamp(),
     };
     this.store.insertBubble(row);
@@ -819,7 +889,7 @@ function progressLine(items: RunItemView[]): string | undefined {
   return undefined;
 }
 
-function parseTaskStart(raw: string): StartRunInput | null {
+function parseStartRequest(raw: string): StartRunInput | null {
   let parsed: Partial<StartRunInput>;
   try {
     parsed = JSON.parse(raw) as Partial<StartRunInput>;

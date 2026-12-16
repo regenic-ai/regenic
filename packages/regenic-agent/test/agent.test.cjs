@@ -593,7 +593,11 @@ describe("personal agent", () => {
       await agent.poll();
       assert.equal(kernel.starts.length, 1);
       assert.equal(agent.snapshot().memory.rules, "");
-      assert.equal(agent.snapshot().bubbles.find((bubble) => bubble.client_id === "next").turn_state, "pending");
+      const waiting = agent.snapshot().bubbles.find((bubble) => bubble.client_id === "next");
+      const current = agent.snapshot().bubbles.find((bubble) => bubble.client_id === "work");
+      assert.equal(waiting.turn_state, "pending");
+      assert.match(waiting.note, /等上一轮结果写完/);
+      assert.match(current.note, /结果还没写完/);
       await agent.poll();
       assert.equal(kernel.starts.length, 3);
       assert.equal(kernel.starts[1].chainId.startsWith("task-"), true);
@@ -626,6 +630,59 @@ describe("personal agent", () => {
       assert.equal(kernel.starts[1].task, saved.task);
       assert.equal(kernel.starts[1].task.includes("临时改掉的规则"), false);
       assert.equal(agent.snapshot().tasks[0].run_id, kernel.starts[1].returned.run_id);
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("waits to continue a protocol question until the result that asked is applied", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("汇总一下", "work");
+      const front = kernel.starts[0];
+      kernel.complete(
+        front.returned.run_id,
+        "ASK\n要记住吗\n- 要\n- 不要\nTASK 报销\n汇总发票\nREMEMBER rule\n我周五不在",
+      );
+      kernel.failNextStart = true;
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.type === "question");
+      await agent.answer(card.id, [{ id: "choice", selected: ["要"] }]);
+      assert.equal(kernel.starts.length, 1);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "continuing");
+      assert.match(agent.snapshot().cards.find((item) => item.id === card.id).payload.notice, /结果还没写完/);
+      await agent.poll();
+      const follow = kernel.starts.find((item) => item.chainId === front.chainId && item !== front);
+      assert.match(follow.task, /答案：要/);
+      assert.match(follow.task, /我周五不在/);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "done");
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("retries a front turn with the request saved before the first send", async () => {
+    const { agent, kernel, dataDir } = await openAgent();
+    try {
+      await agent.postMessage("一", "c1");
+      kernel.complete(kernel.starts[0].returned.run_id, "SAY\n收到一");
+      await agent.poll();
+      kernel.loseNextStart = true;
+      await agent.postMessage("二", "c2");
+      assert.equal(kernel.starts.length, 2);
+      const second = agent.snapshot().bubbles.find((bubble) => bubble.client_id === "c2");
+      assert.equal(second.turn_state, "pending");
+      assert.match(second.note, /还没发出去，正在重试/);
+      const saved = kernel.starts[1].task;
+      await writeFile(join(dataDir, "rules.md"), "临时改掉的规则\n");
+      await agent.switchExecutor("inst-b");
+      await agent.poll();
+      assert.equal(kernel.starts.length, 2);
+      assert.equal(kernel.starts[1].executorId, "inst-a");
+      assert.equal(kernel.starts[1].chainId, kernel.starts[0].chainId);
+      assert.equal(kernel.starts[1].task, saved);
+      assert.equal(kernel.starts[1].task.includes("临时改掉的规则"), false);
+      assert.equal(agent.snapshot().bubbles.find((bubble) => bubble.client_id === "c2").turn_state, "running");
     } finally {
       agent.close();
     }
