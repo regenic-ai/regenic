@@ -99,6 +99,63 @@ async function waitUntilReady(id: string) {
   throw new Error(`extension did not become ready: ${JSON.stringify(listExtensions())}`);
 }
 
+async function outboxPackage(root: string): Promise<string> {
+  const dir = join(root, "agent");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "package.json"), JSON.stringify({
+    name: "@regenicapi/regenic-agent",
+    version: "1.0.0",
+    main: "index.js",
+    regenic: { plugin: true, kind: "app" },
+  }));
+  await writeFile(join(dir, "index.js"), "module.exports = {}\n");
+  await writeFile(join(dir, "regenic-extension.json"), JSON.stringify({
+    id: "regenic.agent",
+    name: "个人代理",
+    protocol: "1",
+    start: { command: "node", args: ["server.cjs"] },
+    subscribe: ["recipe"],
+    pages: [{ id: "main", nav_label: "个人代理", path: "/" }],
+  }));
+  await writeFile(join(dir, "server.cjs"), `
+    const { createServer } = require("node:http");
+    const { readFileSync, writeFileSync, existsSync } = require("node:fs");
+    const { join } = require("node:path");
+    const file = join(process.env.REGENIC_EXTENSION_DATA_DIR, "outbox.json");
+    const read = () => existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+    createServer((req, res) => {
+      if ((req.url ?? "").startsWith("/health")) {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("ok");
+        return;
+      }
+      if (req.method === "GET" && req.url === "/api/state") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ messages: read(), port: Number(process.env.PORT) }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/api/messages") {
+        const chunks = [];
+        req.on("data", (chunk) => chunks.push(chunk));
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+          const messages = read();
+          if (!messages.some((item) => item.client_id === parsed.client_id)) {
+            messages.push({ client_id: parsed.client_id, text: parsed.text, seq: messages.length + 1 });
+            writeFileSync(file, JSON.stringify(messages));
+          }
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({ messages }));
+        });
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("ok");
+    }).listen(Number(process.env.PORT), "127.0.0.1");
+  `);
+  return dir;
+}
+
 describe("plugin main flows", () => {
   after(async () => {
     await stopExtensionHost();
@@ -148,6 +205,63 @@ describe("plugin main flows", () => {
       const page = await fetch(pageUrl);
       assert.equal(page.status, 200);
       assert.match(await page.text(), /Insights/);
+    } finally {
+      await stopExtensionHost();
+      await kernel.close();
+      system.close();
+    }
+  });
+
+  it("keeps an extension outbox when the desktop host restarts on a new port", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-flow-outbox-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    const kernel = await listenKernel();
+    try {
+      const source = await outboxPackage(root);
+      await system.installFromDirectory(source, "copy");
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => kernel.origin,
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => dataRoot,
+        getPluginDir: () => pluginDir,
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      await waitUntilReady("regenic.agent");
+      const firstUrl = extensionPageUrl("regenic.agent", "main");
+      assert.ok(firstUrl);
+      const origin = new URL(firstUrl).origin;
+      const saved = await fetch(`${origin}/api/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "还在", client_id: "c1" }),
+      });
+      assert.equal(saved.status, 201);
+
+      await stopExtensionHost();
+      await noteKernelReady();
+      await waitUntilReady("regenic.agent");
+      const secondUrl = extensionPageUrl("regenic.agent", "main");
+      assert.ok(secondUrl);
+      assert.notEqual(new URL(firstUrl).port, new URL(secondUrl).port);
+      const state = await fetch(`${new URL(secondUrl).origin}/api/state`);
+      assert.equal(state.status, 200);
+      const body = await state.json();
+      assert.equal(body.messages[0].client_id, "c1");
+      assert.equal(body.messages[0].text, "还在");
+      assert.equal(body.messages[0].seq, 1);
+      assert.notEqual(body.port, Number(new URL(firstUrl).port));
     } finally {
       await stopExtensionHost();
       await kernel.close();

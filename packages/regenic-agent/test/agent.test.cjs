@@ -6,7 +6,7 @@ const { describe, it } = require("node:test");
 const { PersonalAgent } = require("../dist/agent");
 const { selectExecutor } = require("../dist/capabilities");
 const { createHttpKernel, KernelRequestError } = require("../dist/kernel");
-const { agentPageHtml, allocateSeq, readOutbox, retainCardChoices, writeOutbox } = require("../dist/page");
+const { agentPageHtml, retainCardChoices } = require("../dist/page");
 const { validateAnswers } = require("../dist/questions");
 const { startAgentServer } = require("../dist/server");
 
@@ -245,9 +245,11 @@ describe("personal agent", () => {
     const fetchAt = composer.indexOf("await fetch");
     const clearAt = composer.indexOf('draft.value = ""');
     assert.ok(clearAt > 0 && fetchAt > clearAt);
-    assert.match(page, /readOutbox\(localStorage\)/);
-    assert.match(page, /writeOutbox\(localStorage, outgoing\)/);
+    assert.equal(page.includes("localStorage"), false);
+    assert.match(page, /if \(!text \|\| !ready\) return/);
+    assert.match(page, /sendButton\.disabled = false/);
     assert.match(composer, /outgoing\.push\(item\)/);
+    assert.match(composer, /reassigned/);
     assert.match(composer, /void flush\(\)/);
     assert.equal(composer.includes("void deliver"), false);
     assert.equal(composer.includes("sending"), false);
@@ -256,6 +258,9 @@ describe("personal agent", () => {
     assert.match(page, /没有发出去，重试/);
     assert.match(page, /等前一条发出去/);
     assert.match(page, /正在发送/);
+    assert.match(page, /结果还没确认/);
+    assert.match(page, /查看原会话/);
+    assert.match(page, /openRecord\(\{ target: "thread"/);
     const answerClick = page.slice(page.indexOf("chat.onclick"), page.indexOf("async function refresh"));
     const hintAt = answerClick.indexOf("note.textContent");
     const stopAt = answerClick.indexOf("return;", hintAt);
@@ -742,20 +747,99 @@ describe("personal agent", () => {
     }
   });
 
-  it("keeps an unsent draft after the page storage is read again", () => {
-    const storage = {
-      value: null,
-      getItem() { return this.value; },
-      setItem(_key, value) { this.value = value; },
+  it("keeps a pending message when the app restarts on another port", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "regenic-agent-"));
+    const headers = {
+      "content-type": "application/json",
+      "x-regenic-page-secret": "page-secret",
     };
-    const seq = allocateSeq([], []);
-    writeOutbox(storage, [{ clientId: "c-1", text: "还没送到", seq, failed: true }]);
-    const restored = readOutbox(storage);
-    assert.equal(restored.length, 1);
-    assert.equal(restored[0].clientId, "c-1");
-    assert.equal(restored[0].text, "还没送到");
-    assert.equal(restored[0].failed, true);
-    assert.equal(allocateSeq([{ seq: 4 }], restored), 5);
+    const firstKernel = new FakeKernel();
+    const firstAgent = new PersonalAgent({
+      dataDir,
+      kernel: firstKernel,
+      now: () => new Date("2026-12-16T07:00:00.000Z"),
+    });
+    await firstAgent.start();
+    const first = await startAgentServer({
+      agent: firstAgent,
+      pageSecret: "page-secret",
+      port: 0,
+      pollMs: 60_000,
+    });
+    let second;
+    let restarted;
+    try {
+      const saved = await fetch(`${first.url}/api/messages`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: "还在", client_id: "c1" }),
+      });
+      assert.equal(saved.status, 201);
+      const created = await saved.json();
+      assert.equal(created.bubbles.find((bubble) => bubble.client_id === "c1").seq, 1);
+      await firstAgent.poll();
+      await first.close();
+      firstAgent.close();
+      restarted = new PersonalAgent({
+        dataDir,
+        kernel: new FakeKernel(),
+        now: () => new Date("2026-12-16T07:00:00.000Z"),
+      });
+      await restarted.start();
+      second = await startAgentServer({
+        agent: restarted,
+        pageSecret: "page-secret",
+        port: 0,
+        pollMs: 60_000,
+      });
+      assert.notEqual(new URL(first.url).port, new URL(second.url).port);
+      const state = await fetch(`${second.url}/api/state`, { headers });
+      assert.equal(state.status, 200);
+      const body = await state.json();
+      const bubble = body.bubbles.find((item) => item.client_id === "c1");
+      assert.equal(bubble.body, "还在");
+      assert.equal(bubble.seq, 1);
+    } finally {
+      await second?.close();
+      restarted?.close();
+    }
+  });
+
+  it("gives a taken sequence a later number instead of keeping the conflict", async () => {
+    const { agent } = await openAgent();
+    const server = await startAgentServer({ agent, pageSecret: "page-secret", port: 0, pollMs: 60_000 });
+    const headers = {
+      "content-type": "application/json",
+      "x-regenic-page-secret": "page-secret",
+    };
+    try {
+      const first = await fetch(`${server.url}/api/messages`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: "已有", client_id: "old", seq: 1 }),
+      });
+      assert.equal(first.status, 201);
+      const conflict = await fetch(`${server.url}/api/messages`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: "新的", client_id: "new", seq: 1 }),
+      });
+      assert.equal(conflict.status, 400);
+      assert.match((await conflict.json()).error.message, /顺序/);
+      const retry = await fetch(`${server.url}/api/messages`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text: "新的", client_id: "new" }),
+      });
+      assert.equal(retry.status, 201);
+      const saved = await retry.json();
+      const users = saved.bubbles.filter((bubble) => bubble.role === "user");
+      assert.deepEqual(users.map((bubble) => bubble.body), ["已有", "新的"]);
+      assert.equal(users.find((bubble) => bubble.client_id === "new").seq, 2);
+    } finally {
+      await server.close();
+      agent.close();
+    }
   });
 
   it("starts the earlier message when its request arrives second", async () => {
@@ -902,6 +986,24 @@ describe("personal agent", () => {
     assert.equal(restarted.snapshot().cards.find((card) => card.id === lost.id).status, "done");
     assert.equal(again.kernel.replies.length, 1);
     restarted.close();
+  });
+
+  it("keeps an uncertain send unconfirmed instead of offering another send", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      const send = await openSend(agent, kernel);
+      kernel.failNextSend = new KernelRequestError(409, "send_uncertain", "Delivery is in progress or its outcome is unknown");
+      await agent.confirmSend(send.id);
+      const card = agent.snapshot().cards.find((item) => item.id === send.id);
+      assert.equal(card.status, "checking");
+      assert.match(card.payload.notice, /结果还没确认/);
+      assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.body.includes("发送失败")), false);
+      await agent.cancelSend(send.id);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === send.id).status, "checking");
+      assert.equal(kernel.replies.length, 0);
+    } finally {
+      agent.close();
+    }
   });
 
   it("shows a failed send when the channel rejects it", async () => {

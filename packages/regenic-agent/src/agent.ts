@@ -26,6 +26,8 @@ const CHECKING_NOTE = "正在核对";
 const APPLY_WAIT_NOTE = "结果还没写完，正在重试";
 const START_WAIT_NOTE = "还没发出去，正在重试";
 const SEQUENCE_WAIT_NOTE = "等更早发出的消息";
+const SEND_UNCONFIRMED_NOTE = "结果还没确认，先看原会话";
+const UNCONFIRMED_SEND = new Set(["send_uncertain", "send_recovery_unavailable"]);
 const FRONT_TURN_LIMIT = 200;
 
 export class AgentError extends Error {
@@ -94,10 +96,11 @@ export class PersonalAgent {
     }
     await this.enqueue(async () => {
       if (this.store.bubbleByClient(clientId)) return;
-      if (seq != null && this.store.bubbles().some((item) => item.seq === seq)) {
+      const assigned = seq ?? this.nextUserSeq();
+      if (this.store.bubbles().some((item) => item.seq === assigned)) {
         throw new AgentError("这个顺序已经有消息了");
       }
-      this.store.insertBubble(this.userBubble(body, clientId, seq ?? null));
+      this.store.insertBubble(this.userBubble(body, clientId, assigned));
       this.followUp = true;
     });
     this.kick();
@@ -781,6 +784,7 @@ export class PersonalAgent {
       const current = this.store.card(card.id);
       if (current && (current.status === "submitting" || current.status === "checking")) {
         this.store.updateCard(card.id, { status: "done" });
+        this.savePayload(card.id, { notice: null });
       }
     } catch (error) {
       this.settleSendError(card.id, error);
@@ -792,12 +796,26 @@ export class PersonalAgent {
   private settleSendError(cardId: string, error: unknown): void {
     const current = this.store.card(cardId);
     if (!current || current.status === "done" || current.status === "cancelled") return;
+    if (error instanceof KernelRequestError && UNCONFIRMED_SEND.has(error.code)) {
+      this.store.updateCard(cardId, { status: "checking" });
+      this.savePayload(cardId, { notice: SEND_UNCONFIRMED_NOTE });
+      return;
+    }
     if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
       this.store.updateCard(cardId, { status: "failed" });
+      this.savePayload(cardId, { notice: null });
       this.system("text", `发送失败：${error.message || "发送没有被接受"}`);
       return;
     }
     this.store.updateCard(cardId, { status: "checking" });
+    this.savePayload(cardId, { notice: SEND_UNCONFIRMED_NOTE });
+  }
+
+  private nextUserSeq(): number {
+    const seqs = this.store.bubbles()
+      .filter((item) => item.role === "user" && item.seq != null)
+      .map((item) => item.seq!);
+    return seqs.length === 0 ? 1 : Math.max(...seqs) + 1;
   }
 
   private applyReceipt(cardId: string, receipt: AnswerReceipt): void {

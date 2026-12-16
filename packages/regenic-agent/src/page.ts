@@ -61,47 +61,7 @@ export function retainCardChoices(
   }
 }
 
-export interface OutgoingDraft {
-  clientId: string;
-  text: string;
-  seq: number;
-  failed: boolean;
-}
-
-/** Drafts that have not been confirmed stay here, so leaving the page can restore them. */
-export function readOutbox(storage: { getItem(key: string): string | null }): OutgoingDraft[] {
-  const raw = storage.getItem("regenic.agent.outbox");
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((item) => {
-      if (!item || typeof item !== "object") return [];
-      const record = item as Record<string, unknown>;
-      const clientId = typeof record.clientId === "string" ? record.clientId : "";
-      const text = typeof record.text === "string" ? record.text : "";
-      const seq = typeof record.seq === "number" ? record.seq : 0;
-      if (!clientId || !text || !Number.isInteger(seq) || seq < 1) return [];
-      return [{ clientId, text, seq, failed: record.failed === true }];
-    });
-  } catch {
-    return [];
-  }
-}
-
-export function writeOutbox(
-  storage: { setItem(key: string, value: string): void },
-  items: OutgoingDraft[],
-): void {
-  storage.setItem("regenic.agent.outbox", JSON.stringify(items.map((item) => ({
-    clientId: item.clientId,
-    text: item.text,
-    seq: item.seq,
-    failed: item.failed === true,
-  }))));
-}
-
-/** Next send order, after messages already stored and drafts still waiting. */
+/** Next send order, after messages already stored and drafts still waiting in this page. */
 export function allocateSeq(
   bubbles: Array<{ seq?: number | null }>,
   outgoing: Array<{ seq?: number | null }>,
@@ -155,13 +115,12 @@ export function agentPageHtml(): string {
   <section id="memory" hidden></section>
   <form id="composer">
     <textarea id="draft" placeholder="交代一件事"></textarea>
-    <button type="submit">发送</button>
+    <button id="send" type="submit" disabled>发送</button>
+    <span id="send-wait" class="note">正在连接</span>
   </form>
   <script>
     const retainCardChoices = ${retainCardChoices.toString()};
     const validateAnswers = ${validateAnswers.toString()};
-    const readOutbox = ${readOutbox.toString()};
-    const writeOutbox = ${writeOutbox.toString()};
     const allocateSeq = ${allocateSeq.toString()};
     const chat = document.querySelector("#chat");
     const memory = document.querySelector("#memory");
@@ -179,23 +138,26 @@ export function agentPageHtml(): string {
       });
       await refresh();
     };
+    const sendButton = document.querySelector("#send");
+    const sendWait = document.querySelector("#send-wait");
     let known = [];
-    let outgoing = readOutbox(localStorage);
+    let outgoing = [];
+    let ready = false;
     let flushing = false;
     document.querySelector("#composer").onsubmit = (event) => {
       event.preventDefault();
       const text = draft.value.trim();
-      if (!text) return;
+      if (!text || !ready) return;
       const item = {
         clientId: crypto.randomUUID(),
         text,
         seq: allocateSeq(known, outgoing),
         failed: false,
         inflight: false,
+        reassigned: false,
       };
       outgoing.push(item);
       outgoing.sort((left, right) => left.seq - right.seq);
-      writeOutbox(localStorage, outgoing);
       draft.value = "";
       renderOutgoing();
       void flush();
@@ -224,6 +186,23 @@ export function agentPageHtml(): string {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ text: item.text, client_id: item.clientId, seq: item.seq }),
         });
+        if (response.status === 400 && !item.reassigned) {
+          const body = await response.json().catch(() => ({}));
+          const message = body.error && body.error.message ? body.error.message : "";
+          if (message.indexOf("顺序") >= 0) {
+            item.reassigned = true;
+            const previous = item.seq;
+            await refresh();
+            const others = outgoing.filter((entry) => entry.clientId !== item.clientId);
+            let next = allocateSeq(known, others);
+            for (const entry of outgoing) {
+              if (entry.seq < previous && entry.clientId !== item.clientId) continue;
+              entry.seq = next;
+              next += 1;
+            }
+            return deliver(item);
+          }
+        }
         if (!response.ok) throw new Error("send failed");
         item.failed = false;
         item.inflight = false;
@@ -231,7 +210,6 @@ export function agentPageHtml(): string {
       } catch {
         item.failed = true;
         item.inflight = false;
-        writeOutbox(localStorage, outgoing);
         renderOutgoing();
       }
     }
@@ -252,7 +230,7 @@ export function agentPageHtml(): string {
           retry.textContent = "没有发出去，重试";
           retry.onclick = () => {
             item.failed = false;
-            writeOutbox(localStorage, outgoing);
+            item.reassigned = false;
             renderOutgoing();
             void flush();
           };
@@ -270,6 +248,14 @@ export function agentPageHtml(): string {
       const button = event.target.closest("button[data-act]");
       if (!button) return;
       const card = button.closest("[data-card]");
+      if (button.dataset.act === "thread") {
+        const threadId = card.dataset.thread || "";
+        const bridge = window.regenic;
+        if (threadId && bridge && typeof bridge.openRecord === "function") {
+          bridge.openRecord({ target: "thread", record_id: threadId, thread_id: threadId });
+        }
+        return;
+      }
       const path = "/api/cards/" + card.dataset.card + "/" + button.dataset.act;
       const answers = [...card.querySelectorAll("[data-question]")].map((item) => {
         const field = item.querySelector("input[data-custom]");
@@ -319,11 +305,13 @@ export function agentPageHtml(): string {
         }
       }
       known = state.bubbles;
+      ready = true;
+      sendButton.disabled = false;
+      sendWait.hidden = true;
       retainCardChoices(chat, state.tasks.map((task) =>
         '<div class="task">' + escapeText(task.title) + " · " + escapeText(task.status_line || task.status) + "</div>"
       ).join("") + state.bubbles.map((bubble) => renderBubble(bubble, state.cards)).join(""));
       outgoing = outgoing.filter((item) => !state.bubbles.some((bubble) => bubble.client_id === item.clientId));
-      writeOutbox(localStorage, outgoing);
       renderOutgoing();
       const nextMemory = "<h2>关于</h2><pre>" + escapeText(state.memory.about || "（空）")
         + "</pre><h2>规则</h2><pre>" + escapeText(state.memory.rules || "（空）")
@@ -339,7 +327,10 @@ export function agentPageHtml(): string {
       const note = bubble.note ? '<span class="note">' + escapeText(bubble.note) + "</span>" : "";
       const client = bubble.client_id ? ' data-client="' + escapeAttr(bubble.client_id) + '"' : "";
       if (!card) return '<div class="bubble ' + klass + '"' + client + ">" + escapeText(bubble.body) + note + "</div>";
-      return '<div class="bubble card" data-card="' + escapeAttr(card.id) + '"><div>'
+      const thread = card.payload && card.payload.thread_id
+        ? ' data-thread="' + escapeAttr(card.payload.thread_id) + '"'
+        : "";
+      return '<div class="bubble card" data-card="' + escapeAttr(card.id) + '"' + thread + '><div>'
         + escapeText(bubble.body) + "</div>" + renderCard(card) + "</div>";
     }
     function renderCard(card) {
@@ -347,7 +338,10 @@ export function agentPageHtml(): string {
         ? '<div class="note">' + escapeText(card.payload.notice) + "</div>"
         : "";
       if (card.status !== "open" && card.status !== "failed") {
-        return "<div>" + escapeText(statusLabel(card)) + "</div>" + notice;
+        const openThread = card.type === "send" && card.status === "checking"
+          ? ' <button class="quiet" data-act="thread" type="button">查看原会话</button>'
+          : "";
+        return "<div>" + escapeText(statusLabel(card)) + "</div>" + notice + openThread;
       }
       if (card.type === "send") {
         return notice + "<p>" + escapeText(card.payload.text || "") + '</p><button data-act="confirm" type="button">发送</button> <button class="quiet" data-act="cancel" type="button">不发</button>';
@@ -382,7 +376,7 @@ export function agentPageHtml(): string {
         if (card.status === "done") return "已发送";
         if (card.status === "cancelled") return "已取消";
         if (card.status === "submitting") return "正在发送";
-        if (card.status === "checking") return "正在核对";
+        if (card.status === "checking") return "结果还没确认";
         return card.status;
       }
       const labels = {
@@ -399,8 +393,7 @@ export function agentPageHtml(): string {
       return String(value ?? "").replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[char]));
     }
     function escapeAttr(value) { return escapeText(value).replace(/"/g, "&quot;"); }
-    renderOutgoing();
-    refresh().then(() => flush());
+    refresh();
     setInterval(refresh, 1000);
   </script>
 </body>
