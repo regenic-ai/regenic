@@ -26,7 +26,11 @@ test('desktop handoff acknowledges only durable eligible operations and releases
   const child=new Child();const reservations:boolean[]=[];
   const control=attachPluginKernelControl(child as unknown as ChildProcess,root,()=>true,active=>reservations.push(active));
   child.emit('message',{protocol:'regenic-kernel-v1',type:'restart',request_id:'one',operation_id:op.id});
-  await settle(()=>child.messages.length>0);assert.equal((child.messages[0] as {accepted:boolean}).accepted,true);
+  assert.deepEqual(reservations, [true]);
+  child.emit('message', { protocol: 'regenic-kernel-v1', type: 'restart', request_id: 'duplicate', operation_id: op.id });
+  assert.equal((child.messages[0] as { error: string }).error, "Desktop kernel manager is busy.");
+  await settle(() => child.messages.length === 2);
+  assert.equal((child.messages[1] as { accepted: boolean }).accepted, true);
   assert.equal((await journal.get(op.id)).phase,'restarting');assert.deepEqual(reservations,[true]);
   child.emit('exit');assert.deepEqual(reservations,[true,false]);assert.equal(await control.afterExit(),true);
   const crash=attachPluginKernelControl(new Child() as unknown as ChildProcess,root,()=>true);

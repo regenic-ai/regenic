@@ -722,13 +722,14 @@ export interface PluginInstallResult {
   notes: string[];
 }
 
-async function pluginRequest<T>(path: string, body?: unknown): Promise<T> {
+async function pluginRequest<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await kernelFetch(path, body === undefined
-    ? undefined
+    ? { signal }
     : {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
+        signal,
       });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: { message?: string } } | null;
@@ -737,8 +738,8 @@ async function pluginRequest<T>(path: string, body?: unknown): Promise<T> {
   return response.json().catch(() => undefined) as Promise<T>;
 }
 
-export async function fetchPluginState(): Promise<ManagedPluginState> {
-  const body = await pluginRequest<Partial<ManagedPluginState>>("/v1/me/plugins/state");
+export async function fetchPluginState(signal?: AbortSignal): Promise<ManagedPluginState> {
+  const body = await pluginRequest<Partial<ManagedPluginState>>("/v1/me/plugins/state", undefined, signal);
   return {
     available: body.available === true,
     error: typeof body.error === "string" ? body.error : undefined,
@@ -2403,8 +2404,28 @@ export async function setConnectorStatus(
   return body as EngineInstallationView;
 }
 
-export function applyPluginChanges(revision: string, key: string): Promise<PluginApplyOperation> {
-  return pluginRequest("/v1/admin/plugins/apply", { expected_revision: revision, idempotency_key: key });
+export async function applyPluginChanges(revision: string, key: string): Promise<PluginApplyOperation> {
+  try {
+    const response = await kernelFetch("/v1/admin/plugins/apply", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expected_revision: revision, idempotency_key: key }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if ([502, 504].includes(response.status)) throw new PluginApplyConnectionError("Core disconnected during submission.");
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      throw new Error(payload?.error?.message || `plugins ${response.status}`);
+    }
+    return await response.json().catch(() => {
+      throw new PluginApplyConnectionError("Core disconnected during submission.");
+    });
+  } catch (error) {
+    if (isKernelNetworkError(error) || isKernelTimeoutError(error)) {
+      throw new PluginApplyConnectionError("Core disconnected during submission.");
+    }
+    throw error;
+  }
 }
 export async function readPluginApplication(id: string, signal?: AbortSignal): Promise<{ operation: PluginApplyOperation; coreId: string; bootId: string }> {
   const read = async (path: string) => {
@@ -2417,6 +2438,7 @@ export async function readPluginApplication(id: string, signal?: AbortSignal): P
     try { return await response.json(); }
     catch { throw new PluginApplyConnectionError("Core disconnected while reading application progress."); }
   };
-  const [operation, state] = await Promise.all([read(`/v1/admin/plugins/operations/${encodeURIComponent(id)}`), read("/v1/me/plugins/state")]);
+  const operation = await read(`/v1/admin/plugins/operations/${encodeURIComponent(id)}`);
+  const state = await read("/v1/me/plugins/state");
   return { operation, coreId: state.core_id, bootId: state.boot_id };
 }

@@ -16,8 +16,11 @@ export async function waitForPluginApplication(options: {
 }): Promise<PluginApplyOperation> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+  // A recovered operation may already be terminal, even when its deadline has passed.
+  let firstRead = true;
   let delay = 1_000;
-  while (now() <= options.operation.deadline + 10_000) {
+  while (firstRead || now() <= options.operation.deadline + 10_000) {
+    firstRead = false;
     options.signal?.throwIfAborted();
     try {
       const { operation, coreId, bootId } = await options.read();
@@ -53,7 +56,9 @@ interface ApplyState {
 /** Get confirmation for a specific revision before submitting a single mutation. */
 export async function startPluginApplication(options: {
   origin: () => string;
-  readState: () => Promise<ApplyState>;
+  readState: (signal?: AbortSignal) => Promise<ApplyState>;
+  progress?: (phase: PluginApplyProgress) => void;
+  sleep?: (ms: number) => Promise<void>;
   confirm: (ids: string[]) => boolean;
   submit: (revision: string, key: string) => Promise<PluginApplyOperation>;
   storage: Pick<Storage, "getItem" | "setItem">;
@@ -61,7 +66,7 @@ export async function startPluginApplication(options: {
   signal?: AbortSignal;
 }): Promise<PluginApplyOperation | undefined> {
   const origin = options.origin();
-  const state = await options.readState();
+  const state = await options.readState(options.signal);
   options.signal?.throwIfAborted();
   if (options.origin() !== origin) throw new Error("The core connection changed. Refresh and try again.");
   if (state.active_operation) return state.active_operation;
@@ -84,7 +89,28 @@ export async function startPluginApplication(options: {
     ? saved.key
     : options.newKey();
   options.storage.setItem(storageKey, JSON.stringify({ revision, key }));
-  const operation = await options.submit(revision, key);
+  let operation: PluginApplyOperation | undefined;
+  try {
+    operation = await options.submit(revision, key);
+  } catch (error) {
+    if (!(error instanceof PluginApplyConnectionError)) throw error;
+    options.signal?.throwIfAborted();
+    options.progress?.("reconnecting");
+    const sleep = options.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+    for (let attempt = 0; attempt < 5 && !operation; attempt++) {
+      if (attempt > 0) await sleep(2_000);
+      options.signal?.throwIfAborted();
+      if (options.origin() !== origin) throw new Error("The core connection changed. Refresh and try again.");
+      const timeout = AbortSignal.timeout(4_000);
+      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+      const recovered = await options.readState(signal).catch(() => undefined);
+      options.signal?.throwIfAborted();
+      if (!recovered) continue;
+      if (recovered.core_id && recovered.core_id !== state.core_id) throw new Error("Connected to a different core. Refresh the connection.");
+      operation = [recovered.active_operation, recovered.latest_operation].find((entry) => entry?.key === key) ?? undefined;
+    }
+    if (!operation) throw new Error("Could not confirm submission. Refresh the core connection to check the operation.");
+  }
   if (operation.core_id !== state.core_id || operation.revision !== revision) {
     throw new Error("The core returned an unexpected plugin application operation.");
   }

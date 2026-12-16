@@ -64,3 +64,36 @@ test('submission confirms the full revision, resumes active operations and prese
   }), initial);
   assert.deepEqual(submissions, ['original-key', 'original-key']);
 });
+
+test('a lost POST response recovers the matching terminal result using only reads', async () => {
+  const state = { core_id: 'core', desired_revision: 'rev', restart_required: ['a'] };
+  const recovered = { ...initial, key: 'submitted-key', phase: 'succeeded' as const };
+  let reads = 0;
+  let writes = 0;
+  const operation = await startPluginApplication({
+    origin: () => 'http://core',
+    readState: async () => {
+      reads++;
+      if (reads === 1) return state;
+      if (reads === 2) throw new Error('Core restarting');
+      return { ...state, latest_operation: recovered };
+    },
+    confirm: () => true,
+    submit: async () => {
+      writes++;
+      throw new PluginApplyConnectionError('Response lost');
+    },
+    storage: { getItem: () => null, setItem: () => undefined },
+    newKey: () => 'submitted-key',
+    sleep: async () => undefined,
+  });
+  assert.equal(operation, recovered);
+  assert.equal(writes, 1);
+  assert.equal(reads, 3);
+  assert.equal(await waitForPluginApplication({
+    operation: recovered,
+    now: () => recovered.deadline + 20_000,
+    read: async () => ({ operation: recovered, coreId: 'core', bootId: 'new' }),
+    progress: () => undefined,
+  }), recovered);
+});

@@ -62,6 +62,7 @@ export function usePluginApplication({ activeOperation, onResult }: {
       origin: currentApiOrigin,
       readState: fetchPluginState,
       confirm,
+      progress: setPhase,
       submit: applyPluginChanges,
       storage: window.localStorage,
       newKey: () => crypto.randomUUID(),
