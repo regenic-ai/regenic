@@ -14,6 +14,33 @@ export type PrimaryAction =
   | "local_only"
   | "machine_only";
 
+/**
+ * Each reload takes a new ticket. A settled npm response paints only for the
+ * reload that is still current, so that reload has to schedule its own wait.
+ */
+export class CatalogLoad {
+  private epoch = 0;
+
+  begin(): number {
+    this.epoch += 1;
+    return this.epoch;
+  }
+
+  /** Drop a wait that would paint after this page goes away. */
+  retire(): void {
+    this.epoch += 1;
+  }
+
+  isCurrent(epoch: number): boolean {
+    return epoch === this.epoch;
+  }
+}
+
+/** A catalog still coming from npm needs this reload to join that round. */
+export function catalogReloadWaits(refreshing: boolean | undefined): boolean {
+  return refreshing === true;
+}
+
 /** Whole-list fallback, one stale app, or no list at all. A refresh still in flight is not a failure. */
 export function marketListNotice(
   freshness?: string,

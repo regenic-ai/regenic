@@ -40,6 +40,8 @@ import {
   isDevLinked,
   latestReleaseSummary,
   localizedAppList,
+  CatalogLoad,
+  catalogReloadWaits,
   marketListNotice,
   staleMarketNames,
   localizedAppText,
@@ -199,7 +201,7 @@ export function PluginsPage({
   const [changesOpen, setChangesOpen] = useState(false);
   const [historyRow, setHistoryRow] = useState<Row | null>(null);
   const appliedFocus = useRef<number | null>(null);
-  const catalogEpoch = useRef(0);
+  const catalogLoad = useRef(new CatalogLoad());
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [applyLaterKey, setApplyLaterKey] = useState<string | null>(null);
   const [applyConfirmIds, setApplyConfirmIds] = useState<string[] | null>(null);
@@ -207,12 +209,12 @@ export function PluginsPage({
   const applyStatusKey = pluginApplyStatusKey(state?.apply_capability?.mode);
 
   const reload = useCallback(async (refresh = false) => {
-    const epoch = ++catalogEpoch.current;
+    const epoch = catalogLoad.current.begin();
     const [nextCatalog, nextState] = await Promise.all([
       fetchPluginCatalog(refresh),
       fetchPluginState(),
     ]);
-    if (catalogEpoch.current !== epoch) return nextCatalog;
+    if (!catalogLoad.current.isCurrent(epoch)) return nextCatalog;
     setCatalog(nextCatalog);
     setState(nextState);
     if (nextState.available) {
@@ -222,6 +224,15 @@ export function PluginsPage({
       setLoadError(t("plugins.unavailable"));
       setLoadDetail(nextState.error ?? null);
     }
+    if (catalogReloadWaits(nextCatalog.refreshing)) {
+      void fetchPluginCatalog(false, true).then((settled) => {
+        if (!catalogLoad.current.isCurrent(epoch)) return;
+        setCatalog(settled);
+      }).catch(() => {
+        if (!catalogLoad.current.isCurrent(epoch)) return;
+        setCatalog((current) => ({ ...current, refreshing: false }));
+      });
+    }
     return nextCatalog;
   }, [t]);
 
@@ -229,18 +240,8 @@ export function PluginsPage({
     let cancelled = false;
     setLoading(true);
     reload()
-      .then((next) => {
-        if (cancelled) return;
-        setLoading(false);
-        if (!next?.refreshing) return;
-        const epoch = catalogEpoch.current;
-        void fetchPluginCatalog(false, true).then((settled) => {
-          if (cancelled || catalogEpoch.current !== epoch) return;
-          setCatalog(settled);
-        }).catch(() => {
-          if (cancelled || catalogEpoch.current !== epoch) return;
-          setCatalog((current) => ({ ...current, refreshing: false }));
-        });
+      .then(() => {
+        if (!cancelled) setLoading(false);
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
@@ -251,6 +252,7 @@ export function PluginsPage({
       });
     return () => {
       cancelled = true;
+      catalogLoad.current.retire();
     };
   }, [reload, t]);
 

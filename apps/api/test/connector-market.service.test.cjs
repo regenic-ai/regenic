@@ -351,6 +351,41 @@ describe("ConnectorMarketService", () => {
     }
   });
 
+  it("waits for an explicit refresh already in progress before an install settles", async () => {
+    const root = tempMarket(savedPlugin("@regenic/connector-demo"));
+    const service = new ConnectorMarketService();
+    const env = { REGENIC_REPO_ROOT: root };
+    let release = () => {};
+    try {
+      await service.getMarket(true, env, async () => jsonResponse(demoPackument("1.0.0")));
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      let calls = 0;
+      const refreshFetch = async () => {
+        calls += 1;
+        await gate;
+        return jsonResponse(demoPackument("2.0.0"));
+      };
+      const refreshing = service.getMarket(true, env, refreshFetch);
+      const settled = service.settleOfficial(env, refreshFetch);
+      const tooSoon = await Promise.race([
+        settled.then(() => "done", () => "done"),
+        new Promise((resolve) => setTimeout(() => resolve("waiting"), 40)),
+      ]);
+      assert.equal(tooSoon, "waiting");
+      release();
+      await refreshing;
+      await settled;
+      const market = await service.getMarket(false, env, refreshFetch);
+      assert.equal(market.connectors[0].versions[0].version, "2.0.0");
+      assert.equal(calls, 1);
+    } finally {
+      release();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("ignores a snapshot built from an older seed", async () => {
     const root = tempMarket(savedPlugin("@regenic/connector-demo"));
     const pluginDir = path.join(root, "plugins");

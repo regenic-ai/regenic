@@ -143,8 +143,10 @@ export class ConnectorMarketService {
   }
 
   /**
-   * Waits for the current official npm round when the memory cache is stale.
-   * A deployment that overrides the index does not use that round.
+   * Waits until an install can trust the official catalog.
+   * An npm round already in progress is joined even when the memory cache is
+   * still fresh, so an explicit refresh is not skipped. A deployment that
+   * overrides the index does not use that round.
    */
   async settleOfficial(
     env: NodeJS.ProcessEnv = process.env,
@@ -152,6 +154,11 @@ export class ConnectorMarketService {
   ): Promise<void> {
     const configured = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim();
     if (configured) return;
+    const pending = this.officialJob;
+    if (pending) {
+      await pending;
+      return;
+    }
     if (this.freshOfficial()) return;
     await this.readOfficialIndex(false, env, fetchImpl, true);
   }
