@@ -1683,6 +1683,43 @@ describe("personal agent", () => {
     }
   });
 
+  it("drops a finished result that arrives while the stop is still returning", async () => {
+    const { agent, kernel } = await openAgent();
+    const hold = holdKernel(kernel, "stop");
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      await agent.poll();
+      const task = agent.snapshot().tasks.find((item) => item.title === "报销");
+      const pending = agent.stopTask(task.id);
+      await hold.ready();
+      kernel.complete(task.run_id, [
+        "SAY",
+        "汇总好了",
+        "ASK",
+        "要发吗",
+        "- 发",
+        "SEND demo:room",
+        "发给财务",
+        "REMEMBER log",
+        "发票已汇总",
+      ].join("\n"));
+      await agent.poll();
+      hold.release();
+      await pending;
+      await agent.poll();
+      const bodies = agent.snapshot().bubbles.map((bubble) => bubble.body);
+      assert.equal(bodies.some((body) => body.includes("汇总好了")), false);
+      assert.equal(bodies.some((body) => body.includes("要发吗")), false);
+      assert.equal(bodies.some((body) => body.includes("已记住")), false);
+      assert.equal(agent.snapshot().cards.some((card) => card.type === "send" || card.type === "question"), false);
+      assert.equal(agent.snapshot().tasks.find((item) => item.id === task.id).status, "stopped");
+    } finally {
+      hold.release();
+      agent.close();
+    }
+  });
+
   it("does not start a task again after it was stopped while the start was still returning", async () => {
     const { agent, kernel } = await openAgent();
     let release = () => {};

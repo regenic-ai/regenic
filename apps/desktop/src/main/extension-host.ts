@@ -108,6 +108,22 @@ export function listExtensions(): ExtensionStatus[] {
   return [...extensions.values()].map(statusOf).concat(duplicates);
 }
 
+/** Open a ready extension page the way the sidebar does, with the page secret. */
+export async function openExtensionPage(
+  extensionId: string,
+  pageId: string,
+): Promise<{ status: number; body: string } | null> {
+  const extension = extensions.get(extensionId);
+  const url = extensionPageUrl(extensionId, pageId);
+  if (!extension || !url) return null;
+  return forwardExtensionRequest(url, {
+    pluginId: extension.manifest.id,
+    targetPluginId: extension.manifest.id,
+    extensionProtocol: extension.manifest.protocol,
+    pageSecret: extension.pageSecret,
+  });
+}
+
 /** Loopback URL the sidebar would open for this page, or null if the plugin is not ready. */
 export function extensionPageUrl(extensionId: string, pageId: string, query?: string): string | null {
   const extension = extensions.get(extensionId);
@@ -380,6 +396,7 @@ function startProcess(extension: RunningExtension): void {
       ...process.env,
       REGENIC_EXTENSION_ID: extension.manifest.id,
       REGENIC_API_ORIGIN: deps!.getOrigin(),
+      REGENIC_PERSONAL_API_KEY: deps!.getPersonalKey() ?? "",
       REGENIC_EXTENSION_TOKEN: extension.token,
       REGENIC_EXTENSION_PAGE_SECRET: extension.pageSecret,
       PORT: String(extension.port),

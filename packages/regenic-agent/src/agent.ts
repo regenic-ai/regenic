@@ -238,6 +238,8 @@ export class PersonalAgent {
       }
       if (this.stopping.has(run.run_id)) return;
       this.stopping.add(run.run_id);
+      this.store.updateTask(task.id, { status: "stopping", status_line: "已请求停止" });
+      this.releaseStoppedQuestions(task.id, run.run_id);
       try {
         const stopped = await this.step(() => this.kernel.stopRun(run.run_id));
         this.store.updateRun(run.run_id, { status: stopped.status });
@@ -316,7 +318,7 @@ export class PersonalAgent {
     for (const task of this.store.tasks()) {
       if ((task.status !== "stopped" && task.status !== "stopping") || !task.run_id) continue;
       const run = this.store.runs().find((item) => item.run_id === task.run_id);
-      if (!run || TERMINAL.has(run.status)) continue;
+      if (!run || TERMINAL.has(run.status) || this.stopping.has(run.run_id)) continue;
       await this.keepStopped(task.id, {
         run_id: run.run_id,
         chain_id: run.chain_id,
@@ -549,6 +551,13 @@ export class PersonalAgent {
     this.store.updateBubble(bubbleId, { turn_state: "held", note: CHECKING_NOTE });
   }
 
+  /** A stopped task keeps the run record and drops every late product action. */
+  private taskStopped(run: RunRecord): boolean {
+    if (!run.task_id) return false;
+    const task = this.store.task(run.task_id);
+    return task?.status === "stopped" || task?.status === "stopping";
+  }
+
   private async observe(snapshot: RunSnapshot): Promise<void> {
     const local = this.store.runs().find((run) => run.run_id === snapshot.run_id);
     if (!local) return;
@@ -557,9 +566,10 @@ export class PersonalAgent {
       summary: snapshot.summary ?? local.summary,
     });
     await this.pullItems(local);
-    this.syncQuestions(local, snapshot.questions);
+    const stopped = this.taskStopped(local);
+    if (!stopped) this.syncQuestions(local, snapshot.questions);
     if (!TERMINAL.has(snapshot.status) || local.applied) return;
-    await this.applyText(local, snapshot.summary ?? local.summary ?? "");
+    if (!stopped) await this.applyText(local, snapshot.summary ?? local.summary ?? "");
     const finished = this.store.runs().find((run) => run.run_id === local.run_id) ?? local;
     this.finishRun(finished);
     this.store.updateRun(local.run_id, { applied: 1, status: snapshot.status });
@@ -613,6 +623,10 @@ export class PersonalAgent {
 
   private async applyAction(run: RunRecord, action: AgentAction, index: number): Promise<void> {
     const task = run.task_id ? this.store.tasks().find((item) => item.id === run.task_id) : undefined;
+    if (task && (task.status === "stopped" || task.status === "stopping")) {
+      this.advance(run.run_id, index);
+      return;
+    }
     const stepId = `${run.run_id}-${index}`;
     if (action.type === "quiet" || action.type === "note") {
       this.store.transaction(() => {
