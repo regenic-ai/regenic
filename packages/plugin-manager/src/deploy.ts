@@ -53,16 +53,42 @@ export function appPluginInstallError(
   return null;
 }
 
-/** Local personal keys are the owner. Server writes need a loopback CLI token. */
+/**
+ * package: the kernel downloads and stores the plugin (market install, enable,
+ * uninstall, rollback). The personal key is the owner, including from a remote desktop.
+ * machine: the caller names a directory on the core computer. A remote desktop
+ * cannot see those paths, so only a loopback CLI token or a local kernel may do it.
+ * Whether an app package can run is a separate check (`appPluginInstallError`).
+ */
+export type PluginWriteScope = "package" | "machine";
+
+/** Defaults to `machine`, the stricter scope, so a new write is not remotely writable by accident. */
 export function authorizePluginWrite(
   mode: DeploymentMode,
   credential: "personal" | "cli" | "none",
   remote: boolean,
+  scope: PluginWriteScope = "machine",
 ): boolean {
   if (credential === "cli") {
     return !remote;
   }
-  return mode === "local" && credential === "personal";
+  if (mode === "local" && credential === "personal") {
+    return true;
+  }
+  return scope === "package" && credential === "personal";
+}
+
+export function pluginWriteDeniedMessage(
+  scope: PluginWriteScope,
+  credential: "personal" | "cli" | "none",
+): string {
+  if (credential === "cli") {
+    return "命令行令牌只能在核心本机使用。";
+  }
+  if (scope === "machine") {
+    return "这个操作要用核心那台电脑上的文件夹，请在那台电脑上执行。";
+  }
+  return "个人密钥不能修改服务器上的插件。请在服务器本机使用命令行。";
 }
 
 /** A presented token is the CLI credential only when it matches `.cli-token`. */

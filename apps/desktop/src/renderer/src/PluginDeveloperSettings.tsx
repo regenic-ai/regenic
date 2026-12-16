@@ -15,12 +15,14 @@ import { useLocale } from "./LocaleContext";
 export function PluginDeveloperSettings({ onChanged }: { onChanged: () => Promise<void> }) {
   const { t } = useLocale();
   const [pluginDir, setPluginDir] = useState<string | null>(null);
+  const [remoteCore, setRemoteCore] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
   const reload = useCallback(async () => {
     const next = await fetchPluginState();
     setPluginDir(next.plugin_dir);
+    setRemoteCore(next.deployment === "server");
   }, []);
 
   useEffect(() => {
@@ -64,12 +66,13 @@ export function PluginDeveloperSettings({ onChanged }: { onChanged: () => Promis
           <Chevron />
         </summary>
         <div className="sync-settings-advanced-body developer-tools">
+          {remoteCore ? <p className="muted">{t("plugins.machineRemoteHint")}</p> : null}
           <div className="developer-tools-row">
             <button
               type="button"
               className="ghost"
-              disabled={busy === "dir"}
-              title={t("plugins.installDirHint")}
+              disabled={remoteCore || busy === "dir"}
+              title={remoteCore ? t("plugins.machineRemoteHint") : t("plugins.installDirHint")}
               onClick={() => {
                 void (async () => {
                   const picked = await pickDirectory();
@@ -86,8 +89,8 @@ export function PluginDeveloperSettings({ onChanged }: { onChanged: () => Promis
             <button
               type="button"
               className="ghost"
-              disabled={busy === "source"}
-              title={t("plugins.addSourceHint")}
+              disabled={remoteCore || busy === "source"}
+              title={remoteCore ? t("plugins.machineRemoteHint") : t("plugins.addSourceHint")}
               onClick={() => {
                 void (async () => {
                   const picked = await pickDirectory();
@@ -104,7 +107,8 @@ export function PluginDeveloperSettings({ onChanged }: { onChanged: () => Promis
             <button
               type="button"
               className="ghost"
-              disabled={busy === "updates"}
+              disabled={remoteCore || busy === "updates"}
+              title={remoteCore ? t("plugins.machineRemoteHint") : undefined}
               onClick={() => void run("updates", async () => {
                 await checkPluginUpdates();
               })}
@@ -117,7 +121,8 @@ export function PluginDeveloperSettings({ onChanged }: { onChanged: () => Promis
             <button
               type="button"
               className="ghost"
-              disabled={!pluginDir}
+              disabled={remoteCore || !pluginDir}
+              title={remoteCore ? t("plugins.machineRemoteHint") : undefined}
               onClick={() => {
                 if (pluginDir) void openLocalPath(pluginDir);
               }}

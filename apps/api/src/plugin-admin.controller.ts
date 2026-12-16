@@ -1,5 +1,8 @@
+import { timingSafeEqual } from "node:crypto";
 import {
   BadRequestException,
+  HttpException,
+  Optional,
   Body,
   Controller,
   ForbiddenException,
@@ -16,10 +19,18 @@ import {
 import type { Request } from "express";
 import {
   authorizePluginWrite,
+  installRestartRequired,
+  readManifest,
   cliCredential,
   pluginAccessError,
+  pluginWriteDeniedMessage,
   pluginWriteIsRemote,
+  type PluginWriteScope,
 } from "@regenic/plugin-manager";
+import { PluginLoadBaseline } from "./plugin-load-baseline";
+import { PluginApplyService } from "./plugin-apply.service";
+import { PluginApplyError } from "./plugin-apply-journal";
+import { PersonalApiKeyService } from "./personal-api-key.service";
 import { PersonalApiGuard } from "./personal-api.guard";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { PluginMarketService } from "./plugin-market.service";
@@ -37,15 +48,26 @@ async function authorizeWrite(
   plugins: PersonalPluginService,
   headers: HeaderMap,
   peerAddress: string | undefined,
+  scope: PluginWriteScope,
+  personalKey: string | null,
   host?: string,
 ): Promise<void> {
   proxied(plugins, headers, host);
   const presented = headerValue(headers, "x-regenic-cli-token");
   const expected = presented.trim() ? await plugins.cliToken() : null;
   const credential = cliCredential(presented, expected);
-  if (!authorizePluginWrite(plugins.deployment(), credential, pluginWriteIsRemote(peerAddress, headers))) {
+  if (plugins.deployment() === "server" && credential === "personal") {
+    const provided = Buffer.from(headerValue(headers, "x-regenic-personal-key").trim());
+    const owner = Buffer.from(personalKey?.trim() ?? "");
+    if (!owner.length || provided.length !== owner.length || !timingSafeEqual(provided, owner)) {
+      throw new ForbiddenException({
+        error: { code: "personal_api_unauthorized", message: "A valid personal key is required to manage server plugins." },
+      });
+    }
+  }
+  if (!authorizePluginWrite(plugins.deployment(), credential, pluginWriteIsRemote(peerAddress, headers), scope)) {
     throw new ForbiddenException({
-      error: { code: "server_write_forbidden", message: "个人密钥不能修改服务器上的插件。请在服务器本机使用命令行。" },
+      error: { code: "server_write_forbidden", message: pluginWriteDeniedMessage(scope, credential) },
     });
   }
 }
@@ -71,12 +93,14 @@ export class PluginStateController {
     private readonly plugins: PersonalPluginService,
     @Inject(PluginMarketService)
     private readonly market: PluginMarketService,
+    @Optional() @Inject(PluginApplyService) private readonly applyService?: PluginApplyService,
   ) {}
 
   @Get("plugins/state")
-  state(@Headers() headers: HeaderMap, @Headers("host") host?: string) {
+  async state(@Headers() headers: HeaderMap, @Headers("host") host?: string) {
     proxied(this.plugins, headers, host);
-    return this.market.state();
+    const state = await this.market.state();
+    return { ...state, ...await this.applyService?.state() };
   }
 
   @Get("plugins/catalog")
@@ -100,10 +124,14 @@ export class PluginStateController {
 @UseGuards(PersonalApiGuard)
 export class PluginAdminController {
   constructor(
+    @Inject(PersonalApiKeyService)
+    private readonly keys: PersonalApiKeyService,
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
     @Inject(PluginMarketService)
     private readonly market: PluginMarketService,
+    @Optional() @Inject(PluginApplyService) private readonly applyService?: PluginApplyService,
+    @Optional() @Inject(PluginLoadBaseline) private readonly baseline?: PluginLoadBaseline,
   ) {}
 
   @Post("install")
@@ -114,10 +142,10 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { id?: unknown; version?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     const id = requiredString(body?.id, "invalid_plugin", "A plugin id is required.");
     const version = typeof body?.version === "string" && body.version.trim() ? body.version.trim() : undefined;
-    return this.market.install(id, version);
+    return this.market.install(id, version, process.env, () => this.writeGate(request, headers, "machine", host));
   }
 
   @Post("install-directory")
@@ -128,23 +156,28 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { path?: unknown; mode?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "machine", host);
     const source = requiredString(body?.path, "invalid_path", "A directory path is required.");
     const mode = body?.mode === "link" ? "link" : "copy";
-    return this.plugins.installDirectory(source, mode);
+    const entry = await this.plugins.installDirectory(source, mode);
+    const manifest = await readManifest(source);
+    if (!installRestartRequired(entry, this.plugins.runtime(manifest.id, entry.aliases))) {
+      this.baseline?.noteHotApplied(manifest.id, entry);
+    }
+    return entry;
   }
 
   @Post("check-updates")
   @HttpCode(200)
   async checkUpdates(@Req() request: Request, @Headers() headers: HeaderMap, @Headers("host") host?: string) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "machine", host);
     return this.market.checkUpdates();
   }
 
   @Post("disable-all")
   @HttpCode(200)
   async disableAll(@Req() request: Request, @Headers() headers: HeaderMap, @Headers("host") host?: string) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     return this.market.disableAllNonBuiltin();
   }
 
@@ -156,7 +189,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { path?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "machine", host);
     return this.market.addSource(requiredString(body?.path, "invalid_path", "A directory path is required."));
   }
 
@@ -168,7 +201,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { path?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "machine", host);
     return this.market.removeSource(requiredString(body?.path, "invalid_path", "A directory path is required."));
   }
 
@@ -181,7 +214,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { confirmed?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     await this.plugins.rollbackManaged(decodeURIComponent(id), body?.confirmed === true);
     return { id: decodeURIComponent(id), rolled_back: true };
   }
@@ -194,7 +227,7 @@ export class PluginAdminController {
     @Headers() headers: HeaderMap,
     @Headers("host") host?: string,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     return this.plugins.cancelManaged(decodeURIComponent(id));
   }
 
@@ -207,7 +240,7 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { purge_data?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     return this.market.uninstall(decodeURIComponent(id), body?.purge_data === true);
   }
 
@@ -220,11 +253,47 @@ export class PluginAdminController {
     @Headers("host") host: string | undefined,
     @Body() body: { enabled?: unknown } | undefined,
   ) {
-    await this.writeGate(request, headers, host);
+    await this.writeGate(request, headers, "package", host);
     return this.market.setEnabled(decodeURIComponent(id), body?.enabled !== false);
   }
 
-  private writeGate(request: Request, headers: HeaderMap, host?: string): Promise<void> {
-    return authorizeWrite(this.plugins, headers, request.socket.remoteAddress, host);
+  @Post("apply")
+  @HttpCode(202)
+  async applyChanges(
+    @Req() request: Request, @Headers() headers: HeaderMap,
+    @Body() body: { expected_revision?: unknown; idempotency_key?: unknown } | undefined,
+  ) {
+    await this.writeGate(request, headers, "package", headerValue(headers, "host"));
+    const key = requiredString(body?.idempotency_key, "invalid_operation", "An operation key is required.");
+    const revision = requiredString(body?.expected_revision, "invalid_revision", "A plugin revision is required.");
+    if (key.length > 128 || revision.length !== 64) throw new BadRequestException("Invalid application request.");
+    try {
+      if (!this.applyService) throw new PluginApplyError("plugin_apply_unavailable", "Plugin application is unavailable.", 503);
+      return await this.applyService.accept(key, revision);
+    } catch (error) {
+      if (error instanceof PluginApplyError) throw new HttpException({ error: { code: error.code, message: error.message } }, error.status);
+      throw error;
+    }
+  }
+
+  @Get("operations/:id")
+  async operation(@Req() request: Request, @Headers() headers: HeaderMap, @Param("id") id: string) {
+    await this.writeGate(request, headers, "package", headerValue(headers, "host"));
+    try {
+      if (!this.applyService) throw new PluginApplyError("plugin_apply_unavailable", "Plugin application is unavailable.", 503);
+      return await this.applyService.operation(id);
+    } catch (error) {
+      if (error instanceof PluginApplyError) throw new HttpException({ error: { code: error.code, message: error.message } }, error.status);
+      throw error;
+    }
+  }
+
+  private writeGate(
+    request: Request,
+    headers: HeaderMap,
+    scope: PluginWriteScope,
+    host?: string,
+  ): Promise<void> {
+    return authorizeWrite(this.plugins, headers, request.socket.remoteAddress, scope, this.keys.expectedKey(), host);
   }
 }
