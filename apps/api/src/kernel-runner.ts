@@ -1,7 +1,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { PluginApplyJournal, terminalApply } from "./plugin-apply-journal";
-import { resolvePluginDirectory } from "./channel-plugins";
+import { resolvePluginDirectory } from "./plugin-directory";
 
 /** Fixed local entry point; HTTP clients can only name an existing journal operation. */
 export function runKernelRunner(entry = join(__dirname, "main.js"), env: NodeJS.ProcessEnv = process.env): { stop: () => void } {
@@ -32,9 +32,12 @@ export function runKernelRunner(entry = join(__dirname, "main.js"), env: NodeJS.
       if (message.type === "ready") { clearTimeout(timer); reply(id, { ready: true }); return; }
       if (message.type !== "restart" || !journal || !message.operation_id) return;
       void (async () => {
-        const op = await journal.get(message.operation_id!);
-        if (op.phase !== "draining" || op.attempts >= 2 || op.deadline <= Date.now()) throw new Error("Restart operation is not eligible.");
-        await journal.update(op.id, { phase: "restarting", attempts: op.attempts + 1 });
+        await journal.update(message.operation_id!, (op) => {
+          if (op.phase !== "draining" || op.attempts >= 2 || op.deadline <= Date.now()) {
+            throw new Error("Restart operation is not eligible.");
+          }
+          return { phase: "restarting", attempts: op.attempts + 1 };
+        });
         requestedRestart = true;
         reply(id, { accepted: true });
         // The API closes itself only after this ACK. An unresponsive old child is never overlapped.
