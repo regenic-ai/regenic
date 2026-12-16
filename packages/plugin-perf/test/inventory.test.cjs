@@ -3,7 +3,7 @@ const { describe, it } = require("node:test");
 const { PLUGIN_INVENTORY_CI, measurePluginInventory } = require("../dist");
 
 describe("plugin inventory performance", () => {
-  it("lists extras after first-party stubs and stays near-linear", async () => {
+  it("lists extras and first-party stubs within the CI growth budget", async () => {
     const options = {
       samples: PLUGIN_INVENTORY_CI.samples,
       warmup: PLUGIN_INVENTORY_CI.warmup,

@@ -61,5 +61,5 @@ export const PLUGIN_INVENTORY_CI = {
   firstParty: 2,
   samples: 5,
   warmup: 1,
-  listGrowth: 4,
+  listGrowth: 5,
 } as const;
