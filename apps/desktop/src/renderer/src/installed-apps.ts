@@ -2,6 +2,10 @@
  * Mine is a projection of two records that stay separate:
  * marketplace apps the plugin manager has added, and connections the kernel
  * already has. This module does not import either owner.
+ *
+ * A loaded plugin package is not a connection. This list only includes
+ * installations, so removing an app does not leave its package here, and a
+ * package still loaded in the process does not count as an account.
  */
 
 export interface KernelInstallation {
@@ -14,14 +18,6 @@ export interface KernelInstallation {
 export interface KernelCatalogItem {
   connectorType: string;
   title: string;
-}
-
-export interface KernelPlugin {
-  id: string;
-  name: string;
-  origin: string;
-  installSource: string;
-  drivers: readonly string[];
 }
 
 export interface KernelSurface {
@@ -42,9 +38,7 @@ export function appIsOnKernel(
 export function kernelSurfaces(input: {
   installations: readonly KernelInstallation[];
   catalog: readonly KernelCatalogItem[];
-  plugins: readonly KernelPlugin[];
   coveredTypes: ReadonlySet<string>;
-  coveredPluginIds: ReadonlySet<string>;
 }): KernelSurface[] {
   const titles = new Map(
     input.catalog.map((item) => [item.connectorType, item.title.trim()]),
@@ -69,20 +63,6 @@ export function kernelSurfaces(input: {
       needsAttention: items.some((item) => item.status === "needs_attention"),
     });
     shownTypes.add(connectorType);
-  }
-  for (const plugin of input.plugins) {
-    const loadedHere = plugin.origin === "extra" || plugin.installSource === "local";
-    if (!loadedHere || input.coveredPluginIds.has(plugin.id)) continue;
-    if (plugin.drivers.some((driver) => shownTypes.has(driver))) continue;
-    const name = plugin.name.trim();
-    if (!name) continue;
-    surfaces.push({
-      key: `plugin:${plugin.id}`,
-      connectorType: plugin.drivers.length === 1 ? plugin.drivers[0] ?? null : null,
-      name,
-      installationIds: [],
-      needsAttention: false,
-    });
   }
   return surfaces;
 }

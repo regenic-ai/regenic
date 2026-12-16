@@ -333,15 +333,6 @@ export function PluginsPage({
     }
     return covered;
   }, [installedTypes, rows]);
-  const coveredPluginIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const row of rows) {
-      if (!row.added && !appIsOnKernel(row.entry?.runtime?.connector_types ?? [], installedTypes)) continue;
-      ids.add(row.id);
-      for (const alias of row.entry?.aliases ?? []) ids.add(alias);
-    }
-    return ids;
-  }, [installedTypes, rows]);
   const kernel = useMemo(() => kernelSurfaces({
     installations: (engine?.installations ?? []).map((item) => ({
       id: item.id,
@@ -353,16 +344,8 @@ export function PluginsPage({
       connectorType: item.connector_type,
       title: item.title,
     })),
-    plugins: (engine?.plugins ?? []).map((item) => ({
-      id: item.id,
-      name: item.display_name || item.package_name || item.id,
-      origin: item.origin,
-      installSource: item.install_source,
-      drivers: item.drivers,
-    })),
     coveredTypes,
-    coveredPluginIds,
-  }), [coveredPluginIds, coveredTypes, engine]);
+  }), [coveredTypes, engine]);
   const kernelVisible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return kernel;
