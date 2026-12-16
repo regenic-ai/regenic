@@ -11,6 +11,8 @@ import { PersonalWorkService } from "./personal-work.service";
 export class PersonalStoreMaintenanceService implements OnModuleDestroy {
   private maintainTimer: ReturnType<typeof setTimeout> | undefined;
   private maintainFinished = false;
+  private maintenanceHeld = false;
+  private maintenanceRunning = false;
 
   constructor(
     @Inject(PersonalRuntimeService)
@@ -39,8 +41,23 @@ export class PersonalStoreMaintenanceService implements OnModuleDestroy {
     this.stopBackground();
   }
 
+  async pauseForMaintenance(): Promise<void> {
+    this.maintenanceHeld = true;
+    this.stopBackground();
+    const deadline = Date.now() + 10_000;
+    while (this.maintenanceRunning) {
+      if (Date.now() > deadline) throw new Error("Store maintenance is still running. Apply changes later.");
+      await new Promise((done) => setTimeout(done, 50));
+    }
+  }
+
+  resumeAfterMaintenance(): void {
+    this.maintenanceHeld = false;
+    this.scheduleStoreMaintenance();
+  }
+
   private scheduleStoreMaintenance(): void {
-    if (this.maintainFinished || this.maintainTimer || !this.runtime.isReady()) {
+    if (this.maintenanceHeld || this.maintainFinished || this.maintainTimer || !this.runtime.isReady()) {
       return;
     }
     this.maintainTimer = setTimeout(() => {
@@ -50,7 +67,7 @@ export class PersonalStoreMaintenanceService implements OnModuleDestroy {
   }
 
   private async maybeMaintainStore(): Promise<void> {
-    if (this.maintainFinished || !this.runtime.isReady()) {
+    if (this.maintenanceHeld || this.maintainFinished || !this.runtime.isReady()) {
       return;
     }
     if (
@@ -69,6 +86,7 @@ export class PersonalStoreMaintenanceService implements OnModuleDestroy {
       return;
     }
     const databasePath = this.runtime.getOptions()?.database;
+    this.maintenanceRunning = true;
     try {
       await this.work.pauseForMaintenance();
       try {
@@ -88,7 +106,7 @@ export class PersonalStoreMaintenanceService implements OnModuleDestroy {
       }
       const target = databasePath ? ` (${databasePath})` : "";
       console.warn(`authority store maintenance failed${target}`, error);
-    }
+    } finally { this.maintenanceRunning = false; }
     this.scheduleStoreMaintenance();
   }
 }

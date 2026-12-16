@@ -325,10 +325,10 @@ export class PersonalWorkService implements OnModuleDestroy {
     this.stopBackground();
   }
 
-  async pauseForMaintenance(): Promise<void> {
+  async pauseForMaintenance(timeoutMs = 10_000): Promise<void> {
     this.maintenanceHold = true;
     try {
-      await this.waitForQuiet();
+      await this.waitForQuiet(timeoutMs);
     } catch (error) {
       this.maintenanceHold = false;
       throw error;
