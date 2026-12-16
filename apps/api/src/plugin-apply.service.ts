@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { kernelRestartRequired, type PluginEntry } from "@regenic/plugin-manager";
-import { resolvePluginDirectory } from "./channel-plugins";
+import { resolvePluginDirectory } from "./plugin-directory";
 import { PluginLoadBaseline } from "./plugin-load-baseline";
 import { PluginApplyRequestGate } from "./plugin-apply-request-gate";
 import { PLUGIN_APPLY_RUNTIME, type PluginApplyRuntime } from "./plugin-apply-runtime";
@@ -66,22 +66,20 @@ export class PluginApplyService implements OnModuleInit, OnModuleDestroy {
   }
   async accept(key: string, expected: string): Promise<PluginApplyOperation> {
     if (!this.journal || !this.initialized) throw new PluginApplyError("plugin_apply_unavailable", "Plugin manager is unavailable.", 503);
-    return this.journal.exclusive(async () => {
-      // Idempotent recovery remains available even if the supervisor has since disconnected.
-      const old = (await this.journal!.read()).operations.find((op) => op.key === key);
-      if (!old && !(await this.runtime.pluginsReady())) {
+    return this.journal.accept({ key, expectedRevision: expected }, async () => {
+      if (!(await this.runtime.pluginsReady())) {
         throw new PluginApplyError("plugin_apply_unavailable", "Wait for the core and plugin manager to become ready.", 503);
       }
-      if (!old && this.capability().mode !== "automatic") throw new PluginApplyError("plugin_apply_manual", "Restart Regenic on the core computer to apply these changes.");
+      if (this.capability().mode !== "automatic") throw new PluginApplyError("plugin_apply_manual", "Restart Regenic on the core computer to apply these changes.");
       const entries = await this.entries();
-      if (!old && Object.values(entries).some((entry) => !entry.enabled && entry.pending?.to)) {
+      if (Object.values(entries).some((entry) => !entry.enabled && entry.pending?.to)) {
         throw new PluginApplyError("plugin_apply_disabled_update", "Enable plugins with staged updates before applying the changes.");
       }
       const target = pluginSnapshot(entries);
-      if (!old && pluginRevision(target) === pluginRevision(this.baseline.snapshot) && Object.values(entries).some((entry) => entry.pending)) {
+      if (pluginRevision(target) === pluginRevision(this.baseline.snapshot) && Object.values(entries).some((entry) => entry.pending)) {
         throw new PluginApplyError("plugin_apply_stabilizing", "Plugins are still starting. Wait for the current versions to settle.");
       }
-      return this.journal!.accept(key, expected, target, this.baseline.snapshot, this.bootId);
+      return { target, before: this.baseline.snapshot, bootId: this.bootId };
     });
   }
   async operation(id: string): Promise<PluginApplyOperation> {
