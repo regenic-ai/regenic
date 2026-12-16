@@ -45,6 +45,7 @@ import {
   localizedAppText,
   localizedReleaseSummaries,
   orderedConnectorTypes,
+  installNotLiveOutcome,
   primaryAction,
   shouldRestartAfterAdd,
   showAppInTab,
@@ -545,8 +546,26 @@ export function PluginsPage({
         wasAdded,
         restartRequired: result.restart_required,
         runtimeReady,
-      }) && !canApplyAutomatically) {
-        next = { step: "done", row, text: t("plugins.remoteRestartHint") };
+      })) {
+        const pending = canApplyAutomatically
+          ? await fetchPluginState().catch(() => undefined)
+          : undefined;
+        const outcome = installNotLiveOutcome({
+          automatic: canApplyAutomatically,
+          restartPending: (pending?.restart_required ?? []).some((id) => samePlugin(
+            { id: row.id, aliases: row.catalog?.legacy_ids },
+            { id, aliases: pending?.plugins[id]?.aliases },
+          )),
+        });
+        next = {
+          step: "done",
+          row,
+          text: t(outcome === "apply"
+            ? "plugins.applyPrepared"
+            : outcome === "manual"
+              ? "plugins.remoteRestartHint"
+              : "plugins.installedNotLive", { name: row.name }),
+        };
         return;
       }
       const settled = row.connectionMode === "none" ? null : await settleInstalledPlugin(row, types);

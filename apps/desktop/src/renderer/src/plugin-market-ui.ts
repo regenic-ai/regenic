@@ -127,6 +127,15 @@ export function shouldRestartAfterAdd(input: {
   return !input.runtimeReady;
 }
 
+/** A new install that never became live is still installed. */
+export function installNotLiveOutcome(input: {
+  automatic: boolean;
+  restartPending: boolean;
+}): "apply" | "manual" | "installed" {
+  if (!input.automatic) return "manual";
+  return input.restartPending ? "apply" : "installed";
+}
+
 export function isDevLinked(source?: {
   type?: string;
   mode?: string;

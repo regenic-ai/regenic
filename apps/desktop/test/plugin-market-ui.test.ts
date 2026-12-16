@@ -17,6 +17,7 @@ import {
   localizedAppText,
   pickSetupFields,
   primaryAction,
+  installNotLiveOutcome,
   shouldRestartAfterAdd,
   showAppInTab,
   waitUntil,
@@ -258,6 +259,14 @@ describe("shouldRestartAfterAdd", () => {
       restartRequired: false,
       runtimeReady: true,
     }), false);
+  });
+});
+
+describe("installNotLiveOutcome", () => {
+  it("keeps a successful install off the add-failed path", () => {
+    assert.equal(installNotLiveOutcome({ automatic: false, restartPending: false }), "manual");
+    assert.equal(installNotLiveOutcome({ automatic: true, restartPending: true }), "apply");
+    assert.equal(installNotLiveOutcome({ automatic: true, restartPending: false }), "installed");
   });
 });
 
