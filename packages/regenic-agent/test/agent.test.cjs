@@ -8,6 +8,7 @@ const { describe, it } = require("node:test");
 const { PersonalAgent } = require("../dist/agent");
 const { selectExecutor } = require("../dist/capabilities");
 const { createHttpKernel, KernelRequestError } = require("../dist/kernel");
+const { readOutgoing } = require("../dist/outbox");
 const { agentPageHtml, retainCardChoices } = require("../dist/page");
 const { validateAnswers } = require("../dist/questions");
 const { startAgentServer } = require("../dist/server");
@@ -259,6 +260,10 @@ describe("personal agent", () => {
     assert.match(composer, /client_id: item\.clientId/);
     assert.equal(composer.includes("seq:"), false);
     assert.match(page, /没有发出去，重试/);
+    assert.match(page, /正在保存/);
+    assert.match(page, /已交给应用/);
+    assert.match(page, /data-act="stop"/);
+    assert.match(page, /\/api\/tasks\//);
     assert.match(page, /正在发送/);
     assert.match(page, /结果还没确认/);
     assert.match(page, /查看原会话/);
@@ -855,6 +860,60 @@ describe("personal agent", () => {
     }
   });
 
+  it("keeps a message that was only on disk when the app process starts again", async () => {
+    const { agent, kernel, dataDir } = await openAgent();
+    agent.close();
+    await writeFile(
+      join(dataDir, "outgoing.jsonl"),
+      `${JSON.stringify({ client_id: "c1", text: "还在" })}\n`,
+    );
+    const restarted = new PersonalAgent({
+      dataDir,
+      kernel,
+      now: () => new Date("2026-12-16T07:00:00.000Z"),
+    });
+    await restarted.start();
+    try {
+      const saved = restarted.snapshot().bubbles.find((bubble) => bubble.client_id === "c1");
+      assert.equal(saved.body, "还在");
+      assert.equal(saved.seq, 1);
+    } finally {
+      restarted.close();
+    }
+  });
+
+  it("restores the whole batch when a later message cannot be saved", async () => {
+    const { agent, dataDir } = await openAgent();
+    const original = agent.store.insertBubble.bind(agent.store);
+    let calls = 0;
+    agent.store.insertBubble = (row) => {
+      calls += 1;
+      if (calls === 2) throw new Error("disk full");
+      original(row);
+    };
+    try {
+      await assert.rejects(
+        () => agent.acceptMessages([
+          { text: "一", clientId: "a" },
+          { text: "二", clientId: "b" },
+        ]),
+        /disk full/,
+      );
+      assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.role === "user"), false);
+      assert.deepEqual(readOutgoing(dataDir).map((item) => item.text), ["一", "二"]);
+      agent.store.insertBubble = original;
+      await agent.poll();
+      const users = agent.snapshot().bubbles.filter((bubble) => bubble.role === "user");
+      assert.deepEqual(users.map((bubble) => [bubble.body, bubble.seq]), [
+        ["一", 1],
+        ["二", 2],
+      ]);
+    } finally {
+      agent.store.insertBubble = original;
+      agent.close();
+    }
+  });
+
   it("keeps the second message when the page leaves before the first submit returns", async () => {
     const { createServer } = require("node:http");
     const { agentPageHtml } = require("../dist/page");
@@ -1011,6 +1070,117 @@ describe("personal agent", () => {
       }
       assert.deepEqual(requests[1], ["还没发出去"]);
     } finally {
+      await chrome.close();
+      pageServer.closeAllConnections();
+      await new Promise((resolve, reject) => pageServer.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("shows a message as handed to the app only after the durable save accepts it", async () => {
+    const { createServer } = require("node:http");
+    const { agentPageHtml } = require("../dist/page");
+    const saved = [];
+    const posted = [];
+    let releaseSave = () => {};
+    const pageServer = createServer((req, res) => {
+      if (req.method === "GET" && (req.url === "/" || req.url === "")) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(agentPageHtml());
+        return;
+      }
+      if (req.method === "GET" && req.url === "/api/state") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          executor_id: null,
+          executors: [],
+          bubbles: [],
+          tasks: [],
+          cards: [],
+          memory: { about: "", rules: "", log: "" },
+        }));
+        return;
+      }
+      if (req.method === "POST" && (req.url === "/api/outbox" || req.url === "/api/messages")) {
+        const chunks = [];
+        req.on("data", (chunk) => chunks.push(chunk));
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+          if (req.url === "/api/outbox") {
+            saved.push(parsed);
+            releaseSave = () => {
+              if (!res.writableEnded) {
+                res.writeHead(200, { "content-type": "application/json" });
+                res.end("{}");
+              }
+            };
+            return;
+          }
+          posted.push(parsed);
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end("{}");
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+    const chrome = await openChrome(`http://127.0.0.1:${pageServer.address().port}/`);
+    try {
+      await chrome.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const wait = () => {
+          const send = document.querySelector("#send");
+          if (send && !send.disabled) resolve("ready");
+          else if (Date.now() - started > 8000) reject(new Error("send stayed disabled"));
+          else setTimeout(wait, 20);
+        };
+        wait();
+      })`);
+      await chrome.evaluate(`(() => {
+        window.regenic = {
+          rememberOutgoing(entries) {
+            return fetch("/api/outbox", {
+              method: "POST",
+              keepalive: true,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(entries),
+            }).then((response) => { if (!response.ok) throw new Error("outbox"); });
+          },
+        };
+        document.querySelector("#draft").value = "留下";
+        document.querySelector("#composer").requestSubmit();
+        return "sent";
+      })()`);
+      for (let i = 0; i < 50 && saved.length < 1; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const waiting = await chrome.evaluate(`document.querySelector("#chat").innerText`);
+      assert.match(waiting, /正在保存/);
+      assert.equal(waiting.includes("已交给应用"), false);
+      assert.equal(posted.length, 0);
+      releaseSave();
+      const handed = await chrome.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const wait = () => {
+          const text = document.querySelector("#chat").innerText;
+          const retry = [...document.querySelectorAll("button")].some((button) => button.textContent === "没有发出去，重试");
+          if (text.includes("已交给应用") && !retry) resolve(text);
+          else if (Date.now() - started > 8000) reject(new Error(text));
+          else setTimeout(wait, 20);
+        };
+        wait();
+      })`);
+      assert.match(handed, /留下/);
+      assert.deepEqual(saved[0].map((item) => item.text), ["留下"]);
+      for (let i = 0; i < 50 && posted.length < 1; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(posted.length, 1);
+      await chrome.navigate("about:blank");
+      assert.deepEqual(saved[0].map((item) => item.text), ["留下"]);
+    } finally {
+      releaseSave();
       await chrome.close();
       pageServer.closeAllConnections();
       await new Promise((resolve, reject) => pageServer.close((error) => error ? reject(error) : resolve()));
@@ -1210,6 +1380,54 @@ describe("personal agent", () => {
       await agent.poll();
     } finally {
       hold.release();
+      agent.close();
+    }
+  });
+
+  it("stops a running task and retires its question", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      await agent.poll();
+      const task = agent.snapshot().tasks.find((item) => item.title === "报销");
+      kernel.setQuestions(task.run_id, [{
+        question_id: "q_aaaaaaaaaaaaaaaaaaaaaaaa",
+        prompt: "金额对吗？",
+        options: ["对"],
+        items: [{ id: "q", prompt: "金额对吗？", options: ["对"] }],
+      }]);
+      kernel.runs.get(task.run_id).status = "waiting_human";
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.question_id);
+      await agent.stopTask(task.id);
+      const stopped = agent.snapshot().tasks.find((item) => item.id === task.id);
+      assert.equal(stopped.status_line, "本地已停止，远端可能还在收尾");
+      assert.equal(stopped.status, "done");
+      const retired = agent.snapshot().cards.find((item) => item.id === card.id);
+      assert.equal(retired.status, "expired");
+      assert.match(retired.payload.notice, /任务已停止/);
+      await agent.poll();
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "expired");
+      await agent.answer(card.id, [{ id: "q", selected: ["对"] }]);
+      assert.equal(kernel.answers.length, 0);
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("says the stop was requested when the executor can cancel", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.switchExecutor("inst-b");
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      await agent.poll();
+      const task = agent.snapshot().tasks.find((item) => item.title === "报销");
+      await agent.stopTask(task.id);
+      assert.equal(agent.snapshot().tasks.find((item) => item.id === task.id).status_line, "已请求停止");
+      assert.equal(kernel.runs.get(task.run_id).remote_stop, "requested");
+    } finally {
       agent.close();
     }
   });
@@ -1562,7 +1780,7 @@ class FakeKernel {
     this.stops.push(runId);
     const run = await this.getRun(runId);
     run.status = "cancelled";
-    run.remote_stop = "unsupported";
+    run.remote_stop = run.executor_id === "inst-b" ? "requested" : "unsupported";
     return run;
   }
 

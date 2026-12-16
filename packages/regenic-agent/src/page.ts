@@ -140,6 +140,7 @@ export function agentPageHtml(): string {
         failed: false,
         inflight: false,
         acked: false,
+        saved: false,
       });
       draft.value = "";
       renderOutgoing();
@@ -154,10 +155,30 @@ export function agentPageHtml(): string {
       });
     }
     async function deliverQueue() {
-      const batch = pendingMessages();
+      const batch = pendingMessages().filter((item) => !item.failed);
       if (!batch.length) return;
       for (const item of batch) item.inflight = true;
       renderOutgoing();
+      const bridge = window.regenic;
+      const unsaved = batch.filter((item) => !item.saved);
+      if (unsaved.length && bridge && typeof bridge.rememberOutgoing === "function") {
+        try {
+          await bridge.rememberOutgoing(unsaved.map((item) => ({
+            client_id: item.clientId,
+            text: item.text,
+          })));
+          for (const item of unsaved) item.saved = true;
+          renderOutgoing();
+        } catch {
+          for (const item of unsaved) {
+            if (item.saved || item.acked) continue;
+            item.failed = true;
+            item.inflight = false;
+          }
+          renderOutgoing();
+          return;
+        }
+      }
       try {
         const response = await fetch("/api/messages", {
           method: "POST",
@@ -168,20 +189,33 @@ export function agentPageHtml(): string {
           }),
         });
         if (!response.ok) throw new Error("send failed");
-        for (const item of batch) item.acked = true;
+        for (const item of batch) {
+          item.acked = true;
+          item.saved = true;
+        }
         await refresh();
         if (pendingMessages().some((item) => !item.failed)) void deliverQueue();
       } catch {
         for (const item of batch) {
           if (item.acked) continue;
-          item.failed = true;
           item.inflight = false;
+          if (!item.saved) item.failed = true;
         }
         renderOutgoing();
       }
     }
     window.addEventListener("pagehide", () => {
-      if (!pendingMessages().length) return;
+      const pending = pendingMessages();
+      if (!pending.length) return;
+      const bridge = window.regenic;
+      const unsaved = pending.filter((item) => !item.saved);
+      if (unsaved.length && bridge && typeof bridge.rememberOutgoing === "function") {
+        const saving = bridge.rememberOutgoing(unsaved.map((item) => ({
+          client_id: item.clientId,
+          text: item.text,
+        })));
+        if (saving && typeof saving.catch === "function") saving.catch(() => {});
+      }
       fetch("/api/messages", {
         method: "POST",
         keepalive: true,
@@ -213,7 +247,7 @@ export function agentPageHtml(): string {
         } else {
           const note = document.createElement("span");
           note.className = "note";
-          note.textContent = item.inflight ? "正在发送" : "正在交给应用";
+          note.textContent = item.saved ? "已交给应用" : "正在保存";
           node.appendChild(note);
         }
         chat.appendChild(node);
@@ -222,6 +256,12 @@ export function agentPageHtml(): string {
     chat.onclick = async (event) => {
       const button = event.target.closest("button[data-act]");
       if (!button) return;
+      if (button.dataset.act === "stop") {
+        button.disabled = true;
+        await fetch("/api/tasks/" + encodeURIComponent(button.dataset.task || "") + "/stop", { method: "POST" });
+        await refresh();
+        return;
+      }
       const card = button.closest("[data-card]");
       if (button.dataset.act === "thread") {
         const threadId = card.dataset.thread || "";
@@ -283,9 +323,12 @@ export function agentPageHtml(): string {
       ready = true;
       sendButton.disabled = false;
       sendWait.hidden = true;
-      retainCardChoices(chat, state.tasks.map((task) =>
-        '<div class="task">' + escapeText(task.title) + " · " + escapeText(task.status_line || task.status) + "</div>"
-      ).join("") + state.bubbles.map((bubble) => renderBubble(bubble, state.cards)).join(""));
+      retainCardChoices(chat, state.tasks.map((task) => {
+        const stop = task.status === "running"
+          ? ' <button class="quiet" data-act="stop" data-task="' + escapeAttr(task.id) + '" type="button">停止</button>'
+          : "";
+        return '<div class="task">' + escapeText(task.title) + " · " + escapeText(task.status_line || task.status) + stop + "</div>";
+      }).join("") + state.bubbles.map((bubble) => renderBubble(bubble, state.cards)).join(""));
       outgoing = outgoing.filter((item) => !state.bubbles.some((bubble) => bubble.client_id === item.clientId));
       renderOutgoing();
       const nextMemory = "<h2>关于</h2><pre>" + escapeText(state.memory.about || "（空）")

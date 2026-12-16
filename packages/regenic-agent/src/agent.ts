@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { selectExecutor, type ExecutorChoice } from "./capabilities";
 import { KernelRequestError, type AnswerReceipt, type InputReceipt, type KernelPort, type RunItemView, type RunQuestion, type RunSnapshot, type StartRunInput } from "./kernel";
 import { MemoryFiles } from "./memory";
+import { dropStoredOutgoing, readOutgoing, rememberOutgoing } from "./outbox";
 import { chatEnvelope, composeInstruction, parseAgentText, type AgentAction } from "./protocol";
 import {
   protocolFollowUp,
@@ -50,6 +51,7 @@ export interface AgentSnapshot {
  * Chat, memory, and cards live here. The kernel only sees runs, answers, and replies.
  */
 export class PersonalAgent {
+  private readonly dataDir: string;
   private readonly store: AgentStore;
   private readonly memory: MemoryFiles;
   private readonly kernel: KernelPort;
@@ -69,6 +71,7 @@ export class PersonalAgent {
     now?: () => Date;
     createId?: () => string;
   }) {
+    this.dataDir = options.dataDir;
     this.kernel = options.kernel;
     this.now = options.now ?? (() => new Date());
     this.createId = options.createId ?? randomUUID;
@@ -96,11 +99,15 @@ export class PersonalAgent {
     });
     if (items.length === 0) throw new AgentError("消息是空的");
     await this.enqueue(async () => {
-      for (const item of items) {
-        if (this.store.bubbleByClient(item.clientId)) continue;
-        this.store.insertBubble(this.userBubble(item.text, item.clientId, this.nextUserSeq()));
-        this.followUp = true;
-      }
+      rememberOutgoing(this.dataDir, items);
+      this.store.transaction(() => {
+        for (const item of items) {
+          if (this.store.bubbleByClient(item.clientId)) continue;
+          this.store.insertBubble(this.userBubble(item.text, item.clientId, this.nextUserSeq()));
+          this.followUp = true;
+        }
+      });
+      this.dropCommittedOutgoing();
     });
     this.kick();
   }
@@ -223,8 +230,12 @@ export class PersonalAgent {
       try {
         const stopped = await this.step(() => this.kernel.stopRun(run.run_id));
         this.store.updateRun(run.run_id, { status: stopped.status });
-        this.store.updateTask(task.id, { status_line: remoteStopLine(stopped.remote_stop) });
+        this.expireRunQuestions(run.run_id);
         if (TERMINAL.has(stopped.status)) this.finishRun(run);
+        this.store.updateTask(task.id, {
+          ...(TERMINAL.has(stopped.status) ? {} : { status: "stopping" }),
+          status_line: remoteStopLine(stopped.remote_stop),
+        });
       } finally {
         this.stopping.delete(run.run_id);
       }
@@ -246,6 +257,7 @@ export class PersonalAgent {
   }
 
   private async refreshOpenRuns(): Promise<void> {
+    this.importOutgoing();
     this.executors = await this.step(() => this.kernel.listExecutors());
     this.ensureExecutor();
     for (const card of this.store.cards()) {
@@ -816,6 +828,40 @@ export class PersonalAgent {
     this.savePayload(cardId, { notice: "发送结果还没确认，正在重试", review: false });
   }
 
+  /** A journal written before the process stopped becomes a normal message on the next poll. */
+  private importOutgoing(): void {
+    const staged = readOutgoing(this.dataDir);
+    const missing = staged.filter((item) => !this.store.bubbleByClient(item.clientId));
+    if (missing.length > 0) {
+      this.store.transaction(() => {
+        for (const item of missing) {
+          if (this.store.bubbleByClient(item.clientId)) continue;
+          this.store.insertBubble(this.userBubble(item.text, item.clientId, this.nextUserSeq()));
+          this.followUp = true;
+        }
+      });
+    }
+    if (staged.some((item) => this.store.bubbleByClient(item.clientId))) this.dropCommittedOutgoing();
+  }
+
+  private dropCommittedOutgoing(): void {
+    try {
+      dropStoredOutgoing(this.dataDir, (clientId) => this.store.bubbleByClient(clientId) != null);
+    } catch {
+      // The committed rows stay authoritative. A later poll retries the cleanup.
+    }
+  }
+
+  /** Questions on a stopped run stay visible and can no longer be answered. */
+  private expireRunQuestions(runId: string): void {
+    for (const card of this.store.cards()) {
+      if (card.type !== "question" || card.run_id !== runId) continue;
+      if (card.status === "done" || card.status === "expired" || card.status === "cancelled") continue;
+      this.store.updateCard(card.id, { status: "expired" });
+      this.saveQuestion(card.id, { notice: "任务已停止，这道题不用再答" });
+    }
+  }
+
   /** The channel already said this attempt cannot be settled by sending it again. */
   private sendAwaitingReview(card: CardRecord): boolean {
     const payload = JSON.parse(card.payload) as { review?: boolean };
@@ -1137,8 +1183,8 @@ function parseStartRequest(raw: string): StartRunInput | null {
 }
 
 function remoteStopLine(value: string | undefined): string {
-  if (value === "requested") return "已请求远端停止";
-  if (value === "unsupported") return "本地已停止，远端可能还在跑";
+  if (value === "requested") return "已请求停止";
+  if (value === "unsupported") return "本地已停止，远端可能还在收尾";
   if (value === "not_running") return "没有在跑";
   return "已停止";
 }
