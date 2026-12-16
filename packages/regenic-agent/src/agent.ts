@@ -221,9 +221,10 @@ export class PersonalAgent {
       try {
         await this.observe(await this.kernel.getRun(run.run_id));
       } catch (error) {
-        if (error instanceof KernelRequestError && error.httpStatus === 404) {
-          this.store.updateRun(run.run_id, { status: "failed", applied: 1 });
+        if (error instanceof KernelRequestError && error.httpStatus === 404 && !run.applied) {
+          if (run.summary) await this.applyText(run, run.summary);
           this.finishRun(run);
+          this.store.updateRun(run.run_id, { status: "failed", applied: 1 });
         }
       }
     }
@@ -363,9 +364,10 @@ export class PersonalAgent {
     await this.pullItems(local);
     this.syncQuestions(local, snapshot.questions);
     if (!TERMINAL.has(snapshot.status) || local.applied) return;
+    await this.applyText(local, snapshot.summary ?? local.summary ?? "");
+    const finished = this.store.runs().find((run) => run.run_id === local.run_id) ?? local;
+    this.finishRun(finished);
     this.store.updateRun(local.run_id, { applied: 1, status: snapshot.status });
-    await this.applyText(local, snapshot.summary ?? "");
-    this.finishRun(local);
   }
 
   private syncQuestions(run: RunRecord, questions: RunQuestion[]): void {
@@ -405,88 +407,111 @@ export class PersonalAgent {
   }
 
   private async applyText(run: RunRecord, summary: string): Promise<void> {
-    for (const action of parseAgentText(summary)) {
-      await this.applyAction(run, action);
+    const actions = parseAgentText(summary);
+    for (let index = 0; index < actions.length; index += 1) {
+      const current = this.store.runs().find((item) => item.run_id === run.run_id);
+      if (!current || current.apply_cursor > index) continue;
+      const action = actions[index];
+      if (action) await this.applyAction(run, action, index);
     }
   }
 
-  private async applyAction(run: RunRecord, action: AgentAction): Promise<void> {
+  private async applyAction(run: RunRecord, action: AgentAction, index: number): Promise<void> {
     const task = run.task_id ? this.store.tasks().find((item) => item.id === run.task_id) : undefined;
-    if (action.type === "quiet") {
-      if (task) this.store.updateTask(task.id, { status_line: "无新内容" });
-      return;
-    }
-    if (action.type === "note") {
-      if (task) this.store.updateTask(task.id, { status_line: action.text });
+    const stepId = `${run.run_id}-${index}`;
+    if (action.type === "quiet" || action.type === "note") {
+      this.store.transaction(() => {
+        if (task) {
+          this.store.updateTask(task.id, {
+            status_line: action.type === "quiet" ? "无新内容" : action.text,
+          });
+        }
+        this.advance(run.run_id, index);
+      });
       return;
     }
     if (action.type === "say") {
       const origin = task?.origin_bubble_id
         ? this.store.bubbles().find((item) => item.id === task.origin_bubble_id)
         : undefined;
-      this.system(
-        "text",
-        origin ? `${action.text}\n\n关于「${origin.body}」` : action.text,
-        task?.id ?? null,
-      );
-      return;
-    }
-    if (action.type === "remember") {
-      this.memory.remember(action.kind, action.text, this.now());
-      this.system("memory", `已记住：${action.text}`);
-      return;
-    }
-    if (action.type === "ask") {
-      const bubble = this.system(
-        "card",
-        task ? `${task.title}需要你确认` : action.question,
-        task?.id ?? null,
-      );
-      this.store.insertCard({
-        id: `card-${this.createId()}`,
-        bubble_id: bubble.id,
-        type: "question",
-        status: "open",
-        run_id: run.run_id,
-        question_id: null,
-        client_request_id: null,
-        payload: JSON.stringify({
-          source: "protocol",
-          task_id: task?.id ?? null,
-          chain_id: run.chain_id,
-          notice: null,
-          items: [protocolQuestion(action.question, action.options)],
-        }),
+      const body = origin ? `${action.text}\n\n关于「${origin.body}」` : action.text;
+      this.store.transaction(() => {
+        this.system("text", body, task?.id ?? null, `b-${stepId}`);
+        this.advance(run.run_id, index);
       });
       return;
     }
-    if (action.type === "send") {
-      const bubble = this.system("card", `发给 ${action.threadId}`);
-      this.store.insertCard({
-        id: `card-${this.createId()}`,
-        bubble_id: bubble.id,
-        type: "send",
-        status: "open",
-        run_id: run.run_id,
-        question_id: null,
-        client_request_id: null,
-        payload: JSON.stringify({ thread_id: action.threadId, text: action.text }),
+    if (action.type === "remember") {
+      if (!this.store.bubble(`b-${stepId}`)) this.rememberOnce(action.kind, action.text, this.now());
+      this.store.transaction(() => {
+        this.system("memory", `已记住：${action.text}`, null, `b-${stepId}`);
+        this.advance(run.run_id, index);
+      });
+      return;
+    }
+    if (action.type === "ask" || action.type === "send") {
+      this.store.transaction(() => {
+        const bubble = this.system(
+          "card",
+          action.type === "ask"
+            ? (task ? `${task.title}需要你确认` : action.question)
+            : `发给 ${action.threadId}`,
+          action.type === "ask" ? (task?.id ?? null) : null,
+          `b-${stepId}`,
+        );
+        const cardId = `card-${stepId}`;
+        if (!this.store.card(cardId)) {
+          this.store.insertCard({
+            id: cardId,
+            bubble_id: bubble.id,
+            type: action.type === "ask" ? "question" : "send",
+            status: "open",
+            run_id: run.run_id,
+            question_id: null,
+            client_request_id: null,
+            payload: JSON.stringify(action.type === "ask"
+              ? {
+                source: "protocol",
+                task_id: task?.id ?? null,
+                chain_id: run.chain_id,
+                notice: null,
+                items: [protocolQuestion(action.question, action.options)],
+              }
+              : { thread_id: action.threadId, text: action.text }),
+          });
+        }
+        this.advance(run.run_id, index);
       });
       return;
     }
     const executor = selectExecutor(this.executors, this.store.meta("executor_id") ?? undefined);
-    const taskId = `task-${this.createId()}`;
-    const chainId = `task-${this.createId()}`;
-    this.store.insertTask({
-      id: taskId,
-      title: action.title,
-      chain_id: chainId,
-      origin_bubble_id: run.bubble_id,
-      status: executor ? "running" : "failed",
-      status_line: executor ? "进行中" : "没有能执行的执行器",
-      run_id: null,
-    });
-    if (!executor) return;
+    const taskId = `task-${stepId}`;
+    const chainId = `task-chain-${stepId}`;
+    if (!this.store.task(taskId)) {
+      this.store.insertTask({
+        id: taskId,
+        title: action.title,
+        chain_id: chainId,
+        origin_bubble_id: run.bubble_id,
+        status: executor ? "running" : "failed",
+        status_line: executor ? "进行中" : "没有能执行的执行器",
+        run_id: null,
+      });
+    }
+    const saved = this.store.task(taskId);
+    if (!executor) {
+      this.store.updateTask(taskId, { status: "failed", status_line: "没有能执行的执行器" });
+      this.advance(run.run_id, index);
+      return;
+    }
+    if (saved?.status === "failed") {
+      this.advance(run.run_id, index);
+      return;
+    }
+    if (saved?.run_id && this.store.runs().some((item) => item.run_id === saved.run_id)) {
+      this.advance(run.run_id, index);
+      return;
+    }
     try {
       const started = await this.kernel.startRun({
         chainId,
@@ -497,14 +522,42 @@ export class PersonalAgent {
         }),
         clientRequestId: `task-${taskId}`,
       });
-      this.store.updateTask(taskId, { run_id: started.run_id });
-      this.rememberRun(started, "task", null, taskId);
-    } catch (error) {
-      this.store.updateTask(taskId, {
-        status: "failed",
-        status_line: error instanceof Error ? error.message : "任务没有开始",
+      this.store.transaction(() => {
+        if (!this.store.runs().some((item) => item.run_id === started.run_id)) {
+          this.rememberRun(started, "task", null, taskId);
+        }
+        this.store.updateTask(taskId, { run_id: started.run_id, status: "running", status_line: "进行中" });
+        this.advance(run.run_id, index);
       });
+    } catch (error) {
+      if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
+        this.store.transaction(() => {
+          this.store.updateTask(taskId, {
+            status: "failed",
+            status_line: error.message || "任务没有开始",
+          });
+          this.advance(run.run_id, index);
+        });
+        return;
+      }
+      throw error;
     }
+  }
+
+  /** Commit one summary action. A crash before this leaves the run unapplied. */
+  private advance(runId: string, index: number): void {
+    const current = this.store.runs().find((run) => run.run_id === runId);
+    if (!current || current.apply_cursor > index) return;
+    this.store.updateRun(runId, { apply_cursor: index + 1 });
+  }
+
+  private rememberOnce(kind: "about" | "rule" | "log", text: string, now: Date): void {
+    const page = this.memory.page();
+    const current = kind === "about" ? page.about : kind === "rule" ? page.rules : page.log;
+    const line = kind === "log" ? `- ${text.trim()}` : text.trim();
+    const last = current.split("\n").filter((item) => item.length > 0).at(-1);
+    if (last === line) return;
+    this.memory.remember(kind, text, now);
   }
 
   private rememberRun(snapshot: RunSnapshot, role: "front" | "task", bubbleId: string | null, taskId: string | null): void {
@@ -517,6 +570,7 @@ export class PersonalAgent {
       executor_id: snapshot.executor_id,
       status: snapshot.status,
       applied: 0,
+      apply_cursor: 0,
       summary: snapshot.summary ?? null,
       items_cursor: 0,
     });
@@ -685,9 +739,18 @@ export class PersonalAgent {
     };
   }
 
-  private system(kind: BubbleRecord["kind"], body: string, taskId: string | null = null): BubbleRecord {
+  private system(
+    kind: BubbleRecord["kind"],
+    body: string,
+    taskId: string | null = null,
+    id?: string,
+  ): BubbleRecord {
+    if (id) {
+      const existing = this.store.bubble(id);
+      if (existing) return existing;
+    }
     const row: BubbleRecord = {
-      id: `b-${this.createId()}`,
+      id: id ?? `b-${this.createId()}`,
       role: kind === "handover" || kind === "memory" ? "system" : "agent",
       kind,
       body,

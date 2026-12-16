@@ -164,6 +164,7 @@ export function agentPageHtml(): string {
             card.insertBefore(note, card.firstChild);
           }
           note.textContent = problems.join("；");
+          return;
         }
       }
       await fetch(path, {

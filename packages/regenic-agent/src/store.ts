@@ -25,6 +25,8 @@ export interface RunRecord {
   executor_id: string;
   status: string;
   applied: number;
+  /** How many summary actions have been committed. `applied` stays 0 until all of them are. */
+  apply_cursor: number;
   summary: string | null;
   items_cursor: number;
 }
@@ -85,6 +87,7 @@ export class AgentStore {
         executor_id TEXT NOT NULL,
         status TEXT NOT NULL,
         applied INTEGER NOT NULL,
+        apply_cursor INTEGER NOT NULL DEFAULT 0,
         summary TEXT,
         items_cursor INTEGER NOT NULL
       );
@@ -108,6 +111,31 @@ export class AgentStore {
         payload TEXT NOT NULL
       );
     `);
+    this.ensureColumn(
+      "runs",
+      "apply_cursor",
+      "ALTER TABLE runs ADD COLUMN apply_cursor INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+
+  transaction(work: () => void): void {
+    this.db.exec("BEGIN");
+    try {
+      work();
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Keep the error raised by the work itself.
+      }
+      throw error;
+    }
+  }
+
+  private ensureColumn(table: string, column: string, statement: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!columns.some((item) => item.name === column)) this.db.exec(statement);
   }
 
   close(): void {
@@ -128,6 +156,10 @@ export class AgentStore {
 
   bubbleByClient(clientId: string): BubbleRecord | null {
     return this.one<BubbleRecord>(`SELECT * FROM bubbles WHERE client_id = ?`, clientId);
+  }
+
+  bubble(id: string): BubbleRecord | null {
+    return this.one<BubbleRecord>(`SELECT * FROM bubbles WHERE id = ?`, id);
   }
 
   insertBubble(row: BubbleRecord): void {
@@ -180,11 +212,11 @@ export class AgentStore {
   insertRun(row: RunRecord): void {
     this.db.prepare(`
       INSERT INTO runs (
-        run_id, chain_id, role, bubble_id, task_id, executor_id, status, applied, summary, items_cursor
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        run_id, chain_id, role, bubble_id, task_id, executor_id, status, applied, apply_cursor, summary, items_cursor
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       row.run_id, row.chain_id, row.role, row.bubble_id, row.task_id,
-      row.executor_id, row.status, row.applied, row.summary, row.items_cursor,
+      row.executor_id, row.status, row.applied, row.apply_cursor, row.summary, row.items_cursor,
     );
   }
 
@@ -192,14 +224,18 @@ export class AgentStore {
     return this.db.prepare(`SELECT * FROM runs`).all() as unknown as RunRecord[];
   }
 
-  updateRun(runId: string, patch: Partial<Pick<RunRecord, "status" | "applied" | "summary" | "items_cursor">>): void {
+  updateRun(
+    runId: string,
+    patch: Partial<Pick<RunRecord, "status" | "applied" | "apply_cursor" | "summary" | "items_cursor">>,
+  ): void {
     const current = this.one<RunRecord>(`SELECT * FROM runs WHERE run_id = ?`, runId);
     if (!current) return;
     this.db.prepare(`
-      UPDATE runs SET status = ?, applied = ?, summary = ?, items_cursor = ? WHERE run_id = ?
+      UPDATE runs SET status = ?, applied = ?, apply_cursor = ?, summary = ?, items_cursor = ? WHERE run_id = ?
     `).run(
       patch.status ?? current.status,
       patch.applied ?? current.applied,
+      patch.apply_cursor ?? current.apply_cursor,
       patch.summary === undefined ? current.summary : patch.summary,
       patch.items_cursor ?? current.items_cursor,
       runId,
@@ -211,6 +247,10 @@ export class AgentStore {
       INSERT INTO tasks (id, title, chain_id, origin_bubble_id, status, status_line, run_id)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(row.id, row.title, row.chain_id, row.origin_bubble_id, row.status, row.status_line, row.run_id);
+  }
+
+  task(id: string): TaskRecord | null {
+    return this.one<TaskRecord>(`SELECT * FROM tasks WHERE id = ?`, id);
   }
 
   tasks(): TaskRecord[] {

@@ -241,6 +241,11 @@ describe("personal agent", () => {
     const page = agentPageHtml();
     assert.match(page, /retainCardChoices\(chat/);
     assert.match(page, /validateAnswers\(/);
+    const answerClick = page.slice(page.indexOf("chat.onclick"), page.indexOf("async function refresh"));
+    const hintAt = answerClick.indexOf("note.textContent");
+    const stopAt = answerClick.indexOf("return;", hintAt);
+    const submitAt = answerClick.indexOf("await fetch(path");
+    assert.ok(hintAt > 0 && stopAt > hintAt && stopAt < submitAt);
     assert.match(page, /"checkbox" : "radio"/);
     assert.match(page, /data-custom/);
     assert.match(page, /正在核对/);
@@ -527,6 +532,41 @@ describe("personal agent", () => {
       restarted.snapshot().bubbles.filter((bubble) => bubble.role === "user").map((bubble) => bubble.body),
       ["两件事"],
     );
+    restarted.close();
+  });
+
+  it("finishes a summary after a restart when the first attempt stopped halfway", async () => {
+    const { agent, kernel, dataDir } = await openAgent();
+    await agent.postMessage("汇总一下", "work");
+    kernel.complete(
+      kernel.starts[0].returned.run_id,
+      "SAY\n我去汇总\nTASK 报销\n汇总发票\nREMEMBER rule\n我周五不在",
+    );
+    kernel.failNextStart = true;
+    await agent.poll();
+    assert.equal(agent.snapshot().bubbles.filter((bubble) => bubble.body === "我去汇总").length, 1);
+    assert.equal(agent.snapshot().memory.rules, "");
+    assert.equal(kernel.starts.length, 1);
+    assert.equal(agent.snapshot().bubbles.find((bubble) => bubble.client_id === "work").turn_state, "running");
+    agent.close();
+
+    const restarted = new PersonalAgent({
+      dataDir,
+      kernel,
+      now: () => new Date("2026-12-16T07:00:00.000Z"),
+    });
+    await restarted.start();
+    assert.equal(restarted.snapshot().bubbles.filter((bubble) => bubble.body === "我去汇总").length, 1);
+    assert.equal((restarted.snapshot().memory.rules.match(/我周五不在/g) ?? []).length, 1);
+    assert.equal(restarted.snapshot().bubbles.filter((bubble) => bubble.body === "已记住：我周五不在").length, 1);
+    assert.equal(kernel.starts.length, 2);
+    assert.equal(kernel.starts[1].chainId.startsWith("task-"), true);
+    assert.match(kernel.starts[1].task, /汇总发票/);
+    assert.equal(restarted.snapshot().tasks.length, 1);
+    assert.equal(restarted.snapshot().bubbles.find((bubble) => bubble.client_id === "work").turn_state, "done");
+    await restarted.poll();
+    assert.equal(kernel.starts.length, 2);
+    assert.equal((restarted.snapshot().memory.rules.match(/我周五不在/g) ?? []).length, 1);
     restarted.close();
   });
 
