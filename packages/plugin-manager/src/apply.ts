@@ -193,14 +193,15 @@ export class PluginApplyJournal {
   /** The function form checks the latest operation and computes its update under the lock. */
   async update(
     id: string,
-    change: OperationChange | ((current: Readonly<PluginApplyOperation>) => OperationChange),
+    change: OperationChange | ((current: Readonly<PluginApplyOperation>) => OperationChange | null),
   ): Promise<PluginApplyOperation> {
     return this.exclusive(async () => {
       const data = await this.read();
       const op = data.operations.find((item) => item.id === id);
       if (!op) throw new PluginApplyError("plugin_apply_not_found", "Plugin operation not found.", 404);
-      const next = typeof change === "function" ? change(op) : change;
       if (terminalApply(op.phase)) return op;
+      const next = typeof change === "function" ? change(op) : change;
+      if (!next) return op;
       Object.assign(op, next, { updated_at: this.now() });
       await atomicApplyJson(this.file, data);
       return op;
