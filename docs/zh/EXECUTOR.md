@@ -77,7 +77,7 @@ start/resume/status/cancel 上一致填写该绑定；未固定安装及 HTTP �
 Session 类执行器在 `resume` 中调用 `ExecutorContext.answerPrompt`；HTTP
 执行器把同一份 `PromptAnswer` 交给远端 `/resume`。内核把当前运行的最新未解决问题
 持久化在 `WorkRun.prompts`，并和该运行 Agent 会话的实时问题一起呈现在来源会话。
-回答时，当前运行已保存或其实时会话里的问题交给执行器 `resume`；来源会话自己的问题仍交给该会话的连接器。
+回答时，当前运行已保存或其实时会话里的问题交给执行器 `resume`；来源会话自己的问题仍交给该会话的连接器。来源问题提交成功后不恢复当前运行。
 执行器必须真正接到答案后才返回成功；找不到当前运行则拒绝，不把静默跳过当成已提交。
 已结束运行的 Agent 会话不再占用这张对话。
 

@@ -2282,7 +2282,6 @@ export class PersonalInboxService implements OnModuleDestroy {
           400,
         );
       }
-      await this.work.afterPrompt(threadId);
       return {
         accepted: true,
         thread_id: threadId,

@@ -498,7 +498,8 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     };
     inbox.work = {
       afterPrompt: async (_threadId, answer, runId) => {
-        if (answer) routed.push([runId, answer.answers[0].id]);
+        if (!answer) throw new Error("source answer resumed the run");
+        routed.push([runId, answer.answers[0].id]);
       },
     };
     const submit = (prompt_run_id, id) => inbox.answerConversationPrompt({
