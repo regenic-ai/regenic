@@ -233,7 +233,7 @@ export class PersonalExecutorService {
         kind: "http",
         title: "HTTP API",
         description:
-          "Call an external executor. POST /v1/runs, GET /v1/runs/:id, POST /v1/runs/:id/resume.",
+          "Call an external executor. POST /v1/runs, GET /v1/runs/:id, POST /v1/runs/:id/input, POST /v1/runs/:id/resume.",
         credential_hint: "Bearer token from an environment variable",
         installed: installations.some((item) => item.kind === "http"),
         instance_count: installations.filter((item) => item.kind === "http").length,

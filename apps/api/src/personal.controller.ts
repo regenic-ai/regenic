@@ -616,9 +616,24 @@ export class PersonalController {
     return this.guard(() => this.work.getAppRun(id));
   }
 
+  @Get("runs/:id/items")
+  listRunItems(@Param("id") id: string, @Query("after") after?: string) {
+    return this.guard(() => this.work.listRunItems(id, after));
+  }
+
   @Post("runs/:id/stop")
   stopRun(@Param("id") id: string) {
     return this.guard(() => this.work.stopAppRun(id));
+  }
+
+  @Post("runs/:id/input")
+  steerRun(@Param("id") id: string, @Body() body: unknown) {
+    return this.guard(() => this.work.steerRun(id, body));
+  }
+
+  @Get("runs/:id/inputs/:requestId")
+  getRunInput(@Param("id") id: string, @Param("requestId") requestId: string) {
+    return this.guard(() => this.work.getRunInput(id, requestId));
   }
 
   @Post("runs/:id/answer")

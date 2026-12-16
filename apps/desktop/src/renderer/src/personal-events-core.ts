@@ -1,6 +1,7 @@
 import {
   PERSONAL_SSE_INBOX_DIGEST,
   PERSONAL_SSE_THREAD_UPDATED,
+  PERSONAL_SSE_RUN_UPDATED,
   PERSONAL_SSE_WORK_UPDATED,
 } from "../../shared/personal-events.ts";
 
@@ -8,6 +9,7 @@ export type PersonalEventHandlers = {
   onInboxDigest?: (digest: string) => void;
   onThreadUpdated?: (threadId: string) => void;
   onWorkUpdated?: (workItemId: string) => void;
+  onRunUpdated?: (runId: string) => void;
   onConnected?: () => void;
   onDisconnected?: () => void;
 };
@@ -58,6 +60,18 @@ export function connectPersonalEventsWithDeps(
         };
         if (payload.thread_id) {
           handlers.onThreadUpdated?.(payload.thread_id);
+        }
+      } catch {
+        // Ignore malformed push payloads.
+      }
+    });
+    source.addEventListener(PERSONAL_SSE_RUN_UPDATED, (event) => {
+      try {
+        const payload = JSON.parse((event as MessageEvent).data) as {
+          run_id?: string;
+        };
+        if (payload.run_id) {
+          handlers.onRunUpdated?.(payload.run_id);
         }
       } catch {
         // Ignore malformed push payloads.

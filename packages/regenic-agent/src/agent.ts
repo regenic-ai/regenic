@@ -1,0 +1,598 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { selectExecutor, type ExecutorChoice } from "./capabilities";
+import { KernelRequestError, type AnswerReceipt, type InputReceipt, type KernelPort, type RunItemView, type RunQuestion, type RunSnapshot } from "./kernel";
+import { MemoryFiles } from "./memory";
+import { chatEnvelope, composeInstruction, parseAgentText, type AgentAction } from "./protocol";
+import {
+  AgentStore,
+  type BubbleRecord,
+  type CardRecord,
+  type RunRecord,
+  type TaskRecord,
+} from "./store";
+
+const TERMINAL = new Set(["completed", "failed", "cancelled"]);
+const NEXT_TURN_NOTE = "这一轮结束后接着处理";
+const CHECKING_NOTE = "正在核对";
+const FRONT_TURN_LIMIT = 200;
+
+export class AgentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AgentError";
+  }
+}
+
+export interface AgentSnapshot {
+  executor_id: string | null;
+  executors: ExecutorChoice[];
+  bubbles: BubbleRecord[];
+  tasks: TaskRecord[];
+  cards: Array<Omit<CardRecord, "payload"> & { payload: unknown }>;
+  memory: { about: string; rules: string; log: string };
+}
+
+/**
+ * Chat, memory, and cards live here. The kernel only sees runs, answers, and replies.
+ */
+export class PersonalAgent {
+  private readonly store: AgentStore;
+  private readonly memory: MemoryFiles;
+  private readonly kernel: KernelPort;
+  private gate: Promise<void> = Promise.resolve();
+  private executors: ExecutorChoice[] = [];
+  private sequence = 0;
+
+  constructor(options: {
+    dataDir: string;
+    kernel: KernelPort;
+    now?: () => Date;
+    createId?: () => string;
+  }) {
+    this.kernel = options.kernel;
+    this.now = options.now ?? (() => new Date());
+    this.createId = options.createId ?? randomUUID;
+    this.store = new AgentStore(join(options.dataDir, "agent.db"));
+    this.memory = new MemoryFiles(options.dataDir);
+  }
+
+  private readonly now: () => Date;
+  private readonly createId: () => string;
+
+  close(): void {
+    this.store.close();
+  }
+
+  async start(): Promise<void> {
+    await this.enqueue(() => this.refreshOpenRuns());
+  }
+
+  async postMessage(text: string, clientId: string): Promise<void> {
+    const body = text.trim();
+    if (!body) throw new AgentError("消息是空的");
+    await this.enqueue(async () => {
+      if (this.store.bubbleByClient(clientId)) return;
+      this.store.insertBubble(this.userBubble(body, clientId));
+      await this.pump();
+    });
+  }
+
+  async poll(): Promise<void> {
+    await this.enqueue(() => this.refreshOpenRuns());
+  }
+
+  async answer(cardId: string, answers: Array<{ id: string; selected: string[] }>): Promise<void> {
+    await this.enqueue(async () => {
+      const card = this.requireCard(cardId, "question");
+      if (card.status === "done" || card.status === "expired" || card.status === "cancelled") return;
+      if (card.status === "checking") return;
+      const payload = JSON.parse(card.payload) as { source?: string };
+      if (payload.source === "protocol") {
+        const selected = answers.flatMap((item) => item.selected).join("、") || "已回答";
+        this.store.insertBubble(this.userBubble(selected, `answer-${card.id}-${this.createId()}`));
+        this.store.updateCard(card.id, { status: "done" });
+        await this.pump();
+        return;
+      }
+      if (!card.run_id || !card.question_id) throw new AgentError("这张卡片没有对应的运行");
+      const requestId = card.client_request_id ?? `ans-${card.id}`;
+      this.store.updateCard(card.id, { status: "submitting", client_request_id: requestId });
+      try {
+        const receipt = await this.kernel.answerRun(card.run_id, {
+          questionId: card.question_id,
+          clientRequestId: requestId,
+          answers,
+        });
+        this.applyReceipt(card.id, receipt);
+      } catch (error) {
+        if (error instanceof KernelRequestError && (
+          error.code === "question_closed" || error.code === "run_not_answerable"
+        )) {
+          this.store.updateCard(card.id, { status: "expired" });
+          return;
+        }
+        this.store.updateCard(card.id, { status: "checking" });
+      }
+    });
+  }
+
+  async confirmSend(cardId: string): Promise<void> {
+    await this.enqueue(async () => {
+      const card = this.requireCard(cardId, "send");
+      if (card.status === "cancelled" || card.status === "done") return;
+      const payload = JSON.parse(card.payload) as { thread_id?: string; text?: string };
+      if (!payload.thread_id || !payload.text) throw new AgentError("发送草稿不完整");
+      const requestId = card.client_request_id ?? `send-${card.id}`;
+      this.store.updateCard(card.id, { status: "submitting", client_request_id: requestId });
+      try {
+        await this.kernel.sendReply({
+          threadId: payload.thread_id,
+          text: payload.text,
+          clientRequestId: requestId,
+        });
+        this.store.updateCard(card.id, { status: "done" });
+      } catch (error) {
+        this.store.updateCard(card.id, { status: "failed" });
+        this.system("text", error instanceof Error ? `发送失败：${error.message}` : "发送失败");
+      }
+    });
+  }
+
+  async cancelSend(cardId: string): Promise<void> {
+    await this.enqueue(async () => {
+      const card = this.requireCard(cardId, "send");
+      if (card.status === "done") return;
+      this.store.updateCard(card.id, { status: "cancelled" });
+    });
+  }
+
+  async switchExecutor(executorId: string): Promise<void> {
+    await this.enqueue(async () => {
+      if (this.executors.length === 0) this.executors = await this.kernel.listExecutors();
+      const chosen = selectExecutor(this.executors, executorId);
+      if (!chosen) throw new AgentError("这个执行器不能用来对话");
+      if (chosen.id === this.store.meta("executor_id")) return;
+      this.store.setMeta("executor_id", chosen.id);
+      this.store.setMeta("front_chain", `front-${this.createId()}`);
+      this.store.setMeta("front_chain_day", chainDay(this.now()));
+      this.store.setMeta("executor_notice", "");
+      this.system("handover", `从这里起由 ${chosen.label} 接手`);
+    });
+  }
+
+  async stopTask(taskId: string): Promise<void> {
+    await this.enqueue(async () => {
+      const task = this.store.tasks().find((item) => item.id === taskId);
+      const run = task?.run_id
+        ? this.store.runs().find((item) => item.run_id === task.run_id)
+        : undefined;
+      if (!task || !run || TERMINAL.has(run.status)) return;
+      const stopped = await this.kernel.stopRun(run.run_id);
+      this.store.updateRun(run.run_id, { status: stopped.status });
+      this.store.updateTask(task.id, { status_line: remoteStopLine(stopped.remote_stop) });
+      if (TERMINAL.has(stopped.status)) this.finishRun(run);
+    });
+  }
+
+  snapshot(): AgentSnapshot {
+    return {
+      executor_id: this.store.meta("executor_id"),
+      executors: this.executors,
+      bubbles: this.store.bubbles(),
+      tasks: this.store.tasks(),
+      cards: this.store.cards().map((card) => ({
+        ...card,
+        payload: JSON.parse(card.payload) as unknown,
+      })),
+      memory: this.memory.page(),
+    };
+  }
+
+  private async refreshOpenRuns(): Promise<void> {
+    this.executors = await this.kernel.listExecutors();
+    this.ensureExecutor();
+    for (const card of this.store.cards()) {
+      if ((card.status !== "checking" && card.status !== "submitting") || !card.run_id || !card.client_request_id) {
+        continue;
+      }
+      const receipt = await this.kernel.getAnswer(card.run_id, card.client_request_id);
+      if (receipt) this.applyReceipt(card.id, receipt);
+    }
+    for (const bubble of this.store.bubbles()) {
+      if (bubble.turn_state !== "held" || !bubble.steer_run_id || !bubble.client_request_id) continue;
+      const receipt = await this.kernel.getInput(bubble.steer_run_id, bubble.client_request_id);
+      if (receipt) this.applySteer(bubble.id, receipt);
+    }
+    for (const run of this.store.runs()) {
+      if (TERMINAL.has(run.status) && run.applied) continue;
+      try {
+        await this.observe(await this.kernel.getRun(run.run_id));
+      } catch (error) {
+        if (error instanceof KernelRequestError && error.httpStatus === 404) {
+          this.store.updateRun(run.run_id, { status: "failed", applied: 1 });
+          this.finishRun(run);
+        }
+      }
+    }
+    await this.pump();
+  }
+
+  private ensureExecutor(): void {
+    if (!this.store.meta("front_chain")) {
+      this.store.setMeta("front_chain", `front-${this.createId()}`);
+      this.store.setMeta("front_chain_day", chainDay(this.now()));
+    }
+    const saved = this.store.meta("executor_id") ?? undefined;
+    const chosen = (saved ? selectExecutor(this.executors, saved) : null)
+      ?? selectExecutor(this.executors);
+    if (!chosen) return;
+    if (saved && saved !== chosen.id) {
+      this.system("handover", `从这里起由 ${chosen.label} 接手`);
+    }
+    this.store.setMeta("executor_id", chosen.id);
+  }
+
+  private async pump(): Promise<void> {
+    const active = this.store.runs().find((run) => run.role === "front" && !TERMINAL.has(run.status));
+    if (active) {
+      await this.steerOrQueue(active);
+      return;
+    }
+    const next = this.store.nextPending();
+    if (!next) return;
+    const executor = selectExecutor(this.executors, this.store.meta("executor_id") ?? undefined);
+    const turn = this.frontTurn(executor);
+    if (!executor || !turn) {
+      if (this.store.meta("executor_notice") !== "missing") {
+        this.system("text", "还没有能对话的执行器");
+        this.store.setMeta("executor_notice", "missing");
+      }
+      return;
+    }
+    try {
+      const envelope = chatEnvelope(this.now(), next.body);
+      const run = await this.kernel.startRun({
+        chainId: turn.chainId,
+        executorId: executor.id,
+        task: turn.resume
+          ? envelope
+          : composeInstruction({ memory: this.memory.pack(), envelope }),
+        clientRequestId: `turn-${next.id}`,
+        ...(turn.resume ? { continue: true } : {}),
+      });
+      this.store.setTurn(next.id, "running");
+      this.rememberRun(run, "front", next.id, null);
+      await this.observe(run);
+    } catch (error) {
+      if (error instanceof KernelRequestError && error.code === "chain_busy") return;
+      this.store.setTurn(next.id, "done");
+      this.system("text", error instanceof Error ? error.message : "这一轮没有开始");
+    }
+  }
+
+  private frontTurn(executor: ExecutorChoice | null): { chainId: string; resume: boolean } | null {
+    const chainId = this.store.meta("front_chain");
+    if (!chainId) return null;
+    const day = chainDay(this.now());
+    const turns = this.store.runs().filter((run) => run.role === "front" && run.chain_id === chainId).length;
+    const opened = this.store.meta("front_chain_day");
+    if (turns > 0 && (turns >= FRONT_TURN_LIMIT || opened !== day)) {
+      const next = `front-${this.createId()}`;
+      this.store.setMeta("front_chain", next);
+      this.store.setMeta("front_chain_day", day);
+      return { chainId: next, resume: false };
+    }
+    if (opened !== day) this.store.setMeta("front_chain_day", day);
+    return { chainId, resume: Boolean(executor?.continue) && turns > 0 };
+  }
+
+  private async steerOrQueue(active: RunRecord): Promise<void> {
+    const bound = this.executors.find((item) => item.id === active.executor_id);
+    if (!bound?.steer) {
+      this.markWaiting(active.run_id);
+      return;
+    }
+    for (;;) {
+      const current = this.store.runs().find((run) => run.run_id === active.run_id);
+      if (!current || TERMINAL.has(current.status)) return;
+      const next = this.store.nextPending();
+      if (!next || (next.steer_run_id === current.run_id && next.note === NEXT_TURN_NOTE)) return;
+      const requestId = next.client_request_id ?? `steer-${next.id}`;
+      this.store.updateBubble(next.id, {
+        client_request_id: requestId,
+        steer_run_id: current.run_id,
+      });
+      try {
+        const receipt = await this.kernel.steerRun(current.run_id, {
+          text: next.body,
+          clientRequestId: requestId,
+        });
+        this.applySteer(next.id, receipt);
+        if (receipt.status !== "delivered") return;
+      } catch (error) {
+        if (error instanceof KernelRequestError && error.code === "steer_unsupported") {
+          this.markWaiting(current.run_id);
+          return;
+        }
+        this.store.updateBubble(next.id, { turn_state: "held", note: CHECKING_NOTE });
+        return;
+      }
+    }
+  }
+
+  private markWaiting(runId: string): void {
+    for (const bubble of this.store.bubbles()) {
+      if (bubble.role !== "user" || bubble.turn_state !== "pending") continue;
+      this.store.updateBubble(bubble.id, { note: NEXT_TURN_NOTE, steer_run_id: runId });
+    }
+  }
+
+  private applySteer(bubbleId: string, receipt: InputReceipt): void {
+    if (receipt.status === "delivered") {
+      this.store.updateBubble(bubbleId, { turn_state: "done", note: null });
+      return;
+    }
+    if (receipt.status === "rejected") {
+      this.store.updateBubble(bubbleId, { turn_state: "pending", note: NEXT_TURN_NOTE });
+      return;
+    }
+    this.store.updateBubble(bubbleId, { turn_state: "held", note: CHECKING_NOTE });
+  }
+
+  private async observe(snapshot: RunSnapshot): Promise<void> {
+    const local = this.store.runs().find((run) => run.run_id === snapshot.run_id);
+    if (!local) return;
+    this.store.updateRun(local.run_id, {
+      status: snapshot.status,
+      summary: snapshot.summary ?? local.summary,
+    });
+    await this.pullItems(local);
+    this.syncQuestions(local, snapshot.questions);
+    if (!TERMINAL.has(snapshot.status) || local.applied) return;
+    this.store.updateRun(local.run_id, { applied: 1, status: snapshot.status });
+    await this.applyText(local, snapshot.summary ?? "");
+    this.finishRun(local);
+  }
+
+  private syncQuestions(run: RunRecord, questions: RunQuestion[]): void {
+    const open = new Set(questions.map((question) => question.question_id));
+    for (const question of questions) {
+      if (this.store.cardByQuestion(run.run_id, question.question_id)) continue;
+      const bubble = this.system("card", question.prompt || "需要你回答");
+      this.store.insertCard({
+        id: `card-${this.createId()}`,
+        bubble_id: bubble.id,
+        type: "question",
+        status: "open",
+        run_id: run.run_id,
+        question_id: question.question_id,
+        client_request_id: null,
+        payload: JSON.stringify({ source: "run", ...question }),
+      });
+    }
+    for (const card of this.store.cards()) {
+      if (card.run_id !== run.run_id || card.status !== "open" || !card.question_id) continue;
+      if (!open.has(card.question_id)) this.store.updateCard(card.id, { status: "expired" });
+    }
+  }
+
+  private async applyText(run: RunRecord, summary: string): Promise<void> {
+    for (const action of parseAgentText(summary)) {
+      await this.applyAction(run, action);
+    }
+  }
+
+  private async applyAction(run: RunRecord, action: AgentAction): Promise<void> {
+    const task = run.task_id ? this.store.tasks().find((item) => item.id === run.task_id) : undefined;
+    if (action.type === "quiet") {
+      if (task) this.store.updateTask(task.id, { status_line: "无新内容" });
+      return;
+    }
+    if (action.type === "note") {
+      if (task) this.store.updateTask(task.id, { status_line: action.text });
+      return;
+    }
+    if (action.type === "say") {
+      const origin = task?.origin_bubble_id
+        ? this.store.bubbles().find((item) => item.id === task.origin_bubble_id)
+        : undefined;
+      this.system(
+        "text",
+        origin ? `${action.text}\n\n关于「${origin.body}」` : action.text,
+        task?.id ?? null,
+      );
+      return;
+    }
+    if (action.type === "remember") {
+      this.memory.remember(action.kind, action.text, this.now());
+      this.system("memory", `已记住：${action.text}`);
+      return;
+    }
+    if (action.type === "ask") {
+      const bubble = this.system("card", action.question);
+      this.store.insertCard({
+        id: `card-${this.createId()}`,
+        bubble_id: bubble.id,
+        type: "question",
+        status: "open",
+        run_id: run.run_id,
+        question_id: null,
+        client_request_id: null,
+        payload: JSON.stringify({ source: "protocol", question: action.question, options: action.options }),
+      });
+      return;
+    }
+    if (action.type === "send") {
+      const bubble = this.system("card", `发给 ${action.threadId}`);
+      this.store.insertCard({
+        id: `card-${this.createId()}`,
+        bubble_id: bubble.id,
+        type: "send",
+        status: "open",
+        run_id: run.run_id,
+        question_id: null,
+        client_request_id: null,
+        payload: JSON.stringify({ thread_id: action.threadId, text: action.text }),
+      });
+      return;
+    }
+    const executor = selectExecutor(this.executors, this.store.meta("executor_id") ?? undefined);
+    const taskId = `task-${this.createId()}`;
+    const chainId = `task-${this.createId()}`;
+    this.store.insertTask({
+      id: taskId,
+      title: action.title,
+      chain_id: chainId,
+      origin_bubble_id: run.bubble_id,
+      status: executor ? "running" : "failed",
+      status_line: executor ? "进行中" : "没有能执行的执行器",
+      run_id: null,
+    });
+    if (!executor) return;
+    try {
+      const started = await this.kernel.startRun({
+        chainId,
+        executorId: executor.id,
+        task: composeInstruction({
+          memory: this.memory.pack(),
+          envelope: `任务：${action.title}\n${action.instruction}`,
+        }),
+        clientRequestId: `task-${taskId}`,
+      });
+      this.store.updateTask(taskId, { run_id: started.run_id });
+      this.rememberRun(started, "task", null, taskId);
+    } catch (error) {
+      this.store.updateTask(taskId, {
+        status: "failed",
+        status_line: error instanceof Error ? error.message : "任务没有开始",
+      });
+    }
+  }
+
+  private rememberRun(snapshot: RunSnapshot, role: "front" | "task", bubbleId: string | null, taskId: string | null): void {
+    this.store.insertRun({
+      run_id: snapshot.run_id,
+      chain_id: snapshot.chain_id,
+      role,
+      bubble_id: bubbleId,
+      task_id: taskId,
+      executor_id: snapshot.executor_id,
+      status: snapshot.status,
+      applied: 0,
+      summary: snapshot.summary ?? null,
+      items_cursor: 0,
+    });
+  }
+
+  private async pullItems(run: RunRecord): Promise<void> {
+    const page = await this.kernel.listItems(run.run_id, run.items_cursor);
+    if (page.cursor !== run.items_cursor) {
+      this.store.updateRun(run.run_id, { items_cursor: page.cursor });
+      run.items_cursor = page.cursor;
+    }
+    const task = run.task_id ? this.store.tasks().find((item) => item.id === run.task_id) : undefined;
+    if (!task || task.status !== "running") return;
+    const line = progressLine(page.items);
+    if (line) this.store.updateTask(task.id, { status_line: line });
+  }
+
+  private finishRun(run: RunRecord): void {
+    if (run.bubble_id) this.store.setTurn(run.bubble_id, "done");
+    if (!run.task_id) return;
+    const task = this.store.tasks().find((item) => item.id === run.task_id);
+    if (task && task.status === "running") {
+      this.store.updateTask(task.id, { status: "done" });
+    }
+  }
+
+  private applyReceipt(cardId: string, receipt: AnswerReceipt): void {
+    if (receipt.status === "accepted") {
+      this.store.updateCard(cardId, { status: "done" });
+      return;
+    }
+    if (receipt.status === "rejected") {
+      this.store.updateCard(cardId, { status: "open", client_request_id: null });
+      return;
+    }
+    this.store.updateCard(cardId, { status: "checking" });
+  }
+
+  private requireCard(id: string, type: CardRecord["type"]): CardRecord {
+    const card = this.store.card(id);
+    if (!card || card.type !== type) throw new AgentError("找不到这张卡片");
+    return card;
+  }
+
+  private userBubble(body: string, clientId: string): BubbleRecord {
+    return {
+      id: `b-${this.createId()}`,
+      role: "user",
+      kind: "text",
+      body,
+      client_id: clientId,
+      task_id: null,
+      turn_state: "pending",
+      note: null,
+      client_request_id: null,
+      steer_run_id: null,
+      created_at: this.stamp(),
+    };
+  }
+
+  private system(kind: BubbleRecord["kind"], body: string, taskId: string | null = null): BubbleRecord {
+    const row: BubbleRecord = {
+      id: `b-${this.createId()}`,
+      role: kind === "handover" || kind === "memory" ? "system" : "agent",
+      kind,
+      body,
+      client_id: null,
+      task_id: taskId,
+      turn_state: "done",
+      note: null,
+      client_request_id: null,
+      steer_run_id: null,
+      created_at: this.stamp(),
+    };
+    this.store.insertBubble(row);
+    return row;
+  }
+
+  private stamp(): string {
+    this.sequence += 1;
+    return `${this.now().toISOString()}#${String(this.sequence).padStart(6, "0")}`;
+  }
+
+  private enqueue(work: () => Promise<void>): Promise<void> {
+    const run = this.gate.then(work, work);
+    this.gate = run.then(() => undefined, () => undefined);
+    return run;
+  }
+}
+
+function chainDay(now: Date): string {
+  const shifted = new Date(now.getTime() - 4 * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(shifted);
+}
+
+function progressLine(items: RunItemView[]): string | undefined {
+  const transcript = [...items].reverse().find((item) => item.kind === "transcript");
+  if (!transcript) return undefined;
+  const text = typeof transcript.body.text === "string" ? transcript.body.text.trim() : "";
+  if (text) return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+  if (transcript.body.activity === "working") return "进行中";
+  if (transcript.body.activity === "awaiting_user") return "等你回复";
+  return undefined;
+}
+
+function remoteStopLine(value: string | undefined): string {
+  if (value === "requested") return "已请求远端停止";
+  if (value === "unsupported") return "本地已停止，远端可能还在跑";
+  if (value === "not_running") return "没有在跑";
+  return "已停止";
+}

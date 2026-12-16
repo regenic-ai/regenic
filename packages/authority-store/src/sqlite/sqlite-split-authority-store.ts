@@ -143,6 +143,12 @@ import type {
   ClaimRunAnswerResult,
   RunAnswerRequest,
   SettleRunAnswerInput,
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  SettleRunInput,
+  PlannedRunItem,
+  RunItem,
   WorkStore,
   ExecutorInstallation,
   ExecutorStore,
@@ -1244,6 +1250,35 @@ export class SqliteSplitAuthorityStore
 
   async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {
     return this.writer.call("settleRunAnswer", [input]);
+  }
+
+  async getRunInput(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunInputRequest | null> {
+    return this.reader.call("getRunInput", [orgId, runId, clientRequestId]);
+  }
+
+  async claimRunInput(input: ClaimRunInput): Promise<ClaimRunInputResult> {
+    return this.writer.call("claimRunInput", [input]);
+  }
+
+  async settleRunInput(input: SettleRunInput): Promise<RunInputRequest | null> {
+    return this.writer.call("settleRunInput", [input]);
+  }
+
+  async appendRunItems(input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+  }): Promise<RunItem[]> {
+    return this.writer.call("appendRunItems", [input]);
+  }
+
+  async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
+    return this.reader.call("listRunItems", [orgId, runId, after, limit]);
   }
 
   async putSearchAnswer(

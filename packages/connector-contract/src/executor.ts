@@ -345,6 +345,11 @@ export interface ExecutorStartInput {
   /** Set when this run was opened by a conversation-column change. */
   attribute_change?: ExecutorAttributeChange;
   conversation?: WorkConversationEvidence;
+  /**
+   * Previous agent session on this chain. Present only when the executor
+   * declared continue and the caller asked to reuse it.
+   */
+  continue_thread_id?: string;
 }
 
 export function taskInstructionOf(
@@ -364,6 +369,8 @@ export interface ExecutorResumeInput {
   work_item: ExecutorWorkRef;
   recipe: ExecutorRecipeRef;
   answer?: PromptAnswer;
+  /** More text for a run that is still going. Absent on an answer. */
+  input?: string;
 }
 
 export interface ExecutorRunHandle {

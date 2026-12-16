@@ -44,6 +44,7 @@ import {
   type PersonalDispatchPolicy,
   type PromptAnswer,
   openRunQuestions,
+  projectExecutorCapabilities,
   sameRunAnswerBody,
   createSessionTaskExecutor,
   type Recipe,
@@ -74,6 +75,12 @@ import {
   runAnswerView,
   type RunAnswerView,
 } from "./personal-run-answers";
+import {
+  inputWasRejected,
+  parseRunInput,
+  runInputView,
+  type RunInputView,
+} from "./personal-run-inputs";
 import { PersonalInboxService } from "./personal-inbox.service";
 import { PersonalExecutorService } from "./personal-executor.service";
 import { PersonalConnectorService } from "./personal-connector.service";
@@ -105,6 +112,7 @@ import {
 import {
   appRunConfig,
   appRunEvidence,
+  continueAgentThread,
   appRunThreadId,
   appRunView,
   appRunWorkItemId,
@@ -296,7 +304,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     this.channel = new PersonalWorkChannel(runtime, drivers);
     this.supervise = new PersonalWorkSupervise(runtime, this.channel, () => {
       this.inbox.touchInboxDigest();
-    }, (workItemId) => this.events.workUpdated(workItemId));
+    }, (workItemId) => this.events.workUpdated(workItemId), (runId) => this.events.runUpdated(runId));
     this.waits = new PersonalWorkWait(runtime, drivers, connectors, this.supervise);
     this.supervise.bindWaits(this.waits);
     this.dispatch = new PersonalWorkDispatch(
@@ -1401,6 +1409,11 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
+    const continueThreadId = continueAgentThread(
+      input.continue,
+      executor.capabilities?.continue === true,
+      await authority.listWorkRuns(orgId, prepared.work_item.id),
+    );
     try {
       const started = await this.dispatch.startItem(
         prepared.work_item,
@@ -1413,7 +1426,8 @@ export class PersonalWorkService implements OnModuleDestroy {
             ? { write_back_thread_id: input.deliver.thread_id }
             : {}),
           run_mode: input.mode,
-          executor_config: appRunConfig(input),
+          executor_config: appRunConfig(input, continueThreadId !== undefined),
+          ...(continueThreadId ? { continue_thread_id: continueThreadId } : {}),
         },
       );
       if (!started) {
@@ -1446,6 +1460,31 @@ export class PersonalWorkService implements OnModuleDestroy {
   async getAppRun(id: string): Promise<AppRunView> {
     const loaded = await this.loadAppRun(id);
     return appRunView(loaded.item, loaded.run);
+  }
+
+  async listRunItems(id: string, afterRaw: string | undefined): Promise<{
+    run_id: string;
+    items: Array<{ seq: number; kind: string; body: Record<string, unknown>; created_at: string }>;
+    cursor: number;
+  }> {
+    const after = parseRunItemCursor(afterRaw);
+    const loaded = await this.loadOwnedRun(id);
+    const items = await this.runtime.requireHost().get("authority").listRunItems(
+      loaded.run.org_id,
+      loaded.run.id,
+      after,
+      100,
+    );
+    return {
+      run_id: loaded.run.id,
+      items: items.map((item) => ({
+        seq: item.seq,
+        kind: item.kind,
+        body: item.body,
+        created_at: item.created_at,
+      })),
+      cursor: items.length > 0 ? items[items.length - 1].seq : after,
+    };
   }
 
   async stopAppRun(id: string): Promise<AppRunView> {
@@ -1598,6 +1637,120 @@ export class PersonalWorkService implements OnModuleDestroy {
       throw new PersonalConnectorError("not_found", "Answer receipt not found", 404);
     }
     return runAnswerView(receipt);
+  }
+
+  async steerRun(id: string, body: unknown): Promise<RunInputView> {
+    const input = parseRunInput(body);
+    const loaded = await this.loadOwnedRun(id);
+    const authority = this.runtime.requireHost().get("authority");
+    const existing = await authority.getRunInput(
+      loaded.run.org_id,
+      loaded.run.id,
+      input.clientRequestId,
+    );
+    if (existing) {
+      if (existing.text !== input.text) {
+        throw new PersonalConnectorError(
+          "request_conflict",
+          "This client_request_id was already used with different content.",
+          409,
+        );
+      }
+      return runInputView(existing);
+    }
+    if (loaded.run.status !== "running" && loaded.run.status !== "waiting_human") {
+      throw new PersonalConnectorError(
+        "run_not_steerable",
+        "This run is no longer accepting input.",
+        409,
+      );
+    }
+    await this.executors.ensureMounted();
+    const executor = this.runtime.requireHost().get("executors").get(loaded.run.executor_type);
+    if (!executor?.resume || projectExecutorCapabilities(executor).steer !== true) {
+      throw new PersonalConnectorError(
+        "steer_unsupported",
+        "This executor cannot take input while a run is going.",
+        409,
+      );
+    }
+    const now = new Date().toISOString();
+    const claimed = await authority.claimRunInput({
+      org_id: loaded.run.org_id,
+      run_id: loaded.run.id,
+      client_request_id: input.clientRequestId,
+      text: input.text,
+      now,
+    });
+    if (claimed.outcome !== "claimed") {
+      if (claimed.outcome === "replay") return runInputView(claimed.request);
+      throw new PersonalConnectorError(
+        "request_conflict",
+        "This client_request_id was already used with different content.",
+        409,
+      );
+    }
+    let handle: ExecutorRunHandle;
+    try {
+      handle = await executor.resume(
+        {
+          run: loaded.run,
+          work_item: loaded.item,
+          recipe: loaded.recipe,
+          input: input.text,
+        },
+        this.channel.contextFor(executor),
+      );
+    } catch (error) {
+      const rejected = inputWasRejected(error);
+      const settled = await authority.settleRunInput({
+        org_id: loaded.run.org_id,
+        run_id: loaded.run.id,
+        client_request_id: input.clientRequestId,
+        status: rejected ? "rejected" : "uncertain",
+        detail: error instanceof Error ? error.message.slice(0, 300) : undefined,
+        now: new Date().toISOString(),
+      });
+      return runInputView(settled ?? { ...claimed.request, status: rejected ? "rejected" : "uncertain" });
+    }
+    const delivered = await authority.settleRunInput({
+      org_id: loaded.run.org_id,
+      run_id: loaded.run.id,
+      client_request_id: input.clientRequestId,
+      status: "delivered",
+      now: new Date().toISOString(),
+    });
+    try {
+      await this.supervise.applyHandle(loaded.item, loaded.recipe, loaded.run, handle);
+    } catch (error) {
+      console.error("run input observation failed", {
+        run_id: loaded.run.id,
+        client_request_id: input.clientRequestId,
+      }, error);
+    }
+    const stored = delivered ?? await authority.getRunInput(
+      loaded.run.org_id,
+      loaded.run.id,
+      input.clientRequestId,
+    );
+    if (stored?.status === "delivered") return runInputView(stored);
+    return runInputView(stored ?? { ...claimed.request, status: "uncertain" });
+  }
+
+  async getRunInput(id: string, clientRequestId: string): Promise<RunInputView> {
+    const loaded = await this.loadOwnedRun(id);
+    const requestId = clientRequestId.trim();
+    const receipt = requestId
+      ? await this.runtime.requireHost().get("authority").getRunInput(
+        loaded.run.org_id,
+        loaded.run.id,
+        requestId,
+      )
+      : null;
+    if (!receipt) {
+      throw new PersonalConnectorError("not_found", "Input receipt not found", 404);
+    }
+    return runInputView(receipt);
   }
 
   async runsOwningPrompt(promptId: string): Promise<WorkRun[]> {
@@ -3003,4 +3156,16 @@ function missingCatalogFields(
     }
   }
   return undefined;
+}
+
+function parseRunItemCursor(value: string | undefined): number {
+  if (value === undefined || value.trim() === "") return 0;
+  if (!/^\d+$/.test(value.trim())) {
+    throw new PersonalConnectorError("invalid_config", "after must be a non-negative integer", 400);
+  }
+  const after = Number(value);
+  if (!Number.isSafeInteger(after)) {
+    throw new PersonalConnectorError("invalid_config", "after must be a non-negative integer", 400);
+  }
+  return after;
 }

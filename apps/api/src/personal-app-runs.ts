@@ -39,6 +39,7 @@ export interface ParsedAppRunCreate {
   context?: JsonValue;
   deliver: AppRunDeliver;
   clientRequestId?: string;
+  continue: boolean;
 }
 
 export interface AppRunView {
@@ -50,6 +51,7 @@ export interface AppRunView {
   status: WorkRunStatus;
   work_status: WorkItemStatus;
   reply_protocol: boolean;
+  continued: boolean;
   remote_stop?: "requested" | "unsupported" | "not_running";
   result?: { summary: string };
   prompts?: ThreadPrompt[];
@@ -91,6 +93,9 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
   const clientRequestId = record.client_request_id === undefined || record.client_request_id === null
     ? undefined
     : requiredId(record.client_request_id, "client_request_id", REQUEST_ID);
+  if (record.continue !== undefined && record.continue !== null && typeof record.continue !== "boolean") {
+    throw invalid("continue must be a boolean");
+  }
   return {
     appId,
     chainId,
@@ -101,17 +106,38 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     ...(context !== undefined ? { context } : {}),
     deliver,
     ...(clientRequestId ? { clientRequestId } : {}),
+    continue: record.continue === true,
   };
+}
+
+export function continueAgentThread(
+  requested: boolean,
+  capable: boolean,
+  runs: readonly { agent_thread_id?: string; status: string; updated_at: string }[],
+): string | undefined {
+  if (!requested || !capable) return undefined;
+  const prior = runs
+    .filter((run) => {
+      const thread = run.agent_thread_id?.trim();
+      return Boolean(thread)
+        && run.status !== "running"
+        && run.status !== "waiting_human";
+    })
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))[0];
+  return prior?.agent_thread_id?.trim();
 }
 
 export function appRunConfig(
   input: ParsedAppRunCreate,
+  continued: boolean,
 ): Record<string, JsonValue> {
   return {
     prompt: input.task,
     app_id: input.appId,
     chain_id: input.chainId,
     ...(input.clientRequestId ? { client_request_id: input.clientRequestId } : {}),
+    ...(input.continue ? { continue: true } : {}),
+    ...(continued ? { continued: true } : {}),
     deliver_kind: input.deliver.kind,
     ...(input.deliver.kind === "thread" ? { deliver_thread_id: input.deliver.thread_id } : {}),
     ...(input.context !== undefined ? { context: input.context } : {}),
@@ -169,6 +195,7 @@ export function appRunView(
     status: run.status,
     work_status: item.status,
     reply_protocol: run.reply_protocol === true,
+    continued: run.executor_config?.continued === true,
     ...(remoteStop ? { remote_stop: remoteStop } : {}),
     ...(run.result?.summary ? { result: { summary: run.result.summary } } : {}),
     ...(run.prompts?.length ? { prompts: run.prompts } : {}),
@@ -211,6 +238,7 @@ function sameAppRunRequest(run: WorkRun, input: ParsedAppRunCreate): boolean {
     && run.run_mode === input.mode
     && config.app_id === input.appId
     && config.chain_id === input.chainId
+    && (config.continue === true) === input.continue
     && config.deliver_kind === input.deliver.kind
     && config.deliver_thread_id === deliverThread
     && JSON.stringify(config.context ?? null) === JSON.stringify(input.context ?? null)

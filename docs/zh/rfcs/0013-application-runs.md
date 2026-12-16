@@ -3,7 +3,7 @@
 - **状态：** Draft
 - **日期：** 2026-12-16
 - **依赖：** [RFC 0009](0009-work-orchestration.md)、[RFC 0011](0011-conversation-lifecycle.md)、[个人代理](../PERSONAL_AGENT.md)
-- **实现范围：** R1、R2、R7 与 X2。R3–R6 只定边界，不在本文的实现里。
+- **实现范围：** R1、R2、R3、R4、R5、R7 与 X2。R6 只定边界，不在本文的实现里。
 
 ## 1. 决策
 
@@ -26,13 +26,18 @@
 
 工单状态仍是 `open`、`running`、`waiting_human`、`done`、`failed`、`skipped`。停止先把工单标成不再采纳（现有 dismiss），取消任务再把运行收到终态。
 
-同一条链的下一轮只在没有活跃运行时开跑。上一轮是 `done`、`failed`、`skipped` 或运行已终态时，可以再开一轮。内核在这一轮不追加到进行中的运行；`steer` 留给 R3。
+同一条链的下一轮只在没有活跃运行时开跑。上一轮是 `done`、`failed`、`skipped` 或运行已终态时，可以再开一轮。进行中的运行按 3.5 追加一句。执行器没有 `steer` 时，内核拒绝追加，调用方自己排队。请求 `continue` 且执行器声明了该能力、上一轮留有 `agent_thread_id` 时，按 3.7 复用那个会话。否则新开一个会话，并附上同一工单更早运行的摘要。
 
 ```text
 无活跃运行 --POST /v1/me/runs--> running 或 waiting_human
 running | waiting_human --POST stop，执行器有 cancel--> 本地停止，remote_stop=requested
 running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remote_stop=unsupported
 已终态 --POST stop--> 原运行，remote_stop=not_running
+running | waiting_human --POST input，执行器有 steer--> 原运行，回执 delivered、rejected 或 checking
+running | waiting_human --POST input，执行器无 steer--> 409 steer_unsupported
+已终态 --POST input，新钥匙--> 409 run_not_steerable；原钥匙仍返回回执
+无活跃运行 --POST runs，continue 且执行器能续接且上一轮有会话--> 复用该会话，continued=true
+无活跃运行 --POST runs，其余情况--> 新会话，continued=false，附上更早运行的摘要
 ```
 
 ## 3. 接口
@@ -52,6 +57,7 @@ running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remo
   "task": "给执行器的最终任务说明",
   "context": {},
   "deliver": { "kind": "none" },
+  "continue": false,
   "client_request_id": "可选，1 到 128 字符"
 }
 ```
@@ -70,6 +76,7 @@ running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remo
   "status": "running",
   "work_status": "running",
   "reply_protocol": false,
+  "continued": false,
   "created_at": "…",
   "updated_at": "…"
 }
@@ -79,7 +86,7 @@ running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remo
 
 `app_id` 以小写字母或数字开头，之后只含小写字母、数字、点、下划线和连字符，最长 64。`chain_id` 以字母或数字开头，之后只含字母、数字、点、下划线和连字符，最长 80。`task` 去掉首尾空白后为 1 到 32000 字符。`context` 若出现，必须是 JSON 值，序列化后不超过 8000 字符。它写进该次运行的证据，不写进共享配方。
 
-交互运行的任务说明不追加无人值守规则。执行器只看到内核拼好的最终文本。
+交互运行的任务说明不追加无人值守规则。执行器只看到内核拼好的最终文本。`continue` 缺省为 false。它参与幂等比较：同一把钥匙改了 `continue`，返回 409 `request_conflict`。是否真的续接了，看响应里的 `continued`。
 
 ### 3.2 读取与停止
 
@@ -130,6 +137,45 @@ running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remo
 
 `GET /v1/me/runs/:id/answers/:client_request_id` 返回同一份回执，没有则 404。运行结束后，原钥匙仍能取回回执；新钥匙返回 409 `run_not_answerable`。晚到的回执不能把运行重新打开。
 
+### 3.5 运行中追加
+
+`POST /v1/me/runs/:id/input`
+
+```json
+{
+  "text": "补充的一句，1 到 32000 字符",
+  "client_request_id": "1 到 128 字符"
+}
+```
+
+只对仍在 `running` 或 `waiting_human` 的运行生效。内核先看当前挂载的执行器：没有 `steer` 时返回 409 `steer_unsupported`，不调用执行器。有 `steer` 时，在事务里按 `client_request_id` 认领，再对这条运行调用 `resume`，送进去的是 `input`，不是回答。
+
+同键同文返回原回执，不再调用 `resume`。同键不同文返回 409 `request_conflict`。另一把钥匙是另一句，可以接着排队。
+
+`resume` 正常返回，回执才是 `delivered`。执行器明确拒绝时回执是 `rejected`。超时、中断或无法确认时回执是 `checking`。`checking` 不是成功，也不会自动再提交。
+
+`GET /v1/me/runs/:id/inputs/:client_request_id` 返回同一份回执，没有则 404。运行结束后，原钥匙仍能取回回执；新钥匙返回 409 `run_not_steerable`。追加不能把已经结束的运行重新打开。
+
+执行器各自实现追加：HTTP 执行器调用 `POST /v1/runs/:id/input`；DSH 把这句话排队进当前会话；会话执行器把它发进当前渠道会话。内核不知道这句话在聊天里怎么显示。调用方在 `steer` 为 false 时自行排队。
+
+### 3.6 运行条目
+
+执行器在 `status`、开跑或追加的响应里报上的 `transcript`、`prompts` 和结果摘要，落成这条运行的条目。内核只保存执行器报上来的这三样，不把内部工具调用拆开，也不写成渠道消息，不进入收件箱，不触发自动化。
+
+同一类条目如果和该类最新一条正文相同，就不再追加。`prompts` 字段出现（包括空数组）是一份完整快照。省略 `prompts` 时不记问题条目。只有 `prompt_updates` 时记一条增量。结果条目只留摘要和证据 id。
+
+`GET /v1/me/runs/:id/items?after=` 返回 `seq` 大于 `after` 的条目，按 `seq` 升序，最多 100 条。`after` 缺省为 0。响应里的 `cursor` 是这次返回的最后一条 `seq`；没有新条目时 `cursor` 仍是传入的 `after`。`after` 不是非负整数时返回 400。
+
+有新条目时，`GET /v1/me/events` 增加 `run.updated`，载荷是 `{ "run_id": "…" }`。没有新条目时不发。条目跟运行一起保留，这一阶段不另设回收期限。
+
+### 3.7 接着上一轮
+
+`continue: true` 只在三条都成立时复用上一轮的 Agent 会话：执行器目录里的 `continue` 为 true，这条链上有一条已经结束的运行，并且那次运行存了 `agent_thread_id`。内核把这个 id 放进执行器 `start` 的 `continue_thread_id`。响应 `continued` 为 true。这次开跑不再附上同一工单更早运行的摘要。
+
+少任何一条，就新开一个会话，`continued` 为 false，并沿用已有的历史摘要。内核不会因为调用方写了 `continue` 就拒绝开跑。
+
+HTTP 执行器把 `continue_thread_id` 放进 `POST /v1/runs`。DSH 和会话执行器不再新开会话，而是把这一轮的任务写进那个已经存在的会话。内核不知道这一轮在聊天里怎么显示。调用方自己决定什么时候换一条新链，从而不再续接。
+
 ## 4. 兼容
 
 - 已有自动化仍以 `unattended` 运行。开关关闭时不追加规则，`reply_protocol` 为 false，`run_mode` 仍是 `unattended`。
@@ -139,4 +185,4 @@ running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remo
 
 ## 5. 还不做
 
-运行中追加（R3）、运行条目与 `run.updated`（R4）、真正续接（R5）、调用方 MCP（R6）、DSH `cancel`（X1）、应用令牌分权（K1）。进行中的应用链在本阶段由调用方排队，不在内核里追加。
+调用方 MCP（R6）、DSH `cancel`（X1）、应用令牌分权（K1）。没有 `steer` 的执行器，进行中的链仍由调用方排队。没有 `continue` 的执行器，下一轮新开会话并带上历史摘要。

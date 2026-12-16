@@ -47,6 +47,15 @@ import type {
   SettleRunAnswerInput,
 } from "./run-answer";
 import { sameRunAnswerBody } from "./run-answer";
+import type {
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  SettleRunInput,
+} from "./run-input";
+import { sameRunInputBody } from "./run-input";
+import type { PlannedRunItem, RunItem, RunItemKind } from "./run-item";
+import { unseenRunItems } from "./run-item";
 import {
   prepareWorkObservation,
   prepareCancellationJobObservation,
@@ -115,6 +124,8 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
   private readonly uiPrefs = new Map<string, string>();
   private readonly searchAnswers = new Map<string, SearchAnswerRecord>();
   private readonly runAnswers = new Map<string, RunAnswerRequest>();
+  private readonly runInputs = new Map<string, RunInputRequest>();
+  private readonly runItems = new Map<string, RunItem[]>();
   private readonly aggregateFactCache = new Map<string, AggregateFactCacheRecord>();
   private readonly dismissalCommands = new Map<string, { command: WorkDismissal; item: WorkItem }>();
   private readonly acknowledgmentCommands = new Map<string, { command: WorkAcknowledgment; item: WorkItem }>();
@@ -1287,6 +1298,83 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     };
     this.runAnswers.set(key, request);
     return { outcome: "claimed", request: structuredClone(request) };
+  }
+
+  async getRunInput(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunInputRequest | null> {
+    const record = this.runInputs.get(this.runAnswerKey(orgId, runId, clientRequestId));
+    return record ? structuredClone(record) : null;
+  }
+
+  async claimRunInput(input: ClaimRunInput): Promise<ClaimRunInputResult> {
+    const key = this.runAnswerKey(input.org_id, input.run_id, input.client_request_id);
+    const existing = this.runInputs.get(key);
+    if (existing) {
+      return sameRunInputBody(existing, input)
+        ? { outcome: "replay", request: structuredClone(existing) }
+        : { outcome: "conflict", request: structuredClone(existing) };
+    }
+    const request: RunInputRequest = {
+      org_id: input.org_id,
+      run_id: input.run_id,
+      client_request_id: input.client_request_id,
+      text: input.text,
+      status: "claimed",
+      created_at: input.now,
+      updated_at: input.now,
+    };
+    this.runInputs.set(key, request);
+    return { outcome: "claimed", request: structuredClone(request) };
+  }
+
+  async appendRunItems(input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+  }): Promise<RunItem[]> {
+    if (input.items.length === 0) return [];
+    if (!this.runs.get(input.run_id) || this.runs.get(input.run_id)?.org_id !== input.org_id) return [];
+    const key = `${input.org_id}\0${input.run_id}`;
+    const current = this.runItems.get(key) ?? [];
+    const latest: Partial<Record<RunItemKind, Record<string, unknown>>> = {};
+    for (const item of current) latest[item.kind] = item.body;
+    const fresh = unseenRunItems(latest, input.items);
+    const saved = fresh.map((item, index) => ({
+      org_id: input.org_id,
+      run_id: input.run_id,
+      seq: current.length + index + 1,
+      kind: item.kind,
+      body: item.body,
+      created_at: input.now,
+    }));
+    this.runItems.set(key, [...current, ...saved]);
+    return saved.map((item) => structuredClone(item));
+  }
+
+  async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
+    const rows = this.runItems.get(`${orgId}\0${runId}`) ?? [];
+    return rows.filter((item) => item.seq > after).slice(0, limit).map((item) => structuredClone(item));
+  }
+
+  async settleRunInput(input: SettleRunInput): Promise<RunInputRequest | null> {
+    const key = this.runAnswerKey(input.org_id, input.run_id, input.client_request_id);
+    const current = this.runInputs.get(key);
+    if (!current) return null;
+    if (current.status !== "claimed") {
+      return current.status === input.status ? structuredClone(current) : null;
+    }
+    const next: RunInputRequest = {
+      ...current,
+      status: input.status,
+      ...(input.detail ? { detail: input.detail } : {}),
+      updated_at: input.now,
+    };
+    this.runInputs.set(key, next);
+    return structuredClone(next);
   }
 
   async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {

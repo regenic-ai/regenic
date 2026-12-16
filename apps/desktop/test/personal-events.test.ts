@@ -49,6 +49,7 @@ describe("connectPersonalEventsWithDeps", () => {
     MockEventSource.instances.length = 0;
     const digests: string[] = [];
     const workItems: string[] = [];
+    const runs: string[] = [];
     const disconnect = connectPersonalEventsWithDeps(
       {
         onInboxDigest: (digest) => {
@@ -56,6 +57,9 @@ describe("connectPersonalEventsWithDeps", () => {
         },
         onWorkUpdated: (workItemId) => {
           workItems.push(workItemId);
+        },
+        onRunUpdated: (runId) => {
+          runs.push(runId);
         },
       },
       {
@@ -75,8 +79,10 @@ describe("connectPersonalEventsWithDeps", () => {
     MockEventSource.instances[0]?.emit("work.updated", {
       work_item_id: "search-answer:1",
     });
+    MockEventSource.instances[0]?.emit("run.updated", { run_id: "run-1" });
     assert.deepEqual(digests, ["1:abc"]);
     assert.deepEqual(workItems, ["search-answer:1"]);
+    assert.deepEqual(runs, ["run-1"]);
     disconnect();
     assert.equal(MockEventSource.instances[0]?.closed, true);
   });

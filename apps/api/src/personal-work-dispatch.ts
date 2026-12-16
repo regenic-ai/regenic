@@ -86,6 +86,8 @@ interface RunStartOptions {
   };
   onReplay?: () => void;
   executor?: TaskExecutor;
+  /** Reuse this agent session instead of opening a new one. */
+  continue_thread_id?: string;
 }
 
 export class PersonalWorkDispatch {
@@ -980,10 +982,12 @@ export class PersonalWorkDispatch {
         })
       : { lines: [], overflow: false };
     const runId = `run-${randomUUID()}`;
-    const history = formatWorkRunHistory(
-      await host.get("authority").listWorkRuns(item.org_id, item.id),
-      runId,
-    );
+    const history = options?.continue_thread_id
+      ? undefined
+      : formatWorkRunHistory(
+        await host.get("authority").listWorkRuns(item.org_id, item.id),
+        runId,
+      );
     const composed = composeWorkConversation({
       include_context: includeContext,
       history,
@@ -1085,7 +1089,16 @@ export class PersonalWorkDispatch {
       return undefined;
     }
     try {
-      return await this.startReservedItem(item, recipe, executor, run, composed, workspace, mode);
+      return await this.startReservedItem(
+        item,
+        recipe,
+        executor,
+        run,
+        composed,
+        workspace,
+        mode,
+        options,
+      );
     } catch (error) {
       if (mode === "auxiliary") {
         const [savedItem, savedRun] = await Promise.all([
@@ -1112,6 +1125,7 @@ export class PersonalWorkDispatch {
     composed: ReturnType<typeof composeWorkConversation>,
     workspace: boolean,
     mode: "auto" | "manual" | "auxiliary",
+    options?: RunStartOptions,
   ): Promise<WorkRun | undefined> {
     const host = this.runtime.requireHost();
     const authority = host.get("authority");
@@ -1153,6 +1167,9 @@ export class PersonalWorkDispatch {
           ),
           ...(runningItem.trigger_context
             ? { attribute_change: runningItem.trigger_context }
+            : {}),
+          ...(options?.continue_thread_id
+            ? { continue_thread_id: options.continue_thread_id }
             : {}),
           conversation: frozenRecipe.include_context
             ? {

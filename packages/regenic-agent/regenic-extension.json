@@ -1,0 +1,10 @@
+{
+  "id": "regenic.agent",
+  "name": "个人代理",
+  "protocol": "1",
+  "start": { "command": "node", "args": ["--experimental-sqlite", "dist/main.js"] },
+  "subscribe": ["message"],
+  "pages": [
+    { "id": "chat", "nav_label": "代理", "nav_labels": { "zh": "代理", "en": "Agent" }, "path": "/" }
+  ]
+}

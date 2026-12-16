@@ -17,6 +17,13 @@ import type {
   SettleRunAnswerInput,
 } from "./run-answer";
 import type {
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  SettleRunInput,
+} from "./run-input";
+import type { PlannedRunItem, RunItem } from "./run-item";
+import type {
   CommitWorkObservation, CommitWorkObservationResult,
   WorkRunStartCheckpoint, WorkRunStartCheckpointResult,
   WorkRunStartFailure, WorkRunStartFailureResult,
@@ -582,6 +589,36 @@ export interface WorkStore {
   claimRunAnswer(input: ClaimRunAnswerInput): Promise<ClaimRunAnswerResult>;
   /** Move a claimed attempt to accepted, rejected, or uncertain. */
   settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null>;
+  /** One follow-up sent into a run. Missing means it was never claimed. */
+  getRunInput(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunInputRequest | null>;
+  /**
+   * Claim one follow-up for a client request. Same key and text replays.
+   * A different text on that key conflicts. Another key can queue another line.
+   */
+  claimRunInput(input: ClaimRunInput): Promise<ClaimRunInputResult>;
+  /** Move a claimed follow-up to delivered, rejected, or uncertain. */
+  settleRunInput(input: SettleRunInput): Promise<RunInputRequest | null>;
+  /**
+   * Append executor reports that differ from the latest item of the same kind.
+   * Returns only the rows inserted.
+   */
+  appendRunItems(input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+  }): Promise<RunItem[]>;
+  /** Items with seq greater than `after`, in order, at most `limit`. */
+  listRunItems(
+    orgId: string,
+    runId: string,
+    after: number,
+    limit: number,
+  ): Promise<RunItem[]>;
   putSearchAnswer(record: SearchAnswerRecord): Promise<SearchAnswerRecord>;
   deleteSearchAnswer(orgId: string, id: string): Promise<boolean>;
   getAggregateFactCache(

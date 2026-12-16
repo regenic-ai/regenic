@@ -112,6 +112,12 @@ import type {
   ClaimRunAnswerResult,
   RunAnswerRequest,
   SettleRunAnswerInput,
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  SettleRunInput,
+  PlannedRunItem,
+  RunItem,
   ExecutorInstallation,
   BlobRecord,
   EventAttachmentReferenceBackfill,
@@ -365,6 +371,11 @@ import {
   getRunAnswer,
   claimRunAnswer,
   settleRunAnswer,
+  getRunInput,
+  claimRunInput,
+  settleRunInput,
+  appendRunItems,
+  listRunItems,
   putAggregateFactCache,
   getWorkDelivery,
   getWorkDeliveryByItem,
@@ -1807,6 +1818,38 @@ export class SqliteAuthorityStore
   async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {
     this.assertWritable();
     return settleRunAnswer(this.database, input);
+  }
+
+  async getRunInput(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunInputRequest | null> {
+    return getRunInput(this.database, orgId, runId, clientRequestId);
+  }
+
+  async claimRunInput(input: ClaimRunInput): Promise<ClaimRunInputResult> {
+    this.assertWritable();
+    return claimRunInput(this.database, input);
+  }
+
+  async settleRunInput(input: SettleRunInput): Promise<RunInputRequest | null> {
+    this.assertWritable();
+    return settleRunInput(this.database, input);
+  }
+
+  async appendRunItems(input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+  }): Promise<RunItem[]> {
+    this.assertWritable();
+    return appendRunItems(this.database, input);
+  }
+
+  async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
+    return listRunItems(this.database, orgId, runId, after, limit);
   }
 
   async putSearchAnswer(

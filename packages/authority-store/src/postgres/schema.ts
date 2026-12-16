@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 104;
+export const PG_SCHEMA_VERSION = 106;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1243,6 +1243,36 @@ ON CONFLICT DO NOTHING;
         WHERE status IN ('claimed', 'accepted', 'uncertain')
     `,
   },
+  {
+    version: 105,
+    sql: `
+      CREATE TABLE IF NOT EXISTS run_input_requests (
+        org_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        client_request_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('claimed', 'delivered', 'rejected', 'uncertain')),
+        detail TEXT,
+        created_at TIMESTAMPTZ NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, run_id, client_request_id)
+      )
+    `,
+  },
+  {
+    version: 106,
+    sql: `
+      CREATE TABLE IF NOT EXISTS run_items (
+        org_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result')),
+        body_json JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, run_id, seq)
+      )
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1576,6 +1606,28 @@ CREATE TABLE run_answer_requests (
 CREATE UNIQUE INDEX run_answer_requests_open_question
   ON run_answer_requests (org_id, run_id, question_id)
   WHERE status IN ('claimed', 'accepted', 'uncertain');
+
+CREATE TABLE run_input_requests (
+  org_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  client_request_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('claimed', 'delivered', 'rejected', 'uncertain')),
+  detail TEXT,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, run_id, client_request_id)
+);
+
+CREATE TABLE run_items (
+  org_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  seq INTEGER NOT NULL CHECK (seq > 0),
+  kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result')),
+  body_json JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, run_id, seq)
+);
 CREATE UNIQUE INDEX work_runs_org_id_idx ON work_runs (org_id, id);
 
 CREATE TABLE search_answers (

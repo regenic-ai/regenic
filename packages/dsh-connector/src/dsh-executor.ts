@@ -85,6 +85,8 @@ export const dshTaskExecutor: TaskExecutor = {
       resume: true,
       status: true,
       prompts: true,
+      steer: true,
+      continue: true,
       local_workspace: true,
       wait: true,
     };
@@ -151,6 +153,23 @@ export const dshTaskExecutor: TaskExecutor = {
       prompt: input.task_instruction,
       evidence_text,
     });
+    const prior = input.continue_thread_id?.trim();
+    if (prior) {
+      const thread = parseConversationThread(prior);
+      await ctx.writeStdin(thread, stdin);
+      if (input.run_id) {
+        await rememberDshUsageBaseline(thread.target, input.run_id, { refresh: true });
+      }
+      const checkpoint = input.run_id
+        ? dshUsageCheckpoint(thread.target, input.run_id)
+        : undefined;
+      return {
+        external_run_id: prior,
+        agent_thread_id: prior,
+        status: "running" as const,
+        ...(checkpoint ? { checkpoint } : {}),
+      };
+    }
     const withTask = (await ctx.sysoutCreateWithTask?.()) === true;
     const thread = await ctx.spawnSysout({
       ...(staged?.cwd ? { cwd: staged.cwd } : {}),
@@ -175,6 +194,14 @@ export const dshTaskExecutor: TaskExecutor = {
   },
 
   async resume(input: ExecutorResumeInput, ctx: ExecutorContext) {
+    const followUp = input.input?.trim();
+    if (followUp) {
+      const sysoutId = input.run.agent_thread_id ?? input.run.external_run_id;
+      if (!sysoutId) {
+        throw new Error("DSH executor cannot take more input");
+      }
+      await ctx.writeStdin(parseConversationThread(sysoutId), followUp);
+    }
     if (input.answer) {
       const sysoutId = input.run.agent_thread_id ?? input.run.external_run_id;
       if (!sysoutId || !ctx.answerPrompt) {

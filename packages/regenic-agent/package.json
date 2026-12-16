@@ -1,0 +1,17 @@
+{
+  "name": "@regenicapi/regenic-agent",
+  "version": "0.0.0",
+  "private": true,
+  "main": "./dist/main.js",
+  "types": "./dist/main.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node --experimental-sqlite dist/main.js",
+    "test": "tsc -p tsconfig.json && node --experimental-sqlite --test test/*.test.cjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

@@ -123,6 +123,12 @@ import type {
   ClaimRunAnswerResult,
   RunAnswerRequest,
   SettleRunAnswerInput,
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  SettleRunInput,
+  PlannedRunItem,
+  RunItem,
   WorkDelivery,
   ExecutorInstallation,
   BlobRecord,
@@ -415,6 +421,11 @@ import {
   getRunAnswer,
   claimRunAnswer,
   settleRunAnswer,
+  getRunInput,
+  claimRunInput,
+  settleRunInput,
+  appendRunItems,
+  listRunItems,
   putAggregateFactCache,
   getWorkDelivery,
   getWorkDeliveryByItem,
@@ -1758,6 +1769,35 @@ export class PostgresAuthorityStore
 
   async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {
     return settleRunAnswer(this.sql, input);
+  }
+
+  async getRunInput(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunInputRequest | null> {
+    return getRunInput(this.sql, orgId, runId, clientRequestId);
+  }
+
+  async claimRunInput(input: ClaimRunInput): Promise<ClaimRunInputResult> {
+    return claimRunInput(this.sql, input);
+  }
+
+  async settleRunInput(input: SettleRunInput): Promise<RunInputRequest | null> {
+    return settleRunInput(this.sql, input);
+  }
+
+  async appendRunItems(input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+  }): Promise<RunItem[]> {
+    return appendRunItems(this.sql, input);
+  }
+
+  async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
+    return listRunItems(this.sql, orgId, runId, after, limit);
   }
 
   async putSearchAnswer(

@@ -6,6 +6,8 @@ import {
   parseFlowConfig,
   recipeFieldsFromFlow,
   sameRunAnswerBody,
+  sameRunInputBody,
+  unseenRunItems,
 } from "@regenic/domain";
 import type {
   Recipe,
@@ -34,6 +36,14 @@ import type {
   RunAnswerRequest,
   RunAnswerStatus,
   SettleRunAnswerInput,
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  RunInputStatus,
+  SettleRunInput,
+  PlannedRunItem,
+  RunItem,
+  RunItemKind,
 } from "@regenic/domain";
 import {
   AGGREGATE_FACT_CACHE_MAX_ROWS,
@@ -3051,6 +3061,97 @@ export async function settleRunAnswer(
   });
 }
 
+interface RunInputRow {
+  org_id: string;
+  run_id: string;
+  client_request_id: string;
+  text: string;
+  status: RunInputStatus;
+  detail: string | null;
+  created_at: unknown;
+  updated_at: unknown;
+}
+
+export async function getRunInput(
+  db: PgSql,
+  orgId: string,
+  runId: string,
+  clientRequestId: string,
+  client?: PoolClient,
+): Promise<RunInputRequest | null> {
+  const row = await db.queryOne<RunInputRow>(
+    `SELECT * FROM run_input_requests
+     WHERE org_id = $1 AND run_id = $2 AND client_request_id = $3`,
+    [orgId, runId, clientRequestId],
+    client,
+  );
+  return row ? toRunInput(row) : null;
+}
+
+export async function claimRunInput(
+  db: PgSql,
+  input: ClaimRunInput,
+): Promise<ClaimRunInputResult> {
+  return db.withTx(async (client) => {
+    const inserted = await db.queryOne<RunInputRow>(`
+      INSERT INTO run_input_requests (
+        org_id, run_id, client_request_id, text, status, detail, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, 'claimed', NULL, $5, $5)
+      ON CONFLICT DO NOTHING
+      RETURNING *
+    `, [
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+      input.text,
+      input.now,
+    ], client);
+    if (inserted) return { outcome: "claimed", request: toRunInput(inserted) };
+    const existing = await getRunInput(db, input.org_id, input.run_id, input.client_request_id, client);
+    if (!existing) throw new Error("run input claim conflicted without a stored request");
+    return sameRunInputBody(existing, input)
+      ? { outcome: "replay", request: existing }
+      : { outcome: "conflict", request: existing };
+  });
+}
+
+export async function settleRunInput(
+  db: PgSql,
+  input: SettleRunInput,
+): Promise<RunInputRequest | null> {
+  return db.withTx(async (client) => {
+    const row = await db.queryOne<RunInputRow>(`
+      UPDATE run_input_requests
+      SET status = $1, detail = $2, updated_at = $3
+      WHERE org_id = $4 AND run_id = $5 AND client_request_id = $6 AND status = 'claimed'
+      RETURNING *
+    `, [
+      input.status,
+      input.detail ?? null,
+      input.now,
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+    ], client);
+    if (row) return toRunInput(row);
+    const current = await getRunInput(db, input.org_id, input.run_id, input.client_request_id, client);
+    return current?.status === input.status ? current : null;
+  });
+}
+
+function toRunInput(row: RunInputRow): RunInputRequest {
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    client_request_id: row.client_request_id,
+    text: row.text,
+    status: row.status,
+    ...(row.detail ? { detail: row.detail } : {}),
+    created_at: toIso(row.created_at),
+    updated_at: toIso(row.updated_at),
+  };
+}
+
 function toRunAnswer(row: RunAnswerRow): RunAnswerRequest {
   const answers = asJson<RunAnswerRequest["answers"]>(row.answers_json);
   return {
@@ -3065,6 +3166,96 @@ function toRunAnswer(row: RunAnswerRow): RunAnswerRequest {
     ...(row.detail ? { detail: row.detail } : {}),
     created_at: toIso(row.created_at),
     updated_at: toIso(row.updated_at),
+  };
+}
+
+interface RunItemRow {
+  org_id: string;
+  run_id: string;
+  seq: number;
+  kind: RunItemKind;
+  body_json: unknown;
+  created_at: unknown;
+}
+
+export async function listRunItems(
+  db: PgSql,
+  orgId: string,
+  runId: string,
+  after: number,
+  limit: number,
+  client?: PoolClient,
+): Promise<RunItem[]> {
+  const rows = await db.query<RunItemRow>(`
+    SELECT * FROM run_items
+    WHERE org_id = $1 AND run_id = $2 AND seq > $3
+    ORDER BY seq
+    LIMIT $4
+  `, [orgId, runId, after, limit], client);
+  return rows.map(toRunItem);
+}
+
+export async function appendRunItems(
+  db: PgSql,
+  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+): Promise<RunItem[]> {
+  if (input.items.length === 0) return [];
+  return db.withTx(async (client) => {
+    const run = await db.queryOne<{ id: string }>(
+      `SELECT id FROM work_runs WHERE org_id = $1 AND id = $2 FOR UPDATE`,
+      [input.org_id, input.run_id],
+      client,
+    );
+    if (!run) return [];
+    const latestRows = await db.query<{ kind: RunItemKind; body_json: unknown }>(`
+      SELECT kind, body_json FROM run_items
+      WHERE org_id = $1 AND run_id = $2
+        AND seq = (
+          SELECT MAX(seq) FROM run_items AS newer
+          WHERE newer.org_id = run_items.org_id
+            AND newer.run_id = run_items.run_id
+            AND newer.kind = run_items.kind
+        )
+    `, [input.org_id, input.run_id], client);
+    const latest: Partial<Record<RunItemKind, Record<string, unknown>>> = {};
+    for (const row of latestRows) {
+      latest[row.kind] = asJson<Record<string, unknown>>(row.body_json);
+    }
+    const fresh = unseenRunItems(latest, input.items);
+    if (fresh.length === 0) return [];
+    const max = await db.queryOne<{ seq: number }>(
+      `SELECT COALESCE(MAX(seq), 0) AS seq FROM run_items WHERE org_id = $1 AND run_id = $2`,
+      [input.org_id, input.run_id],
+      client,
+    );
+    const saved: RunItem[] = [];
+    for (const [index, item] of fresh.entries()) {
+      const seq = Number(max?.seq ?? 0) + index + 1;
+      await db.query(`
+        INSERT INTO run_items (org_id, run_id, seq, kind, body_json, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6)
+      `, [input.org_id, input.run_id, seq, item.kind, jsonb(item.body), input.now], client);
+      saved.push({
+        org_id: input.org_id,
+        run_id: input.run_id,
+        seq,
+        kind: item.kind,
+        body: item.body,
+        created_at: input.now,
+      });
+    }
+    return saved;
+  });
+}
+
+function toRunItem(row: RunItemRow): RunItem {
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    seq: Number(row.seq),
+    kind: row.kind,
+    body: asJson<Record<string, unknown>>(row.body_json),
+    created_at: toIso(row.created_at),
   };
 }
 
