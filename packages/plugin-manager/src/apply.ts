@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { acquireLock, LockHeldError, lockKey } from "./lock";
 import { changedPlugins, pluginRevision, type PluginSnapshot } from "./apply-snapshot";
@@ -94,7 +94,7 @@ export class PluginApplyJournal {
   }
 
   async exclusive<T>(run: () => Promise<T>): Promise<T> {
-    const name = lockKey(this.directory, "apply");
+    const name = lockKey(await realpath(this.directory), "apply");
     let lock;
     try {
       lock = await acquireLock(name, "plugin-apply");

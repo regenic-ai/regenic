@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { mkdtemp, rm, readFile, writeFile } = require('node:fs/promises');
+const { mkdtemp, rm, readFile, symlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
@@ -56,6 +56,23 @@ test('journal instances share a lock across operations on the same directory', a
     });
   });
   assert.ok(await second.initialize());
+});
+
+test('real and symlinked journal directories share the same lock', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const root = await journalDirectory(t);
+  const alias = join(root, 'alias');
+  await symlink(root, alias, 'dir');
+
+  const journal = new PluginApplyJournal(root);
+  const throughAlias = new PluginApplyJournal(alias);
+  const coreId = await journal.initialize();
+  await journal.exclusive(() =>
+    assert.rejects(throughAlias.exclusive(() => assert.fail('lock already held')), {
+      code: 'plugin_apply_busy',
+    }));
+  assert.equal(await throughAlias.initialize(), coreId);
 });
 
 test('snapshot revisions cover enabled, removed, source and staged versions independent of key order', () => {

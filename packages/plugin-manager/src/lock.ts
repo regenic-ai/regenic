@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, rmdir, unlink } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export class LockHeldError extends Error {
@@ -85,21 +84,23 @@ function listen(server: Server, file: string): Promise<void> {
 }
 
 async function reclaimSocket(name: string, file: string): Promise<void> {
-  const guard = `${file}.reclaim`;
+  // SQLite uses an OS-backed file lock. A crashed reclaimer releases it automatically.
+  const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
+  const guard = new DatabaseSync(`${file}.reclaim.sqlite`);
   try {
-    await mkdir(guard, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    throw new LockHeldError(name, "socket recovery");
-  }
+    try {
+      guard.exec("BEGIN IMMEDIATE");
+    } catch (error) {
+      if ((error as { errcode?: number }).errcode !== 5) throw error;
+      throw new LockHeldError(name, "socket recovery");
+    }
 
-  try {
-    // A previous contender may have already removed the stale socket and bound a new one.
+    // The socket may have changed since the initial probe.
     const probe = await probeLock(file);
     if (probe.holder !== null) throw new LockHeldError(name, probe.holder);
     if (probe.stale) await unlink(file);
   } finally {
-    await rmdir(guard);
+    guard.close();
   }
 }
 

@@ -12,14 +12,22 @@ test('concurrent recovery of a killed lock owner preserves the replacement socke
 }, async (t) => {
   const name = `regenic-lock-test-${randomUUID()}`;
   const socket = `/tmp/${name}.sock`;
+  const recoveryFile = `${socket}.reclaim.sqlite`;
   const child = spawn(process.execPath, [
     '-e',
-    'require("node:net").createServer().listen(process.argv[1], () => process.send("ready"))',
+    `
+      const { DatabaseSync } = require('node:sqlite');
+      const database = new DatabaseSync(process.argv[2]);
+      database.exec('BEGIN IMMEDIATE');
+      require('node:net').createServer().listen(process.argv[1], () => process.send('ready'));
+    `,
     socket,
+    recoveryFile,
   ], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
   t.after(async () => {
     child.kill('SIGKILL');
     await rm(socket, { force: true });
+    await rm(recoveryFile, { force: true });
   });
 
   const ready = await Promise.race([
