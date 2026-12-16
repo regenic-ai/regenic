@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { waitForPluginApplication, startPluginApplication } from '../src/renderer/src/plugin-apply-flow.ts';
-import { PluginApplyConnectionError, type PluginApplyOperation } from '../src/shared/plugin-apply.ts';
+import { PluginApplyConnectionError, PluginApplyOutcomeError, type PluginApplyOperation } from '../src/shared/plugin-apply.ts';
 const initial: PluginApplyOperation = { id:'one', core_id:'core',boot_id:'old',revision:'rev',phase:'prepared',deadline:1000,before:{x:1},target:{x:2} };
 
 test('application monitoring survives disconnection and stability checks without replaying mutations',async()=>{
@@ -19,7 +19,13 @@ test('HTTP availability and success from the old boot do not confirm application
 });
 
 test('rollbacks are failures to apply and do not display update success',async()=>{
- await assert.rejects(waitForPluginApplication({operation:initial,now:()=>0,progress:()=>{},read:async()=>({operation:{...initial,phase:'rolled_back',error:'Restored previous version'},coreId:'core',bootId:'new'})}),/Restored previous/);
+ await assert.rejects(waitForPluginApplication({operation:initial,now:()=>0,progress:()=>{},read:async()=>({operation:{...initial,phase:'rolled_back',error:'Restored previous version'},coreId:'core',bootId:'new'})}),(error: unknown)=>{
+  assert.ok(error instanceof PluginApplyOutcomeError);
+  assert.equal(error.operation.phase,'rolled_back');
+  assert.equal(error.operation.id,'one');
+  assert.match(error.message,/Restored previous/);
+  return true;
+ });
 });
 
 test('a reconnect deadline yields an actionable failure, with no replay',async()=>{

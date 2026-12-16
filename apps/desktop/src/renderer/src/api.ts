@@ -1,5 +1,6 @@
 import type { PluginApplyOperation } from "../../shared/plugin-apply";
 import { PluginApplyConnectionError } from "../../shared/plugin-apply";
+import { t } from "../../shared/i18n";
 import type {
   AgentContextRead,
   ConversationPrefView,
@@ -141,13 +142,32 @@ export function isKernelNetworkError(error: unknown): boolean {
   );
 }
 
+class PluginMaintenanceError extends Error {
+  constructor() {
+    super(t("plugins.applyMaintenance"));
+    this.name = "PluginMaintenanceError";
+  }
+}
+
 async function kernelFetch(path: string, init?: RequestInit): Promise<Response> {
   try {
-    return await fetch(`${origin()}${path}`, {
+    const response = await fetch(`${origin()}${path}`, {
       ...init,
       signal: init?.signal ?? AbortSignal.timeout(KERNEL_FETCH_MS),
     });
+    if (response.status === 503) {
+      let code = "";
+      try {
+        const payload = await response.clone().json() as { error?: { code?: string } };
+        code = payload?.error?.code ?? "";
+      } catch {
+        code = "";
+      }
+      if (code === "plugin_maintenance") throw new PluginMaintenanceError();
+    }
+    return response;
   } catch (error) {
+    if (error instanceof PluginMaintenanceError) throw error;
     if (isKernelTimeoutError(error)) {
       const wrapped = new Error(`The kernel is still handling this send at ${origin()}`);
       wrapped.name = "KernelTimeoutError";

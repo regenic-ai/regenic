@@ -1,4 +1,4 @@
-import { PluginApplyConnectionError, type PluginApplyOperation } from "../../shared/plugin-apply.ts";
+import { PluginApplyConnectionError, PluginApplyOutcomeError, type PluginApplyOperation } from "../../shared/plugin-apply.ts";
 
 export type PluginApplyProgress = PluginApplyOperation["phase"] | "reconnecting";
 
@@ -31,7 +31,7 @@ export async function waitForPluginApplication(options: {
         throw new Error("Connected to a different core or plugin operation. Refresh the connection.");
       }
       options.progress(operation.phase);
-      if (operation.phase === "failed" || operation.phase === "rolled_back" || operation.phase === "cancelled") throw new Error(operation.error || "Plugin changes were not applied.");
+      if (operation.phase === "failed" || operation.phase === "rolled_back" || operation.phase === "cancelled") throw new PluginApplyOutcomeError(operation);
       if (operation.phase === "succeeded") {
         if (JSON.stringify(operation.before) !== JSON.stringify(operation.target) && bootId === operation.boot_id) throw new Error("Core has not restarted to apply the requested changes.");
         return operation;
