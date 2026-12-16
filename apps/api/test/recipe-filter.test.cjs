@@ -5,7 +5,7 @@ const { join } = require("node:path");
 const { describe, it } = require("node:test");
 const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
 const { FsBlobStore } = require("@regenic/blob-store");
-const { INGEST_SCHEMA_VERSION, IngestionService, channelRecord } = require("@regenic/domain");
+const { INGEST_SCHEMA_VERSION, IngestionService, WORK_UNATTENDED_RULES, channelRecord } = require("@regenic/domain");
 const { normalizeRecipe } = require("../dist/personal-work-recipe");
 const { PersonalWorkDispatch } = require("../dist/personal-work-dispatch");
 const { PersonalWorkService } = require("../dist/personal-work.service");
@@ -121,6 +121,11 @@ describe("recipe text filters", () => {
       match: { thread_id: "test-chat:room" },
     }, ORG, "now");
     assert.equal(created.hide_on_success, false);
+    assert.equal(created.unattended, true);
+    assert.equal(normalizeRecipe({ unattended: false }, ORG, "later", created).unattended, false);
+    const legacyUnattended = { ...created };
+    delete legacyUnattended.unattended;
+    assert.equal(normalizeRecipe({ name: "Keep unattended" }, ORG, "later", legacyUnattended).unattended, true);
     assert.equal(normalizeRecipe({ name: "Renamed" }, ORG, "later", created).hide_on_success, false);
     assert.equal(normalizeRecipe({ hide_on_success: true }, ORG, "later", created).hide_on_success, true);
 
@@ -131,6 +136,11 @@ describe("recipe text filters", () => {
       name: "Invalid", executor_type: "test",
       match: { thread_id: "test-chat:room" },
       hide_on_success: "yes",
+    }, ORG, "now"), (error) => error.code === "invalid_config");
+    assert.throws(() => normalizeRecipe({
+      name: "Invalid unattended", executor_type: "test",
+      match: { thread_id: "test-chat:room" },
+      unattended: "yes",
     }, ORG, "now"), (error) => error.code === "invalid_config");
   });
 
@@ -945,7 +955,7 @@ describe("recipe text filters", () => {
       assert.equal(result.work_item.head_event_id, eventId);
       assert.equal(result.work_item.status, "running");
       assert.equal(f.starts(), 1);
-      assert.equal(f.taskInstruction(), "Handle this as a trial.");
+      assert.equal(f.taskInstruction(), `Handle this as a trial.\n\n${WORK_UNATTENDED_RULES}`);
     });
   }
 

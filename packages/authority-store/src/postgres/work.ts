@@ -36,6 +36,7 @@ import {
   isWorkTriggerDecision,
   isFinishedWorkTriggerDecision,
   recipeTriggerOf,
+  sameRecipeSnapshot,
   isRecipeTriggerKind,
   pullScheduleColumns,
   pullScheduleFromColumns,
@@ -170,7 +171,7 @@ export async function putRecipeIfUnchanged(
     if (
       input.expected_recipe === null
         ? current !== null
-        : !current || !isDeepStrictEqual(current, input.expected_recipe)
+        : !current || !sameRecipeSnapshot(current, input.expected_recipe)
     ) {
       return { outcome: "conflict" };
     }
@@ -205,7 +206,7 @@ export async function advanceRecipePullSchedule(
       [input.expected_recipe.org_id, input.expected_recipe.id],
       client,
     );
-    if (!row || !isDeepStrictEqual(toRecipe(row), input.expected_recipe)) {
+    if (!row || !sameRecipeSnapshot(toRecipe(row), input.expected_recipe)) {
       return false;
     }
     await db.execute(
@@ -331,8 +332,8 @@ async function writeRecipe(db: PgSql, recipe: Recipe, client?: PoolClient, inser
           can_write_back, include_context, enabled, trigger_kind,
           trigger_interval_ms, trigger_at_minute, trigger_weekdays, trigger_monthdays, trigger_timezone,
           trigger_coalesce, max_concurrent, next_run_at, created_at, updated_at,
-          write_back_thread_id, hide_on_success, flow_json
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+          write_back_thread_id, hide_on_success, unattended, flow_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
         ON CONFLICT (id) DO ${insertOnly ? "NOTHING" : `UPDATE SET
           name = EXCLUDED.name,
           match_json = EXCLUDED.match_json,
@@ -352,6 +353,7 @@ async function writeRecipe(db: PgSql, recipe: Recipe, client?: PoolClient, inser
           max_concurrent = EXCLUDED.max_concurrent,
           next_run_at = EXCLUDED.next_run_at,
           hide_on_success = EXCLUDED.hide_on_success,
+          unattended = EXCLUDED.unattended,
           flow_json = EXCLUDED.flow_json,
           updated_at = EXCLUDED.updated_at`}
       `,
@@ -378,6 +380,7 @@ async function writeRecipe(db: PgSql, recipe: Recipe, client?: PoolClient, inser
         recipe.updated_at,
         recipe.write_back_thread_id ?? null,
         recipe.hide_on_success === true,
+        recipe.unattended !== false,
         jsonb(flowConfigFromRecipe(recipe)),
       ],
       client,
@@ -988,25 +991,31 @@ export async function listBoundPromptThreads(
   orgId: string,
 ): Promise<Array<{ thread_id: string; agent_thread_id: string }>> {
   return db.query<{ thread_id: string; agent_thread_id: string }>(
-    `SELECT thread_id, agent_thread_id FROM (
-       SELECT i.thread_id AS thread_id,
-              r.agent_thread_id AS agent_thread_id,
+    `WITH ranked_items AS (
+       SELECT i.*,
               ROW_NUMBER() OVER (
                 PARTITION BY i.thread_id
-                ORDER BY r.updated_at ASC, r.id DESC
-              ) AS n
-       FROM work_runs r
-       JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
-       WHERE r.org_id = $1
-         AND r.agent_thread_id IS NOT NULL
-         AND r.agent_thread_id <> ''
+                ORDER BY i.created_at DESC, i.id DESC
+              ) AS foreground_rank
+       FROM work_items i
+       WHERE i.org_id = $1
+         AND i.status IN ('open', 'running', 'waiting_human')
          AND (i.recipe_id IS NULL OR i.recipe_id NOT LIKE 'system:%')
-         AND NOT EXISTS (
-           SELECT 1 FROM work_items w
-           WHERE w.org_id = r.org_id AND w.thread_id = r.agent_thread_id
-         )
-     ) ranked
-     WHERE n = 1`,
+     )
+     SELECT i.thread_id, r.agent_thread_id
+     FROM ranked_items i
+     JOIN work_runs r
+       ON r.org_id = i.org_id
+      AND r.work_item_id = i.id
+      AND r.id = i.current_run_id
+     WHERE i.foreground_rank = 1
+       AND r.status IN ('running', 'waiting_human')
+       AND r.agent_thread_id IS NOT NULL
+       AND r.agent_thread_id <> ''
+       AND NOT EXISTS (
+         SELECT 1 FROM work_items w
+         WHERE w.org_id = r.org_id AND w.thread_id = r.agent_thread_id
+       )`,
     [orgId],
   );
 }
@@ -1051,10 +1060,11 @@ async function putWorkRun(
       `
         INSERT INTO work_runs (
           id, org_id, work_item_id, recipe_id, executor_type, external_run_id,
-          agent_thread_id, status, start_state, result_json, checkpoint_json, created_at, updated_at, version,
+          agent_thread_id, status, start_state, result_json, checkpoint_json, prompts_json,
+          created_at, updated_at, version,
           write_back_required, write_back_target_json, trigger_kind, executor_config_json,
-          include_context, completion_policy_version, hide_on_success
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+          include_context, completion_policy_version, hide_on_success, reply_protocol
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
         ON CONFLICT (id) DO UPDATE SET
           recipe_id = EXCLUDED.recipe_id,
           executor_type = EXCLUDED.executor_type,
@@ -1064,6 +1074,7 @@ async function putWorkRun(
           start_state = EXCLUDED.start_state,
           result_json = EXCLUDED.result_json,
           checkpoint_json = EXCLUDED.checkpoint_json,
+          prompts_json = EXCLUDED.prompts_json,
           updated_at = EXCLUDED.updated_at,
           version = ${advanceVersion ? "work_runs.version + 1" : "EXCLUDED.version"}
         WHERE work_runs.org_id = EXCLUDED.org_id
@@ -1077,6 +1088,7 @@ async function putWorkRun(
           AND work_runs.include_context IS NOT DISTINCT FROM EXCLUDED.include_context
           AND work_runs.completion_policy_version IS NOT DISTINCT FROM EXCLUDED.completion_policy_version
           AND work_runs.hide_on_success IS NOT DISTINCT FROM EXCLUDED.hide_on_success
+          AND work_runs.reply_protocol IS NOT DISTINCT FROM EXCLUDED.reply_protocol
           AND (work_runs.status NOT IN ('completed', 'failed', 'cancelled')
             OR work_runs.status = EXCLUDED.status)
           AND (work_runs.status <> 'completed'
@@ -1095,6 +1107,7 @@ async function putWorkRun(
         run.start_state ?? null,
         jsonb(run.result),
         jsonb(run.checkpoint),
+        jsonb(run.prompts?.length ? run.prompts : undefined),
         run.created_at,
         run.updated_at,
         run.version ?? 0,
@@ -1105,6 +1118,7 @@ async function putWorkRun(
         run.include_context ?? null,
         run.completion_policy_version ?? null,
         run.hide_on_success ?? null,
+        run.reply_protocol ?? null,
       ],
       client,
     );
@@ -1993,7 +2007,7 @@ export async function claimWorkRunStart(db: PgSql, input: WorkRunStartClaim): Pr
     if (input.expected_recipe !== undefined && (
       input.expected_recipe.id !== run.recipe_id ||
       input.expected_recipe.org_id !== run.org_id ||
-      !isDeepStrictEqual(toRecipe(recipe), input.expected_recipe)
+      !sameRecipeSnapshot(toRecipe(recipe), input.expected_recipe)
     )) return false;
     const item = await db.queryOne<WorkItemRow>(`
       SELECT * FROM work_items WHERE org_id = $1 AND id = $2
@@ -2609,6 +2623,7 @@ interface RecipeRow {
   write_back_thread_id: string | null;
   include_context: unknown;
   hide_on_success: unknown;
+  unattended: unknown;
   enabled: unknown;
   trigger_kind: string | null;
   trigger_interval_ms: number | null;
@@ -2692,6 +2707,7 @@ interface WorkRunRow {
   start_state: WorkRun["start_state"] | null;
   result_json: unknown;
   checkpoint_json: unknown;
+  prompts_json: unknown;
   version: number | string;
   write_back_required: boolean | null;
   write_back_target_json: unknown;
@@ -2700,6 +2716,7 @@ interface WorkRunRow {
   include_context: boolean | null;
   completion_policy_version: WorkRun["completion_policy_version"] | null;
   hide_on_success: boolean | null;
+  reply_protocol: boolean | null;
   created_at: unknown;
   updated_at: unknown;
 }
@@ -2784,6 +2801,7 @@ function recipeFromColumns(row: RecipeRow): Recipe {
       : {}),
     include_context: asBool(row.include_context),
     hide_on_success: asBool(row.hide_on_success),
+    unattended: row.unattended !== false && row.unattended !== 0,
     enabled: asBool(row.enabled),
     ...(row.max_concurrent && row.max_concurrent > 0
       ? { max_concurrent: row.max_concurrent }
@@ -2834,6 +2852,9 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.checkpoint_json
       ? { checkpoint: asJson<NonNullable<WorkRun["checkpoint"]>>(row.checkpoint_json) }
       : {}),
+    ...(row.prompts_json
+      ? { prompts: asJson<NonNullable<WorkRun["prompts"]>>(row.prompts_json) }
+      : {}),
     version: asNumber(row.version),
     ...(row.write_back_required !== null ? { write_back_required: row.write_back_required } : {}),
     ...(row.write_back_target_json ? { write_back_target: asJson<NonNullable<WorkRun["write_back_target"]>>(row.write_back_target_json) } : {}),
@@ -2844,6 +2865,7 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.include_context !== null ? { include_context: asBool(row.include_context) } : {}),
     ...(row.completion_policy_version !== null ? { completion_policy_version: row.completion_policy_version } : {}),
     ...(row.hide_on_success !== null ? { hide_on_success: asBool(row.hide_on_success) } : {}),
+    ...(row.reply_protocol !== null ? { reply_protocol: asBool(row.reply_protocol) } : {}),
     created_at: toIso(row.created_at),
     updated_at: toIso(row.updated_at),
   };

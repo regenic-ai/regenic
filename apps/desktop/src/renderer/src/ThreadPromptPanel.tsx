@@ -15,22 +15,53 @@ import {
 } from "./thread-prompts";
 import type { PromptAnswerItem, PromptQuestion, ThreadPrompt } from "./types";
 
-export function ThreadPromptPanel({
-  prompts,
-  submitting,
-  error,
-  onAnswer,
-}: {
+export function promptKey(prompt: ThreadPrompt): string {
+  return JSON.stringify([prompt.prompt_run_id, prompt.prompt_id]);
+}
+
+type PromptPanelProps = {
   prompts: ThreadPrompt[];
   submitting: boolean;
   error: string | null;
   onAnswer: (prompt: ThreadPrompt, answers: PromptAnswerItem[]) => Promise<void>;
-}) {
+};
+
+export function ThreadPromptPanel({ prompts, submitting, error, onAnswer }: PromptPanelProps) {
+  const { t } = useLocale();
+  const [selected, setSelected] = useState<string>();
+  const active = prompts.some((prompt) => promptKey(prompt) === selected)
+    ? selected
+    : prompts[0] && promptKey(prompts[0]);
+  return (
+    <>
+      {prompts.length > 1 ? (
+        <label className="prompt-picker">
+          {t("prompt.pending", { count: prompts.length })}
+          <select value={active} disabled={submitting} onChange={(event) => setSelected(event.target.value)}>
+            {prompts.map((prompt) => (
+              <option key={promptKey(prompt)} value={promptKey(prompt)}>
+                {t(prompt.prompt_run_id ? "prompt.runSource" : "prompt.channelSource")} · {prompt.title || prompt.questions[0]?.prompt || t("prompt.answer")}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {prompts.map((prompt) => (
+        <div key={promptKey(prompt)} hidden={promptKey(prompt) !== active}>
+          <PromptCard prompt={prompt} submitting={submitting} error={error} onAnswer={onAnswer} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+function PromptCard({
+  prompt,
+  submitting,
+  error,
+  onAnswer,
+}: Omit<PromptPanelProps, "prompts"> & { prompt: ThreadPrompt }) {
   const { t, locale } = useLocale();
-  const prompt = prompts[0];
-  if (!prompt) {
-    return null;
-  }
   const heading =
     prompt.presentation === "approval"
       ? t("prompt.approval")
@@ -65,9 +96,6 @@ export function ThreadPromptPanel({
               <PromptDetail text={detail} />
             )
           ) : null}
-          {prompts.length > 1 ? (
-            <p className="prompt-count">{t("prompt.of", { count: prompts.length })}</p>
-          ) : null}
         </div>
         <ApprovalPrompt
           prompt={prompt}
@@ -82,7 +110,6 @@ export function ThreadPromptPanel({
   return (
     <ChoicePrompt
       prompt={prompt}
-      promptCount={prompts.length}
       heading={heading}
       title={title}
       detail={detail}
@@ -183,7 +210,6 @@ function ApprovalPrompt({
 
 function ChoicePrompt({
   prompt,
-  promptCount,
   heading,
   title,
   detail,
@@ -195,7 +221,6 @@ function ChoicePrompt({
   onAnswer,
 }: {
   prompt: ThreadPrompt;
-  promptCount: number;
   heading: string;
   title: string | null;
   detail: string | null;
@@ -303,9 +328,6 @@ function ChoicePrompt({
           ) : (
             <PromptDetail text={detail} />
           )
-        ) : null}
-        {promptCount > 1 ? (
-          <p className="prompt-count">{t("prompt.of", { count: promptCount })}</p>
         ) : null}
       </div>
       {prompt.questions.map((question) => {

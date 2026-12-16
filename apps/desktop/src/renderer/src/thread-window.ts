@@ -24,7 +24,7 @@ export function itemRevision(item: InboxViewItem): string {
     item.unread ? "1" : "0"
   }\t${item.can_receipt ? "1" : "0"}\t${item.receipt?.state ?? ""}\t${(
     item.prompts ?? []
-  ).map((prompt) => prompt.prompt_id).join(",")}\t${
+  ).map((prompt) => JSON.stringify([prompt.prompt_run_id, prompt.prompt_id])).join(",")}\t${
     item.forwarded_from?.thread_id ?? ""
   }\t${item.forwarded_to?.thread_id ?? ""}\t${workRevision(item)}`;
 }
@@ -498,7 +498,7 @@ function isNewerIngest(
 }
 
 function promptRevision(item: InboxViewItem): string {
-  return (item.prompts ?? []).map((prompt) => prompt.prompt_id).join(",");
+  return (item.prompts ?? []).map((prompt) => JSON.stringify([prompt.prompt_run_id, prompt.prompt_id])).join(",");
 }
 
 export function workRevision(item: Pick<InboxViewItem, "work">): string {

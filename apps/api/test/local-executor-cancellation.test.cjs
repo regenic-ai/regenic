@@ -5,12 +5,11 @@ const {
   LocalExecutorPluginRegistry,
   MemoryExecutorRegistry,
   MemoryWorkStore,
-  WORK_UNATTENDED_RULES,
   createSessionTaskExecutor,
 } = require("@regenic/domain");
 
 function sessionStdin(instruction, evidence) {
-  return `${instruction}\n\n${WORK_UNATTENDED_RULES}\n\nWORK\n${evidence}`;
+  return `${instruction}\n\nWORK\n${evidence}`;
 }
 const { PersonalExecutorService } = require("../dist/personal-executor.service");
 const { PersonalWorkService } = require("../dist/personal-work.service");
@@ -364,6 +363,7 @@ test("existing session ports honor the host pin with two active installations an
   };
   const input = {
     run_id: "durable-run", recipe, evidence_text: "task",
+    task_instruction: "opaque prompt",
     work_item: { id: "work", thread_id: "managed:input" },
   };
   const pinnedContext = channel.contextFor(pinned);

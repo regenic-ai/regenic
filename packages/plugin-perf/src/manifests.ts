@@ -35,20 +35,28 @@ export async function listBenchInventory(
 ): Promise<BenchPluginInventoryItem[]> {
   const extras: BenchPluginInventoryItem[] = [];
   const entries = await readdir(root, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    try {
-      const text = await readFile(join(root, entry.name, "package.json"), "utf8");
-      const manifest = JSON.parse(text) as { name?: string; regenic?: { protocol?: string } };
-      if (typeof manifest.name !== "string" || !manifest.regenic?.protocol) continue;
-      extras.push({
-        id: manifest.name,
-        origin: "extra",
-        status: "ready",
-        package_name: manifest.name,
-      });
-    } catch {
-      continue;
+  const directories = entries.filter((entry) => entry.isDirectory());
+  // Overlap independent reads while bounding filesystem requests for large inventories.
+  const batchSize = 8;
+  for (let offset = 0; offset < directories.length; offset += batchSize) {
+    const batch = directories.slice(offset, offset + batchSize);
+    const items = await Promise.all(batch.map(async (entry): Promise<BenchPluginInventoryItem | undefined> => {
+      try {
+        const text = await readFile(join(root, entry.name, "package.json"), "utf8");
+        const manifest = JSON.parse(text) as { name?: string; regenic?: { protocol?: string } };
+        if (typeof manifest.name !== "string" || !manifest.regenic?.protocol) return;
+        return {
+          id: manifest.name,
+          origin: "extra",
+          status: "ready",
+          package_name: manifest.name,
+        };
+      } catch {
+        return undefined;
+      }
+    }));
+    for (const item of items) {
+      if (item) extras.push(item);
     }
   }
   const first = Array.from({ length: firstParty }, (_, index) => ({

@@ -1,6 +1,7 @@
 import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  ChannelDriverError,
   ChannelDriverRegistry,
   resolveExecutorCatalog,
   INBOX_LIST_PREF_KEY,
@@ -1131,6 +1132,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       can_write_back: false,
       hide_on_success: false,
       include_context: input.include_context === true,
+      unattended: false,
       ...(input.max_concurrent === undefined
         ? {}
         : { max_concurrent: input.max_concurrent }),
@@ -1468,6 +1470,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         write_back_thread_id: fields.write_back_thread_id ?? null,
         hide_on_success: fields.hide_on_success,
         include_context: fields.include_context,
+        unattended: fields.unattended,
         max_concurrent: fields.max_concurrent ?? null,
         enabled: fields.enabled,
       }, id);
@@ -1873,26 +1876,6 @@ export class PersonalWorkService implements OnModuleDestroy {
     return new Map(rows.map((row) => [row.thread_id, row.agent_thread_id]));
   }
 
-  async promptTargetThread(
-    threadId: string,
-    promptId: string,
-    sourceHasPrompt: boolean,
-  ): Promise<ConversationThread> {
-    const authority = this.runtime.requireHost().get("authority");
-    const orgId = this.runtime.orgId();
-    const item = await authority.getWorkItemByThread(orgId, threadId);
-    const run = item ? await authority.getActiveWorkRun(orgId, item.id) : null;
-    if (run) {
-      this.assertStartConfirmed(run);
-    }
-    if (sourceHasPrompt) {
-      return parseConversationThread(threadId);
-    }
-    const faces = await this.inboxFaces([threadId]);
-    const agentId = faces.get(threadId)?.agent_thread_id;
-    return parseConversationThread(agentId || threadId);
-  }
-
   private assertStartConfirmed(run: WorkRun): void {
     if (workRunNeedsStartConfirmation(run)) {
       throw new PersonalConnectorError(
@@ -1903,16 +1886,33 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
   }
 
-  async afterPrompt(threadId: string, answer?: PromptAnswer): Promise<void> {
+  async afterPrompt(threadId: string, answer?: PromptAnswer, expectedRunId?: string): Promise<void> {
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const item = await host.get("authority").getWorkItemByThread(orgId, threadId);
     if (!item) {
+      if (answer) {
+        throw new PersonalConnectorError(
+          "not_found",
+          "This conversation has no matching prompt",
+          404,
+        );
+      }
       return;
     }
     const run = await host.get("authority").getActiveWorkRun(orgId, item.id);
     if (!run) {
+      if (answer) {
+        throw new PersonalConnectorError(
+          "not_found",
+          "This conversation has no matching prompt",
+          404,
+        );
+      }
       return;
+    }
+    if (expectedRunId && run.id !== expectedRunId) {
+      throw new PersonalConnectorError("execution_observation_conflict", "The active run changed. Refresh the conversation.", 409);
     }
     this.assertStartConfirmed(run);
     const recipe = item.recipe_id
@@ -1920,13 +1920,40 @@ export class PersonalWorkService implements OnModuleDestroy {
       : null;
     const executor = host.get("executors").get(run.executor_type);
     if (!recipe || !executor) {
+      if (answer) {
+        throw new PersonalConnectorError(
+          "unavailable",
+          "This work cannot accept a prompt answer right now",
+          409,
+        );
+      }
       return;
     }
-    const handle = await executor.resume(
-      { run, work_item: item, recipe, answer },
-      this.channel.contextFor(executor),
-    );
-    await this.supervise.applyHandle(item, recipe, run, handle);
+    try {
+      const handle = await executor.resume(
+        { run, work_item: item, recipe, answer },
+        this.channel.contextFor(executor),
+      );
+      await this.supervise.applyHandle(item, recipe, run, handle);
+    } catch (error) {
+      if (answer && error instanceof ChannelDriverError && error.reason === "prompt_expired") {
+        const authority = host.get("authority");
+        const latestItem = await authority.getWorkItem(orgId, item.id);
+        const latestRun = await authority.getActiveWorkRun(orgId, item.id);
+        const submittedPrompt = run.prompts?.find((prompt) => prompt.prompt_id === answer.prompt_id);
+        const currentPrompt = latestRun?.prompts?.find((prompt) => prompt.prompt_id === answer.prompt_id);
+        const externalRunId = latestRun?.external_run_id ?? latestRun?.agent_thread_id;
+        if (latestItem && latestRun?.id === run.id && externalRunId && currentPrompt &&
+          (!submittedPrompt || JSON.stringify(currentPrompt) === JSON.stringify(submittedPrompt))) {
+          await this.supervise.applyHandle(latestItem, recipe, latestRun, {
+            external_run_id: externalRunId,
+            status: latestRun.status,
+            prompts: latestRun.prompts?.filter((prompt) => prompt.prompt_id !== answer.prompt_id),
+          });
+        }
+      }
+      throw error;
+    }
     const latestItem = await host.get("authority").getWorkItem(orgId, item.id);
     const latestRun = await host.get("authority").getActiveWorkRun(orgId, item.id);
     if (

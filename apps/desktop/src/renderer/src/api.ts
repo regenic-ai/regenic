@@ -1388,7 +1388,14 @@ export async function ackConversationAttention(input: {
   return body as ConversationPrefView;
 }
 
+export class ConversationPromptError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 export async function answerConversationPrompt(input: {
+  prompt_run_id?: string | null;
   thread_id: string;
   prompt_id: string;
   answers: PromptAnswerItem[];
@@ -1402,7 +1409,8 @@ export async function answerConversationPrompt(input: {
     | { accepted: true; thread_id: string; prompt_id: string }
     | { error?: { message?: string } };
   if (!response.ok) {
-    throw new Error(
+    throw new ConversationPromptError(
+      response.status,
       "error" in body && body.error?.message
         ? body.error.message
         : `conversation prompt ${response.status}`,
@@ -1687,6 +1695,7 @@ export async function saveRecipe(
     write_back_thread_id?: string | null;
     hide_on_success: boolean;
     include_context: boolean;
+    unattended?: boolean;
     max_concurrent?: number | null;
     enabled: boolean;
   },

@@ -655,6 +655,7 @@ export function RecipesPage({
     write_back_thread_id: next.write_back_thread_id || null,
     hide_on_success: next.hide_on_success,
     include_context: next.include_context,
+    unattended: next.unattended,
     max_concurrent: parseMaxConcurrent(next.max_concurrent),
     enabled: next.enabled,
   });
@@ -773,6 +774,7 @@ export function RecipesPage({
           write_back_thread_id: item.write_back_thread_id ?? null,
           hide_on_success: item.hide_on_success,
           include_context: item.include_context,
+          unattended: item.unattended !== false,
           max_concurrent: item.max_concurrent ?? null,
           enabled: item.enabled,
         });
@@ -1521,6 +1523,18 @@ export function RecipesPage({
                       </SwitchRow>
                     </>
                   )}
+                </RecipeRow>
+                <RecipeRow label={t("recipes.unattendedCheck")} descriptionId="recipe-unattended-hint"
+                  hint={t("recipes.unattendedHint")}>
+                  <SwitchRow
+                    label={t("recipes.unattendedCheck")} descriptionId="recipe-unattended-hint"
+                    checked={draft.unattended}
+                    onChange={(unattended) =>
+                      setDraft((current) => ({ ...current, unattended }))
+                    }
+                  >
+                    {""}
+                  </SwitchRow>
                 </RecipeRow>
                 <MoreOptions
                   key={draft.id ?? "new"}

@@ -192,6 +192,8 @@ import {
   PRE_MERGE_LIFECYCLE_REPAIR_SQL,
   RECIPE_CLOCK_COLUMN_SQL,
   RECIPE_DESTINATION_COLUMN_SQL,
+  RECIPE_UNATTENDED_COLUMN_SQL,
+  RUN_PROMPTS_COLUMN_SQL,
 } from "./migrations";
 import {
   append,
@@ -2433,6 +2435,18 @@ export class SqliteAuthorityStore
           }
         } else if (migration.version === 103) {
           if (!this.columnExists("connector_installations", "plugin_id")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 104) {
+          // A rewound database can retain either column independently.
+          if (!this.columnExists("recipes", "unattended")) {
+            this.database.exec(RECIPE_UNATTENDED_COLUMN_SQL);
+          }
+          if (!this.columnExists("work_runs", "prompts_json")) {
+            this.database.exec(RUN_PROMPTS_COLUMN_SQL);
+          }
+        } else if (migration.version === 105) {
+          if (!this.columnExists("work_runs", "reply_protocol")) {
             this.database.exec(migration.sql);
           }
         } else if (migration.version === 97) {

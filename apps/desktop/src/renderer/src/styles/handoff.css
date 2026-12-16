@@ -185,10 +185,23 @@
 }
 
 .prompt-kicker,
-.prompt-count {
-  margin: 0;
+.prompt-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.prompt-picker select {
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
 }
 
 .prompt-detail-fold {

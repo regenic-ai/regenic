@@ -50,6 +50,8 @@ describe("desktop locale", () => {
     assert.equal(translate("en", "recipes.prompt"), "Prompt");
     assert.equal(translate("zh", "recipes.includeContextCheck"), "带上上下文");
     assert.equal(translate("en", "recipes.includeContextCheck"), "Include conversation context");
+    assert.equal(translate("zh", "recipes.unattendedCheck"), "无人值守完成");
+    assert.equal(translate("en", "recipes.unattendedCheck"), "Finish unattended");
     assert.equal(translate("zh", "recipes.maxConcurrent"), "同时处理");
     assert.equal(translate("en", "recipes.maxConcurrentUnlimited"), "No limit");
     assert.equal(translate("zh", "recipes.triggerPull"), "定时查看");

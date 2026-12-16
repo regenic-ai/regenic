@@ -50,6 +50,10 @@ export interface EngineExecutorView {
   connector_id?: string;
   /** The connector installation that runs this agent's work, pinned or picked automatically. */
   runs_on?: string;
+  capabilities: {
+    prompts: boolean;
+    cancel: boolean;
+  };
   base_url?: string;
   auth_env?: string;
 }
@@ -760,6 +764,7 @@ export class PersonalExecutorService {
             source,
             executor_type: row.id,
             label: row.name,
+            prompts: driver.capabilities(connector).prompts === true,
           })
         : undefined) ??
       createSessionTaskExecutor({ source });
@@ -797,8 +802,11 @@ export class PersonalExecutorService {
     if (pin && !binding) return undefined;
     const driver = binding?.driver;
     const source = driver?.source;
-    const boundAgent = connector && driver
-      ? connectorIsAgent(driver.capabilities(connector))
+    const connectorCapabilities = connector && driver
+      ? driver.capabilities(connector)
+      : undefined;
+    const boundAgent = connectorCapabilities
+      ? connectorIsAgent(connectorCapabilities)
       : false;
     const plugin =
       (connector && driver?.bindExecutor
@@ -814,6 +822,7 @@ export class PersonalExecutorService {
             source,
             executor_type: row.id,
             label: row.name,
+            prompts: connectorCapabilities?.prompts === true,
           })
         : undefined) ??
       createSessionTaskExecutor({ source });
@@ -959,6 +968,11 @@ export class PersonalExecutorService {
     } else {
       detail = "Connector missing";
     }
+    const executor = this.runtime.requireHost().get("executors").get(row.id);
+    const runsOn = connector?.id ??
+      (row.kind === "local_connector" && !pin ? this.defaultCreatableId(connectors) : undefined);
+    const selectedConnector = connectors.find((item) => item.id === runsOn);
+    const capabilities = executor?.capabilities();
     return {
       id: row.id,
       kind: row.kind,
@@ -967,8 +981,13 @@ export class PersonalExecutorService {
       label: row.name,
       detail,
       connector_id: pin || undefined,
-      runs_on: connector?.id ??
-        (row.kind === "local_connector" && !pin ? this.defaultCreatableId(connectors) : undefined),
+      capabilities: {
+        prompts: capabilities?.prompts === true &&
+          (!selectedConnector || this.localBinding(selectedConnector)?.plugin?.catalog().attach !== "absentee" ||
+            this.drivers.get(selectedConnector.connector_type)?.capabilities(selectedConnector).prompts === true),
+        cancel: typeof executor?.cancel === "function",
+      },
+      runs_on: runsOn,
       base_url:
         row.kind === "http"
           ? executorConfigText(row.config, "base_url") || undefined

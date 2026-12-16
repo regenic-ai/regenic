@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutorInstallation, ExecutorStore } from "./executor-installation";
 import { currentJobOnSession } from "./job-control";
+import { sameRecipeSnapshot } from "./recipe-trigger";
 import type {
   Recipe,
   RecipeWrite,
@@ -197,7 +198,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     if (
       input.expected_recipe === null
         ? current !== undefined
-        : !current || !isDeepStrictEqual(current, input.expected_recipe)
+        : !current || !sameRecipeSnapshot(current, input.expected_recipe)
     ) {
       return { outcome: "conflict" };
     }
@@ -218,7 +219,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     updated_at: string;
   }): Promise<boolean> {
     const current = this.recipes.get(input.expected_recipe.id);
-    if (!current || !isDeepStrictEqual(current, input.expected_recipe)) {
+    if (!current || !sameRecipeSnapshot(current, input.expected_recipe)) {
       return false;
     }
     this.recipes.set(current.id, {
@@ -990,7 +991,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       (input.expected_recipe !== undefined &&
         (input.expected_recipe.id !== run.recipe_id ||
           input.expected_recipe.org_id !== run.org_id ||
-          !isDeepStrictEqual(recipe, input.expected_recipe))) ||
+          !sameRecipeSnapshot(recipe, input.expected_recipe))) ||
       (input.visibility_intent_version !== undefined &&
         visibilityVersion !== input.visibility_intent_version) ||
       [...this.deliveries.values()].some((delivery) =>
@@ -1082,28 +1083,27 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
         .filter((item) => item.org_id === orgId)
         .map((item) => item.thread_id),
     );
-    const newest = new Map<string, { thread_id: string; agent_thread_id: string; updated_at: string; id: string }>();
-    for (const run of this.runs.values()) {
-      if (run.org_id !== orgId || !run.agent_thread_id || sources.has(run.agent_thread_id)) continue;
-      const item = this.items.get(run.work_item_id);
-      if (!item || item.org_id !== orgId || item.recipe_id?.startsWith("system:")) continue;
-      const current = newest.get(item.thread_id);
-      const older = !current
-        || run.updated_at < current.updated_at
-        || (run.updated_at === current.updated_at && run.id > current.id);
-      if (older) {
-        newest.set(item.thread_id, {
-          thread_id: item.thread_id,
-          agent_thread_id: run.agent_thread_id,
-          updated_at: run.updated_at,
-          id: run.id,
-        });
+    const visible = [...this.items.values()].filter(
+      (item) => item.org_id === orgId && !item.recipe_id?.startsWith("system:"),
+    );
+    const rows: Array<{ thread_id: string; agent_thread_id: string }> = [];
+    for (const threadId of new Set(visible.map((item) => item.thread_id))) {
+      const item = currentJobOnSession(visible, threadId);
+      if (!item?.current_run_id || !isActiveWorkStatus(item.status)) continue;
+      const run = this.runs.get(item.current_run_id);
+      if (
+        !run ||
+        run.org_id !== orgId ||
+        run.work_item_id !== item.id ||
+        (run.status !== "running" && run.status !== "waiting_human") ||
+        !run.agent_thread_id ||
+        sources.has(run.agent_thread_id)
+      ) {
+        continue;
       }
+      rows.push({ thread_id: threadId, agent_thread_id: run.agent_thread_id });
     }
-    return [...newest.values()].map(({ thread_id, agent_thread_id }) => ({
-      thread_id,
-      agent_thread_id,
-    }));
+    return rows;
   }
 
   async listWorkDeliveries(orgId: string): Promise<WorkDelivery[]> {

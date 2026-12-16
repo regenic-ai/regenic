@@ -36,7 +36,9 @@ import {
   recipeTriggerOf,
   isPushInboxDecision,
   shouldRetryFailedPush,
+  recipeWantsUnattended,
   taskInstructionOf,
+  withUnattendedReplyRules,
   workSubjectFromEvent,
   type ExecutorContext,
   type Recipe,
@@ -1033,6 +1035,7 @@ export class PersonalWorkDispatch {
       write_back_required: writeBackRequired,
       trigger_kind: persistedRunTriggerKind(recipe),
       hide_on_success: recipe.hide_on_success === true,
+      reply_protocol: mode !== "auxiliary" && recipeWantsUnattended(recipe),
       ...(!isSystemRecipeId(recipe.id) && this.completionPolicyVersion?.() === 1
         ? { completion_policy_version: 1 as const } : {}),
       ...(writeBackTarget ? { write_back_target: writeBackTarget } : {}),
@@ -1125,12 +1128,19 @@ export class PersonalWorkDispatch {
     );
     let handle;
     try {
+      const runMode = mode === "auxiliary" ? "interactive" : "unattended";
+      const instruction = taskInstructionOf(frozenRecipe.executor_config);
+      const injectUnattendedRules =
+        run.reply_protocol === true;
       handle = await executor.start(
         {
           run_id: run.id,
+          mode: runMode,
           work_item: runningItem,
           recipe: frozenRecipe,
-          task_instruction: taskInstructionOf(frozenRecipe.executor_config),
+          task_instruction: injectUnattendedRules
+            ? withUnattendedReplyRules(instruction)
+            : instruction,
           evidence_text: appendAttributeChangeEvidence(
             formatWorkEvidence({
               thread_id: item.thread_id,

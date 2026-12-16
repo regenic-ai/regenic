@@ -29,6 +29,7 @@ export interface RecipeInput {
   write_back_thread_id?: string | null;
   hide_on_success?: boolean;
   include_context?: boolean;
+  unattended?: boolean;
   max_concurrent?: number | null;
   enabled?: boolean;
 }
@@ -103,6 +104,16 @@ export function normalizeRecipe(
       400,
     );
   }
+  if (
+    input.unattended !== undefined &&
+    typeof input.unattended !== "boolean"
+  ) {
+    throw new PersonalConnectorError(
+      "invalid_config",
+      "unattended must be a boolean",
+      400,
+    );
+  }
   const writeBackThreadId =
     input.write_back_thread_id === undefined
       ? existing?.write_back_thread_id
@@ -122,6 +133,7 @@ export function normalizeRecipe(
       existing?.hide_on_success ??
       false,
     include_context: input.include_context ?? existing?.include_context ?? pull,
+    unattended: input.unattended ?? existing?.unattended ?? true,
     enabled,
     ...(max_concurrent ? { max_concurrent } : {}),
     ...(pull

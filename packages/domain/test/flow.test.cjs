@@ -35,6 +35,8 @@ describe("flow config", () => {
     assert.equal(fields.executor_config.skill, "ops");
     assert.equal(fields.match.text_contains, " confirm ");
     assert.equal(fields.max_concurrent, 2);
+    assert.equal(fields.unattended, true);
+    assert.equal(parseFlowConfig(flowConfigFromRecipe({ ...recipe, unattended: false })).unattended, false);
     assert.deepEqual(flowConfigFromRecipe({ ...recipe, ...fields, id: recipe.id, org_id: recipe.org_id, name: recipe.name, created_at: recipe.created_at, updated_at: recipe.updated_at }), config);
   });
 

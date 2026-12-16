@@ -86,8 +86,16 @@ export class DshMuxSubscriber {
     }
     const frame = parsed.value;
     if (frame.type === "baseline") {
+      if (isObject(frame.value) && isObject(frame.value.projections)) {
+        for (const [sessionId, projection] of Object.entries(frame.value.projections)) {
+          if (isObject(projection)) this.store.observeQuestionProjection(sessionId, projection.values);
+        }
+      }
       this.live?.notifyReconnect();
     } else if (frame.type === "projection" && typeof frame.sessionId === "string") {
+      this.live?.notify(frame.sessionId);
+    } else if (frame.type === "session/subscribed" && typeof frame.sessionId === "string") {
+      this.store.applyEnvelope("", frame);
       this.live?.notify(frame.sessionId);
     }
     return true;
@@ -117,6 +125,7 @@ export class DshMuxSubscriber {
 
   private scheduleReconnect(): void {
     this.socket = null;
+    this.store.invalidateSnapshots();
     if (this.stopped || this.reconnectTimer) {
       return;
     }

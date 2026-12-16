@@ -31,7 +31,7 @@
 | 接口 | 职责 |
 | --- | --- |
 | `TaskExecutor` | `start` / `resume` / `status`，并声明调用目录 |
-| `ExecutorContext` | 碰渠道只走这里：`spawnSysout` / `writeStdin` / `listPrompts` / `readTranscript` |
+| `ExecutorContext` | 碰渠道只走这里：`spawnSysout` / `writeStdin` / `listPrompts` / `answerPrompt` / `readTranscript` |
 | `ExecutorInstallation` | 引擎页上的一等安装，和连接器并列 |
 
 ```ts
@@ -71,6 +71,23 @@ start/resume/status/cancel 上一致填写该绑定；未固定安装及 HTTP �
 安装停止先排空已准入调用，再调用 `stopInstallation`（上下文含 `reason`、`signal`）。
 不合作的启动调用可能耗尽有界排空时间；此时仍尝试清理，但停止操作会明确失败并保持门禁。
 只有安装停止 hook 接收清理 signal，执行器契约不能中断正在执行的调用。
+
+结构化提问也是执行器能力，不是渠道特例。执行器只有在能列出问题并通过
+`resume({ answer })` 接受回答时才声明 `capabilities().prompts = true`。
+Session 类执行器在 `resume` 中调用 `ExecutorContext.answerPrompt`；HTTP
+执行器把同一份 `PromptAnswer` 交给远端 `/resume`。内核把当前运行的最新未解决问题
+持久化在 `WorkRun.prompts`，并和该运行 Agent 会话的实时问题一起呈现在来源会话。
+回答时，当前运行已保存或其实时会话里的问题交给执行器 `resume`；来源会话自己的问题仍交给该会话的连接器。来源问题提交成功后不恢复当前运行。
+执行器必须真正接到答案后才返回成功；找不到当前运行则拒绝，不把静默跳过当成已提交。
+已结束运行的 Agent 会话不再占用这张对话。
+
+### 问题恢复的边界（PR #498）
+
+当前 `WorkRun.prompts` 保存最近一次观测，尚不能保证重启后持续可答。会话执行器在空缓存时省略问题快照，内核保留已保存的问题。HTTP 可通过显式空数组清除快照。运行进入终态时清除问题。会话问题通过 `prompt_run_id` 标明归属。来源渠道的问题用 `null`，执行问题用运行 ID，提交时使用卡片上的值。同一会话里 ID 相同的问题分别显示。旧请求省略归属且两侧都匹配时返回 409，要求刷新。
+
+DSH 断线后将本地缓存标为未同步。收到同一会话的 `session/subscribed` 且携带可识别的完整 `pending` 列表后，用该列表替换落盘问题，显式空列表表示全部撤回。只收到单条提问时按 ID 合并。控制流基线若明确报告 `userQuestions.active: []`，只清理提问，保留审批。其他缺少完整列表的情况保留原问题。
+
+[个人代理 X2 提案](PERSONAL_AGENT.md#run-questions)定义了问题身份、快照完整性、并发提交和回执核对。执行器需明确区分接受、拒绝和无法确认。DSH 返回 `not-pending` 时会移除实时缓存和对应运行中的过期问题，并向调用方报告答案未被接受。以上扩展尚未成为现行协议。
 
 ## 要求
 

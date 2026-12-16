@@ -194,6 +194,7 @@ export interface ConversationAttentionInput {
 }
 
 export interface ConversationPromptInput {
+  prompt_run_id?: string | null;
   thread_id?: string;
   prompt_id?: string;
   answers?: Array<{ id?: string; selected?: string[]; custom?: string }>;
@@ -1066,20 +1067,20 @@ export class PersonalInboxService implements OnModuleDestroy {
       ),
       this.work.boundPromptThreads(),
     ]);
+    let agentPrompts = new Map<string, ThreadPrompt[]>();
     const agentId = bound.get(threadId);
     if (agentId) {
       try {
-        const extra = await this.drivers.listPromptsForThreads(
+        agentPrompts = await this.drivers.listPromptsForThreads(
           installations,
           [parseConversationThread(agentId)],
           host,
         );
-        mergePromptMap(prompts, extra, threadId, agentId);
       } catch {
         // Bound executor prompts stay optional. The source row still renders.
       }
     }
-    const faces = await this.work.inboxFaces([threadId], prompts);
+    const faces = await this.work.inboxFaces([threadId], agentPrompts);
     const view = decorateInboxItem(
       item,
       body,
@@ -1883,19 +1884,12 @@ export class PersonalInboxService implements OnModuleDestroy {
         return [];
       }
     });
-    if (inboxTier.agent_prompts && agentThreads.length > 0) {
-      const extra = await this.drivers.listPromptsForThreads(
-        installations,
-        agentThreads,
-        host,
-      );
-      for (const [sourceId, agentId] of bound) {
-        mergePromptMap(livePrompts, extra, sourceId, agentId);
-      }
-    }
+    const agentPrompts = inboxTier.agent_prompts && agentThreads.length > 0
+      ? await this.drivers.listPromptsForThreads(installations, agentThreads, host)
+      : new Map<string, ThreadPrompt[]>();
     const faces = await this.work.inboxFaces(
       [...resolved, ...receiptPage.extras].map((row) => row.threadId),
-      livePrompts,
+      agentPrompts,
     );
     const views = [...resolved, ...receiptPage.extras].flatMap(
       ({ item, threadId, body }) => {
@@ -2222,20 +2216,62 @@ export class PersonalInboxService implements OnModuleDestroy {
     const installations = await host
       .get("authority")
       .listInstallations(this.runtime.orgId());
-    const sourcePrompts = await this.drivers.listPrompts(
-      installations,
-      thread,
-      host,
-    );
-    const target = await this.work.promptTargetThread(
-      threadId,
-      promptId,
-      sourcePrompts.some((item) => item.prompt_id === promptId),
-    );
+    const authority = host.get("authority");
+    const orgId = this.runtime.orgId();
+    const workItem = await authority.getWorkItemByThread(orgId, threadId);
+    const workRun = workItem
+      ? await authority.getActiveWorkRun(orgId, workItem.id)
+      : null;
+    const requestedRunId = input.prompt_run_id;
+    if (requestedRunId !== undefined && requestedRunId !== null &&
+      (typeof requestedRunId !== "string" || !requestedRunId.trim())) {
+      throw new PersonalConnectorError("invalid_config", "Invalid prompt run ID", 400);
+    }
+    if (typeof requestedRunId === "string" && requestedRunId !== workRun?.id) {
+      throw new PersonalConnectorError("execution_observation_conflict", "The active run changed. Refresh the conversation.", 409);
+    }
+    let executionOwnsPrompt = workRun?.prompts?.some(
+      (item) => item.prompt_id === promptId,
+    ) ?? false;
+    if (requestedRunId !== null && !executionOwnsPrompt && workRun?.agent_thread_id) {
+      try {
+        const agentPrompts = await this.drivers.listPrompts(
+          installations,
+          parseConversationThread(workRun.agent_thread_id),
+          host,
+        );
+        executionOwnsPrompt = agentPrompts.some(
+          (item) => item.prompt_id === promptId,
+        );
+      } catch {
+        executionOwnsPrompt = false;
+      }
+    }
     try {
+      const sourceOwnsPrompt = typeof requestedRunId !== "string" &&
+        (await this.drivers.listPrompts(installations, thread, host))
+          .some((item) => item.prompt_id === promptId);
+      if (requestedRunId === undefined && sourceOwnsPrompt && executionOwnsPrompt) {
+        throw new PersonalConnectorError("execution_observation_conflict", "Multiple questions match. Refresh the conversation before answering.", 409);
+      }
+      if (requestedRunId !== null && executionOwnsPrompt) {
+        await this.work.afterPrompt(threadId, answer, workRun?.id);
+        return {
+          accepted: true,
+          thread_id: threadId,
+          prompt_id: promptId,
+        };
+      }
+      if (!sourceOwnsPrompt) {
+        throw new PersonalConnectorError(
+          "not_found",
+          "This conversation has no matching prompt",
+          404,
+        );
+      }
       const result = await this.drivers.answerPrompt(
         installations,
-        target,
+        thread,
         answer,
         host,
       );
@@ -2246,7 +2282,6 @@ export class PersonalInboxService implements OnModuleDestroy {
           400,
         );
       }
-      await this.work.afterPrompt(threadId, answer);
       return {
         accepted: true,
         thread_id: threadId,
@@ -2254,6 +2289,9 @@ export class PersonalInboxService implements OnModuleDestroy {
       };
     } catch (error) {
       if (error instanceof ChannelDriverError) {
+        if (error.reason === "prompt_expired") {
+          throw new PersonalConnectorError("prompt_expired", error.message, 410);
+        }
         throw new PersonalConnectorError(
           error.code,
           error.message,
@@ -2289,25 +2327,6 @@ function listFaceText(text: string | undefined): string | undefined {
   return line.length > LIST_FACE_MAX
     ? `${line.slice(0, LIST_FACE_MAX - 1)}…`
     : line;
-}
-
-
-function mergePromptMap(
-  dest: Map<string, ThreadPrompt[]>,
-  extra: ReadonlyMap<string, ThreadPrompt[]>,
-  sourceId: string,
-  agentId: string,
-): void {
-  const added = extra.get(agentId) ?? [];
-  if (added.length === 0) {
-    return;
-  }
-  const current = dest.get(sourceId) ?? [];
-  const seen = new Set(current.map((item) => item.prompt_id));
-  dest.set(sourceId, [
-    ...current,
-    ...added.filter((item) => !seen.has(item.prompt_id)),
-  ]);
 }
 
 

@@ -1149,6 +1149,9 @@ export const en = {
     "On: recent messages from this chat. Agents that can look things up also read further back. Off: only the latest message. Earlier results for this item are included either way.",
   "recipes.includeContextHintPull":
     "A schedule always sends recent messages from each chat and earlier results for that item. Agents that can look things up read further back as needed.",
+  "recipes.unattendedCheck": "Finish unattended",
+  "recipes.unattendedHint":
+    "On: the agent does not ask you or send the chat itself, and finishes with QUIET, REPLY, or HOLD. Off: it can ask questions, and does not have to use that format.",
   "recipes.maxConcurrent": "At once",
   "recipes.maxConcurrentUnlimited": "No limit",
   "recipes.maxConcurrentHint":
@@ -1986,7 +1989,11 @@ export const en = {
   "prompt.approval": "Needs your approval",
   "prompt.plan": "Review the plan",
   "prompt.answer": "Waiting for your answer",
-  "prompt.of": "1 of {count}",
+  "prompt.pending": "{count} pending questions",
+  "prompt.runSource": "Agent task",
+  "prompt.channelSource": "Conversation",
+  "prompt.expired": "This question has expired. Your answer was not accepted.",
+  "prompt.refreshRequired": "This question changed. Review the current question before answering again.",
   "prompt.approve": "Approve",
   "prompt.reject": "Reject",
   "prompt.confirmResult": "Confirm the result",
@@ -3177,6 +3184,9 @@ export const zh: Record<MessageKey, string> = {
     "打开后带上这条会话最近的消息；能自行查阅的 Agent 还会翻看更早的记录。关闭后只留最近这一条。这件事之前的处理结果都会带上。",
   "recipes.includeContextHintPull":
     "按时间跑总会带上每条会话最近的消息和这件事之前的处理结果；能自行查阅的 Agent 还会按需翻看更早的记录。",
+  "recipes.unattendedCheck": "无人值守完成",
+  "recipes.unattendedHint":
+    "勾选后代理不问你、不自己往会话里发消息，只用 QUIET、REPLY 或 HOLD 收尾。关掉后可以提问，也不强制这套格式。",
   "recipes.maxConcurrent": "同时处理",
   "recipes.maxConcurrentUnlimited": "不限制",
   "recipes.maxConcurrentHint": "最多同时处理几条。留空不限制。",
@@ -3994,7 +4004,11 @@ export const zh: Record<MessageKey, string> = {
   "prompt.approval": "需要你确认",
   "prompt.plan": "看看这份计划",
   "prompt.answer": "等你回答",
-  "prompt.of": "1 / {count}",
+  "prompt.pending": "{count} 个待答问题",
+  "prompt.runSource": "Agent 任务",
+  "prompt.channelSource": "来源会话",
+  "prompt.expired": "问题已过期，回答未被接受。",
+  "prompt.refreshRequired": "问题已变化，请查看最新问题后再回答。",
   "prompt.approve": "通过",
   "prompt.reject": "驳回",
   "prompt.confirmResult": "确认结果",

@@ -1,8 +1,6 @@
 import type { ThreadPrompt } from "./attention";
 import { executorLocaleTables } from "./executor-copy";
 import {
-  taskInstructionOf,
-  withUnattendedReplyRules,
   type ExecutorCatalogEntry,
   type ExecutorContext,
   type ExecutorResumeInput,
@@ -76,9 +74,7 @@ export function createHttpTaskExecutor(options: HttpExecutorOptions): TaskExecut
           work_item_id: input.work_item.id,
           thread_id: input.work_item.thread_id,
           recipe_id: input.recipe.id,
-          task_instruction: withUnattendedReplyRules(
-            input.task_instruction ?? taskInstructionOf(input.recipe.executor_config),
-          ),
+          task_instruction: input.task_instruction,
           evidence_text: input.evidence_text,
           ...(input.attribute_change ? { attribute_change: input.attribute_change } : {}),
           executor_config: input.recipe.executor_config,
@@ -262,7 +258,7 @@ function parseHttpPrompts(value: unknown): ThreadPrompt[] | undefined {
       typeof (item as ThreadPrompt).prompt_id === "string" &&
       Array.isArray((item as ThreadPrompt).questions),
   );
-  return prompts.length > 0 ? prompts : undefined;
+  return prompts.length === value.length ? prompts : undefined;
 }
 
 function asRecord(value: unknown): Record<string, JsonValue> {

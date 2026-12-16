@@ -125,6 +125,56 @@ describe("DSH thread prompts", () => {
     mux.stop();
   });
 
+  it("reconciles a session snapshot delivered through the control stream after reconnect", async (t) => {
+    const store = new DshPromptStore();
+    const sockets = [];
+    const notified = [];
+    const mux = new DshMuxSubscriber(
+      { async muxConnection() { return { url: "ws://localhost", cookie: "" }; } },
+      store,
+      async (callbacks) => ({
+        close() {},
+        send(raw) { sockets.push({ ...callbacks, frame: JSON.parse(raw) }); },
+      }),
+      { notify: (id) => notified.push(id), notifyReconnect() {} },
+    );
+    t.after(() => mux.stop());
+    mux.start();
+    const waitForSocket = async (index) => {
+      for (let attempt = 0; attempt < 150 && !sockets[index]; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.ok(sockets[index], "expected the mux to open its control stream");
+      return sockets[index];
+    };
+    const receiveSnapshot = (socket, pending) => {
+      assert.equal(socket.frame.endpoint, "session/control");
+      socket.onMessage(JSON.stringify({
+        type: "item", streamId: socket.frame.streamId,
+        value: { type: "session/subscribed", sessionId: "session", pending },
+      }));
+    };
+    const first = await waitForSocket(0);
+    receiveSnapshot(first, [{
+      type: "question/requested", rpcId: "old",
+      questions: [{ id: "go", question: "Continue?" }],
+    }]);
+    assert.equal(store.snapshot("session").length, 1);
+    first.onClose();
+    assert.equal(store.snapshot("session"), undefined);
+    const reconnected = await waitForSocket(1);
+    reconnected.onMessage(JSON.stringify({
+      type: "item", streamId: reconnected.frame.streamId,
+      value: { type: "baseline", value: { projections: {
+        session: { asOfSeq: 5, values: { userQuestions: { active: [], settled: [] } } },
+      } } },
+    }));
+    assert.deepEqual(store.snapshot("session"), { questions_empty: true });
+    receiveSnapshot(reconnected, []);
+    assert.deepEqual(store.snapshot("session"), []);
+    assert.deepEqual(notified, ["session", "session"]);
+  });
+
   it("replays still-pending mux frames from session/subscribed", () => {
     const store = new DshPromptStore();
     store.applyEnvelope("", {
@@ -141,7 +191,26 @@ describe("DSH thread prompts", () => {
     assert.equal(store.list("sess-2")[0].prompt_id, questionPromptId("rpc-live"));
   });
 
-  it("answers a live prompt through respond and treats not-pending as settled", async () => {
+  it("reconciles questions only after a complete snapshot for the reconnected session", () => {
+    const store = new DshPromptStore();
+    const subscribed = (sessionId, pending) =>
+      store.applyEnvelope("", { type: "session/subscribed", sessionId, pending });
+    subscribed("session", [{
+      type: "question/requested", rpcId: "old",
+      questions: [{ id: "go", question: "Continue?" }],
+    }]);
+    assert.deepEqual(store.snapshot("session").map((prompt) => prompt.prompt_id), ["q:old"]);
+    store.invalidateSnapshots();
+    subscribed("other-session", []);
+    subscribed("session", undefined);
+    assert.equal(store.snapshot("session"), undefined);
+    subscribed("session", [{ type: "unexpected" }]);
+    assert.equal(store.snapshot("session"), undefined);
+    subscribed("session", []);
+    assert.deepEqual(store.snapshot("session"), []);
+  });
+
+  it("removes a stale live question without reporting that the answer was accepted", async () => {
     dropDshPromptStore("dsh-1");
     const store = dshPromptStoreFor("dsh-1");
     store.put("sess-1", {
@@ -150,7 +219,7 @@ describe("DSH thread prompts", () => {
       questions: [{ id: "go", prompt: "Continue?" }],
     });
     const calls = [];
-    const result = await answerDshPrompt(
+    await assert.rejects(answerDshPrompt(
       { id: "dsh-1", config: { transport: "web", base_url: "http://127.0.0.1:3080" } },
       { source: "dsh", target: "sess-1" },
       {
@@ -170,8 +239,7 @@ describe("DSH thread prompts", () => {
           };
         },
       },
-    );
-    assert.equal(result.accepted, true);
+    ), { code: "send_failed", message: /no longer pending/ });
     assert.equal(calls[0].url, "http://127.0.0.1:3080/api/respond");
     assert.equal(calls[0].body.type, "client-response");
     assert.equal(store.list("sess-1").length, 0);
