@@ -61,18 +61,6 @@ export function retainCardChoices(
   }
 }
 
-/** Next send order, after messages already stored and drafts still waiting in this page. */
-export function allocateSeq(
-  bubbles: Array<{ seq?: number | null }>,
-  outgoing: Array<{ seq?: number | null }>,
-): number {
-  const maxOf = (rows: Array<{ seq?: number | null }>) => rows.reduce(
-    (max, row) => Math.max(max, typeof row.seq === "number" ? row.seq : 0),
-    0,
-  );
-  return Math.max(maxOf(bubbles), maxOf(outgoing), 0) + 1;
-}
-
 export function agentPageHtml(): string {
   return `<!doctype html>
 <html lang="zh">
@@ -121,7 +109,6 @@ export function agentPageHtml(): string {
   <script>
     const retainCardChoices = ${retainCardChoices.toString()};
     const validateAnswers = ${validateAnswers.toString()};
-    const allocateSeq = ${allocateSeq.toString()};
     const chat = document.querySelector("#chat");
     const memory = document.querySelector("#memory");
     const executor = document.querySelector("#executor");
@@ -143,76 +130,65 @@ export function agentPageHtml(): string {
     let known = [];
     let outgoing = [];
     let ready = false;
-    let flushing = false;
     document.querySelector("#composer").onsubmit = (event) => {
       event.preventDefault();
       const text = draft.value.trim();
       if (!text || !ready) return;
-      const item = {
+      outgoing.push({
         clientId: crypto.randomUUID(),
         text,
-        seq: allocateSeq(known, outgoing),
         failed: false,
         inflight: false,
-        reassigned: false,
-      };
-      outgoing.push(item);
-      outgoing.sort((left, right) => left.seq - right.seq);
+        acked: false,
+      });
       draft.value = "";
       renderOutgoing();
-      void flush();
+      void deliverQueue();
     };
-    async function flush() {
-      if (flushing) return;
-      flushing = true;
-      try {
-        while (true) {
-          const item = outgoing.find((entry) => !entry.failed);
-          if (!item) break;
-          if (outgoing.some((earlier) => earlier.seq < item.seq && earlier.failed)) break;
-          item.inflight = true;
-          renderOutgoing();
-          await deliver(item);
-          if (item.failed) break;
-        }
-      } finally {
-        flushing = false;
-      }
+    function pendingMessages() {
+      return outgoing.filter((item) => !item.acked);
     }
-    async function deliver(item) {
+    function queueBody() {
+      return JSON.stringify({
+        messages: pendingMessages().map((item) => ({ text: item.text, client_id: item.clientId })),
+      });
+    }
+    async function deliverQueue() {
+      const batch = pendingMessages();
+      if (!batch.length) return;
+      for (const item of batch) item.inflight = true;
+      renderOutgoing();
       try {
         const response = await fetch("/api/messages", {
           method: "POST",
+          keepalive: true,
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text: item.text, client_id: item.clientId, seq: item.seq }),
+          body: JSON.stringify({
+            messages: batch.map((item) => ({ text: item.text, client_id: item.clientId })),
+          }),
         });
-        if (response.status === 400 && !item.reassigned) {
-          const body = await response.json().catch(() => ({}));
-          const message = body.error && body.error.message ? body.error.message : "";
-          if (message.indexOf("顺序") >= 0) {
-            item.reassigned = true;
-            const previous = item.seq;
-            await refresh();
-            const others = outgoing.filter((entry) => entry.clientId !== item.clientId);
-            let next = allocateSeq(known, others);
-            for (const entry of outgoing) {
-              if (entry.seq < previous && entry.clientId !== item.clientId) continue;
-              entry.seq = next;
-              next += 1;
-            }
-            return deliver(item);
-          }
-        }
         if (!response.ok) throw new Error("send failed");
-        item.failed = false;
-        item.inflight = false;
+        for (const item of batch) item.acked = true;
         await refresh();
+        if (pendingMessages().some((item) => !item.failed)) void deliverQueue();
       } catch {
-        item.failed = true;
-        item.inflight = false;
+        for (const item of batch) {
+          if (item.acked) continue;
+          item.failed = true;
+          item.inflight = false;
+        }
         renderOutgoing();
       }
     }
+    window.addEventListener("pagehide", () => {
+      if (!pendingMessages().length) return;
+      fetch("/api/messages", {
+        method: "POST",
+        keepalive: true,
+        headers: { "content-type": "application/json" },
+        body: queueBody(),
+      });
+    });
     function renderOutgoing() {
       for (const node of chat.querySelectorAll("[data-outgoing]")) node.remove();
       for (const item of outgoing) {
@@ -230,15 +206,14 @@ export function agentPageHtml(): string {
           retry.textContent = "没有发出去，重试";
           retry.onclick = () => {
             item.failed = false;
-            item.reassigned = false;
             renderOutgoing();
-            void flush();
+            void deliverQueue();
           };
           node.appendChild(retry);
         } else {
           const note = document.createElement("span");
           note.className = "note";
-          note.textContent = item.inflight ? "正在发送" : "等前一条发出去";
+          note.textContent = item.inflight ? "正在发送" : "正在交给应用";
           node.appendChild(note);
         }
         chat.appendChild(node);
@@ -338,7 +313,7 @@ export function agentPageHtml(): string {
         ? '<div class="note">' + escapeText(card.payload.notice) + "</div>"
         : "";
       if (card.status !== "open" && card.status !== "failed") {
-        const openThread = card.type === "send" && card.status === "checking"
+        const openThread = card.type === "send" && card.status === "checking" && card.payload && card.payload.review
           ? ' <button class="quiet" data-act="thread" type="button">查看原会话</button>'
           : "";
         return "<div>" + escapeText(statusLabel(card)) + "</div>" + notice + openThread;
@@ -376,7 +351,7 @@ export function agentPageHtml(): string {
         if (card.status === "done") return "已发送";
         if (card.status === "cancelled") return "已取消";
         if (card.status === "submitting") return "正在发送";
-        if (card.status === "checking") return "结果还没确认";
+        if (card.status === "checking") return card.payload && card.payload.review ? "结果还没确认" : "正在重试";
         return card.status;
       }
       const labels = {

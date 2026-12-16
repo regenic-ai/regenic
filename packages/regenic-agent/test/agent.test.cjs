@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { existsSync } = require("node:fs");
 const { mkdtemp, readFile, readdir, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -248,15 +250,15 @@ describe("personal agent", () => {
     assert.equal(page.includes("localStorage"), false);
     assert.match(page, /if \(!text \|\| !ready\) return/);
     assert.match(page, /sendButton\.disabled = false/);
-    assert.match(composer, /outgoing\.push\(item\)/);
-    assert.match(composer, /reassigned/);
-    assert.match(composer, /void flush\(\)/);
-    assert.equal(composer.includes("void deliver"), false);
+    assert.match(composer, /outgoing\.push\(\{/);
+    assert.match(composer, /void deliverQueue\(\)/);
+    assert.match(page, /pagehide/);
+    assert.match(page, /keepalive: true/);
+    assert.equal(composer.includes("reassigned"), false);
     assert.equal(composer.includes("sending"), false);
     assert.match(composer, /client_id: item\.clientId/);
-    assert.match(composer, /seq: item\.seq/);
+    assert.equal(composer.includes("seq:"), false);
     assert.match(page, /没有发出去，重试/);
-    assert.match(page, /等前一条发出去/);
     assert.match(page, /正在发送/);
     assert.match(page, /结果还没确认/);
     assert.match(page, /查看原会话/);
@@ -805,8 +807,8 @@ describe("personal agent", () => {
     }
   });
 
-  it("gives a taken sequence a later number instead of keeping the conflict", async () => {
-    const { agent } = await openAgent();
+  it("stores a whole queue in order and continues it without a missing sequence", async () => {
+    const { agent, kernel } = await openAgent();
     const server = await startAgentServer({ agent, pageSecret: "page-secret", port: 0, pollMs: 60_000 });
     const headers = {
       "content-type": "application/json",
@@ -816,70 +818,202 @@ describe("personal agent", () => {
       const first = await fetch(`${server.url}/api/messages`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ text: "已有", client_id: "old", seq: 1 }),
+        body: JSON.stringify({ text: "已有", client_id: "old" }),
       });
       assert.equal(first.status, 201);
-      const conflict = await fetch(`${server.url}/api/messages`, {
+      const queued = await fetch(`${server.url}/api/messages`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ text: "新的", client_id: "new", seq: 1 }),
+        body: JSON.stringify({
+          messages: [
+            { text: "已有", client_id: "old" },
+            { text: "第二条", client_id: "b" },
+            { text: "第三条", client_id: "c" },
+          ],
+        }),
       });
-      assert.equal(conflict.status, 400);
-      assert.match((await conflict.json()).error.message, /顺序/);
-      const retry = await fetch(`${server.url}/api/messages`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ text: "新的", client_id: "new" }),
-      });
-      assert.equal(retry.status, 201);
-      const saved = await retry.json();
+      assert.equal(queued.status, 201);
+      const saved = await queued.json();
       const users = saved.bubbles.filter((bubble) => bubble.role === "user");
-      assert.deepEqual(users.map((bubble) => bubble.body), ["已有", "新的"]);
-      assert.equal(users.find((bubble) => bubble.client_id === "new").seq, 2);
+      assert.deepEqual(users.map((bubble) => [bubble.body, bubble.seq]), [
+        ["已有", 1],
+        ["第二条", 2],
+        ["第三条", 3],
+      ]);
+      assert.equal(users.some((bubble) => bubble.note === "等更早发出的消息"), false);
+      await agent.poll();
+      assert.match(kernel.starts[0].task, /已有/);
+      kernel.complete(kernel.starts[0].returned.run_id, "SAY\n好");
+      await agent.poll();
+      assert.match(kernel.starts[1].task, /第二条/);
+      kernel.complete(kernel.starts[1].returned.run_id, "SAY\n好");
+      await agent.poll();
+      assert.match(kernel.starts[2].task, /第三条/);
     } finally {
       await server.close();
       agent.close();
     }
   });
 
-  it("starts the earlier message when its request arrives second", async () => {
-    const { agent, kernel } = await openAgent();
-    const server = await startAgentServer({ agent, pageSecret: "page-secret", port: 0, pollMs: 60_000 });
-    const headers = {
-      "content-type": "application/json",
-      "x-regenic-page-secret": "page-secret",
-    };
+  it("keeps the second message when the page leaves before the first submit returns", async () => {
+    const { createServer } = require("node:http");
+    const { agentPageHtml } = require("../dist/page");
+    const stored = [];
+    const pageServer = createServer((req, res) => {
+      if (req.method === "GET" && (req.url === "/" || req.url === "")) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(agentPageHtml());
+        return;
+      }
+      if (req.method === "GET" && req.url === "/api/state") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          executor_id: null,
+          executors: [],
+          bubbles: stored.map((item, index) => ({
+            id: item.client_id,
+            role: "user",
+            kind: "text",
+            body: item.text,
+            client_id: item.client_id,
+            seq: index + 1,
+            task_id: null,
+            turn_state: "pending",
+            note: null,
+          })),
+          tasks: [],
+          cards: [],
+          memory: { about: "", rules: "", log: "" },
+        }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/api/messages") {
+        const chunks = [];
+        req.on("data", (chunk) => chunks.push(chunk));
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+          const messages = Array.isArray(parsed.messages) ? parsed.messages : [parsed];
+          for (const item of messages) {
+            if (!stored.some((saved) => saved.client_id === item.client_id)) stored.push(item);
+          }
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+    const pagePort = pageServer.address().port;
+    const chrome = await openChrome(`http://127.0.0.1:${pagePort}/`);
     try {
-      const later = await fetch(`${server.url}/api/messages`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ text: "后写的", client_id: "b", seq: 2 }),
-      });
-      assert.equal(later.status, 201);
-      await agent.poll();
-      assert.equal(kernel.starts.length, 0);
-      assert.equal(agent.snapshot().bubbles.find((bubble) => bubble.client_id === "b").note, "等更早发出的消息");
-      const earlier = await fetch(`${server.url}/api/messages`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ text: "先写的", client_id: "a", seq: 1 }),
-      });
-      assert.equal(earlier.status, 201);
-      const saved = await earlier.json();
-      assert.deepEqual(
-        saved.bubbles.filter((bubble) => bubble.role === "user").map((bubble) => bubble.body),
-        ["先写的", "后写的"],
-      );
-      await agent.poll();
-      assert.equal(kernel.starts.length, 1);
-      assert.match(kernel.starts[0].task, /先写的/);
-      kernel.complete(kernel.starts[0].returned.run_id, "SAY\n好");
-      await agent.poll();
-      assert.equal(kernel.starts.length, 2);
-      assert.match(kernel.starts[1].task, /后写的/);
+      await chrome.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const wait = () => {
+          const send = document.querySelector("#send");
+          if (send && !send.disabled) resolve("ready");
+          else if (Date.now() - started > 8000) reject(new Error("send stayed disabled"));
+          else setTimeout(wait, 20);
+        };
+        wait();
+      })`);
+      await chrome.evaluate(`(() => {
+        const draft = document.querySelector("#draft");
+        const form = document.querySelector("#composer");
+        draft.value = "第一条";
+        form.requestSubmit();
+        draft.value = "第二条";
+        form.requestSubmit();
+        return document.querySelector("#chat").innerText;
+      })()`);
+      for (let i = 0; i < 50 && stored.length < 2; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.deepEqual(stored.map((item) => item.text), ["第一条", "第二条"]);
+      await chrome.navigate("about:blank");
     } finally {
-      await server.close();
-      agent.close();
+      await chrome.close();
+      pageServer.closeAllConnections();
+      await new Promise((resolve, reject) => pageServer.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("sends a failed message again when the page leaves", async () => {
+    const { createServer } = require("node:http");
+    const { agentPageHtml } = require("../dist/page");
+    const requests = [];
+    const pageServer = createServer((req, res) => {
+      if (req.method === "GET" && (req.url === "/" || req.url === "")) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(agentPageHtml());
+        return;
+      }
+      if (req.method === "GET" && req.url === "/api/state") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          executor_id: null,
+          executors: [],
+          bubbles: [],
+          tasks: [],
+          cards: [],
+          memory: { about: "", rules: "", log: "" },
+        }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/api/messages") {
+        const chunks = [];
+        req.on("data", (chunk) => chunks.push(chunk));
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+          const messages = Array.isArray(parsed.messages) ? parsed.messages : [parsed];
+          requests.push(messages.map((item) => item.text));
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end("{}");
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+    const pagePort = pageServer.address().port;
+    const chrome = await openChrome(`http://127.0.0.1:${pagePort}/`);
+    try {
+      await chrome.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const wait = () => {
+          const send = document.querySelector("#send");
+          if (send && !send.disabled) resolve("ready");
+          else if (Date.now() - started > 8000) reject(new Error("send stayed disabled"));
+          else setTimeout(wait, 20);
+        };
+        wait();
+      })`);
+      await chrome.evaluate(`(() => {
+        const draft = document.querySelector("#draft");
+        draft.value = "还没发出去";
+        document.querySelector("#composer").requestSubmit();
+        return "sent";
+      })()`);
+      await chrome.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const wait = () => {
+          const retry = [...document.querySelectorAll("button")].some((button) => button.textContent === "没有发出去，重试");
+          if (retry) resolve("retry");
+          else if (Date.now() - started > 8000) reject(new Error(document.body.innerText));
+          else setTimeout(wait, 20);
+        };
+        wait();
+      })`);
+      assert.deepEqual(requests, [["还没发出去"]]);
+      await chrome.navigate("about:blank");
+      for (let i = 0; i < 50 && requests.length < 2; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.deepEqual(requests[1], ["还没发出去"]);
+    } finally {
+      await chrome.close();
+      pageServer.closeAllConnections();
+      await new Promise((resolve, reject) => pageServer.close((error) => error ? reject(error) : resolve()));
     }
   });
 
@@ -996,9 +1130,11 @@ describe("personal agent", () => {
       await agent.confirmSend(send.id);
       const card = agent.snapshot().cards.find((item) => item.id === send.id);
       assert.equal(card.status, "checking");
+      assert.equal(card.payload.review, true);
       assert.match(card.payload.notice, /结果还没确认/);
       assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.body.includes("发送失败")), false);
       await agent.cancelSend(send.id);
+      await agent.poll();
       assert.equal(agent.snapshot().cards.find((item) => item.id === send.id).status, "checking");
       assert.equal(kernel.replies.length, 0);
     } finally {
@@ -1204,6 +1340,94 @@ describe("kernel http client", () => {
     }
   });
 });
+
+function chromeBinary() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/chromium",
+  ].filter(Boolean);
+  const found = candidates.find((item) => existsSync(item));
+  if (!found) throw new Error("需要本机 Chrome 才能验证页面关闭前的发送");
+  return found;
+}
+
+async function openChrome(url) {
+  const { createServer } = require("node:http");
+  const port = await new Promise((resolve) => {
+    const probe = createServer();
+    probe.listen(0, "127.0.0.1", () => {
+      const value = probe.address().port;
+      probe.close(() => resolve(value));
+    });
+  });
+  const profile = await mkdtemp(join(tmpdir(), "regenic-page-"));
+  const child = spawn(chromeBinary(), [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--remote-allow-origins=*",
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${profile}`,
+    "about:blank",
+  ], { stdio: "ignore" });
+  let page = null;
+  for (let i = 0; i < 50 && !page; i += 1) {
+    try {
+      const list = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
+      page = list.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  if (!page) {
+    child.kill("SIGKILL");
+    throw new Error("Chrome 调试端口没有起来");
+  }
+  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  let next = 0;
+  const pending = new Map();
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    const waiter = pending.get(message.id);
+    if (!waiter) return;
+    pending.delete(message.id);
+    waiter(message);
+  });
+  const send = (method, params = {}) => new Promise((resolve) => {
+    const id = next + 1;
+    next = id;
+    pending.set(id, resolve);
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  await send("Page.enable");
+  await send("Page.navigate", { url });
+  return {
+    async evaluate(expression) {
+      const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+      if (result.result && result.result.exceptionDetails) {
+        throw new Error(JSON.stringify(result.result.exceptionDetails));
+      }
+      return result.result && result.result.result ? result.result.result.value : undefined;
+    },
+    async navigate(target) {
+      await send("Page.navigate", { url: target });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    },
+    async close() {
+      socket.close();
+      child.kill("SIGKILL");
+    },
+  };
+}
 
 function holdKernel(kernel, name) {
   let release = () => {};

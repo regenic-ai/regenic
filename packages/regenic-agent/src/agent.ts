@@ -87,27 +87,30 @@ export class PersonalAgent {
     await this.poll();
   }
 
-  /** Store the message and return. The turn is scheduled after the caller is released. */
-  async acceptMessage(text: string, clientId: string, seq?: number | null): Promise<void> {
-    const body = text.trim();
-    if (!body) throw new AgentError("消息是空的");
-    if (seq != null && (!Number.isInteger(seq) || seq < 1 || seq > 1_000_000)) {
-      throw new AgentError("消息顺序无效");
-    }
+  /** Store every message, in order, and return. Turns are scheduled after the caller is released. */
+  async acceptMessages(entries: Array<{ text: string; clientId: string }>): Promise<void> {
+    const items = entries.flatMap((item) => {
+      const text = item.text.trim();
+      const clientId = item.clientId.trim();
+      return text && clientId ? [{ text, clientId }] : [];
+    });
+    if (items.length === 0) throw new AgentError("消息是空的");
     await this.enqueue(async () => {
-      if (this.store.bubbleByClient(clientId)) return;
-      const assigned = seq ?? this.nextUserSeq();
-      if (this.store.bubbles().some((item) => item.seq === assigned)) {
-        throw new AgentError("这个顺序已经有消息了");
+      for (const item of items) {
+        if (this.store.bubbleByClient(item.clientId)) continue;
+        this.store.insertBubble(this.userBubble(item.text, item.clientId, this.nextUserSeq()));
+        this.followUp = true;
       }
-      this.store.insertBubble(this.userBubble(body, clientId, assigned));
-      this.followUp = true;
     });
     this.kick();
   }
 
-  async postMessage(text: string, clientId: string, seq?: number | null): Promise<void> {
-    await this.acceptMessage(text, clientId, seq);
+  async acceptMessage(text: string, clientId: string): Promise<void> {
+    await this.acceptMessages([{ text, clientId }]);
+  }
+
+  async postMessage(text: string, clientId: string): Promise<void> {
+    await this.acceptMessage(text, clientId);
     await this.poll();
   }
 
@@ -759,6 +762,7 @@ export class PersonalAgent {
     for (const card of this.store.cards()) {
       if (card.type !== "send") continue;
       if (card.status !== "submitting" && card.status !== "checking") continue;
+      if (this.sendAwaitingReview(card)) continue;
       await this.deliverSend(card.id);
     }
   }
@@ -768,6 +772,7 @@ export class PersonalAgent {
     const card = this.store.card(cardId);
     if (!card || card.type !== "send") return;
     if (card.status !== "submitting" && card.status !== "checking") return;
+    if (this.sendAwaitingReview(card)) return;
     const payload = JSON.parse(card.payload) as { thread_id?: string; text?: string };
     if (!payload.thread_id || !payload.text) throw new AgentError("发送草稿不完整");
     const requestId = card.client_request_id ?? `send-${card.id}`;
@@ -798,17 +803,23 @@ export class PersonalAgent {
     if (!current || current.status === "done" || current.status === "cancelled") return;
     if (error instanceof KernelRequestError && UNCONFIRMED_SEND.has(error.code)) {
       this.store.updateCard(cardId, { status: "checking" });
-      this.savePayload(cardId, { notice: SEND_UNCONFIRMED_NOTE });
+      this.savePayload(cardId, { notice: SEND_UNCONFIRMED_NOTE, review: true });
       return;
     }
     if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
       this.store.updateCard(cardId, { status: "failed" });
-      this.savePayload(cardId, { notice: null });
+      this.savePayload(cardId, { notice: null, review: false });
       this.system("text", `发送失败：${error.message || "发送没有被接受"}`);
       return;
     }
     this.store.updateCard(cardId, { status: "checking" });
-    this.savePayload(cardId, { notice: SEND_UNCONFIRMED_NOTE });
+    this.savePayload(cardId, { notice: "发送结果还没确认，正在重试", review: false });
+  }
+
+  /** The channel already said this attempt cannot be settled by sending it again. */
+  private sendAwaitingReview(card: CardRecord): boolean {
+    const payload = JSON.parse(card.payload) as { review?: boolean };
+    return payload.review === true;
   }
 
   private nextUserSeq(): number {

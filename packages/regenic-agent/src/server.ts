@@ -63,7 +63,7 @@ async function handle(
     const body = request.method === "POST" ? await readJson(request) : {};
     const card = url.pathname.match(/^\/api\/cards\/([^/]+)\/(answer|confirm|cancel)$/);
     if (request.method === "POST" && url.pathname === "/api/messages") {
-      await agent.acceptMessage(stringField(body.text), stringField(body.client_id), sequenceField(body.seq));
+      await agent.acceptMessages(messageList(body));
       send(response, 201, agent.snapshot());
       return;
     }
@@ -127,11 +127,14 @@ function stringField(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function sequenceField(value: unknown): number | null {
-  if (value == null || value === "") return null;
-  const seq = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
-  if (!Number.isInteger(seq) || seq < 1 || seq > 1_000_000) throw new AgentError("消息顺序无效");
-  return seq;
+function messageList(body: Record<string, unknown>): Array<{ text: string; clientId: string }> {
+  if (Array.isArray(body.messages)) {
+    return body.messages.flatMap((item) => {
+      const record = item && typeof item === "object" ? item as Record<string, unknown> : {};
+      return [{ text: stringField(record.text), clientId: stringField(record.client_id) }];
+    });
+  }
+  return [{ text: stringField(body.text), clientId: stringField(body.client_id) }];
 }
 
 function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
