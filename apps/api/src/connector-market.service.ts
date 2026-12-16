@@ -73,11 +73,25 @@ interface LocalOfficial {
   plugins: Map<string, unknown>;
 }
 
+/** The catalog document and the refresh state that belongs to it. */
+export interface IndexDocumentRead {
+  document: unknown;
+  refreshing: boolean;
+  freshness: MarketFreshness;
+  staleIds: string[];
+}
+
+interface OfficialJobResult {
+  document: unknown;
+  freshness: MarketFreshness;
+  staleIds: string[];
+}
+
 @Injectable()
 export class ConnectorMarketService {
   private cache: CacheEntry | undefined;
   private fetchedUrl: string | null = null;
-  private officialJob: Promise<unknown> | null = null;
+  private officialJob: Promise<OfficialJobResult> | null = null;
   freshness: MarketFreshness = "live";
   staleIds: string[] = [];
   /** True while a list read returned local data and npm is still in flight. */
@@ -94,12 +108,12 @@ export class ConnectorMarketService {
       return { configured: false, title: null, connectors: [] };
     }
     try {
-      const document = await this.readIndexDocument(refresh, env, fetchImpl, wait);
-      const index = parseMarketIndex(document);
+      const read = await this.readIndexDocument(refresh, env, fetchImpl, wait);
+      const index = parseMarketIndex(read.document);
       if (this.fetchedUrl) {
         this.cache = {
           url: this.fetchedUrl,
-          document,
+          document: read.document,
           expiresAt: Date.now() + CACHE_TTL_MS,
         };
         this.fetchedUrl = null;
@@ -108,8 +122,8 @@ export class ConnectorMarketService {
         configured: true,
         title: index.title,
         connectors: index.connectors,
-        freshness: this.freshness,
-        stale_ids: this.staleIds,
+        freshness: read.freshness,
+        stale_ids: read.staleIds,
       };
     } catch (error) {
       this.fetchedUrl = null;
@@ -133,11 +147,12 @@ export class ConnectorMarketService {
     env: NodeJS.ProcessEnv = process.env,
     fetchImpl: typeof fetch = fetch,
     wait = false,
-  ): Promise<unknown> {
+  ): Promise<IndexDocumentRead> {
     const configuredUrl = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim();
     if (configuredUrl) {
       this.refreshing = false;
-      return this.readConfiguredIndex(refresh, configuredUrl, fetchImpl);
+      const document = await this.readConfiguredIndex(refresh, configuredUrl, fetchImpl);
+      return { document, refreshing: false, freshness: this.freshness, staleIds: [...this.staleIds] };
     }
     return this.readOfficialIndex(refresh, env, fetchImpl, wait);
   }
@@ -220,16 +235,26 @@ export class ConnectorMarketService {
     env: NodeJS.ProcessEnv,
     fetchImpl: typeof fetch,
     wait: boolean,
-  ): Promise<unknown> {
-    if (!refresh && this.freshOfficial()) return this.cachedOfficial();
+  ): Promise<IndexDocumentRead> {
+    if (!refresh && this.freshOfficial()) {
+      return { document: this.cachedOfficial(), refreshing: false, freshness: this.freshness, staleIds: [...this.staleIds] };
+    }
     const local = refresh ? null : await this.localOfficial(env);
     const job = this.startOfficialJob(env, fetchImpl);
-    if (refresh || wait || !local) return job;
+    if (refresh || wait || !local) {
+      const settled = await job;
+      return { ...settled, refreshing: false };
+    }
     this.freshness = local.freshness;
     this.staleIds = local.staleIds;
     this.refreshing = true;
     this.fetchedUrl = null;
-    return local.document;
+    return {
+      document: local.document,
+      refreshing: true,
+      freshness: local.freshness,
+      staleIds: [...local.staleIds],
+    };
   }
 
   private freshOfficial(): boolean {
@@ -244,7 +269,7 @@ export class ConnectorMarketService {
     return this.cache?.document;
   }
 
-  private startOfficialJob(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<unknown> {
+  private startOfficialJob(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<OfficialJobResult> {
     if (this.officialJob) return this.officialJob;
     const job = this.runOfficialJob(env, fetchImpl).finally(() => {
       if (this.officialJob === job) this.officialJob = null;
@@ -254,7 +279,7 @@ export class ConnectorMarketService {
     return job;
   }
 
-  private async runOfficialJob(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<unknown> {
+  private async runOfficialJob(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<OfficialJobResult> {
     const marketDir = officialMarketDirectory(env);
     const seed = await readOfficialSeed(marketDir);
     const local = await this.localOfficial(env);
@@ -285,7 +310,7 @@ export class ConnectorMarketService {
           console.warn("regenic connector market: did not save the catalog", error);
         });
       }
-      return assembled.document;
+      return { document: assembled.document, freshness: assembled.freshness, staleIds: assembled.staleIds };
     } catch (error) {
       console.warn("regenic connector market: npm catalog refresh failed", error);
       const disk = this.cache?.url === OFFICIAL_CACHE_KEY ? null : await readOfficialDisk(env);
@@ -308,7 +333,7 @@ export class ConnectorMarketService {
       this.freshness = fallback.freshness;
       this.staleIds = fallback.staleIds;
       this.fetchedUrl = null;
-      return fallback.document;
+      return { document: fallback.document, freshness: fallback.freshness, staleIds: fallback.staleIds };
     }
   }
 

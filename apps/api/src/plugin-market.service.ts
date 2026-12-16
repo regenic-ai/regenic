@@ -174,11 +174,14 @@ export class PluginMarketService {
     }
     let officialFreshness: MarketFreshness | undefined;
     let officialStaleIds: string[] | undefined;
+    let officialRefreshing = false;
     if (env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() !== "off") {
       try {
-        const document = await this.npmMarket.readIndexDocument(refresh, env, fetch, wait);
-        officialFreshness = this.npmMarket.freshness;
-        officialStaleIds = this.npmMarket.staleIds;
+        const read = await this.npmMarket.readIndexDocument(refresh, env, fetch, wait);
+        const document = read.document;
+        officialFreshness = read.freshness;
+        officialStaleIds = read.staleIds;
+        officialRefreshing = read.refreshing;
         const source: CatalogSource = {
           id: "official",
           label: catalogTitle(document) ?? "npm",
@@ -218,7 +221,7 @@ export class PluginMarketService {
       plugins,
       sources,
       ...(officialFreshness ? { freshness: officialFreshness, stale_ids: officialStaleIds ?? [] } : {}),
-      refreshing: this.npmMarket.refreshing === true,
+      refreshing: officialRefreshing,
     };
   }
 

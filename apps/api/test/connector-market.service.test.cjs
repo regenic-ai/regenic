@@ -230,7 +230,7 @@ describe("ConnectorMarketService", () => {
     };
     packument.time["0.1.0"] = "2026-01-01T00:00:00.000Z";
     try {
-      const document = await service.readIndexDocument(true, { REGENIC_REPO_ROOT: root }, async () => jsonResponse(packument));
+      const document = (await service.readIndexDocument(true, { REGENIC_REPO_ROOT: root }, async () => jsonResponse(packument))).document;
       const { officialPluginCatalog, currentMarketRelease } = require("../dist/plugin-market.service");
       const catalog = officialPluginCatalog(document, { id: "official", label: "npm", rank: "official" });
       const plugin = catalog.plugins[0];
@@ -345,6 +345,47 @@ describe("ConnectorMarketService", () => {
       const updated = await again.getMarket(false, env, secondFetch);
       assert.equal(updated.connectors[0].versions[0].version, "7.0.0");
       assert.equal(secondCalls, 1);
+    } finally {
+      release();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the saved catalog marked refreshing after npm finishes during a later read", async () => {
+    const { PluginMarketService } = require("../dist/plugin-market.service");
+    const root = tempMarket(savedPlugin("@regenic/connector-demo"));
+    const pluginDir = path.join(root, "plugins");
+    mkdirSync(pluginDir);
+    let release = () => {};
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const fetchImpl = async () => {
+      await gate;
+      return jsonResponse(demoPackument("9.9.9"));
+    };
+    const env = { REGENIC_REPO_ROOT: root, REGENIC_PLUGIN_DIR: pluginDir };
+    class FinishDuringRead extends ConnectorMarketService {
+      async readIndexDocument(refresh, marketEnv, _fetch, wait) {
+        const read = await super.readIndexDocument(refresh, marketEnv, fetchImpl, wait);
+        if (read.refreshing) {
+          release();
+          await this.settleOfficial(marketEnv, fetchImpl);
+        }
+        return read;
+      }
+    }
+    const plugins = {
+      deployment: () => "local",
+      managedPluginDirectory: () => pluginDir,
+    };
+    const market = new PluginMarketService(plugins, new FinishDuringRead());
+    try {
+      const catalog = await market.catalog(false, env);
+      const demo = catalog.plugins.find((plugin) => plugin.id === "@regenic/connector-demo");
+      assert.equal(demo.version, "0.1.0");
+      assert.equal(catalog.refreshing, true);
+      assert.equal(catalog.freshness, "seed");
     } finally {
       release();
       rmSync(root, { recursive: true, force: true });
