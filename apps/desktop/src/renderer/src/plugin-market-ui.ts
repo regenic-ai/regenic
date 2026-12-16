@@ -187,7 +187,7 @@ export function primaryAction(input: {
   if (!input.compatible) return "incompatible";
   if (!input.added) return "add";
   if (input.restartPending) {
-    if (input.restartRemote && !input.enabled) return "fix";
+    if (!input.enabled) return "fix";
     return input.restartRemote ? "restart_remote" : "restart";
   }
   if (!input.enabled || input.runtimeFailed || input.needsAttention) return "fix";

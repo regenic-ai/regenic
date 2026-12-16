@@ -4,9 +4,22 @@ import { dirname, join, resolve } from "node:path";
 import { acquireLock, LockHeldError, lockKey } from "./lock";
 import { changedPlugins, pluginRevision, type PluginSnapshot } from "./apply-snapshot";
 
-const phases = ["prepared", "draining", "restarting", "verifying", "stabilizing", "succeeded", "rolled_back", "failed"] as const;
+const phases = ["prepared", "draining", "restarting", "verifying", "stabilizing", "succeeded", "rolled_back", "failed", "cancelled"] as const;
 const historyLimit = 128;
-const applyTimeoutMs = 240_000;
+
+/** One planned restart plus two recovery starts. Phase clocks are separate from this cap. */
+export const applyTiming = {
+  drainMs: 30_000,
+  startupMs: 90_000,
+  stableMs: 60_000,
+  maxSpawns: 3,
+} as const;
+
+export const APPLY_BUDGET_ERROR = "Core restart did not complete within its recovery budget.";
+
+export function applyDeadline(now: number): number {
+  return now + applyTiming.drainMs + applyTiming.startupMs * applyTiming.maxSpawns + applyTiming.stableMs + 30_000;
+}
 
 export type ApplyPhase = (typeof phases)[number];
 
@@ -22,10 +35,17 @@ export interface PluginApplyOperation {
   created_at: number;
   updated_at: number;
   deadline: number;
+  /** Clock for the current phase. The overall cap stays in deadline. */
+  phase_deadline: number;
   attempts: number;
   error?: string;
 }
-type OperationChange = Partial<Pick<PluginApplyOperation, "phase" | "error" | "attempts">>;
+export type PluginApplyPatch = Partial<Pick<PluginApplyOperation, "phase" | "error" | "attempts" | "phase_deadline">>;
+
+export interface KernelSpawnDecision {
+  spawn: boolean;
+  patch: PluginApplyPatch | null;
+}
 
 interface Journal {
   format: 1;
@@ -43,7 +63,7 @@ function validOperation(operation: PluginApplyOperation, coreId: string): boolea
     && operation.core_id === coreId && typeof operation.boot_id === "string"
     && typeof operation.revision === "string" && phases.includes(operation.phase)
     && validSnapshot(operation.before) && validSnapshot(operation.target)
-    && [operation.created_at, operation.updated_at, operation.deadline, operation.attempts].every(Number.isFinite)
+    && [operation.created_at, operation.updated_at, operation.deadline, operation.phase_deadline, operation.attempts].every(Number.isFinite)
     && (operation.error === undefined || typeof operation.error === "string");
 }
 
@@ -54,7 +74,38 @@ export class PluginApplyError extends Error {
   }
 }
 export function terminalApply(phase: ApplyPhase): boolean {
-  return ["succeeded", "rolled_back", "failed"].includes(phase);
+  return ["succeeded", "rolled_back", "failed", "cancelled"].includes(phase);
+}
+
+/** Parent records the handover. The attempt counter moves only when a process is actually spawned. */
+export function acceptKernelHandover(operation: PluginApplyOperation, now: number): PluginApplyPatch | null {
+  if (operation.phase !== "draining" || operation.attempts >= applyTiming.maxSpawns || now >= operation.deadline) return null;
+  return { phase: "restarting", phase_deadline: Math.min(operation.deadline, now + applyTiming.startupMs) };
+}
+
+/** Count this process before it starts. A closed operation can still boot, without changing the result. */
+export function claimKernelSpawn(operation: PluginApplyOperation, now: number): KernelSpawnDecision {
+  if (terminalApply(operation.phase)) return { spawn: true, patch: null };
+  if (now >= operation.deadline || operation.attempts >= applyTiming.maxSpawns) {
+    return { spawn: false, patch: { phase: "failed", error: APPLY_BUDGET_ERROR } };
+  }
+  return {
+    spawn: true,
+    patch: {
+      phase: "restarting",
+      attempts: operation.attempts + 1,
+      phase_deadline: Math.min(operation.deadline, now + applyTiming.startupMs),
+    },
+  };
+}
+
+/** After a child exits, start another only while the recorded attempts are still inside the budget. */
+export function kernelExitContinues(operation: PluginApplyOperation, now: number): KernelSpawnDecision {
+  if (terminalApply(operation.phase)) return { spawn: false, patch: null };
+  if (now >= operation.deadline || operation.attempts >= applyTiming.maxSpawns) {
+    return { spawn: false, patch: { phase: "failed", error: APPLY_BUDGET_ERROR } };
+  }
+  return { spawn: true, patch: null };
 }
 export async function atomicApplyJson(file: string, value: unknown): Promise<void> {
   const temp = `${file}.${randomUUID()}.tmp`;
@@ -180,7 +231,8 @@ export class PluginApplyJournal {
         phase: changedPlugins(before, target).length ? "prepared" : "succeeded",
         created_at: now,
         updated_at: now,
-        deadline: now + applyTimeoutMs,
+        deadline: applyDeadline(now),
+        phase_deadline: now + applyTiming.drainMs,
         attempts: 0,
       };
       data.operations.push(op);
@@ -193,7 +245,7 @@ export class PluginApplyJournal {
   /** The function form checks the latest operation and computes its update under the lock. */
   async update(
     id: string,
-    change: OperationChange | ((current: Readonly<PluginApplyOperation>) => OperationChange | null),
+    change: PluginApplyPatch | ((current: Readonly<PluginApplyOperation>) => PluginApplyPatch | null),
   ): Promise<PluginApplyOperation> {
     return this.exclusive(async () => {
       const data = await this.read();

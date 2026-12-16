@@ -439,11 +439,11 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     this.stopBackground();
   }
 
-  async pauseForMaintenance(): Promise<void> {
+  async pauseForMaintenance(timeoutMs = 10_000): Promise<void> {
     this.maintenanceHold = true;
     stopAllConnectorLivePushes();
     try {
-      await this.waitForQuiet();
+      await this.waitForQuiet(timeoutMs);
       this.resetLivePullState();
     } catch (error) {
       this.maintenanceHold = false;

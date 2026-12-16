@@ -1,3 +1,5 @@
+import type { PluginApplyPhase } from "../../shared/plugin-apply";
+import { usePluginApplication } from "./use-plugin-application";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   installConnector,
@@ -121,6 +123,13 @@ const PURPOSE_KEYS: Record<AppPurpose, MessageKey> = {
   tools: "plugins.groupTools",
 };
 
+const APPLY_PHASE_KEYS: Record<PluginApplyPhase | "reconnecting", MessageKey> = {
+  prepared: "plugins.applyPrepared", draining: "plugins.applyDraining", restarting: "plugins.applyRestarting",
+  reconnecting: "plugins.applyReconnecting", verifying: "plugins.applyVerifying", stabilizing: "plugins.applyStabilizing",
+  succeeded: "plugins.applySucceeded", rolled_back: "plugins.applyRolledBack", failed: "plugins.actionFailed",
+  cancelled: "plugins.applyCancelled",
+};
+
 const ACTION_KEYS: Record<PrimaryAction, MessageKey> = {
   add: "plugins.install",
   adding: "plugins.installing",
@@ -192,6 +201,7 @@ export function PluginsPage({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const autoEnable = useRef(false);
   const [canRestartLocally, setCanRestartLocally] = useState(false);
+  const canApplyAutomatically = state?.apply_capability?.mode === "automatic";
 
   const reload = useCallback(async (refresh = false) => {
     const [nextCatalog, nextState, kernel] = await Promise.all([
@@ -446,7 +456,7 @@ export function PluginsPage({
       busy: busy === `install:${row.id}` || busy === `toggle:${row.id}` || busy === `fix:${row.id}`
         || (addFlow?.step === "working" && addFlow.row.id === row.id),
       restartPending: restartIds.includes(row.id),
-      restartRemote: !canRestartLocally,
+      restartRemote: !canRestartLocally && !canApplyAutomatically,
       runtimeFailed: row.entry?.runtime?.status === "failed",
       needsSetup: row.added && row.connectionMode !== "none" && types.length > 0 && !isConnectionReady(row, own),
       needsAttention: own.some((item) => item.status === "needs_attention"),
@@ -525,8 +535,8 @@ export function PluginsPage({
       const result = await installPlugin(row.id, version);
       await reloadPlugins().catch(() => undefined);
       await syncAppPlugins();
-      if (result.restart_required && !canRestartLocally) {
-        next = { step: "done", row, text: t("plugins.remoteRestartHint") };
+      if (result.restart_required && (canApplyAutomatically || !canRestartLocally)) {
+        next = { step: "done", row, text: t(canApplyAutomatically ? "plugins.applyPrepared" : "plugins.remoteRestartHint") };
         return;
       }
       let types = await waitForRuntime(row);
@@ -658,8 +668,8 @@ export function PluginsPage({
       await reloadPlugins().catch(() => undefined);
       const stateNow = await fetchPluginState();
       if (needsRestart || (stateNow.restart_required ?? []).length > 0) {
-        if (!canRestartLocally) {
-          setNotice({ tone: "ok", text: t("plugins.remoteRestartHint") });
+        if (canApplyAutomatically || !canRestartLocally) {
+          setNotice({ tone: "ok", text: t(canApplyAutomatically ? "plugins.applyPrepared" : "plugins.remoteRestartHint") });
           return;
         }
         autoEnable.current = true;
@@ -694,7 +704,40 @@ export function PluginsPage({
     });
   }
 
+  const reportApplication = useCallback((error?: unknown) => {
+    if (error !== undefined) {
+      setNotice({ tone: "error", text: t("plugins.actionFailed"), detail: errorText(error) });
+      return;
+    }
+    setNotice({ tone: "ok", text: t("plugins.applySucceeded") });
+    void Promise.allSettled([reload(), onChanged?.()]);
+  }, [reload, onChanged, t]);
+  const { phase: applyPhase, running: applying, apply } = usePluginApplication({
+    activeOperation: state?.active_operation,
+    onResult: reportApplication,
+  });
+
+  useEffect(() => {
+    const operation = state?.latest_operation;
+    if (!operation || state?.active_operation || !["failed", "rolled_back", "cancelled"].includes(operation.phase)) return;
+    const seenKey = `regenic-plugin-apply-seen:${operation.id}`;
+    try {
+      if (window.sessionStorage.getItem(seenKey)) return;
+      window.sessionStorage.setItem(seenKey, operation.phase);
+    } catch { /* A blocked session store still shows the result this time. */ }
+    const text = operation.phase === "rolled_back" ? "plugins.applyRolledBack"
+      : operation.phase === "cancelled" ? "plugins.applyCancelled" : "plugins.actionFailed";
+    setNotice({ tone: "error", text: t(text), detail: operation.error });
+  }, [state?.active_operation, state?.latest_operation?.id, state?.latest_operation?.phase, t]);
+
   async function enablePending(manual = false): Promise<void> {
+    if (canApplyAutomatically) {
+      await apply((ids) => {
+        const names = ids.map((id) => rows.find((row) => row.id === id)?.name || id).join(", ");
+        return window.confirm(t("plugins.applyConfirm", { names }));
+      });
+      return;
+    }
     if (!canRestartLocally) {
       setNotice({ tone: "ok", text: t("plugins.remoteRestartHint") });
       return;
@@ -733,7 +776,7 @@ export function PluginsPage({
   }
 
   useEffect(() => {
-    if (!canRestartLocally || autoEnable.current || loading || addFlow || busy) return;
+    if (state?.apply_capability || !canRestartLocally || autoEnable.current || loading || addFlow || busy) return;
     if (!state?.available || (state.restart_required ?? []).length === 0) return;
     autoEnable.current = true;
     void enablePending(false);
@@ -745,7 +788,7 @@ export function PluginsPage({
     return fixKind({
       enabled: Boolean(row.entry?.enabled),
       runtimeFailed: row.entry?.runtime?.status === "failed",
-      restartPending: canRestartLocally && restartIds.includes(row.id),
+      restartPending: Boolean(row.entry?.enabled) && (canRestartLocally || canApplyAutomatically) && restartIds.includes(row.id),
       needsSetup: row.added && row.connectionMode !== "none" && types.length > 0 && !isConnectionReady(row, own),
       needsAttention: own.some((item) => item.status === "needs_attention"),
     });
@@ -890,11 +933,12 @@ export function PluginsPage({
         </div>
       </div>
 
-      {showRestart ? (
+      {applyPhase ? <div className="plugins-banner" role="status"><span>{t(APPLY_PHASE_KEYS[applyPhase])}</span></div> : null}
+      {showRestart && !applyPhase ? (
         <div className="plugins-banner" role="status">
-          <span>{!canRestartLocally ? t("plugins.remoteRestartHint") : busy === "restart" ? t("plugins.restarting") : t("plugins.restartBanner", { count: restartIds.length })}</span>
-          {canRestartLocally ? <button type="button" className="primary" disabled={busy === "restart"} onClick={() => void enablePending(true)}>
-            {busy === "restart" ? t("plugins.restarting") : t("plugins.actionRestart")}
+          <span>{canApplyAutomatically ? t("plugins.applyPrepared") : !canRestartLocally ? t("plugins.remoteRestartHint") : busy === "restart" ? t("plugins.restarting") : t("plugins.restartBanner", { count: restartIds.length })}</span>
+          {canRestartLocally || canApplyAutomatically ? <button type="button" className="primary" disabled={applying || busy === "restart"} onClick={() => void enablePending(true)}>
+            {busy === "restart" ? t("plugins.restarting") : t(canApplyAutomatically ? "plugins.applyNow" : "plugins.actionRestart")}
           </button> : null}
         </div>
       ) : null}
@@ -1056,7 +1100,7 @@ export function PluginsPage({
                     <button
                       type="button"
                       className={action === "open" && row.hasUpdate ? "ghost" : "primary"}
-                      disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote"}
+                      disabled={applying || action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote"}
                       title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : action === "restart_remote" ? t("plugins.remoteRestartHint") : undefined}
                       onClick={() => runPrimary(row)}
                     >

@@ -5,7 +5,8 @@ import { createHttpApp, enablePersonalCors, listenHttpApp } from "./http-app";
 import { protectPluginBoot } from "./plugin-boot";
 import { releaseListenPort, sidecarParentExited } from "./sidecar-shutdown";
 
-import { initializeKernelControl, kernelControlRequest } from "./kernel-control";
+import { PluginApplyService } from "./plugin-apply.service";
+import { initializeKernelControl } from "./kernel-control";
 import { startManagedLifetime } from "./managed-lifetime";
 
 const SIDECAR_SHUTDOWN_TIMEOUT_MS = 5_000;
@@ -25,7 +26,7 @@ async function bootstrap() {
     await app.close();
   });
   await listenHttpApp(app, env.PORT, env.LISTEN_HOST);
-  void kernelControlRequest("ready").catch(() => undefined);
+  app.get(PluginApplyService).start(async () => { await app.close(); process.exit(0); });
   console.log(`api listening on ${env.LISTEN_HOST}:${env.PORT}`);
   const parentPid = Number(process.env.REGENIC_SIDECAR_PARENT_PID);
   if (Number.isSafeInteger(parentPid) && parentPid > 0) {

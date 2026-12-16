@@ -4,18 +4,18 @@ import { KERNEL_PROTOCOL, kernelEnvelope } from "./kernel-protocol";
 export interface KernelRestartPolicy {
   prepare(): Promise<void>;
   acknowledge(operationId: string): Promise<void>;
-  afterExit(acknowledgedOperation: string | null): Promise<"restart" | "retry" | "exit">;
+  /** Persist the attempt, then return whether this process may start. */
+  claimSpawn(): Promise<boolean>;
+  afterExit(acknowledgedOperation: string | null): Promise<"restart" | "exit">;
 }
 
 const STARTUP_TIMEOUT = 90_000;
 const SHUTDOWN_TIMEOUT = 10_000;
 const KILL_TIMEOUT = 5_000;
-const RECOVERY_DELAY = 1_000;
 
 export function superviseKernel(entry: string, env: NodeJS.ProcessEnv, policy: KernelRestartPolicy | null) {
   let stopping = false;
   let stopChild: (() => void) | undefined;
-  let retry: ReturnType<typeof setTimeout> | undefined;
 
   const removeSignalHandlers = () => {
     process.removeListener("SIGTERM", stop);
@@ -24,7 +24,6 @@ export function superviseKernel(entry: string, env: NodeJS.ProcessEnv, policy: K
   const stop = () => {
     if (stopping) return;
     stopping = true;
-    clearTimeout(retry);
     if (stopChild) stopChild();
     else removeSignalHandlers();
   };
@@ -34,8 +33,17 @@ export function superviseKernel(entry: string, env: NodeJS.ProcessEnv, policy: K
     stop();
   };
 
-  const start = () => {
+  const launch = async () => {
     if (stopping) return;
+    if (policy) {
+      const spawn = await policy.claimSpawn();
+      if (stopping) return;
+      if (!spawn) {
+        process.exitCode = 1;
+        stop();
+        return;
+      }
+    }
     const child = fork(entry, [], {
       env: { ...env, REGENIC_MANAGED_PARENT_PID: String(process.pid) },
       execArgv: process.execArgv.filter((arg) => !arg.startsWith("--test")),
@@ -108,10 +116,7 @@ export function superviseKernel(entry: string, env: NodeJS.ProcessEnv, policy: K
         if (stopping) return;
         const decision = await policy?.afterExit(acknowledgedOperation);
         if (stopping) return;
-        if (decision === "restart") start();
-        else if (decision === "retry") retry = setTimeout(() => {
-          try { start(); } catch (error) { fail(error); }
-        }, RECOVERY_DELAY);
+        if (decision === "restart") await launch();
         else { process.exitCode = 1; stop(); }
       })().catch(fail);
     });
@@ -126,7 +131,7 @@ export function superviseKernel(entry: string, env: NodeJS.ProcessEnv, policy: K
       console.error("Kernel restart policy unavailable", error);
       policy = null;
     }
-    start();
+    await launch();
   })().catch(fail);
   return { stop };
 }
