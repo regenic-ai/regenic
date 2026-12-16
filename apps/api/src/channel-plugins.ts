@@ -19,8 +19,6 @@ import { managedLoadPathsSync } from "@regenic/plugin-manager";
 import { shareHostModules } from "./plugin-host-modules";
 import { resolvePluginDirectory } from "./plugin-directory";
 
-export { defaultPluginDirectory, resolvePluginDirectory } from "./plugin-directory";
-
 const nodeRequire = createRequire(__filename);
 const DEFAULT_CATALOG_ORDER = 1_000;
 const MARKET_PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
@@ -435,6 +433,8 @@ export function resolvePluginSpecs(
 ): string[] {
   return [...new Set([...explicitPluginSpecs(env), ...pluginDirSpecs(env)])];
 }
+
+export { defaultPluginDirectory, resolvePluginDirectory } from "./plugin-directory";
 
 export function ensurePluginDirectory(
   env: NodeJS.ProcessEnv = process.env,
