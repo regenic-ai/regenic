@@ -33,7 +33,8 @@
     "tar": "^7.4.3"
   },
   "devDependencies": {
-    "@regenicapi/feishu-connector": "workspace:*",
+    "@regenicapi/dsh-connector": "^0.1.4",
+    "@regenicapi/feishu-connector": "^0.1.3",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
     "@types/pg": "^8.11.10",

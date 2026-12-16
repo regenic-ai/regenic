@@ -1,23 +1,12 @@
-import { createRequire } from "node:module";
 import type { ChannelDriver, TaskExecutor } from "@regenic/domain";
-import {
-  dshPromptStoreFor,
-  dshSessionDriver,
-  dshTaskExecutor,
-  dropDshPromptStore,
-  handleDshPublicRpc,
-  questionPromptId,
-  type DshRpcHttpResult,
-} from "@regenicapi/dsh-connector";
 import { createDshHostRpcServices } from "./dsh-host-services";
+import { legacyExport } from "./legacy-connectors";
 
 export { createDshHostRpcServices };
 
-const nodeRequire = createRequire(__filename);
-
 /**
- * Deployment-owned bundle. API and Sync Core depend on this host boundary,
- * never on individual connector implementation packages.
+ * Official connector npm ids. Legacy kernel load resolves these from
+ * REGENIC_PLUGIN_DIR or node_modules when REGENIC_LEGACY_PLUGINS is on.
  */
 export const BUILTIN_CONNECTOR_SPECS = [
   "@regenicapi/dsh-connector",
@@ -26,21 +15,18 @@ export const BUILTIN_CONNECTOR_SPECS = [
   "@regenicapi/server-app-connector",
 ] as const;
 
+const DSH_SPEC = "@regenicapi/dsh-connector";
+
 const OPTIONAL_CHANNEL_DRIVERS: Array<{ spec: string; exportName: string }> = [
+  { spec: DSH_SPEC, exportName: "dshSessionDriver" },
   { spec: "@regenicapi/feishu-connector", exportName: "feishuChatDriver" },
   { spec: "@regenicapi/cursor-connector", exportName: "cursorAgentDriver" },
   { spec: "@regenicapi/server-app-connector", exportName: "serverAppDriver" },
 ];
 
-function optionalExport<T>(pkg: string, name: string): T | null {
-  try {
-    const mod = nodeRequire(pkg) as Record<string, unknown>;
-    const value = mod[name];
-    return value == null ? null : value as T;
-  } catch {
-    return null;
-  }
-}
+const OPTIONAL_EXECUTORS: Array<{ spec: string; exportName: string }> = [
+  { spec: DSH_SPEC, exportName: "dshTaskExecutor" },
+];
 
 export interface BuiltinDriverBinding {
   spec: string;
@@ -52,16 +38,12 @@ export interface BuiltinExecutorBinding {
   executor: TaskExecutor;
 }
 
-/** Official drivers. Feishu / Cursor / Server App load only when this is called, not at kernel import. */
+/** Official drivers from installed @regenicapi/* packages (lazy require). */
 export function builtinDriverBindings(): BuiltinDriverBinding[] {
-  const bindings: Array<{ spec: string; driver: ChannelDriver | null }> = [
-    { spec: "@regenicapi/dsh-connector", driver: dshSessionDriver },
-    ...OPTIONAL_CHANNEL_DRIVERS.map((item) => ({
-      spec: item.spec,
-      driver: optionalExport<ChannelDriver>(item.spec, item.exportName),
-    })),
-  ];
-  return bindings.filter((item): item is BuiltinDriverBinding => item.driver != null);
+  return OPTIONAL_CHANNEL_DRIVERS.flatMap((item) => {
+    const driver = legacyExport<ChannelDriver>(item.spec, item.exportName);
+    return driver ? [{ spec: item.spec, driver }] : [];
+  });
 }
 
 export function builtinChannelDrivers(): ChannelDriver[] {
@@ -73,7 +55,21 @@ export function builtinTaskExecutors(): TaskExecutor[] {
 }
 
 export function builtinExecutorBindings(): BuiltinExecutorBinding[] {
-  return [{ spec: "@regenicapi/dsh-connector", executor: dshTaskExecutor }];
+  return OPTIONAL_EXECUTORS.flatMap((item) => {
+    const executor = legacyExport<TaskExecutor>(item.spec, item.exportName);
+    return executor ? [{ spec: item.spec, executor }] : [];
+  });
+}
+
+function dshRpcHandle(...args: unknown[]) {
+  const handle = legacyExport<(...inner: unknown[]) => unknown>(
+    DSH_SPEC,
+    "handleDshPublicRpc",
+  );
+  if (!handle) {
+    throw new Error("@regenicapi/dsh-connector is not installed");
+  }
+  return handle(...args);
 }
 
 /**
@@ -83,13 +79,70 @@ export function builtinExecutorBindings(): BuiltinExecutorBinding[] {
  */
 export const dshPublicTransport = {
   createServices: createDshHostRpcServices,
-  handle: handleDshPublicRpc,
+  handle: dshRpcHandle,
 };
 
-export type { DshRpcHttpResult };
-export {
-  dshPromptStoreFor,
-  dshSessionDriver,
-  dropDshPromptStore,
-  questionPromptId,
-};
+export type { DshRpcHttpResult } from "@regenicapi/dsh-connector";
+
+export function dshPromptStoreFor(
+  ...args: Parameters<(typeof import("@regenicapi/dsh-connector"))["dshPromptStoreFor"]>
+) {
+  const fn = legacyExport<(typeof import("@regenicapi/dsh-connector"))["dshPromptStoreFor"]>(
+    DSH_SPEC,
+    "dshPromptStoreFor",
+  );
+  if (!fn) {
+    throw new Error("@regenicapi/dsh-connector is not installed");
+  }
+  return fn(...args);
+}
+
+export function dropDshPromptStore(
+  ...args: Parameters<(typeof import("@regenicapi/dsh-connector"))["dropDshPromptStore"]>
+) {
+  const fn = legacyExport<(typeof import("@regenicapi/dsh-connector"))["dropDshPromptStore"]>(
+    DSH_SPEC,
+    "dropDshPromptStore",
+  );
+  if (!fn) {
+    throw new Error("@regenicapi/dsh-connector is not installed");
+  }
+  return fn(...args);
+}
+
+export function questionPromptId(
+  ...args: Parameters<(typeof import("@regenicapi/dsh-connector"))["questionPromptId"]>
+) {
+  const fn = legacyExport<(typeof import("@regenicapi/dsh-connector"))["questionPromptId"]>(
+    DSH_SPEC,
+    "questionPromptId",
+  );
+  if (!fn) {
+    throw new Error("@regenicapi/dsh-connector is not installed");
+  }
+  return fn(...args);
+}
+
+let cachedDshSessionDriver: ChannelDriver | undefined;
+
+function loadDshSessionDriver(): ChannelDriver {
+  if (!cachedDshSessionDriver) {
+    const driver = legacyExport<ChannelDriver>(DSH_SPEC, "dshSessionDriver");
+    if (!driver) {
+      throw new Error("@regenicapi/dsh-connector is not installed");
+    }
+    cachedDshSessionDriver = driver;
+  }
+  return cachedDshSessionDriver;
+}
+
+/** Lazy binding for tests and catalog helpers when the DSH package is installed. */
+export const dshSessionDriver: ChannelDriver = new Proxy({} as ChannelDriver, {
+  get(_target, prop) {
+    const driver = loadDshSessionDriver();
+    const value = driver[prop as keyof ChannelDriver];
+    return typeof value === "function"
+      ? (value as (...args: unknown[]) => unknown).bind(driver)
+      : value;
+  },
+});

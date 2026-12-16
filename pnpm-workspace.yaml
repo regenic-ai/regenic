@@ -4,6 +4,8 @@ packages:
 
 overrides:
   extract-zip>yauzl: 3.4.0
+  "@regenic/connector-contract": "workspace:*"
+  "@regenic/plugin-host": "workspace:*"
 
 allowBuilds:
   '@nestjs/core': true

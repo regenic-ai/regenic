@@ -26,7 +26,7 @@
     "@regenic/plugin-host": "workspace:*",
     "@regenic/plugin-manager": "workspace:*",
     "@regenic/vector-index": "workspace:*",
-    "@regenicapi/dsh-connector": "workspace:*",
+    "@regenicapi/dsh-connector": "^0.1.4",
     "@regenic/model-provider": "workspace:*"
   },
   "devDependencies": {
