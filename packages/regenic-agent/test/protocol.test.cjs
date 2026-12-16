@@ -36,6 +36,13 @@ describe("agent text protocol", () => {
     assert.equal(actions[4].threadId, "demo:room");
   });
 
+  it("treats an ask without options as a question with no choices", () => {
+    const [action] = parseAgentText("ASK\n补充一句");
+    assert.equal(action.type, "ask");
+    assert.equal(action.question, "补充一句");
+    assert.deepEqual(action.options, []);
+  });
+
   it("puts the protocol in the instruction and not an executor name", () => {
     const text = composeInstruction({ memory: "# 规则\n（空）", envelope: "[时间 · 主聊天]\n你好" });
     assert.match(text, /SAY/);

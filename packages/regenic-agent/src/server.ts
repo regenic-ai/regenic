@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { AgentError, type PersonalAgent } from "./agent";
 import { KernelRequestError } from "./kernel";
 import { agentPageHtml } from "./page";
+import type { QuestionAnswer } from "./questions";
 
 export function startAgentServer(options: {
   agent: PersonalAgent;
@@ -108,7 +109,7 @@ async function handle(
   }
 }
 
-function answersOf(value: unknown): Array<{ id: string; selected: string[] }> {
+function answersOf(value: unknown): QuestionAnswer[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
     const record = item && typeof item === "object" ? item as Record<string, unknown> : {};
@@ -117,7 +118,8 @@ function answersOf(value: unknown): Array<{ id: string; selected: string[] }> {
     const selected = Array.isArray(record.selected)
       ? record.selected.filter((label): label is string => typeof label === "string" && label.trim().length > 0)
       : [];
-    return [{ id, selected }];
+    const custom = stringField(record.custom);
+    return [{ id, selected, ...(custom ? { custom } : {}) }];
   });
 }
 

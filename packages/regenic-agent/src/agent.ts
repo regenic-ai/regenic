@@ -5,6 +5,14 @@ import { KernelRequestError, type AnswerReceipt, type InputReceipt, type KernelP
 import { MemoryFiles } from "./memory";
 import { chatEnvelope, composeInstruction, parseAgentText, type AgentAction } from "./protocol";
 import {
+  protocolFollowUp,
+  protocolQuestion,
+  questionItems,
+  validateAnswers,
+  type QuestionAnswer,
+  type QuestionPayload,
+} from "./questions";
+import {
   AgentStore,
   type BubbleRecord,
   type CardRecord,
@@ -82,37 +90,41 @@ export class PersonalAgent {
     await this.enqueue(() => this.refreshOpenRuns());
   }
 
-  async answer(cardId: string, answers: Array<{ id: string; selected: string[] }>): Promise<void> {
+  async answer(cardId: string, answers: QuestionAnswer[]): Promise<void> {
     await this.enqueue(async () => {
       const card = this.requireCard(cardId, "question");
       if (card.status === "done" || card.status === "expired" || card.status === "cancelled") return;
-      if (card.status === "checking") return;
-      const payload = JSON.parse(card.payload) as { source?: string };
+      if (card.status === "checking" || card.status === "submitting" || card.status === "continuing") return;
+      const payload = this.readQuestion(card);
+      const problems = validateAnswers(payload.items, answers);
+      if (problems.length > 0) {
+        this.saveQuestion(card.id, { notice: problems.join("；") });
+        throw new AgentError(problems[0] ?? "请修改后再提交");
+      }
+      const clean = answers.map((item) => ({
+        id: item.id,
+        selected: item.selected ?? [],
+        ...(item.custom?.trim() ? { custom: item.custom.trim() } : {}),
+      }));
+      this.saveQuestion(card.id, { notice: null, answer: clean });
       if (payload.source === "protocol") {
-        const selected = answers.flatMap((item) => item.selected).join("、") || "已回答";
-        this.store.insertBubble(this.userBubble(selected, `answer-${card.id}-${this.createId()}`));
-        this.store.updateCard(card.id, { status: "done" });
-        await this.pump();
+        const requestId = `follow-${card.id}-${this.createId()}`;
+        this.store.updateCard(card.id, { status: "continuing", client_request_id: requestId });
+        await this.continueProtocolAnswers();
         return;
       }
       if (!card.run_id || !card.question_id) throw new AgentError("这张卡片没有对应的运行");
-      const requestId = card.client_request_id ?? `ans-${card.id}`;
+      const requestId = `ans-${card.id}-${this.createId()}`;
       this.store.updateCard(card.id, { status: "submitting", client_request_id: requestId });
       try {
         const receipt = await this.kernel.answerRun(card.run_id, {
           questionId: card.question_id,
           clientRequestId: requestId,
-          answers,
+          answers: clean,
         });
         this.applyReceipt(card.id, receipt);
       } catch (error) {
-        if (error instanceof KernelRequestError && (
-          error.code === "question_closed" || error.code === "run_not_answerable"
-        )) {
-          this.store.updateCard(card.id, { status: "expired" });
-          return;
-        }
-        this.store.updateCard(card.id, { status: "checking" });
+        this.settleAnswerError(card.id, error);
       }
     });
   }
@@ -215,6 +227,7 @@ export class PersonalAgent {
         }
       }
     }
+    await this.continueProtocolAnswers();
     await this.pump();
   }
 
@@ -357,9 +370,15 @@ export class PersonalAgent {
 
   private syncQuestions(run: RunRecord, questions: RunQuestion[]): void {
     const open = new Set(questions.map((question) => question.question_id));
+    const task = run.task_id ? this.store.tasks().find((item) => item.id === run.task_id) : undefined;
     for (const question of questions) {
       if (this.store.cardByQuestion(run.run_id, question.question_id)) continue;
-      const bubble = this.system("card", question.prompt || "需要你回答");
+      const items = questionItems({ items: question.items, prompt: question.prompt, options: question.options });
+      const bubble = this.system(
+        "card",
+        task ? `${task.title}需要你确认` : (question.prompt || "需要你回答"),
+        task?.id ?? null,
+      );
       this.store.insertCard({
         id: `card-${this.createId()}`,
         bubble_id: bubble.id,
@@ -368,7 +387,15 @@ export class PersonalAgent {
         run_id: run.run_id,
         question_id: question.question_id,
         client_request_id: null,
-        payload: JSON.stringify({ source: "run", ...question }),
+        payload: JSON.stringify({
+          source: "run",
+          task_id: task?.id ?? null,
+          chain_id: run.chain_id,
+          notice: null,
+          prompt: question.prompt,
+          options: question.options,
+          items,
+        }),
       });
     }
     for (const card of this.store.cards()) {
@@ -410,7 +437,11 @@ export class PersonalAgent {
       return;
     }
     if (action.type === "ask") {
-      const bubble = this.system("card", action.question);
+      const bubble = this.system(
+        "card",
+        task ? `${task.title}需要你确认` : action.question,
+        task?.id ?? null,
+      );
       this.store.insertCard({
         id: `card-${this.createId()}`,
         bubble_id: bubble.id,
@@ -419,7 +450,13 @@ export class PersonalAgent {
         run_id: run.run_id,
         question_id: null,
         client_request_id: null,
-        payload: JSON.stringify({ source: "protocol", question: action.question, options: action.options }),
+        payload: JSON.stringify({
+          source: "protocol",
+          task_id: task?.id ?? null,
+          chain_id: run.chain_id,
+          notice: null,
+          items: [protocolQuestion(action.question, action.options)],
+        }),
       });
       return;
     }
@@ -501,21 +538,129 @@ export class PersonalAgent {
     if (run.bubble_id) this.store.setTurn(run.bubble_id, "done");
     if (!run.task_id) return;
     const task = this.store.tasks().find((item) => item.id === run.task_id);
-    if (task && task.status === "running") {
-      this.store.updateTask(task.id, { status: "done" });
+    if (!task || task.status !== "running") return;
+    const waiting = this.store.cards().some((card) => {
+      if (card.type !== "question" || card.run_id !== run.run_id) return false;
+      if (card.status !== "open" && card.status !== "continuing") return false;
+      return this.readQuestion(card).source === "protocol";
+    });
+    if (waiting) {
+      this.store.updateTask(task.id, { status_line: "等你回复" });
+      return;
     }
+    this.store.updateTask(task.id, { status: "done" });
   }
 
   private applyReceipt(cardId: string, receipt: AnswerReceipt): void {
     if (receipt.status === "accepted") {
       this.store.updateCard(cardId, { status: "done" });
+      this.saveQuestion(cardId, { notice: null });
       return;
     }
     if (receipt.status === "rejected") {
       this.store.updateCard(cardId, { status: "open", client_request_id: null });
+      this.saveQuestion(cardId, { notice: "回答没有被接受，可以修改后再提交" });
       return;
     }
     this.store.updateCard(cardId, { status: "checking" });
+    this.saveQuestion(cardId, { notice: null });
+  }
+
+  private settleAnswerError(cardId: string, error: unknown): void {
+    if (error instanceof KernelRequestError && (
+      error.code === "question_closed" || error.code === "run_not_answerable"
+    )) {
+      this.store.updateCard(cardId, { status: "expired" });
+      this.saveQuestion(cardId, { notice: error.message });
+      return;
+    }
+    if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
+      this.store.updateCard(cardId, { status: "open", client_request_id: null });
+      this.saveQuestion(cardId, { notice: error.message || "回答没有被接受" });
+      return;
+    }
+    this.store.updateCard(cardId, { status: "checking" });
+  }
+
+  /** A text-protocol answer starts the next turn on the chain that asked. */
+  private async continueProtocolAnswers(): Promise<void> {
+    if (this.executors.length === 0) this.executors = await this.kernel.listExecutors();
+    for (const card of this.store.cards()) {
+      if (card.type !== "question" || card.status !== "continuing") continue;
+      const payload = this.readQuestion(card);
+      if (payload.source !== "protocol" || !payload.answer) continue;
+      const origin = card.run_id
+        ? this.store.runs().find((run) => run.run_id === card.run_id)
+        : undefined;
+      const chainId = payload.chain_id ?? origin?.chain_id ?? null;
+      const taskId = payload.task_id ?? origin?.task_id ?? null;
+      if (!chainId) continue;
+      const active = this.store.runs().find((run) => run.chain_id === chainId && !TERMINAL.has(run.status));
+      if (active) continue;
+      const executorId = origin?.executor_id ?? this.store.meta("executor_id");
+      if (!executorId) continue;
+      const requestId = card.client_request_id ?? `follow-${card.id}-${this.createId()}`;
+      if (!card.client_request_id) this.store.updateCard(card.id, { client_request_id: requestId });
+      const executor = this.executors.find((item) => item.id === executorId);
+      const prior = this.store.runs().some((run) => run.chain_id === chainId);
+      const resume = Boolean(executor?.continue) && prior;
+      const envelope = protocolFollowUp(payload.items, payload.answer);
+      try {
+        const started = await this.kernel.startRun({
+          chainId,
+          executorId,
+          task: resume ? envelope : composeInstruction({ memory: this.memory.pack(), envelope }),
+          clientRequestId: requestId,
+          ...(resume ? { continue: true } : {}),
+        });
+        if (!this.store.runs().some((run) => run.run_id === started.run_id)) {
+          this.rememberRun(started, taskId ? "task" : "front", null, taskId);
+        }
+        if (taskId) {
+          this.store.updateTask(taskId, {
+            status: "running",
+            status_line: "正在继续",
+            run_id: started.run_id,
+          });
+        }
+        this.store.updateCard(card.id, { status: "done" });
+        this.saveQuestion(card.id, { notice: null });
+        await this.observe(started);
+      } catch (error) {
+        if (error instanceof KernelRequestError && error.code === "chain_busy") continue;
+        if (error instanceof KernelRequestError && error.httpStatus >= 400 && error.httpStatus < 500) {
+          this.store.updateCard(card.id, { status: "open", client_request_id: null });
+          this.saveQuestion(card.id, { notice: error.message || "这一轮没有继续" });
+          continue;
+        }
+        this.saveQuestion(card.id, {
+          notice: error instanceof Error ? error.message : "这一轮没有继续",
+        });
+      }
+    }
+  }
+
+  private readQuestion(card: CardRecord): QuestionPayload {
+    const parsed = JSON.parse(card.payload) as Partial<QuestionPayload> & {
+      question?: string;
+      prompt?: string;
+      options?: string[];
+    };
+    return {
+      source: parsed.source === "protocol" ? "protocol" : "run",
+      task_id: parsed.task_id ?? null,
+      chain_id: parsed.chain_id ?? null,
+      notice: parsed.notice ?? null,
+      items: questionItems(parsed),
+      ...(parsed.answer ? { answer: parsed.answer } : {}),
+    };
+  }
+
+  private saveQuestion(cardId: string, patch: Partial<QuestionPayload>): void {
+    const card = this.store.card(cardId);
+    if (!card) return;
+    const current = JSON.parse(card.payload) as Record<string, unknown>;
+    this.store.updateCard(cardId, { payload: JSON.stringify({ ...current, ...patch }) });
   }
 
   private requireCard(id: string, type: CardRecord["type"]): CardRecord {

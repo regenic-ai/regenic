@@ -9,7 +9,7 @@ export interface RunQuestion {
   question_id: string;
   prompt: string;
   options: string[];
-  items: Array<{ id: string; prompt: string; options: string[] }>;
+  items: Array<{ id: string; prompt: string; options: string[]; multi: boolean; custom: boolean }>;
 }
 
 export interface RunSnapshot {
@@ -34,7 +34,7 @@ export interface StartRunInput {
 export interface AnswerInput {
   questionId: string;
   clientRequestId: string;
-  answers: Array<{ id: string; selected: string[] }>;
+  answers: Array<{ id: string; selected: string[]; custom?: string }>;
 }
 
 export interface AnswerReceipt {
@@ -269,10 +269,13 @@ function questionFrom(value: unknown): RunQuestion | null {
     const question = asRecord(item);
     const id = stringField(question.id);
     if (!id) return [];
+    const options = optionLabels(question.options);
     return [{
       id,
       prompt: stringField(question.prompt),
-      options: optionLabels(question.options),
+      options,
+      multi: question.multi_select === true,
+      custom: question.allow_custom === true || options.length === 0,
     }];
   }) : [];
   if (!questionId || items.length === 0) return null;

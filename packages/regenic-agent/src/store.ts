@@ -255,12 +255,16 @@ export class AgentStore {
     );
   }
 
-  updateCard(id: string, patch: Partial<Pick<CardRecord, "status" | "client_request_id">>): void {
+  updateCard(
+    id: string,
+    patch: Partial<Pick<CardRecord, "status" | "client_request_id" | "payload">>,
+  ): void {
     const current = this.card(id);
     if (!current) return;
-    this.db.prepare(`UPDATE cards SET status = ?, client_request_id = ? WHERE id = ?`).run(
+    this.db.prepare(`UPDATE cards SET status = ?, client_request_id = ?, payload = ? WHERE id = ?`).run(
       patch.status ?? current.status,
       patch.client_request_id === undefined ? current.client_request_id : patch.client_request_id,
+      patch.payload ?? current.payload,
       id,
     );
   }

@@ -1,4 +1,6 @@
-/** Keep checked answers when a poll redraws the chat. Identical markup is left alone. */
+import { validateAnswers } from "./questions";
+
+/** Keep checked and typed answers when a poll redraws the chat. Identical markup is left alone. */
 export function retainCardChoices(
   chat: {
     getAttribute(name: string): string | null;
@@ -6,37 +8,56 @@ export function retainCardChoices(
     innerHTML: string;
     querySelectorAll(selector: string): Iterable<{
       value: string;
+      checked?: boolean;
+      getAttribute(name: string): string | null;
       closest(selector: string): { getAttribute(name: string): string | null } | null;
     }>;
     querySelector(selector: string): null | {
       querySelector(selector: string): null | {
-        querySelectorAll(selector: string): Iterable<{ value: string; checked: boolean }>;
+        querySelector(selector: string): null | { value: string };
+        querySelectorAll(selector: string): Iterable<{
+          value: string;
+          checked: boolean;
+          getAttribute(name: string): string | null;
+        }>;
       };
     };
   },
   html: string,
 ): void {
   const checks = [];
-  for (const input of chat.querySelectorAll("input:checked")) {
+  const texts = [];
+  for (const input of chat.querySelectorAll("input")) {
     const card = input.closest("[data-card]");
     const question = input.closest("[data-question]");
     const cardId = card ? card.getAttribute("data-card") : "";
     const questionId = question ? question.getAttribute("data-question") : "";
     if (!cardId || !questionId) continue;
-    checks.push({ card: cardId, question: questionId, value: input.value });
+    if (input.checked) checks.push({ card: cardId, question: questionId, value: input.value });
+    if (input.getAttribute("data-custom") != null) {
+      texts.push({ card: cardId, question: questionId, value: input.value });
+    }
   }
   if (chat.getAttribute("data-markup") === html) return;
   chat.setAttribute("data-markup", html);
   chat.innerHTML = html;
+  const quoted = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const locate = (item: { card: string; question: string }) => {
+    const card = chat.querySelector('[data-card="' + quoted(item.card) + '"]');
+    return card ? card.querySelector('[data-question="' + quoted(item.question) + '"]') : null;
+  };
   for (const item of checks) {
-    const card = chat.querySelector('[data-card="' + item.card.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]');
-    const question = card
-      ? card.querySelector('[data-question="' + item.question.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]')
-      : null;
+    const question = locate(item);
     if (!question) continue;
     for (const option of question.querySelectorAll("input")) {
+      if (option.getAttribute("data-custom") != null) continue;
       if (option.value === item.value) option.checked = true;
     }
+  }
+  for (const item of texts) {
+    const question = locate(item);
+    const field = question ? question.querySelector("input[data-custom]") : null;
+    if (field) field.value = item.value;
   }
 }
 
@@ -52,7 +73,9 @@ export function agentPageHtml(): string {
     body { margin: 0; background: #f6f7f9; color: #1c1f24; }
     header, main, form { max-width: 760px; margin: 0 auto; }
     header { display: flex; justify-content: space-between; align-items: center; padding: 16px; }
-    button, select, textarea { font: inherit; }
+    button, select, textarea, input { font: inherit; }
+    .card input[data-custom] { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; border: 1px solid #d8dee6; border-radius: 8px; padding: 8px; }
+    .card .note { color: #9a3412; opacity: 1; }
     button { border: 0; border-radius: 8px; padding: 8px 12px; background: #1f6feb; color: white; }
     button.quiet { background: #e7ebf0; color: #1c1f24; }
     .bubble { max-width: 78%; margin: 8px 16px; padding: 10px 12px; border-radius: 12px; white-space: pre-wrap; }
@@ -83,6 +106,7 @@ export function agentPageHtml(): string {
   </form>
   <script>
     const retainCardChoices = ${retainCardChoices.toString()};
+    const validateAnswers = ${validateAnswers.toString()};
     const chat = document.querySelector("#chat");
     const memory = document.querySelector("#memory");
     const executor = document.querySelector("#executor");
@@ -116,10 +140,32 @@ export function agentPageHtml(): string {
       if (!button) return;
       const card = button.closest("[data-card]");
       const path = "/api/cards/" + card.dataset.card + "/" + button.dataset.act;
-      const answers = [...card.querySelectorAll("[data-question]")].map((item) => ({
-        id: item.dataset.question,
-        selected: [...item.querySelectorAll("input:checked")].map((input) => input.value),
-      }));
+      const answers = [...card.querySelectorAll("[data-question]")].map((item) => {
+        const field = item.querySelector("input[data-custom]");
+        const custom = field ? field.value.trim() : "";
+        return {
+          id: item.dataset.question,
+          selected: [...item.querySelectorAll("input:checked")].map((input) => input.value),
+          ...(custom ? { custom } : {}),
+        };
+      });
+      if (button.dataset.act === "answer") {
+        const problems = validateAnswers([...card.querySelectorAll("[data-question]")].map((item) => ({
+          id: item.dataset.question,
+          options: [...item.querySelectorAll("input[type=radio], input[type=checkbox]")].map((input) => input.value),
+          multi: Boolean(item.querySelector("input[type=checkbox]")),
+          custom: Boolean(item.querySelector("input[data-custom]")),
+        })), answers);
+        if (problems.length) {
+          let note = card.querySelector(".note");
+          if (!note) {
+            note = document.createElement("div");
+            note.className = "note";
+            card.insertBefore(note, card.firstChild);
+          }
+          note.textContent = problems.join("；");
+        }
+      }
       await fetch(path, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -160,17 +206,56 @@ export function agentPageHtml(): string {
         + escapeText(bubble.body) + "</div>" + renderCard(card) + "</div>";
     }
     function renderCard(card) {
-      if (card.status !== "open" && card.status !== "failed") return "<div>" + escapeText(card.status) + "</div>";
-      if (card.type === "send") {
-        return "<p>" + escapeText(card.payload.text || "") + '</p><button data-act="confirm" type="button">发送</button> <button class="quiet" data-act="cancel" type="button">不发</button>';
+      const notice = card.payload && card.payload.notice
+        ? '<div class="note">' + escapeText(card.payload.notice) + "</div>"
+        : "";
+      if (card.status !== "open" && card.status !== "failed") {
+        return "<div>" + escapeText(statusLabel(card)) + "</div>" + notice;
       }
-      const items = card.payload.items || [{ id: "choice", prompt: card.payload.question, options: card.payload.options || [] }];
-      return items.map((item) =>
-        '<div data-question="' + escapeAttr(item.id) + '"><div>' + escapeText(item.prompt || "") + "</div>"
-        + (item.options || []).map((option) =>
-          '<label><input type="checkbox" value="' + escapeAttr(option) + '"> ' + escapeText(option) + "</label>"
-        ).join(" ") + "</div>"
-      ).join("") + '<button data-act="answer" type="button">回答</button>';
+      if (card.type === "send") {
+        return notice + "<p>" + escapeText(card.payload.text || "") + '</p><button data-act="confirm" type="button">发送</button> <button class="quiet" data-act="cancel" type="button">不发</button>';
+      }
+      const items = card.payload && card.payload.items && card.payload.items.length
+        ? card.payload.items
+        : [{
+          id: "choice",
+          prompt: card.payload.question || card.payload.prompt || "",
+          options: card.payload.options || [],
+          multi: false,
+          custom: !(card.payload.options || []).length,
+        }];
+      return notice + items.map((item) => {
+        const options = item.options || [];
+        const multi = item.multi === true;
+        const custom = item.custom === true || options.length === 0;
+        const choices = options.map((option) =>
+          '<label><input type="' + (multi ? "checkbox" : "radio") + '" name="'
+          + escapeAttr(card.id + ":" + item.id) + '" value="' + escapeAttr(option) + '"> '
+          + escapeText(option) + "</label>"
+        ).join(" ");
+        const field = custom
+          ? '<input data-custom type="text" value="" placeholder="' + (options.length ? "其他" : "填写回答") + '">'
+          : "";
+        return '<div data-question="' + escapeAttr(item.id) + '"><div>' + escapeText(item.prompt || "")
+          + "</div>" + choices + field + "</div>";
+      }).join("") + '<button data-act="answer" type="button">回答</button>';
+    }
+    function statusLabel(card) {
+      if (card.type !== "question") {
+        if (card.status === "done") return "已发送";
+        if (card.status === "cancelled") return "已取消";
+        if (card.status === "submitting") return "正在发送";
+        return card.status;
+      }
+      const labels = {
+        checking: "正在核对",
+        submitting: "正在核对",
+        continuing: "已收到，正在继续任务",
+        done: "已回答",
+        expired: "这道题已经结束",
+        cancelled: "已取消",
+      };
+      return labels[card.status] || card.status;
     }
     function escapeText(value) {
       return String(value ?? "").replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[char]));

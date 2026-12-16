@@ -5,8 +5,9 @@ const { join } = require("node:path");
 const { describe, it } = require("node:test");
 const { PersonalAgent } = require("../dist/agent");
 const { selectExecutor } = require("../dist/capabilities");
-const { createHttpKernel } = require("../dist/kernel");
+const { createHttpKernel, KernelRequestError } = require("../dist/kernel");
 const { agentPageHtml, retainCardChoices } = require("../dist/page");
+const { validateAnswers } = require("../dist/questions");
 const { startAgentServer } = require("../dist/server");
 
 describe("personal agent", () => {
@@ -236,11 +237,32 @@ describe("personal agent", () => {
     }
   });
 
-  it("keeps a checked answer when the chat is polled again", () => {
-    assert.match(agentPageHtml(), /retainCardChoices\(chat/);
+  it("keeps a checked or typed answer when the chat is polled again", () => {
+    const page = agentPageHtml();
+    assert.match(page, /retainCardChoices\(chat/);
+    assert.match(page, /validateAnswers\(/);
+    assert.match(page, /"checkbox" : "radio"/);
+    assert.match(page, /data-custom/);
+    assert.match(page, /正在核对/);
+    assert.match(page, /已收到，正在继续任务/);
     const yes = {
       value: "Yes",
       checked: true,
+      getAttribute() {
+        return null;
+      },
+      closest(selector) {
+        if (selector === "[data-card]") return card;
+        if (selector === "[data-question]") return question;
+        return null;
+      },
+    };
+    const note = {
+      value: "补充",
+      checked: false,
+      getAttribute(name) {
+        return name === "data-custom" ? "" : null;
+      },
       closest(selector) {
         if (selector === "[data-card]") return card;
         if (selector === "[data-question]") return question;
@@ -253,6 +275,9 @@ describe("personal agent", () => {
       },
       querySelectorAll() {
         return [yes];
+      },
+      querySelector(selector) {
+        return selector === "input[data-custom]" ? note : null;
       },
     };
     const card = {
@@ -274,7 +299,7 @@ describe("personal agent", () => {
         if (name === "data-markup") this.markup = value;
       },
       querySelectorAll(selector) {
-        return selector === "input:checked" && yes.checked ? [yes] : [];
+        return selector === "input" ? [yes, note] : [];
       },
       querySelector(selector) {
         return selector === '[data-card="card-1"]' ? card : null;
@@ -282,6 +307,7 @@ describe("personal agent", () => {
       set innerHTML(value) {
         replaced += 1;
         yes.checked = false;
+        note.value = "";
         this.html = value;
       },
       get innerHTML() {
@@ -292,9 +318,11 @@ describe("personal agent", () => {
     retainCardChoices(chat, html);
     assert.equal(replaced, 1);
     assert.equal(yes.checked, true);
+    assert.equal(note.value, "补充");
     retainCardChoices(chat, html);
     assert.equal(replaced, 1);
     assert.equal(yes.checked, true);
+    assert.equal(note.value, "补充");
   });
 
   it("serves the page only to the extension host", async () => {
@@ -304,7 +332,11 @@ describe("personal agent", () => {
       const denied = await fetch(`${server.url}/api/state`);
       assert.equal(denied.status, 401);
       const page = await fetch(server.url, { headers: { "x-regenic-page-secret": "page-secret" } });
-      assert.match(await page.text(), /交代一件事/);
+      const html = await page.text();
+      assert.match(html, /交代一件事/);
+      assert.match(html, /"checkbox" : "radio"/);
+      assert.match(html, /data-custom/);
+      assert.match(html, /正在核对/);
       const posted = await fetch(`${server.url}/api/messages`, {
         method: "POST",
         headers: {
@@ -320,6 +352,223 @@ describe("personal agent", () => {
       await server.close();
       agent.close();
     }
+  });
+
+  it("keeps an empty answer on the card until the user picks one", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("还有一个问题", "ask");
+      const run = kernel.runs.get(kernel.starts[0].returned.run_id);
+      run.status = "waiting_human";
+      run.questions = [{
+        question_id: "q_aaaaaaaaaaaaaaaaaaaaaaaa",
+        prompt: "金额对吗？",
+        options: ["对"],
+        items: [{ id: "q", prompt: "金额对吗？", options: ["对"], multi: false, custom: false }],
+      }];
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.question_id);
+      await assert.rejects(() => agent.answer(card.id, [{ id: "q", selected: [] }]), /请选择一个/);
+      assert.equal(kernel.answers.length, 0);
+      const held = agent.snapshot().cards.find((item) => item.id === card.id);
+      assert.equal(held.status, "open");
+      assert.equal(held.payload.notice, "请选择一个");
+      await agent.answer(card.id, [{ id: "q", selected: ["对"] }]);
+      assert.equal(kernel.answers.length, 1);
+      assert.equal(kernel.answers[0].input.answers[0].selected[0], "对");
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "done");
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("reopens a rejected answer and only holds the card when delivery is unknown", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("还有一个问题", "ask");
+      const run = kernel.runs.get(kernel.starts[0].returned.run_id);
+      run.status = "waiting_human";
+      run.questions = [{
+        question_id: "q_aaaaaaaaaaaaaaaaaaaaaaaa",
+        prompt: "金额对吗？",
+        options: ["对"],
+        items: [{ id: "q", prompt: "金额对吗？", options: ["对"], multi: false, custom: false }],
+      }];
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.question_id);
+      kernel.answerError = new KernelRequestError(400, "invalid_config", "An answer needs a selection or custom text");
+      await agent.answer(card.id, [{ id: "q", selected: ["对"] }]);
+      const rejected = agent.snapshot().cards.find((item) => item.id === card.id);
+      assert.equal(rejected.status, "open");
+      assert.equal(rejected.client_request_id, null);
+      assert.match(rejected.payload.notice, /selection or custom text/);
+      assert.equal(kernel.answers.length, 1);
+      await agent.answer(card.id, [{ id: "q", selected: ["对"] }]);
+      assert.equal(kernel.answers.length, 2);
+      assert.notEqual(kernel.answers[0].input.clientRequestId, kernel.answers[1].input.clientRequestId);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "done");
+      kernel.complete(kernel.starts[0].returned.run_id, "SAY\n好");
+      await agent.poll();
+
+      await agent.postMessage("再问一次", "ask-2");
+      const second = kernel.runs.get(kernel.starts[1].returned.run_id);
+      second.status = "waiting_human";
+      second.questions = [{
+        question_id: "q_bbbbbbbbbbbbbbbbbbbbbbbb",
+        prompt: "金额对吗？",
+        options: ["对"],
+        items: [{ id: "q", prompt: "金额对吗？", options: ["对"], multi: false, custom: false }],
+      }];
+      await agent.poll();
+      const again = agent.snapshot().cards.find((item) => item.question_id === "q_bbbbbbbbbbbbbbbbbbbbbbbb");
+      kernel.answerError = new KernelRequestError(502, "unavailable", "连接中断");
+      await agent.answer(again.id, [{ id: "q", selected: ["对"] }]);
+      const checking = agent.snapshot().cards.find((item) => item.id === again.id);
+      assert.equal(checking.status, "checking");
+      assert.equal(checking.client_request_id, kernel.answers.at(-1).input.clientRequestId);
+      const sent = kernel.answers.length;
+      await agent.answer(again.id, [{ id: "q", selected: ["不对"] }]);
+      await agent.poll();
+      assert.equal(kernel.answers.length, sent);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === again.id).status, "checking");
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("submits free text and an optional custom answer", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("补充一下", "free");
+      const run = kernel.runs.get(kernel.starts[0].returned.run_id);
+      run.status = "waiting_human";
+      run.questions = [{
+        question_id: "q_cccccccccccccccccccccccc",
+        prompt: "补充说明",
+        options: [],
+        items: [{ id: "note", prompt: "补充说明", options: [], multi: false, custom: true }],
+      }];
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.question_id);
+      await assert.rejects(() => agent.answer(card.id, [{ id: "note", selected: [] }]), /请填写回答/);
+      assert.equal(kernel.answers.length, 0);
+      await agent.answer(card.id, [{ id: "note", selected: [], custom: "下周一" }]);
+      assert.equal(kernel.answers[0].input.answers[0].custom, "下周一");
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "done");
+      kernel.complete(kernel.starts[0].returned.run_id, "SAY\n记下了");
+      await agent.poll();
+
+      await agent.postMessage("也可以自己写", "custom");
+      const other = kernel.runs.get(kernel.starts[1].returned.run_id);
+      other.status = "waiting_human";
+      other.questions = [{
+        question_id: "q_dddddddddddddddddddddddd",
+        prompt: "金额对吗？",
+        options: ["对"],
+        items: [{ id: "q", prompt: "金额对吗？", options: ["对"], multi: false, custom: true }],
+      }];
+      await agent.poll();
+      const custom = agent.snapshot().cards.find((item) => item.question_id === "q_dddddddddddddddddddddddd");
+      await agent.answer(custom.id, [{ id: "q", selected: [], custom: "改成 300" }]);
+      assert.equal(kernel.answers.at(-1).input.answers[0].custom, "改成 300");
+      assert.equal(agent.snapshot().cards.find((item) => item.id === custom.id).status, "done");
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("continues each background task from its own question, including after a restart", async () => {
+    const { agent, kernel, dataDir } = await openAgent();
+    await agent.postMessage("两件事", "c1");
+    kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销汇总\n汇总发票\nTASK 订房\n选酒店");
+    await agent.poll();
+    const invoice = kernel.starts.find((item) => item.task.includes("汇总发票"));
+    const room = kernel.starts.find((item) => item.task.includes("选酒店"));
+    kernel.complete(invoice.returned.run_id, "ASK\n确认发票？\n- 确认\n- 退回");
+    kernel.complete(room.returned.run_id, "ASK\n选房型？\n- 大床\n- 双床");
+    await agent.poll();
+    const cards = agent.snapshot().cards.filter((card) => card.type === "question");
+    const invoiceCard = cards.find((card) => card.payload.items[0].prompt === "确认发票？");
+    const roomCard = cards.find((card) => card.payload.items[0].prompt === "选房型？");
+    assert.equal(agent.snapshot().bubbles.find((bubble) => bubble.id === roomCard.bubble_id).body, "订房需要你确认");
+    assert.equal(agent.snapshot().tasks.find((task) => task.title === "订房").status_line, "等你回复");
+
+    await agent.answer(roomCard.id, [{ id: "choice", selected: ["大床"] }]);
+    const roomStarts = kernel.starts.filter((item) => item.chainId === room.chainId);
+    assert.equal(roomStarts.length, 2);
+    assert.match(roomStarts[1].task, /答案：大床/);
+    assert.equal(roomStarts[1].executorId, room.executorId);
+    assert.equal(kernel.starts.filter((item) => item.chainId === invoice.chainId).length, 1);
+    assert.equal(agent.snapshot().cards.find((card) => card.id === roomCard.id).status, "done");
+    assert.equal(agent.snapshot().tasks.find((task) => task.title === "订房").status_line, "正在继续");
+    assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.role === "user" && bubble.body.includes("大床")), false);
+
+    kernel.failNextStart = true;
+    await agent.answer(invoiceCard.id, [{ id: "choice", selected: ["确认"] }]);
+    const pending = agent.snapshot().cards.find((card) => card.id === invoiceCard.id);
+    assert.equal(pending.status, "continuing");
+    assert.match(pending.payload.notice, /连接中断/);
+    assert.equal(kernel.starts.filter((item) => item.chainId === invoice.chainId).length, 1);
+    agent.close();
+
+    const restarted = new PersonalAgent({
+      dataDir,
+      kernel,
+      now: () => new Date("2026-12-16T07:00:00.000Z"),
+    });
+    await restarted.start();
+    const invoiceFollow = kernel.starts.find((item) => item.clientRequestId === pending.client_request_id);
+    assert.equal(invoiceFollow.chainId, invoice.chainId);
+    assert.match(invoiceFollow.task, /答案：确认/);
+    assert.equal(kernel.starts.filter((item) => item.chainId === room.chainId).length, 2);
+    assert.equal(restarted.snapshot().cards.find((card) => card.id === invoiceCard.id).status, "done");
+    assert.equal(restarted.snapshot().cards.find((card) => card.id === roomCard.id).status, "done");
+    assert.deepEqual(
+      restarted.snapshot().bubbles.filter((bubble) => bubble.role === "user").map((bubble) => bubble.body),
+      ["两件事"],
+    );
+    restarted.close();
+  });
+
+  it("continues a foreground protocol question on the same chain", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("现在呢", "front-ask");
+      const front = kernel.starts[0];
+      kernel.complete(front.returned.run_id, "ASK\n现在继续吗？");
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.type === "question");
+      assert.equal(card.payload.items[0].custom, true);
+      assert.equal(agent.snapshot().bubbles.find((bubble) => bubble.id === card.bubble_id).body, "现在继续吗？");
+      await agent.answer(card.id, [{ id: "choice", selected: [], custom: "继续" }]);
+      assert.equal(kernel.starts.length, 2);
+      assert.equal(kernel.starts[1].chainId, front.chainId);
+      assert.match(kernel.starts[1].task, /答案：继续/);
+      assert.equal(agent.snapshot().bubbles.some((bubble) => bubble.role === "user" && bubble.body === "继续"), false);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "done");
+    } finally {
+      agent.close();
+    }
+  });
+});
+
+describe("question answers", () => {
+  it("names what to fix before a card is submitted", () => {
+    const choice = { id: "q", options: ["对"], multi: false, custom: false };
+    assert.deepEqual(validateAnswers([choice], [{ id: "q", selected: [] }]), ["请选择一个"]);
+    assert.deepEqual(
+      validateAnswers([{ ...choice, multi: true, options: ["对", "不对"] }], [{ id: "q", selected: [] }]),
+      ["请至少选一个"],
+    );
+    assert.deepEqual(validateAnswers([choice], [{ id: "q", selected: ["对", "不对"] }]), ["只能选一个"]);
+    assert.deepEqual(
+      validateAnswers([{ id: "q", options: [], custom: true }], [{ id: "q", selected: [], custom: "  " }]),
+      ["请填写回答"],
+    );
+    assert.deepEqual(
+      validateAnswers([{ id: "q", options: ["对"], custom: true }], [{ id: "q", selected: [], custom: "改成 300" }]),
+      [],
+    );
   });
 });
 
@@ -344,7 +593,10 @@ describe("kernel http client", () => {
           question_id: "q_bbbbbbbbbbbbbbbbbbbbbbbb",
           prompt: {
             prompt_id: "p1",
-            questions: [{ id: "q", prompt: "继续吗？", options: [{ label: "继续" }] }],
+            questions: [
+              { id: "q", prompt: "继续吗？", multi_select: true, allow_custom: true, options: [{ label: "继续" }] },
+              { id: "note", prompt: "补充" },
+            ],
           },
         }],
       }));
@@ -362,6 +614,11 @@ describe("kernel http client", () => {
       assert.equal(executors[0].continue, false);
       const run = await kernel.getRun("run-1");
       assert.equal(run.questions[0].items[0].options[0], "继续");
+      assert.equal(run.questions[0].items[0].multi, true);
+      assert.equal(run.questions[0].items[0].custom, true);
+      assert.equal(run.questions[0].items[1].options.length, 0);
+      assert.equal(run.questions[0].items[1].custom, true);
+      assert.equal(run.questions[0].items[1].multi, false);
     } finally {
       server.close();
     }
@@ -401,6 +658,17 @@ class FakeKernel {
   }
 
   async startRun(input) {
+    if (this.failNextStart) {
+      this.failNextStart = false;
+      throw new KernelRequestError(502, "unavailable", "连接中断");
+    }
+    const prior = this.starts.find((item) => item.clientRequestId === input.clientRequestId);
+    if (prior) {
+      if (prior.task !== input.task || prior.chainId !== input.chainId || prior.executorId !== input.executorId) {
+        throw new KernelRequestError(409, "request_conflict", "conflict");
+      }
+      return prior.returned;
+    }
     const run = {
       run_id: `run-${++this.sequence}`,
       chain_id: input.chainId,
@@ -456,6 +724,11 @@ class FakeKernel {
 
   async answerRun(runId, input) {
     this.answers.push({ runId, input });
+    if (this.answerError) {
+      const error = this.answerError;
+      this.answerError = null;
+      throw error;
+    }
     return { status: "accepted" };
   }
 

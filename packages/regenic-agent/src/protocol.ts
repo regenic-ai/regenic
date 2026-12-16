@@ -9,6 +9,7 @@ export const PROTOCOL_GUIDE = [
   "ASK",
   "问题正文",
   "- 选项",
+  "没有选项时只写问题，用户填写一句回答。",
   "SEND <thread_id>",
   "确认后才会发出的草稿",
   "TASK <标题>",
