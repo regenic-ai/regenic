@@ -1335,12 +1335,14 @@ export function planWorkObservation(input: {
     agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
     status: handle.status,
     result: run.status === "completed" ? run.result : handle.result ?? run.result,
-    prompts: !isActiveWorkStatus(workStatusFromRun(handle.status))
-      ? undefined
-      : prompts?.length ? prompts : undefined,
     updated_at: now,
     ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
   };
+  if (isActiveWorkStatus(workStatusFromRun(handle.status)) && prompts?.length) {
+    nextRun.prompts = prompts;
+  } else {
+    delete nextRun.prompts;
+  }
   assertWorkRunWrite(nextRun, run);
   assertWorkRunExecutionIdentityWrite(nextRun, run);
   const status = workStatusFromRun(nextRun.status);

@@ -149,6 +149,16 @@ export const OUTBOUND_REJECTION_MIGRATION_SQL = `
   CREATE INDEX outbound_attempts_event_idx ON outbound_attempts (event_id);
 `;
 
+export const RECIPE_UNATTENDED_COLUMN_SQL = `
+  ALTER TABLE recipes ADD COLUMN unattended INTEGER NOT NULL DEFAULT 1
+    CHECK (unattended IN (0, 1))
+`;
+
+export const RUN_PROMPTS_COLUMN_SQL = `
+  ALTER TABLE work_runs ADD COLUMN prompts_json TEXT
+    CHECK (prompts_json IS NULL OR json_valid(prompts_json))
+`;
+
 export const MIGRATIONS = [
   {
     version: 1,
@@ -2372,12 +2382,7 @@ export const MIGRATIONS = [
   },
   {
     version: 104,
-    sql: `
-      ALTER TABLE recipes ADD COLUMN unattended INTEGER NOT NULL DEFAULT 1
-        CHECK (unattended IN (0, 1));
-      ALTER TABLE work_runs ADD COLUMN prompts_json TEXT
-        CHECK (prompts_json IS NULL OR json_valid(prompts_json));
-    `,
+    sql: `${RECIPE_UNATTENDED_COLUMN_SQL}; ${RUN_PROMPTS_COLUMN_SQL};`,
   },
   {
     version: 105,
