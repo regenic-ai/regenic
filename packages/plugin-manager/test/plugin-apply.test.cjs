@@ -3,7 +3,7 @@ const { mkdtemp, rm, readFile, symlink, writeFile } = require('node:fs/promises'
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { PluginApplyJournal, changedPlugins, pluginSnapshot, pluginRevision } = require('../dist');
+const { PluginApplyJournal, acceptKernelHandover, changedPlugins, claimKernelSpawn, kernelExitContinues, pluginSnapshot, pluginRevision } = require('../dist');
 
 const entry = (version, enabled = true) => ({
   version,
@@ -142,4 +142,23 @@ test('acceptance prepares under the journal lock and phase updates inspect curre
   assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
   await assert.rejects(contender.update(operation.id, transition));
   assert.equal((await journal.get(operation.id)).attempts, 1);
+});
+
+test('kernel spawns are counted once and the exiting process closes the budget', () => {
+  const now = 1_000;
+  const open = { phase: 'restarting', attempts: 0, deadline: now + 10_000 };
+  const handover = acceptKernelHandover({ ...open, phase: 'draining' }, now);
+  assert.equal(handover.phase, 'restarting');
+  assert.equal(handover.attempts, undefined);
+  let current = { ...open, attempts: 0 };
+  for (const attempts of [1, 2, 3]) {
+    const claimed = claimKernelSpawn(current, now);
+    assert.equal(claimed.spawn, true);
+    assert.equal(claimed.patch.attempts, attempts);
+    current = { ...current, ...claimed.patch };
+    assert.equal(kernelExitContinues(current, now).spawn, attempts < 3);
+  }
+  const closed = kernelExitContinues(current, now);
+  assert.equal(closed.spawn, false);
+  assert.equal(closed.patch.phase, 'failed');
 });

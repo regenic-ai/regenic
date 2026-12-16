@@ -1,43 +1,40 @@
 import type { KernelRestartPolicy } from "./kernel-supervisor";
-import { PluginApplyJournal } from "./plugin-apply-journal";
-
-const MAX_ATTEMPTS = 2;
+import { acceptKernelHandover, claimKernelSpawn, kernelExitContinues, PluginApplyJournal } from "./plugin-apply-journal";
 
 export function pluginRestartPolicy(journal: PluginApplyJournal): KernelRestartPolicy {
   return {
     async prepare() {
-      const pending = await journal.active();
-      if (!pending) return;
-      await journal.update(pending.id, (op) => op.attempts >= MAX_ATTEMPTS || op.deadline <= journal.now()
-        ? { phase: "failed", error: "Supervisor restarted after the operation recovery budget was exhausted." }
-        : { phase: "restarting", attempts: op.attempts + 1 });
+      // A corrupt journal fails here so the supervisor can still boot without apply tracking.
+      await journal.active();
     },
     async acknowledge(operationId) {
       let accepted = false;
       await journal.update(operationId, (op) => {
-        if (op.phase !== "draining" || op.attempts >= MAX_ATTEMPTS || op.deadline <= journal.now()) return null;
-        accepted = true;
-        return { phase: "restarting", attempts: op.attempts + 1 };
+        const patch = acceptKernelHandover(op, journal.now());
+        accepted = patch !== null;
+        return patch;
       });
       if (!accepted) throw new Error("Restart operation is not eligible.");
     },
-    async afterExit(acknowledgedOperation) {
+    async claimSpawn() {
+      const pending = await journal.active();
+      if (!pending) return true;
+      let spawn = true;
+      await journal.update(pending.id, (op) => {
+        const decision = claimKernelSpawn(op, journal.now());
+        spawn = decision.spawn;
+        return decision.patch;
+      });
+      return spawn;
+    },
+    async afterExit() {
       const pending = await journal.active();
       if (!pending) return "exit";
-      let decision: "restart" | "retry" | "exit" = "exit";
+      let decision: "restart" | "exit" = "exit";
       await journal.update(pending.id, (op) => {
-        if (op.deadline > journal.now()) {
-          if (op.id === acknowledgedOperation && op.phase === "restarting" && op.attempts <= MAX_ATTEMPTS) {
-            decision = "restart";
-            return null;
-          }
-          if (op.attempts < MAX_ATTEMPTS) {
-            decision = "retry";
-            return { phase: "restarting", attempts: op.attempts + 1 };
-          }
-        }
-        decision = "restart";
-        return { phase: "failed", error: "Core restart did not complete within its recovery budget." };
+        const next = kernelExitContinues(op, journal.now());
+        decision = next.spawn ? "restart" : "exit";
+        return next.patch;
       });
       return decision;
     },

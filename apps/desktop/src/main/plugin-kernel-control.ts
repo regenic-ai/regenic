@@ -1,8 +1,10 @@
 import type { ChildProcess } from "node:child_process";
-import { PluginApplyJournal } from "@regenic/plugin-manager";
+import {
+  acceptKernelHandover, claimKernelSpawn, kernelExitContinues, PluginApplyJournal,
+} from "@regenic/plugin-manager";
 
 /** Child-only IPC; Electron remains the sole owner of its local API process. */
-export function attachPluginKernelControl(child: ChildProcess, directory: string, available: () => boolean, reserve?: (active: boolean) => void): { afterExit: () => Promise<boolean> } {
+export function attachPluginKernelControl(child: ChildProcess, directory: string, available: () => boolean, reserve?: (active: boolean) => void): { ready: Promise<void>; afterExit: () => Promise<boolean> } {
   const journal = new PluginApplyJournal(directory);
   let requested = false;
   let exited = false;
@@ -14,6 +16,11 @@ export function attachPluginKernelControl(child: ChildProcess, directory: string
     reserve?.(false);
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const ready = (async () => {
+    const op = await journal.active();
+    if (!op) return;
+    await journal.update(op.id, (current) => claimKernelSpawn(current, Date.now()).patch);
+  })();
   child.once("exit", () => {
     exited = true;
     clearTimeout(timer);
@@ -34,9 +41,11 @@ export function attachPluginKernelControl(child: ChildProcess, directory: string
     reserved = true;
     reserve?.(true);
     handoff = (async () => {
+      await ready;
       const op = await journal.get(message.operation_id!);
-      if (op.phase !== "draining" || op.attempts >= 2 || op.deadline < Date.now()) throw new Error("Restart operation is not eligible.");
-      await journal.update(op.id, { phase: "restarting", attempts: op.attempts + 1 });
+      const patch = acceptKernelHandover(op, Date.now());
+      if (!patch) throw new Error("Restart operation is not eligible.");
+      await journal.update(op.id, patch);
       requested = true;
       if (exited) return;
       reply({ accepted: true });
@@ -50,21 +59,24 @@ export function attachPluginKernelControl(child: ChildProcess, directory: string
       reply({ error: error.message });
     }).finally(() => { handoff = undefined; });
   });
-  return { afterExit: async () => {
+  return { ready, afterExit: async () => {
     try {
       await handoff;
+      await ready;
       const op = await journal.active();
       if (!op) {
         const last = await journal.latest();
-        return !(last?.phase === "failed" && last.attempts >= 3 && last.deadline > Date.now());
+        return !(last?.phase === "failed" && last.deadline > Date.now());
       }
       if (requested) return true;
-      if (op.attempts < 2 && op.deadline > Date.now()) {
-        await journal.update(op.id, { phase: "restarting", attempts: op.attempts + 1 });
-        return true;
-      }
-      await journal.update(op.id, { phase: "failed", attempts: 3, error: "Core recovery budget exhausted. Check the core before retrying." });
-      return true; // One recovery boot exposes the failure or lets boot protection restore safe mode.
+      let spawn: boolean | undefined;
+      const updated = await journal.update(op.id, (current) => {
+        const decision = kernelExitContinues(current, Date.now());
+        spawn = decision.spawn;
+        return decision.patch;
+      });
+      if (spawn === undefined) return !(updated.phase === "failed" && updated.deadline > Date.now());
+      return spawn;
     } catch (error) { console.error("Plugin recovery failed", error); return false; }
   } };
 

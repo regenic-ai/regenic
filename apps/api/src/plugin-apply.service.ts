@@ -7,7 +7,7 @@ import { resolvePluginDirectory } from "./plugin-directory";
 import { PluginLoadBaseline } from "./plugin-load-baseline";
 import { PluginApplyRequestGate } from "./plugin-apply-request-gate";
 import { PLUGIN_APPLY_RUNTIME, type PluginApplyRuntime } from "./plugin-apply-runtime";
-import { PluginApplyJournal, PluginApplyError, changedPlugins, pluginSnapshot, pluginRevision,
+import { PluginApplyJournal, PluginApplyError, applyTiming, changedPlugins, pluginSnapshot, pluginRevision,
   type PluginSnapshot, type PluginApplyOperation } from "./plugin-apply-journal";
 
 @Injectable()
@@ -117,9 +117,16 @@ export class PluginApplyService implements OnModuleInit, OnModuleDestroy {
     try {
       const op = await this.journal.active();
       if (!op) return;
-      if (op.deadline < Date.now()) { await this.journal.update(op.id, { phase: "failed", error: "Plugin application timed out. Check the core before retrying." }); return; }
       if (op.boot_id !== this.bootId) {
         await this.verify(op); return;
+      }
+      if ((op.phase === "prepared" || op.phase === "draining") && Date.now() > op.phase_deadline) {
+        await this.cancel(op, "The core did not become quiet in time. Apply changes later.");
+        return;
+      }
+      if (Date.now() > op.deadline) {
+        await this.journal.update(op.id, { phase: "failed", error: "Plugin application timed out. Check the core before retrying." });
+        return;
       }
       if (op.phase === "prepared" && this.stop && !this.requests.hasApplyResponses) await this.drainAndRestart(op);
     } finally { this.busy = false; }
@@ -127,28 +134,49 @@ export class PluginApplyService implements OnModuleInit, OnModuleDestroy {
   private async drainAndRestart(op: PluginApplyOperation): Promise<void> {
     this.requests.holdWrites();
     try {
-      await this.journal!.update(op.id, { phase: "draining" });
-      const deadline = Date.now() + 30_000;
+      const draining = await this.journal!.update(op.id, {
+        phase: "draining",
+        phase_deadline: Date.now() + applyTiming.drainMs,
+      });
+      const deadline = draining.phase_deadline;
       await this.runtime.pauseStoreMaintenance();
       await this.requests.drainWrites(deadline);
       await this.runtime.pauseBackground(deadline);
       if (Date.now() > deadline) throw new Error("The core did not become quiet in time. Apply changes later.");
-      if (await this.runtime.hasActiveWork()) throw new Error("Work is still active. Apply changes after it finishes.");
+      if (!(await this.runtime.externalExecutionSettled(deadline))) throw new Error("Work is still active. Apply changes after it finishes.");
       if (pluginRevision(pluginSnapshot(await this.entries())) !== op.revision) throw new Error("Plugin changes changed during application. Refresh and confirm again.");
       await this.runtime.requestRestart(op.id);
       await this.stop!();
     } catch (error) {
       try {
-        await this.journal!.update(op.id, { phase: "failed", error: (error as Error).message });
+        const current = await this.journal!.get(op.id);
+        if (current.phase === "prepared" || current.phase === "draining") await this.cancel(current, (error as Error).message);
       } finally {
         this.requests.releaseWrites();
         this.runtime.resumeBackground();
       }
     }
   }
+  private async cancel(op: PluginApplyOperation, error: string): Promise<void> {
+    await this.journal!.update(op.id, { phase: "cancelled", error });
+  }
   private async verify(op: PluginApplyOperation): Promise<void> {
-    if (op.core_id !== this.coreId) throw new Error("Operation belongs to a different core.");
-    if (!(await this.runtime.pluginsReady())) return;
+    if (op.core_id !== this.coreId) {
+      await this.journal!.update(op.id, { phase: "failed", error: "Operation belongs to a different core." });
+      return;
+    }
+    if (!(await this.runtime.pluginsReady())) {
+      if (op.phase !== "verifying") {
+        op = await this.journal!.update(op.id, {
+          phase: "verifying",
+          phase_deadline: Math.min(op.deadline, Date.now() + applyTiming.startupMs),
+        });
+      }
+      if (Date.now() > op.phase_deadline) {
+        await this.journal!.update(op.id, { phase: "failed", error: "Core did not become ready in time." });
+      }
+      return;
+    }
     const entries = await this.entries();
     const actual = pluginSnapshot(entries, false);
     const desired = pluginSnapshot(entries);
@@ -161,8 +189,18 @@ export class PluginApplyService implements OnModuleInit, OnModuleDestroy {
     for (const [id, target] of Object.entries(op.target)) {
       if (target.enabled && kernelRestartRequired(entries[id]) && !this.runtime.isPluginLoaded(id)) return;
     }
-    const boot = JSON.parse(await readFile(join(this.journal!.directory, "boot.json"), "utf8")) as { phase: string };
-    if (boot.phase !== "idle" || pluginRevision(actual) !== op.revision) {
+    let bootPhase = "";
+    try {
+      bootPhase = (JSON.parse(await readFile(join(this.journal!.directory, "boot.json"), "utf8")) as { phase?: string }).phase ?? "";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (bootPhase !== "idle" || pluginRevision(actual) !== op.revision) {
+      // boot.json owns the stable window. The persisted deadline is only the overall cap.
+      if (Date.now() > op.deadline) {
+        await this.journal!.update(op.id, { phase: "failed", error: "Plugin application timed out. Check the core before retrying." });
+        return;
+      }
       if (op.phase !== "stabilizing") await this.journal!.update(op.id, { phase: "stabilizing" });
       return;
     }

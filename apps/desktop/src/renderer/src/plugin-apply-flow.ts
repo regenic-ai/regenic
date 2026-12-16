@@ -3,7 +3,7 @@ import { PluginApplyConnectionError, type PluginApplyOperation } from "../../sha
 export type PluginApplyProgress = PluginApplyOperation["phase"] | "reconnecting";
 
 export function pluginApplyTerminal(operation: PluginApplyOperation): boolean {
-  return ["succeeded", "rolled_back", "failed"].includes(operation.phase);
+  return ["succeeded", "rolled_back", "failed", "cancelled"].includes(operation.phase);
 }
 /** Poll only; never replays an install, send, or restart after a broken connection. */
 export async function waitForPluginApplication(options: {
@@ -19,17 +19,19 @@ export async function waitForPluginApplication(options: {
   // A recovered operation may already be terminal, even when its deadline has passed.
   let firstRead = true;
   let delay = 1_000;
-  while (firstRead || now() <= options.operation.deadline + 10_000) {
+  let deadline = options.operation.deadline;
+  while (firstRead || now() <= deadline + 10_000) {
     firstRead = false;
     options.signal?.throwIfAborted();
     try {
       const { operation, coreId, bootId } = await options.read();
+      deadline = operation.deadline;
       options.signal?.throwIfAborted();
       if (coreId !== options.operation.core_id || operation.core_id !== coreId || operation.id !== options.operation.id) {
         throw new Error("Connected to a different core or plugin operation. Refresh the connection.");
       }
       options.progress(operation.phase);
-      if (operation.phase === "failed" || operation.phase === "rolled_back") throw new Error(operation.error || "Plugin changes were not applied.");
+      if (operation.phase === "failed" || operation.phase === "rolled_back" || operation.phase === "cancelled") throw new Error(operation.error || "Plugin changes were not applied.");
       if (operation.phase === "succeeded") {
         if (JSON.stringify(operation.before) !== JSON.stringify(operation.target) && bootId === operation.boot_id) throw new Error("Core has not restarted to apply the requested changes.");
         return operation;

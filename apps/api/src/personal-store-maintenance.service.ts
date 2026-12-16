@@ -13,6 +13,7 @@ export class PersonalStoreMaintenanceService implements OnModuleDestroy {
   private maintainFinished = false;
   private maintenanceHeld = false;
   private maintenanceRunning = false;
+  private inFlight: Promise<void> | null = null;
 
   constructor(
     @Inject(PersonalRuntimeService)
@@ -44,10 +45,18 @@ export class PersonalStoreMaintenanceService implements OnModuleDestroy {
   async pauseForMaintenance(): Promise<void> {
     this.maintenanceHeld = true;
     this.stopBackground();
-    const deadline = Date.now() + 10_000;
-    while (this.maintenanceRunning) {
-      if (Date.now() > deadline) throw new Error("Store maintenance is still running. Apply changes later.");
-      await new Promise((done) => setTimeout(done, 50));
+    const running = this.inFlight;
+    if (!running) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        running,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Store maintenance is still running. Apply changes later.")), 10_000);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -78,6 +87,17 @@ export class PersonalStoreMaintenanceService implements OnModuleDestroy {
       this.scheduleStoreMaintenance();
       return;
     }
+    const run = this.performStoreMaintenance();
+    this.inFlight = run;
+    try {
+      await run;
+    } finally {
+      if (this.inFlight === run) this.inFlight = null;
+    }
+  }
+
+  private async performStoreMaintenance(): Promise<void> {
+    if (this.maintenanceHeld) return;
     const authority = this.runtime.requireHost().get("authority") as {
       maintainStore?: () => Promise<{ deleted: number }>;
     };
@@ -85,6 +105,7 @@ export class PersonalStoreMaintenanceService implements OnModuleDestroy {
       this.maintainFinished = true;
       return;
     }
+    if (this.maintenanceHeld) return;
     const databasePath = this.runtime.getOptions()?.database;
     this.maintenanceRunning = true;
     try {
@@ -92,6 +113,7 @@ export class PersonalStoreMaintenanceService implements OnModuleDestroy {
       try {
         await this.connectors.pauseForMaintenance();
         try {
+          if (this.maintenanceHeld) return;
           await authority.maintainStore();
         } finally {
           this.connectors.resumeAfterMaintenance();

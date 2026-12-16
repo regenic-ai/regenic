@@ -8,7 +8,8 @@ export interface PluginApplyRuntime {
   pauseStoreMaintenance(): Promise<void>;
   pauseBackground(deadline: number): Promise<void>;
   resumeBackground(): void;
-  hasActiveWork(): Promise<boolean>;
+  /** True when a restart would not cut off an execution that is still running. */
+  externalExecutionSettled(deadline: number): Promise<boolean>;
   signalReady(): Promise<void>;
   requestRestart(operationId: string): Promise<void>;
 }

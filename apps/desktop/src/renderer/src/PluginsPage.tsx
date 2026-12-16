@@ -127,6 +127,7 @@ const APPLY_PHASE_KEYS: Record<PluginApplyPhase | "reconnecting", MessageKey> = 
   prepared: "plugins.applyPrepared", draining: "plugins.applyDraining", restarting: "plugins.applyRestarting",
   reconnecting: "plugins.applyReconnecting", verifying: "plugins.applyVerifying", stabilizing: "plugins.applyStabilizing",
   succeeded: "plugins.applySucceeded", rolled_back: "plugins.applyRolledBack", failed: "plugins.actionFailed",
+  cancelled: "plugins.applyCancelled",
 };
 
 const ACTION_KEYS: Record<PrimaryAction, MessageKey> = {
@@ -718,10 +719,16 @@ export function PluginsPage({
 
   useEffect(() => {
     const operation = state?.latest_operation;
-    if (operation && !state?.active_operation && ["failed", "rolled_back"].includes(operation.phase)) {
-      setNotice({ tone: "error", text: t(operation.phase === "rolled_back" ? "plugins.applyRolledBack" : "plugins.actionFailed"), detail: operation.error });
-    }
-  }, [state?.latest_operation?.id, state?.latest_operation?.phase]);
+    if (!operation || state?.active_operation || !["failed", "rolled_back", "cancelled"].includes(operation.phase)) return;
+    const seenKey = `regenic-plugin-apply-seen:${operation.id}`;
+    try {
+      if (window.sessionStorage.getItem(seenKey)) return;
+      window.sessionStorage.setItem(seenKey, operation.phase);
+    } catch { /* A blocked session store still shows the result this time. */ }
+    const text = operation.phase === "rolled_back" ? "plugins.applyRolledBack"
+      : operation.phase === "cancelled" ? "plugins.applyCancelled" : "plugins.actionFailed";
+    setNotice({ tone: "error", text: t(text), detail: operation.error });
+  }, [state?.active_operation, state?.latest_operation?.id, state?.latest_operation?.phase, t]);
 
   async function enablePending(manual = false): Promise<void> {
     if (canApplyAutomatically) {

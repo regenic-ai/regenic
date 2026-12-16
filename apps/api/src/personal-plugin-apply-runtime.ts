@@ -61,10 +61,8 @@ export class PersonalPluginApplyRuntime implements PluginApplyRuntime {
     this.storeMaintenance.resumeAfterMaintenance();
   }
 
-  async hasActiveWork(): Promise<boolean> {
-    const active = await this.runtime.requireHost().get("authority")
-      .listWorkItems(this.runtime.orgId(), { statuses: ["running", "waiting_human"] });
-    return active.length > 0;
+  externalExecutionSettled(deadline: number): Promise<boolean> {
+    return this.work.externalExecutionSettled(deadline);
   }
 
   async signalReady(): Promise<void> {

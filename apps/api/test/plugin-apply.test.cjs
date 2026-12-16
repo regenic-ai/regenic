@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { mkdtemp, writeFile, rm, mkdir } = require('node:fs/promises');
+const { mkdtemp, readFile, writeFile, rm, mkdir } = require('node:fs/promises');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { pluginApplyMiddleware } = require('../dist/plugin-apply-middleware');
@@ -18,7 +18,7 @@ async function fixture() {
  const plugins={managedState:async()=>({available:true,plugins:{}}),runtime:()=>({status:'loaded'})};
  const runtime={isReady:()=>true,orgId:()=> 'owner',requireHost:()=>({get:()=>({listWorkItems:async()=>[]})})};
  const resumed=[];
- const work={pauseForMaintenance:async()=>{},resumeAfterMaintenance:()=>resumed.push('work')};
+ const work={pauseForMaintenance:async()=>{},resumeAfterMaintenance:()=>resumed.push('work'),externalExecutionSettled:async()=>true};
  const connectors={pauseForMaintenance:async()=>{},resumeAfterMaintenance:()=>resumed.push('connectors')};
  const storeMaintenance={pauseForMaintenance:async()=>{},resumeAfterMaintenance:()=>resumed.push('store')};
  const adapter=new PersonalPluginApplyRuntime(plugins,runtime,work,connectors,storeMaintenance);
@@ -33,6 +33,12 @@ async function fixture() {
  await service.onModuleInit();
  service.capability=()=>({mode:'automatic',controller:'runner'});
  return {root,service,middleware,invoke,requests,plugins,runtime,work,connectors,storeMaintenance,resumed,close:()=>rm(root,{recursive:true,force:true})};
+}
+async function expire(root, id) {
+ const file = join(root, 'apply-operations.json');
+ const data = JSON.parse(await readFile(file, 'utf8'));
+ data.operations.find((item) => item.id === id).deadline = Date.now() - 1;
+ await writeFile(file, JSON.stringify(data));
 }
 
 test('a prepared change survives service restart and cold snapshots do not claim activation before verification',async()=>{
@@ -56,15 +62,64 @@ test('active work aborts application and releases all maintenance holds without 
  const f=await fixture();try {
   await writeFile(join(f.root,'state.json'),JSON.stringify({plugins:{demo:entry('2')}}));
   const op=await f.service.accept('busy',(await f.service.state()).desired_revision);
-  f.runtime.requireHost=()=>({get:()=>({listWorkItems:async()=>[{id:'running'}]})});
+  f.work.externalExecutionSettled=async()=>false;
   f.service.stop=async()=>assert.fail('must not restart');
   await f.service.tick();
-  const failed=await f.service.journal.get(op.id);assert.equal(failed.phase,'failed');assert.match(failed.error,/Work is still active/);
+  const failed=await f.service.journal.get(op.id);assert.equal(failed.phase,'cancelled');assert.match(failed.error,/Work is still active/);
   const finish=f.requests.beginWrite(false);
   assert.equal(typeof finish,'function');
   finish();
   assert.deepEqual(f.resumed,['connectors','work','store']);
  } finally {await f.close();}
+});
+
+test('a finished boot is recorded before the overall deadline can fail it', async () => {
+ const f = await fixture();
+ try {
+  await writeFile(join(f.root, 'state.json'), JSON.stringify({ plugins: { demo: entry('2') } }));
+  const op = await f.service.accept('late-success', (await f.service.state()).desired_revision);
+  await f.service.journal.update(op.id, { phase: 'restarting' });
+  Object.defineProperty(f.service, 'bootId', { value: 'next-boot' });
+  await writeFile(join(f.root, 'state.json'), JSON.stringify({ plugins: { demo: entry('2') } }));
+  await writeFile(join(f.root, 'boot.json'), JSON.stringify({ phase: 'idle' }));
+  await expire(f.root, op.id);
+  await f.service.tick();
+  assert.equal((await f.service.journal.get(op.id)).phase, 'succeeded');
+ } finally { await f.close(); }
+});
+
+test('stabilizing still ends when the overall deadline passes', async () => {
+ const f = await fixture();
+ try {
+  await writeFile(join(f.root, 'state.json'), JSON.stringify({ plugins: { demo: entry('2') } }));
+  const op = await f.service.accept('late-stable', (await f.service.state()).desired_revision);
+  await f.service.journal.update(op.id, { phase: 'restarting' });
+  Object.defineProperty(f.service, 'bootId', { value: 'next-boot' });
+  await writeFile(join(f.root, 'state.json'), JSON.stringify({ plugins: { demo: entry('2') } }));
+  await writeFile(join(f.root, 'boot.json'), JSON.stringify({ phase: 'ready' }));
+  await f.service.tick();
+  assert.equal((await f.service.journal.get(op.id)).phase, 'stabilizing');
+  await expire(f.root, op.id);
+  await f.service.tick();
+  const stalled = await f.service.journal.get(op.id);
+  assert.equal(stalled.phase, 'failed');
+  assert.match(stalled.error, /timed out/);
+ } finally { await f.close(); }
+});
+
+test('an accepted handover is not cancelled when shutdown fails', async () => {
+ const f = await fixture();
+ try {
+  await writeFile(join(f.root, 'state.json'), JSON.stringify({ plugins: { demo: entry('2') } }));
+  const op = await f.service.accept('handover', (await f.service.state()).desired_revision);
+  f.service.runtime.requestRestart = async () => {
+    await f.service.journal.update(op.id, { phase: 'restarting' });
+  };
+  f.service.stop = async () => { throw new Error('stop failed'); };
+  await f.service.tick();
+  assert.equal((await f.service.operation(op.id)).phase, 'restarting');
+  assert.deepEqual(f.resumed, ['connectors', 'work', 'store']);
+ } finally { await f.close(); }
 });
 
 test('a restored configuration is reported as rolled_back, not succeeded',async()=>{
@@ -87,7 +142,7 @@ test('maintenance waits for existing writes before pausing background services a
   await f.middleware({method:'POST',path:'/v1/me/replies'},pending,()=>{dispatched=true;});
   assert.equal(dispatched,true);
   let paused=false;f.work.pauseForMaintenance=async()=>{paused=true;};
-  f.runtime.requireHost=()=>({get:()=>({listWorkItems:async()=>[{id:'running'}]})});
+  f.work.externalExecutionSettled=async()=>false;
   f.service.stop=async()=>assert.fail('must not restart');
   const tick=f.service.tick();
   await new Promise(done=>setTimeout(done,30));assert.equal(paused,false);
@@ -95,7 +150,7 @@ test('maintenance waits for existing writes before pausing background services a
   await f.middleware({method:'POST',path:'/v1/me/replies'},rejected,()=>assert.fail('new write must be held'));
   assert.equal(rejected.code,503);assert.equal(rejected.value.error.code,'plugin_maintenance');
   pending.emit('finish');await tick;assert.equal(paused,true);
-  assert.equal((await f.service.journal.get(op.id)).phase,'failed');
+  assert.equal((await f.service.journal.get(op.id)).phase,'cancelled');
  }finally{await f.close();}
 });
 
@@ -136,7 +191,7 @@ test('a failed store-maintenance drain leaves its work and connector holds alone
   f.storeMaintenance.pauseForMaintenance = async () => { throw new Error('Store maintenance is still running'); };
   f.service.stop = async () => assert.fail('must not restart');
   await f.service.tick();
-  assert.equal((await f.service.operation(op.id)).phase, 'failed');
+  assert.equal((await f.service.operation(op.id)).phase, 'cancelled');
   assert.deepEqual(f.resumed, ['store']);
  } finally {
   await f.close();
