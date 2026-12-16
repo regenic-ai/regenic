@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { selectExecutor, type ExecutorChoice } from "./capabilities";
-import { KernelRequestError, type AnswerReceipt, type InputReceipt, type KernelPort, type RunItemView, type RunQuestion, type RunSnapshot } from "./kernel";
+import { KernelRequestError, type AnswerReceipt, type InputReceipt, type KernelPort, type RunItemView, type RunQuestion, type RunSnapshot, type StartRunInput } from "./kernel";
 import { MemoryFiles } from "./memory";
 import { chatEnvelope, composeInstruction, parseAgentText, type AgentAction } from "./protocol";
 import {
@@ -253,6 +253,7 @@ export class PersonalAgent {
       await this.steerOrQueue(active);
       return;
     }
+    if (this.store.runs().some((run) => run.role === "front" && !run.applied)) return;
     const next = this.store.nextPending();
     if (!next) return;
     const executor = selectExecutor(this.executors, this.store.meta("executor_id") ?? undefined);
@@ -484,7 +485,6 @@ export class PersonalAgent {
       });
       return;
     }
-    const executor = selectExecutor(this.executors, this.store.meta("executor_id") ?? undefined);
     const taskId = `task-${stepId}`;
     const chainId = `task-chain-${stepId}`;
     if (!this.store.task(taskId)) {
@@ -493,17 +493,13 @@ export class PersonalAgent {
         title: action.title,
         chain_id: chainId,
         origin_bubble_id: run.bubble_id,
-        status: executor ? "running" : "failed",
-        status_line: executor ? "进行中" : "没有能执行的执行器",
+        status: "running",
+        status_line: "进行中",
         run_id: null,
+        start_request: null,
       });
     }
     const saved = this.store.task(taskId);
-    if (!executor) {
-      this.store.updateTask(taskId, { status: "failed", status_line: "没有能执行的执行器" });
-      this.advance(run.run_id, index);
-      return;
-    }
     if (saved?.status === "failed") {
       this.advance(run.run_id, index);
       return;
@@ -512,16 +508,14 @@ export class PersonalAgent {
       this.advance(run.run_id, index);
       return;
     }
+    const request = this.taskStart(taskId, chainId, action);
+    if (!request) {
+      this.store.updateTask(taskId, { status: "failed", status_line: "没有能执行的执行器" });
+      this.advance(run.run_id, index);
+      return;
+    }
     try {
-      const started = await this.kernel.startRun({
-        chainId,
-        executorId: executor.id,
-        task: composeInstruction({
-          memory: this.memory.pack(),
-          envelope: `任务：${action.title}\n${action.instruction}`,
-        }),
-        clientRequestId: `task-${taskId}`,
-      });
+      const started = await this.kernel.startRun(request);
       this.store.transaction(() => {
         if (!this.store.runs().some((item) => item.run_id === started.run_id)) {
           this.rememberRun(started, "task", null, taskId);
@@ -542,6 +536,33 @@ export class PersonalAgent {
       }
       throw error;
     }
+  }
+
+  /**
+   * Save the first start before sending it. A later retry uses that copy,
+   * even if memory or the selected executor has changed.
+   */
+  private taskStart(
+    taskId: string,
+    chainId: string,
+    action: Extract<AgentAction, { type: "task" }>,
+  ): StartRunInput | null {
+    const saved = this.store.task(taskId);
+    const stored = saved?.start_request ? parseTaskStart(saved.start_request) : null;
+    if (stored) return stored;
+    const executor = selectExecutor(this.executors, this.store.meta("executor_id") ?? undefined);
+    if (!executor) return null;
+    const request: StartRunInput = {
+      chainId,
+      executorId: executor.id,
+      task: composeInstruction({
+        memory: this.memory.pack(),
+        envelope: `任务：${action.title}\n${action.instruction}`,
+      }),
+      clientRequestId: `task-${taskId}`,
+    };
+    this.store.updateTask(taskId, { start_request: JSON.stringify(request) });
+    return request;
   }
 
   /** Commit one summary action. A crash before this leaves the run unapplied. */
@@ -796,6 +817,23 @@ function progressLine(items: RunItemView[]): string | undefined {
   if (transcript.body.activity === "working") return "进行中";
   if (transcript.body.activity === "awaiting_user") return "等你回复";
   return undefined;
+}
+
+function parseTaskStart(raw: string): StartRunInput | null {
+  let parsed: Partial<StartRunInput>;
+  try {
+    parsed = JSON.parse(raw) as Partial<StartRunInput>;
+  } catch {
+    return null;
+  }
+  if (!parsed.chainId || !parsed.executorId || !parsed.task || !parsed.clientRequestId) return null;
+  return {
+    chainId: parsed.chainId,
+    executorId: parsed.executorId,
+    task: parsed.task,
+    clientRequestId: parsed.clientRequestId,
+    ...(parsed.continue ? { continue: true } : {}),
+  };
 }
 
 function remoteStopLine(value: string | undefined): string {

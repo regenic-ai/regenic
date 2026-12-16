@@ -84,7 +84,9 @@ export function agentPageHtml(): string {
     .agent, .system { background: white; }
     .card { max-width: 560px; border: 1px solid #d8dee6; }
     .task { font: 12px/16px ui-monospace, monospace; color: #57606a; padding: 0 16px; }
-    form { display: flex; gap: 8px; padding: 16px; }
+    form { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px; }
+    #send-note { flex-basis: 100%; color: #9a3412; opacity: 1; }
+    #send-note[hidden] { display: none; }
     textarea { flex: 1; min-height: 48px; border-radius: 8px; border: 1px solid #d8dee6; padding: 8px; }
     #memory { padding: 0 16px 24px; }
     pre { white-space: pre-wrap; background: white; border-radius: 8px; padding: 12px; }
@@ -103,6 +105,7 @@ export function agentPageHtml(): string {
   <form id="composer">
     <textarea id="draft" placeholder="交代一件事"></textarea>
     <button type="submit">发送</button>
+    <div id="send-note" class="note" hidden>没有发出去，可以再试一次 <button class="quiet" id="send-retry" type="button">重试</button></div>
   </form>
   <script>
     const retainCardChoices = ${retainCardChoices.toString()};
@@ -123,18 +126,59 @@ export function agentPageHtml(): string {
       });
       await refresh();
     };
+    let outgoing = null;
+    let sending = false;
+    const sendNote = document.querySelector("#send-note");
+    document.querySelector("#send-retry").onclick = () => {
+      document.querySelector("#composer").requestSubmit();
+    };
     document.querySelector("#composer").onsubmit = async (event) => {
       event.preventDefault();
       const text = draft.value.trim();
-      if (!text) return;
-      draft.value = "";
-      await fetch("/api/messages", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, client_id: crypto.randomUUID() }),
-      });
-      await refresh();
+      if (!text || sending) return;
+      if (draft.dataset.pendingText !== text) {
+        draft.dataset.clientId = crypto.randomUUID();
+        draft.dataset.pendingText = text;
+      }
+      const clientId = draft.dataset.clientId;
+      outgoing = { clientId, text, failed: false };
+      sending = true;
+      sendNote.hidden = true;
+      renderOutgoing();
+      try {
+        const response = await fetch("/api/messages", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text, client_id: clientId }),
+        });
+        if (!response.ok) throw new Error("send failed");
+        if (draft.value.trim() === text) draft.value = "";
+        delete draft.dataset.clientId;
+        delete draft.dataset.pendingText;
+        outgoing = null;
+        sendNote.hidden = true;
+        await refresh();
+      } catch {
+        outgoing = { clientId, text, failed: true };
+        sendNote.hidden = false;
+        renderOutgoing();
+      } finally {
+        sending = false;
+      }
     };
+    function renderOutgoing() {
+      const existing = chat.querySelector("[data-outgoing]");
+      if (existing) existing.remove();
+      if (!outgoing) return;
+      if ([...chat.querySelectorAll(".bubble")].some((node) => node.getAttribute("data-client") === outgoing.clientId)) {
+        return;
+      }
+      const node = document.createElement("div");
+      node.className = "bubble user";
+      node.dataset.outgoing = outgoing.clientId;
+      node.textContent = outgoing.text;
+      chat.appendChild(node);
+    }
     chat.onclick = async (event) => {
       const button = event.target.closest("button[data-act]");
       if (!button) return;
@@ -190,6 +234,14 @@ export function agentPageHtml(): string {
       retainCardChoices(chat, state.tasks.map((task) =>
         '<div class="task">' + escapeText(task.title) + " · " + escapeText(task.status_line || task.status) + "</div>"
       ).join("") + state.bubbles.map((bubble) => renderBubble(bubble, state.cards)).join(""));
+      if (outgoing && state.bubbles.some((bubble) => bubble.client_id === outgoing.clientId)) {
+        if (draft.value.trim() === outgoing.text) draft.value = "";
+        delete draft.dataset.clientId;
+        delete draft.dataset.pendingText;
+        outgoing = null;
+        sendNote.hidden = true;
+      }
+      renderOutgoing();
       const nextMemory = "<h2>关于</h2><pre>" + escapeText(state.memory.about || "（空）")
         + "</pre><h2>规则</h2><pre>" + escapeText(state.memory.rules || "（空）")
         + "</pre><h2>今天</h2><pre>" + escapeText(state.memory.log || "（空）") + "</pre>";
@@ -202,7 +254,8 @@ export function agentPageHtml(): string {
       const card = cards.find((item) => item.bubble_id === bubble.id);
       const klass = bubble.role === "user" ? "user" : "agent";
       const note = bubble.note ? '<span class="note">' + escapeText(bubble.note) + "</span>" : "";
-      if (!card) return '<div class="bubble ' + klass + '">' + escapeText(bubble.body) + note + "</div>";
+      const client = bubble.client_id ? ' data-client="' + escapeAttr(bubble.client_id) + '"' : "";
+      if (!card) return '<div class="bubble ' + klass + '"' + client + ">" + escapeText(bubble.body) + note + "</div>";
       return '<div class="bubble card" data-card="' + escapeAttr(card.id) + '"><div>'
         + escapeText(bubble.body) + "</div>" + renderCard(card) + "</div>";
     }

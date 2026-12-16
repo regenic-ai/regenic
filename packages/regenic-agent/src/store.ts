@@ -39,6 +39,8 @@ export interface TaskRecord {
   status: string;
   status_line: string | null;
   run_id: string | null;
+  /** Exact kernel start saved before the first send, so a retry does not rebuild it. */
+  start_request: string | null;
 }
 
 export interface CardRecord {
@@ -98,7 +100,8 @@ export class AgentStore {
         origin_bubble_id TEXT,
         status TEXT NOT NULL,
         status_line TEXT,
-        run_id TEXT
+        run_id TEXT,
+        start_request TEXT
       );
       CREATE TABLE IF NOT EXISTS cards (
         id TEXT PRIMARY KEY,
@@ -116,6 +119,7 @@ export class AgentStore {
       "apply_cursor",
       "ALTER TABLE runs ADD COLUMN apply_cursor INTEGER NOT NULL DEFAULT 0",
     );
+    this.ensureColumn("tasks", "start_request", "ALTER TABLE tasks ADD COLUMN start_request TEXT");
   }
 
   transaction(work: () => void): void {
@@ -244,9 +248,13 @@ export class AgentStore {
 
   insertTask(row: TaskRecord): void {
     this.db.prepare(`
-      INSERT INTO tasks (id, title, chain_id, origin_bubble_id, status, status_line, run_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(row.id, row.title, row.chain_id, row.origin_bubble_id, row.status, row.status_line, row.run_id);
+      INSERT INTO tasks (
+        id, title, chain_id, origin_bubble_id, status, status_line, run_id, start_request
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      row.id, row.title, row.chain_id, row.origin_bubble_id,
+      row.status, row.status_line, row.run_id, row.start_request,
+    );
   }
 
   task(id: string): TaskRecord | null {
@@ -257,13 +265,19 @@ export class AgentStore {
     return this.db.prepare(`SELECT * FROM tasks ORDER BY id`).all() as unknown as TaskRecord[];
   }
 
-  updateTask(id: string, patch: Partial<Pick<TaskRecord, "status" | "status_line" | "run_id">>): void {
+  updateTask(
+    id: string,
+    patch: Partial<Pick<TaskRecord, "status" | "status_line" | "run_id" | "start_request">>,
+  ): void {
     const current = this.one<TaskRecord>(`SELECT * FROM tasks WHERE id = ?`, id);
     if (!current) return;
-    this.db.prepare(`UPDATE tasks SET status = ?, status_line = ?, run_id = ? WHERE id = ?`).run(
+    this.db.prepare(`
+      UPDATE tasks SET status = ?, status_line = ?, run_id = ?, start_request = ? WHERE id = ?
+    `).run(
       patch.status ?? current.status,
       patch.status_line === undefined ? current.status_line : patch.status_line,
       patch.run_id === undefined ? current.run_id : patch.run_id,
+      patch.start_request === undefined ? current.start_request : patch.start_request,
       id,
     );
   }

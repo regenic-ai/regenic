@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { mkdtemp, readFile, readdir } = require("node:fs/promises");
+const { mkdtemp, readFile, readdir, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { describe, it } = require("node:test");
@@ -241,6 +241,16 @@ describe("personal agent", () => {
     const page = agentPageHtml();
     assert.match(page, /retainCardChoices\(chat/);
     assert.match(page, /validateAnswers\(/);
+    const composer = page.slice(page.indexOf("onsubmit = async"), page.indexOf("chat.onclick"));
+    const fetchAt = composer.indexOf("await fetch");
+    const okAt = composer.indexOf("response.ok");
+    const clearAt = composer.indexOf('draft.value = ""');
+    assert.ok(fetchAt > 0 && okAt > fetchAt && clearAt > okAt);
+    assert.match(composer, /dataset\.clientId/);
+    assert.match(composer, /pendingText/);
+    assert.match(page, /没有发出去，可以再试一次/);
+    assert.match(page, /id="send-retry"/);
+    assert.match(page, /#send-note\[hidden\] \{ display: none; \}/);
     const answerClick = page.slice(page.indexOf("chat.onclick"), page.indexOf("async function refresh"));
     const hintAt = answerClick.indexOf("note.textContent");
     const stopAt = answerClick.indexOf("return;", hintAt);
@@ -570,6 +580,57 @@ describe("personal agent", () => {
     restarted.close();
   });
 
+  it("holds the next message until a failed result has been applied", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("汇总一下", "work");
+      await agent.postMessage("接着问", "next");
+      kernel.complete(
+        kernel.starts[0].returned.run_id,
+        "SAY\n我去汇总\nTASK 报销\n汇总发票\nREMEMBER rule\n我周五不在",
+      );
+      kernel.failNextStart = true;
+      await agent.poll();
+      assert.equal(kernel.starts.length, 1);
+      assert.equal(agent.snapshot().memory.rules, "");
+      assert.equal(agent.snapshot().bubbles.find((bubble) => bubble.client_id === "next").turn_state, "pending");
+      await agent.poll();
+      assert.equal(kernel.starts.length, 3);
+      assert.equal(kernel.starts[1].chainId.startsWith("task-"), true);
+      assert.match(kernel.starts[2].task, /接着问/);
+      assert.match(kernel.starts[2].task, /我周五不在/);
+      assert.equal(agent.snapshot().bubbles.find((bubble) => bubble.client_id === "next").turn_state, "running");
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("retries a background task with the request saved before the first send", async () => {
+    const { agent, kernel, dataDir } = await openAgent();
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      kernel.loseNextStart = true;
+      await agent.poll();
+      assert.equal(kernel.starts.length, 2);
+      const saved = JSON.parse(agent.snapshot().tasks[0].start_request);
+      assert.equal(saved.task, kernel.starts[1].task);
+      assert.equal(saved.executorId, "inst-a");
+      assert.equal(saved.chainId, kernel.starts[1].chainId);
+      assert.equal(saved.clientRequestId, kernel.starts[1].clientRequestId);
+      await writeFile(join(dataDir, "rules.md"), "临时改掉的规则\n");
+      await agent.switchExecutor("inst-b");
+      await agent.poll();
+      assert.equal(kernel.starts.length, 2);
+      assert.equal(kernel.starts[1].executorId, "inst-a");
+      assert.equal(kernel.starts[1].task, saved.task);
+      assert.equal(kernel.starts[1].task.includes("临时改掉的规则"), false);
+      assert.equal(agent.snapshot().tasks[0].run_id, kernel.starts[1].returned.run_id);
+    } finally {
+      agent.close();
+    }
+  });
+
   it("continues a foreground protocol question on the same chain", async () => {
     const { agent, kernel } = await openAgent();
     try {
@@ -718,6 +779,10 @@ class FakeKernel {
     };
     this.runs.set(run.run_id, run);
     this.starts.push({ ...input, returned: run });
+    if (this.loseNextStart) {
+      this.loseNextStart = false;
+      throw new KernelRequestError(502, "unavailable", "连接中断");
+    }
     return run;
   }
 
