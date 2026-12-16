@@ -681,7 +681,7 @@ export interface ManagedPluginState {
   boot_id?: string;
   desired_revision?: string;
   applied_revision?: string;
-  apply_capability?: { mode: "automatic" | "manual"; controller?: string | null; reason?: string | null };
+  apply_capability?: { mode: "automatic" | "manual" | "unavailable"; controller?: string | null; reason?: string | null };
   active_operation?: PluginApplyOperation | null;
   latest_operation?: PluginApplyOperation | null;
   pending_changes?: Array<{ id: string; from: unknown; to: unknown }>;

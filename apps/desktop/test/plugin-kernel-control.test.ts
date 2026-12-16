@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { PluginApplyJournal, pluginRevision } from '@regenic/plugin-manager';
-import { attachPluginKernelControl } from '../src/main/plugin-kernel-control.ts';
+import { attachPluginKernelControl, pluginApplyBlocksKernelRestart } from '../src/main/plugin-kernel-control.ts';
 class Child extends EventEmitter {
   connected = true;
   messages: unknown[] = [];
@@ -50,6 +50,18 @@ test('desktop handoff acknowledges only durable eligible operations and releases
   assert.equal((await journal.get(op.id)).phase,'failed');
   assert.equal(await started.afterExit(),false);
  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test('an active plugin apply blocks a side-door kernel restart', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'regenic-desktop-apply-block-'));
+  try {
+    assert.equal(await pluginApplyBlocksKernelRestart(root), false);
+    const journal = new PluginApplyJournal(root);
+    await journal.initialize();
+    const target = { demo: { version: '2', enabled: true, source: 'npm' } };
+    await journal.accept({ key: 'block', expectedRevision: pluginRevision(target) }, async () => ({ target, before: {}, bootId: 'old' }));
+    assert.equal(await pluginApplyBlocksKernelRestart(root), true);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('a busy desktop does not advertise restart capability',async()=>{

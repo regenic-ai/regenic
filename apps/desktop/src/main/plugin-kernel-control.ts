@@ -3,6 +3,15 @@ import {
   acceptKernelHandover, claimKernelSpawn, kernelExitContinues, PluginApplyJournal,
 } from "@regenic/plugin-manager";
 
+/** True while a plugin apply owns the kernel. A side-door restart must wait. */
+export async function pluginApplyBlocksKernelRestart(directory: string): Promise<boolean> {
+  try {
+    return Boolean(await new PluginApplyJournal(directory).active());
+  } catch {
+    return false;
+  }
+}
+
 /** Child-only IPC; Electron remains the sole owner of its local API process. */
 export function attachPluginKernelControl(child: ChildProcess, directory: string, available: () => boolean, reserve?: (active: boolean) => void): { ready: Promise<void>; afterExit: () => Promise<boolean> } {
   const journal = new PluginApplyJournal(directory);

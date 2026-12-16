@@ -1,4 +1,4 @@
-import { attachPluginKernelControl } from "./plugin-kernel-control";
+import { attachPluginKernelControl, pluginApplyBlocksKernelRestart } from "./plugin-kernel-control";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -225,6 +225,11 @@ async function changeSemantic(
   }).finally(() => { semanticJob = undefined; });
 }
 
+async function assertPluginApplyIdle(): Promise<void> {
+  const directory = join(currentDataPaths().dataRoot, "plugins");
+  if (await pluginApplyBlocksKernelRestart(directory)) throw new Error("semantic.pluginApply");
+}
+
 async function saveSemanticStartupSettings(visualEnabled?: boolean, launchSettings?: ReturnType<typeof semanticLaunchSettings>): Promise<void> {
   const preference = loadDesktopPreference(settingsFile());
   const visual = visualEnabled ?? preference.semanticVisualEnabled === true;
@@ -244,6 +249,7 @@ async function saveSemanticStartupSettings(visualEnabled?: boolean, launchSettin
     stopModel: () => managedSemantic().stop(),
     startModel: () => managedSemantic().start(),
     restartKernel: async () => {
+      await assertPluginApplyIdle();
       await stopOwnedSidecarAndWait();
       releaseOwnedStoreLock();
       await startLocalKernel({ forceSpawn: true });
@@ -265,6 +271,7 @@ async function changeSemanticVisual(enabled: boolean): Promise<void> {
   semanticActionError = undefined;
   semanticJob = (async () => {
     if (retrying) {
+      await assertPluginApplyIdle();
       await stopOwnedSidecarAndWait();
       releaseOwnedStoreLock();
       await startLocalKernel({ forceSpawn: true });
@@ -274,6 +281,7 @@ async function changeSemanticVisual(enabled: boolean): Promise<void> {
     if (preference.semanticEnabled && managedSemantic().view(true, true).installed &&
       !managedSemantic().endpoint()) {
       await managedSemantic().start();
+      await assertPluginApplyIdle();
       await stopOwnedSidecarAndWait();
       releaseOwnedStoreLock();
       await startLocalKernel({ forceSpawn: true });

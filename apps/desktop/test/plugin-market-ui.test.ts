@@ -17,7 +17,9 @@ import {
   localizedAppText,
   pickSetupFields,
   primaryAction,
+  applyOutcomeMessageKey,
   installNotLiveOutcome,
+  pluginApplyStatusKey,
   shouldRestartAfterAdd,
   showAppInTab,
   waitUntil,
@@ -264,9 +266,22 @@ describe("shouldRestartAfterAdd", () => {
 
 describe("installNotLiveOutcome", () => {
   it("keeps a successful install off the add-failed path", () => {
-    assert.equal(installNotLiveOutcome({ automatic: false, restartPending: false }), "manual");
-    assert.equal(installNotLiveOutcome({ automatic: true, restartPending: true }), "apply");
-    assert.equal(installNotLiveOutcome({ automatic: true, restartPending: false }), "installed");
+    assert.equal(installNotLiveOutcome({ mode: "manual", restartPending: false }), "manual");
+    assert.equal(installNotLiveOutcome({ mode: "unavailable", restartPending: true }), "unavailable");
+    assert.equal(installNotLiveOutcome({ mode: "automatic", restartPending: true }), "apply");
+    assert.equal(installNotLiveOutcome({ mode: "automatic", restartPending: false }), "installed");
+  });
+});
+
+describe("plugin apply copy", () => {
+  it("uses one status sentence and keeps server text out of the headline", () => {
+    assert.equal(pluginApplyStatusKey("automatic"), "plugins.applyPrepared");
+    assert.equal(pluginApplyStatusKey("unavailable"), "plugins.applyUnavailable");
+    assert.equal(pluginApplyStatusKey("manual"), "plugins.remoteRestartHint");
+    assert.equal(applyOutcomeMessageKey({ phase: "rolled_back", error: "Update failed; the previous plugin configuration was restored." }), "plugins.applyRolledBack");
+    assert.equal(applyOutcomeMessageKey({ phase: "cancelled", error: "Work is still active. Apply changes after it finishes." }), "plugins.applyCancelledWork");
+    assert.equal(applyOutcomeMessageKey({ phase: "failed", error: "Core restart did not complete within its recovery budget." }), "plugins.applyFailedBudget");
+    assert.equal(applyOutcomeMessageKey({ phase: "failed", error: "something internal" }), "plugins.actionFailed");
   });
 });
 

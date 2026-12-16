@@ -169,7 +169,9 @@ test('corrupt optional operation metadata disables plugin writes without taking 
   const original=console.error;console.error=()=>{};
   try{await f.service.onModuleInit();}finally{console.error=original;}
   f.service.capability=PluginApplyService.prototype.capability.bind(f.service);
-  assert.equal((await f.service.state()).apply_capability.reason,'apply_journal_unavailable');
+  const capability=(await f.service.state()).apply_capability;
+  assert.equal(capability.mode,'unavailable');
+  assert.equal(capability.reason,'apply_journal_unavailable');
   let business=false;await f.middleware({method:'POST',path:'/v1/me/replies'},new EventEmitter(),()=>{business=true;});assert.equal(business,true);
   await assert.rejects(f.invoke('/v1/admin/plugins/disable-all'), error => error.status === 503);
  }finally{await f.close();}

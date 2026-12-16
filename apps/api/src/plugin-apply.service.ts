@@ -50,8 +50,15 @@ export class PluginApplyService implements OnModuleInit, OnModuleDestroy {
   }
   capability() {
     const { supported, controller } = this.runtime.deployment();
-    return { mode: this.initialized && this.runtime.isReady() && supported && controller ? "automatic" as const : "manual" as const,
-      controller, reason: this.journalError ? "apply_journal_unavailable" : !supported ? "single_sqlite_core_required" : !controller ? "supervisor_required" : null };
+    if (this.journalError) {
+      return { mode: "unavailable" as const, controller, reason: "apply_journal_unavailable" };
+    }
+    const automatic = this.initialized && this.runtime.isReady() && supported && Boolean(controller);
+    return {
+      mode: automatic ? "automatic" as const : "manual" as const,
+      controller,
+      reason: automatic ? null : !supported ? "single_sqlite_core_required" : !controller ? "supervisor_required" : null,
+    };
   }
   async state() {
     const desired = pluginSnapshot(await this.entries());
