@@ -7,7 +7,7 @@
     "start": "node --max-old-space-size=1536 dist/main.js",
     "start:managed": "node --max-old-space-size=1536 dist/kernel-runner.js",
     "start:dev": "sh -c 'ulimit -n $(ulimit -Hn) 2>/dev/null || true; exec node scripts/dev-serve.mjs'",
-    "test": "pnpm --filter @regenic/local-cli... build && pnpm --filter @regenic/api... build && node --experimental-sqlite --test --test-concurrency=1 test/personal-api*.test.cjs && node --experimental-sqlite --test $(find test -maxdepth 1 -type f -name '*.test.cjs' ! -name 'personal-api*')",
+    "test": "pnpm --filter @regenic/local-cli... build && pnpm --filter @regenic/api... build && pnpm --filter @regenicapi/regenic-agent build && node --experimental-sqlite --test --test-concurrency=1 test/personal-api*.test.cjs && node --experimental-sqlite --test $(find test -maxdepth 1 -type f -name '*.test.cjs' ! -name 'personal-api*')",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
