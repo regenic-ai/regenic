@@ -2021,6 +2021,69 @@ describe("executor registry", () => {
   });
 });
 
+describe("bound prompt threads", () => {
+  it("does not fall back to an older Agent while a newer open job is foreground", async () => {
+    const store = new MemoryWorkStore();
+    const recipe = makeRecipe("prompt-recipe", { record_class: "task" });
+    await store.putRecipe(recipe);
+    const threadId = "feishu:oc_1";
+    const first = {
+      id: "work-old", org_id: recipe.org_id, recipe_id: recipe.id, thread_id: threadId,
+      unit_key: "task-old", record_class: "task", thread_facet: "ticket", status: "open",
+      created_at: "2026-08-01T00:00:00.000Z", updated_at: "2026-08-01T00:00:00.000Z",
+    };
+    assert.equal((await store.createWorkItem({
+      item: first, recipe, expected_recipe: null,
+    })).outcome, "applied");
+    const oldRun = {
+      id: "run-old", org_id: recipe.org_id, recipe_id: recipe.id, work_item_id: first.id,
+      executor_type: "session", status: "running", start_state: "pending",
+      created_at: first.created_at, updated_at: first.updated_at,
+    };
+    assert.equal(await store.claimWorkRunStart({ run: oldRun, expected_recipe: recipe }), true);
+    const bound = await store.checkpointWorkRunStart({
+      expected_item: await store.getWorkItem(recipe.org_id, first.id),
+      expected_run: await store.getWorkRun(recipe.org_id, oldRun.id),
+      kind: "submitted",
+      external_run_id: "external-old",
+      agent_thread_id: "dsh:old",
+      now: "2026-08-01T00:01:00.000Z",
+    });
+    assert.equal(bound.outcome, "applied");
+    const second = {
+      ...first,
+      id: "work-new",
+      unit_key: "task-new",
+      created_at: "2026-08-02T00:00:00.000Z",
+      updated_at: "2026-08-02T00:00:00.000Z",
+    };
+    assert.equal((await store.createWorkItem({
+      item: second, recipe, expected_recipe: recipe,
+    })).outcome, "applied");
+    assert.deepEqual(await store.listBoundPromptThreads(recipe.org_id), []);
+    const newRun = {
+      ...oldRun,
+      id: "run-new",
+      work_item_id: second.id,
+      created_at: second.created_at,
+      updated_at: second.updated_at,
+    };
+    assert.equal(await store.claimWorkRunStart({ run: newRun, expected_recipe: recipe }), true);
+    const current = await store.checkpointWorkRunStart({
+      expected_item: await store.getWorkItem(recipe.org_id, second.id),
+      expected_run: await store.getWorkRun(recipe.org_id, newRun.id),
+      kind: "submitted",
+      external_run_id: "external-new",
+      agent_thread_id: "dsh:new",
+      now: "2026-08-02T00:01:00.000Z",
+    });
+    assert.equal(current.outcome, "applied");
+    assert.deepEqual(await store.listBoundPromptThreads(recipe.org_id), [
+      { thread_id: threadId, agent_thread_id: "dsh:new" },
+    ]);
+  });
+});
+
 function makeRecipe(id, match, trigger = { kind: "push", coalesce: true }) {
   return {
     id,

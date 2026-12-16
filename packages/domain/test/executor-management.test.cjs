@@ -177,6 +177,34 @@ describe("session stdin", () => {
     await assert.rejects(executor.status({ id: "run-1", status: "running" }, {}),
       /requires a known execution identity/);
   });
+
+  it("declares prompt support explicitly and routes answers through its context", async () => {
+    assert.equal(createSessionTaskExecutor().capabilities().prompts, false);
+    const executor = createSessionTaskExecutor({ prompts: true });
+    assert.equal(executor.capabilities().prompts, true);
+    const answered = [];
+    const answer = { prompt_id: "p1", answers: [] };
+    await executor.resume(
+      {
+        run: { id: "run-1", status: "waiting_human", agent_thread_id: "cursor-agent:a1" },
+        work_item: { id: "w1", thread_id: "source:thread" },
+        recipe: { id: "r1", executor_config: {} },
+        answer,
+      },
+      {
+        answerPrompt: async (thread, input) => {
+          answered.push({ thread, input });
+          return { accepted: true };
+        },
+        listPrompts: async () => [],
+        readTranscript: async () => null,
+      },
+    );
+    assert.deepEqual(answered, [{
+      thread: { source: "cursor-agent", target: "a1" },
+      input: answer,
+    }]);
+  });
 });
 
 describe("http executor", () => {
@@ -219,6 +247,7 @@ describe("http executor", () => {
     const handle = await executor.start(
       {
         run_id: "run-durable-1",
+        mode: "interactive",
         work_item: { id: "w1", thread_id: "feishu:oc_1" },
         recipe: {
           id: "r1",
@@ -238,9 +267,7 @@ describe("http executor", () => {
     const body = JSON.parse(calls[0].init.body);
     assert.equal(body.run_id, "run-durable-1");
     assert.equal(body.evidence_text, "ticket");
-    assert.match(body.task_instruction, /^go\n\n## Unattended\n/);
-    assert.match(body.task_instruction, /QUIET/);
-    assert.match(body.task_instruction, /HOLD/);
+    assert.equal(body.task_instruction, "go");
     assert.equal(body.executor_config.prompt, "go");
   });
 

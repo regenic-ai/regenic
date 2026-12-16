@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 103;
+export const LATEST_SCHEMA_VERSION = 105;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -147,6 +147,16 @@ export const OUTBOUND_REJECTION_MIGRATION_SQL = `
   DROP TABLE outbound_attempts;
   ALTER TABLE outbound_attempts_next RENAME TO outbound_attempts;
   CREATE INDEX outbound_attempts_event_idx ON outbound_attempts (event_id);
+`;
+
+export const RECIPE_UNATTENDED_COLUMN_SQL = `
+  ALTER TABLE recipes ADD COLUMN unattended INTEGER NOT NULL DEFAULT 1
+    CHECK (unattended IN (0, 1))
+`;
+
+export const RUN_PROMPTS_COLUMN_SQL = `
+  ALTER TABLE work_runs ADD COLUMN prompts_json TEXT
+    CHECK (prompts_json IS NULL OR json_valid(prompts_json))
 `;
 
 export const MIGRATIONS = [
@@ -2368,6 +2378,17 @@ export const MIGRATIONS = [
       ALTER TABLE connector_installations ADD COLUMN plugin_id TEXT;
       ALTER TABLE connector_installations ADD COLUMN plugin_mark TEXT
         CHECK (plugin_mark IS NULL OR plugin_mark = '插件缺失');
+    `,
+  },
+  {
+    version: 104,
+    sql: `${RECIPE_UNATTENDED_COLUMN_SQL}; ${RUN_PROMPTS_COLUMN_SQL};`,
+  },
+  {
+    version: 105,
+    sql: `
+      ALTER TABLE work_runs ADD COLUMN reply_protocol INTEGER
+        CHECK (reply_protocol IS NULL OR reply_protocol IN (0, 1));
     `,
   },
 ] as const;

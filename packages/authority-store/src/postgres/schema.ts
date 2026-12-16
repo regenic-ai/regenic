@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 100;
+export const PG_SCHEMA_VERSION = 102;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1201,6 +1201,17 @@ ON CONFLICT DO NOTHING;
         CHECK (plugin_mark IS NULL OR plugin_mark = '插件缺失')
     `,
   },
+  {
+    version: 101,
+    sql: `
+      ALTER TABLE recipes ADD COLUMN IF NOT EXISTS unattended BOOLEAN NOT NULL DEFAULT TRUE;
+      ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS prompts_json JSONB;
+    `,
+  },
+  {
+    version: 102,
+    sql: `ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS reply_protocol BOOLEAN;`,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1432,6 +1443,7 @@ CREATE TABLE recipes (
   write_back_thread_id TEXT,
   hide_on_success BOOLEAN NOT NULL DEFAULT TRUE,
   include_context BOOLEAN NOT NULL DEFAULT FALSE,
+  unattended BOOLEAN NOT NULL DEFAULT TRUE,
   enabled BOOLEAN NOT NULL DEFAULT TRUE,
   trigger_kind TEXT NOT NULL DEFAULT 'push',
   trigger_interval_ms INTEGER,
@@ -1494,6 +1506,8 @@ CREATE TABLE work_runs (
   start_state TEXT CHECK (start_state IN ('pending', 'submitted', 'uncertain')),
   result_json JSONB,
   checkpoint_json JSONB,
+  prompts_json JSONB,
+  reply_protocol BOOLEAN,
   write_back_required BOOLEAN,
   trigger_kind TEXT CHECK (trigger_kind IN ('push', 'pull', 'manual')),
   write_back_target_json JSONB,

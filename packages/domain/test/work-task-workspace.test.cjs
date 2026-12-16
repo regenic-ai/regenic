@@ -125,9 +125,7 @@ describe("composeWorkspaceInstructionFiles", () => {
     assert.match(files[WORK_AGENTS_FILENAME], /A: hello/);
     assert.match(files[WORK_AGENTS_FILENAME], /history\.md/);
     assert.match(files[WORK_AGENTS_FILENAME], /Older messages in this chat were left out/);
-    assert.match(files[WORK_AGENTS_FILENAME], /## Unattended/);
-    assert.match(files[WORK_AGENTS_FILENAME], /QUIET/);
-    assert.match(files[WORK_AGENTS_FILENAME], /HOLD/);
+    assert.equal(files[WORK_AGENTS_FILENAME].includes("## Unattended"), false);
   });
 
   it("stages only the task locator when the agent can read the chat itself", () => {
@@ -148,7 +146,7 @@ describe("composeWorkspaceInstructionFiles", () => {
     assert.match(agents, /has_more/);
     assert.match(agents, /next_cursor/);
     assert.match(agents, /Pass run_id "run-now"/);
-    assert.match(agents, /## Unattended/);
+    assert.equal(agents.includes("## Unattended"), false);
     assert.match(agents, /history\.md/);
     assert.equal(files[WORK_HISTORY_FILENAME], "## run\n\ndone");
   });

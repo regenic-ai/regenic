@@ -223,6 +223,7 @@ describe("conversation attribute automation storage", () => {
       DROP TABLE conversation_attribute_changes;
       DROP TABLE conversation_attribute_index;
       DROP TABLE conversation_field_catalogs;
+      ALTER TABLE work_runs DROP COLUMN prompts_json;
       PRAGMA user_version = 99;
     `);
     db.close();
@@ -232,7 +233,10 @@ describe("conversation attribute automation storage", () => {
     const row = verified.prepare(
       `SELECT raw_value, number_value FROM conversation_attribute_index WHERE field_key = 'score'`,
     ).get();
+    const runColumns = verified.pragma("table_info(work_runs)").map((column) => column.name);
     verified.close();
+    assert.ok(runColumns.includes("prompts_json"));
+    assert.ok(runColumns.includes("reply_protocol"));
     assert.equal(row.raw_value, "1-2");
     assert.equal(row.number_value, null);
   });

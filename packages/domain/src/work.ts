@@ -143,6 +143,11 @@ export interface Recipe {
   /** Kernel evidence: send visible thread history, not just the head. */
   include_context: boolean;
   /**
+   * Inject unattended reply rules (QUIET / REPLY / HOLD, no questions).
+   * Default true for automations. Off lets the agent ask and skip that format.
+   */
+  unattended: boolean;
+  /**
    * Auto-start cap for this recipe. Counts `running` + `waiting_human`.
    * Omit for unlimited. Does not gate ingest or opening WorkItems.
    */
@@ -500,7 +505,7 @@ export interface WorkStore {
   ): Promise<WorkRun | null>;
   /** Executor sessions that are not themselves a work thread. */
   listHiddenExecutorThreadIds(orgId: string): Promise<string[]>;
-  /** Source conversation to the executor session it opened, one row per source. */
+  /** Source conversation to the executor session of its current active run. */
   listBoundPromptThreads(
     orgId: string,
   ): Promise<Array<{ thread_id: string; agent_thread_id: string }>>;

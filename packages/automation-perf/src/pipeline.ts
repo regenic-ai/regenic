@@ -104,6 +104,7 @@ async function runPipeline(
     }
     const handle = await executor.start(
       {
+        mode: "unattended",
         work_item: item,
         recipe: { id: recipe.id, executor_config: recipe.executor_config },
         evidence_text: "alpha report",

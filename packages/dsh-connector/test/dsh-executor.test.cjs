@@ -120,10 +120,7 @@ describe("dshTaskExecutor", () => {
         },
       }),
     );
-    assert.match(remoteSent[0], /^## Unattended\n/);
-    assert.match(remoteSent[0], /QUIET/);
-    assert.match(remoteSent[0], /HOLD/);
-    assert.match(remoteSent[0], /\nWORK\ninline history for a remote DSH$/);
+    assert.equal(remoteSent[0], "inline history for a remote DSH");
   });
 
   it("composes skill and prompt ahead of the work evidence", async () => {
@@ -168,8 +165,36 @@ describe("dshTaskExecutor", () => {
         },
       }),
     );
-    assert.match(sent[0], /^SKILL review\nReply with a decision\.\n\n## Unattended\n/);
-    assert.match(sent[0], /QUIET\n[\s\S]*\nWORK\nplease handle the ticket$/);
+    assert.equal(
+      sent[0],
+      "SKILL review\nReply with a decision.\n\nWORK\nplease handle the ticket",
+    );
+  });
+
+  it("distinguishes partial observations from a confirmed empty snapshot", async () => {
+    const run = { id: "run-1", agent_thread_id: "dsh:session-1", status: "waiting_human" };
+    const question = { prompt_id: "p2", presentation: "choice", questions: [] };
+    const partial = await dshTaskExecutor.status(run, ctx({
+      promptSnapshot: async () => undefined,
+      listPrompts: async () => [question],
+    }));
+    assert.equal(partial.prompts, undefined);
+    assert.deepEqual(partial.prompt_updates, [question]);
+    const complete = await dshTaskExecutor.status(run, ctx({
+      promptSnapshot: async () => [],
+      listPrompts: async () => { throw new Error("complete snapshots take precedence"); },
+    }));
+    assert.deepEqual(complete.prompts, []);
+  });
+
+  it("clears old questions while preserving approvals after an empty question projection", async () => {
+    const approval = { prompt_id: "a:pending:1", presentation: "approval", questions: [] };
+    const handle = await dshTaskExecutor.status({
+      id: "run-1", agent_thread_id: "dsh:session-1", status: "waiting_human",
+      prompts: [approval, { prompt_id: "q:withdrawn", presentation: "choice", questions: [] }],
+    }, ctx({ promptSnapshot: async () => ({ questions_empty: true }) }));
+    assert.deepEqual(handle.prompts, [approval]);
+    assert.equal(handle.status, "waiting_human");
   });
 
   it("maps a live prompt to waiting_human and DSH turn/end to exit", async () => {
@@ -241,6 +266,38 @@ describe("dshTaskExecutor", () => {
       }),
     );
     assert.equal(onlyOurAsk.status, "running");
+  });
+
+  it("answers a structured prompt through the executor context before resuming", async () => {
+    const answered = [];
+    const run = {
+      id: "run-1",
+      agent_thread_id: "dsh:session-1",
+      status: "waiting_human",
+    };
+    const answer = {
+      prompt_id: "question:rpc-1",
+      answers: [{ id: "choice", selected: ["Approve"] }],
+    };
+    const handle = await dshTaskExecutor.resume(
+      {
+        run,
+        work_item: { id: "w1", thread_id: "feishu:oc_1" },
+        recipe: { id: "r1", executor_config: {} },
+        answer,
+      },
+      ctx({
+        answerPrompt: async (thread, input) => {
+          answered.push({ thread, input });
+          return { accepted: true };
+        },
+      }),
+    );
+    assert.deepEqual(answered, [{
+      thread: { source: "dsh", target: "session-1" },
+      input: answer,
+    }]);
+    assert.equal(handle.status, "running");
   });
 
   it("reports this run's token increase without blocking a failed projection read", async () => {

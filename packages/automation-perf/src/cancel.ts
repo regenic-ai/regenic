@@ -52,6 +52,7 @@ async function cancelAll(
     const item = openItem(recipe, index);
     const handle = await executor.start(
       {
+        mode: "unattended",
         work_item: item,
         recipe: { id: recipe.id, executor_config: recipe.executor_config },
         evidence_text: "alpha report",

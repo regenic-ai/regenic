@@ -453,6 +453,12 @@ export const dshSessionDriver: ChannelDriver = {
     return probeDshCatalog({ env });
   },
 
+  promptSnapshot(installation, thread) {
+    return this.capabilities(installation).prompts
+      ? dshPromptStoreFor(installation.id).snapshot(thread.target)
+      : undefined;
+  },
+
   async listPrompts(installation, thread) {
     if (!this.capabilities(installation).prompts) {
       return [];
@@ -500,9 +506,17 @@ export async function answerDshPrompt(
     rpc_id: parsed.rpcId,
     value: dshRespondValue(thread.target, parsed, answer),
   });
-  if (receipt.accepted || receipt.reason === "not-pending") {
+  if (receipt.accepted) {
     store.remove(thread.target, answer.prompt_id);
     return { accepted: true };
+  }
+  if (receipt.reason === "not-pending") {
+    store.remove(thread.target, answer.prompt_id);
+    throw new ChannelDriverError(
+      "send_failed",
+      "This DSH question is no longer pending; the answer was not accepted",
+      "prompt_expired",
+    );
   }
   throw new ChannelDriverError(
     "send_failed",

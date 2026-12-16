@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { isLocalOutboundId } from "./message-contract";
 import {
   isPullIntervalMs,
@@ -163,6 +164,20 @@ export function recipeWantsContext(recipe: {
   trigger?: RecipeTrigger;
 }): boolean {
   return recipe.trigger?.kind === "pull" || Boolean(recipe.include_context);
+}
+
+/** Missing values stay on so existing automations keep the unattended reply protocol. */
+export function recipeWantsUnattended(recipe: { unattended?: boolean }): boolean {
+  return recipe.unattended !== false;
+}
+
+/** A saved recipe with the switch omitted still matches one read back as on. */
+export function sameRecipeSnapshot(left: Recipe, right: Recipe): boolean {
+  return isDeepStrictEqual(withUnattendedDefault(left), withUnattendedDefault(right));
+}
+
+function withUnattendedDefault(recipe: Recipe): Recipe {
+  return recipe.unattended === false ? recipe : { ...recipe, unattended: true };
 }
 
 const RECIPE_MAX_CONCURRENT_CAP = 1_000;

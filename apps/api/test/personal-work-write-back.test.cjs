@@ -448,6 +448,28 @@ describe("personal work write-back", () => {
     assert.equal(unknown.work.run_id, undefined);
   });
 
+  it("keeps saved prompts on the active run and drops them after it settles", () => {
+    const prompt = { prompt_id: "p1", presentation: "choice", questions: [] };
+    const item = {
+      id: "work", org_id: "owner", thread_id: "source:room", current_run_id: "current",
+      status: "waiting_human", created_at: "2026-11-09T08:00:00.000Z",
+    };
+    const input = {
+      threadIds: [item.thread_id],
+      items: [item],
+      runs: [{ id: "current", status: "waiting_human", prompts: [prompt] }],
+      recipes: [],
+      deliveries: [],
+    };
+    assert.deepEqual(workInboxFaces(input).get(item.thread_id).extra_prompts, [prompt]);
+    const settled = workInboxFaces({
+      ...input,
+      items: [{ ...item, status: "done" }],
+      runs: [{ id: "current", status: "completed", prompts: [prompt] }],
+    }).get(item.thread_id);
+    assert.equal(settled.extra_prompts, undefined);
+  });
+
   it("lists every scheduled rule on a conversation instead of the newest one", () => {
     const threadId = "source:room";
     const older = {

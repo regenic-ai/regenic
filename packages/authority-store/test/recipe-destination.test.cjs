@@ -20,7 +20,7 @@ function recipe(overrides = {}) {
     id: "rule", org_id: ORG, name: "Handle work",
     match: { record_class: "task" }, trigger: { kind: "push" },
     executor_type: "test", executor_config: { prompt: "Handle the task." },
-    can_write_back: true, hide_on_success: false, include_context: false, enabled: true,
+    can_write_back: true, hide_on_success: false, include_context: false, unattended: true, enabled: true,
     created_at: NOW, updated_at: NOW, ...overrides,
   };
 }
@@ -82,6 +82,7 @@ for (const driver of drivers) {
           assert.equal(saved.write_back_thread_id, destination);
           assert.equal(saved.can_write_back, can_write_back);
           assert.equal(saved.hide_on_success, false);
+          assert.equal(saved.unattended, true);
           assert.equal((await store.listRecipes(ORG))[0].write_back_thread_id, destination);
           await store.putRecipe({ ...saved, name: "Renamed" });
           assert.equal((await store.getRecipe(ORG, "rule")).write_back_thread_id, destination);
@@ -92,6 +93,8 @@ for (const driver of drivers) {
       await store.putRecipe(recipe());
       assert.equal((await store.getRecipe(ORG, "rule")).write_back_thread_id, undefined);
       assert.equal((await store.listRecipes(ORG))[0].write_back_thread_id, undefined);
+      await store.putRecipe(recipe({ unattended: false }));
+      assert.equal((await store.getRecipe(ORG, "rule")).unattended, false);
     });
   });
 }
