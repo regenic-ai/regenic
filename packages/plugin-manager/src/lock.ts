@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { unlink } from "node:fs/promises";
+import { mkdir, rmdir, unlink } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,18 +46,16 @@ export async function acquireLock(name: string, holder: string): Promise<HeldLoc
       if (code !== "EADDRINUSE") {
         throw error;
       }
-      const current = await readHolder(file);
-      if (current) {
-        throw new LockHeldError(name, current);
-      }
-      await unlink(file).catch(() => undefined);
+      const probe = await probeLock(file);
+      if (probe.holder !== null) throw new LockHeldError(name, probe.holder);
+      if (probe.stale && process.platform !== "win32") await reclaimSocket(name, file);
     }
   }
   throw new LockHeldError(name, "unknown");
 }
 
 export async function readLockHolder(name: string): Promise<string | null> {
-  return readHolder(socketPath(name));
+  return (await probeLock(socketPath(name))).holder;
 }
 
 export function lockKey(directory: string, kind: "kernel" | "commit" | "apply"): string {
@@ -86,24 +84,57 @@ function listen(server: Server, file: string): Promise<void> {
   });
 }
 
-function readHolder(file: string): Promise<string | null> {
+async function reclaimSocket(name: string, file: string): Promise<void> {
+  const guard = `${file}.reclaim`;
+  try {
+    await mkdir(guard, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    throw new LockHeldError(name, "socket recovery");
+  }
+
+  try {
+    // A previous contender may have already removed the stale socket and bound a new one.
+    const probe = await probeLock(file);
+    if (probe.holder !== null) throw new LockHeldError(name, probe.holder);
+    if (probe.stale) await unlink(file);
+  } finally {
+    await rmdir(guard);
+  }
+}
+
+type LockProbe =
+  | { holder: string; stale: false }
+  | { holder: null; stale: boolean };
+
+function probeLock(file: string): Promise<LockProbe> {
   return new Promise((resolve) => {
     const socket = createConnection(file);
     let data = "";
+    let connected = false;
     const timer = setTimeout(() => {
       socket.destroy();
-      resolve(null);
+      resolve({ holder: "unknown", stale: false });
     }, 300);
+    socket.once("connect", () => {
+      connected = true;
+    });
     socket.on("data", (chunk) => {
       data += chunk.toString();
     });
-    socket.on("end", () => {
+    socket.once("end", () => {
       clearTimeout(timer);
-      resolve(data.trim() || "unknown");
+      resolve({ holder: data.trim() || "unknown", stale: false });
     });
-    socket.on("error", () => {
+    socket.once("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      resolve(null);
+      if (!connected && error.code === "ECONNREFUSED") {
+        resolve({ holder: null, stale: true });
+      } else if (!connected && error.code === "ENOENT") {
+        resolve({ holder: null, stale: false });
+      } else {
+        resolve({ holder: "unknown", stale: false });
+      }
     });
   });
 }
