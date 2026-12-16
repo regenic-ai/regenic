@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
-const { existsSync } = require("node:fs");
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { mkdtemp, readFile, readdir, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -8,7 +8,7 @@ const { describe, it } = require("node:test");
 const { PersonalAgent } = require("../dist/agent");
 const { selectExecutor } = require("../dist/capabilities");
 const { createHttpKernel, KernelRequestError } = require("../dist/kernel");
-const { readOutgoing } = require("../dist/outbox");
+const { dropStoredOutgoing, readOutgoing, rememberOutgoing } = require("../dist/outbox");
 const { agentPageHtml, retainCardChoices } = require("../dist/page");
 const { validateAnswers } = require("../dist/questions");
 const { startAgentServer } = require("../dist/server");
@@ -914,6 +914,48 @@ describe("personal agent", () => {
     }
   });
 
+  it("keeps already saved messages when a queue cleanup stops before the replacement", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "regenic-outbox-"));
+    rememberOutgoing(dataDir, [
+      { clientId: "a", text: "已入库" },
+      { clientId: "b", text: "还在队列" },
+    ]);
+    assert.throws(
+      () => dropStoredOutgoing(dataDir, (clientId) => clientId === "a", () => {
+        throw new Error("crash");
+      }),
+      /crash/,
+    );
+    assert.match(readFileSync(join(dataDir, "outgoing.jsonl"), "utf8"), /还在队列/);
+    assert.deepEqual(readOutgoing(dataDir).map((item) => item.text), ["已入库", "还在队列"]);
+    dropStoredOutgoing(dataDir, (clientId) => clientId === "a");
+    assert.deepEqual(readOutgoing(dataDir).map((item) => item.text), ["还在队列"]);
+  });
+
+  it("leaves the queue lock in place while its owner is still alive", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "regenic-lock-"));
+    rememberOutgoing(dataDir, [{ clientId: "keep", text: "还在" }]);
+    const lock = join(dataDir, "outgoing.lock");
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), `${process.pid}\n`);
+    assert.throws(
+      () => rememberOutgoing(dataDir, [{ clientId: "new", text: "新的" }]),
+      /队列正在被写入/,
+    );
+    assert.equal(existsSync(lock), true);
+    assert.equal(readFileSync(join(dataDir, "outgoing.jsonl"), "utf8").includes("新的"), false);
+  });
+
+  it("takes the queue lock after its owner has exited", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "regenic-lock-"));
+    const lock = join(dataDir, "outgoing.lock");
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), "2147483646\n");
+    rememberOutgoing(dataDir, [{ clientId: "c1", text: "补上" }]);
+    assert.equal(existsSync(lock), false);
+    assert.deepEqual(readOutgoing(dataDir).map((item) => item.text), ["补上"]);
+  });
+
   it("keeps the second message when the page leaves before the first submit returns", async () => {
     const { createServer } = require("node:http");
     const { agentPageHtml } = require("../dist/page");
@@ -1403,7 +1445,7 @@ describe("personal agent", () => {
       await agent.stopTask(task.id);
       const stopped = agent.snapshot().tasks.find((item) => item.id === task.id);
       assert.equal(stopped.status_line, "本地已停止，远端可能还在收尾");
-      assert.equal(stopped.status, "done");
+      assert.equal(stopped.status, "stopped");
       const retired = agent.snapshot().cards.find((item) => item.id === card.id);
       assert.equal(retired.status, "expired");
       assert.match(retired.payload.notice, /任务已停止/);
@@ -1427,6 +1469,60 @@ describe("personal agent", () => {
       await agent.stopTask(task.id);
       assert.equal(agent.snapshot().tasks.find((item) => item.id === task.id).status_line, "已请求停止");
       assert.equal(kernel.runs.get(task.run_id).remote_stop, "requested");
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("keeps checking an answer that was already submitted when the task stops", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      await agent.poll();
+      const task = agent.snapshot().tasks.find((item) => item.title === "报销");
+      kernel.setQuestions(task.run_id, [{
+        question_id: "q_aaaaaaaaaaaaaaaaaaaaaaaa",
+        prompt: "金额对吗？",
+        options: ["对"],
+        items: [{ id: "q", prompt: "金额对吗？", options: ["对"] }],
+      }]);
+      kernel.runs.get(task.run_id).status = "waiting_human";
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.question_id);
+      kernel.answerError = new KernelRequestError(502, "unavailable", "连接中断");
+      await agent.answer(card.id, [{ id: "q", selected: ["对"] }]);
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "checking");
+      const starts = kernel.starts.length;
+      await agent.stopTask(task.id);
+      const stopped = agent.snapshot().cards.find((item) => item.id === card.id);
+      assert.equal(stopped.status, "checking");
+      kernel.answerReceipt = { status: "accepted" };
+      await agent.poll();
+      assert.equal(agent.snapshot().cards.find((item) => item.id === card.id).status, "done");
+      assert.equal(kernel.starts.length, starts);
+    } finally {
+      agent.close();
+    }
+  });
+
+  it("shows the final result after a stop that was still running", async () => {
+    const { agent, kernel } = await openAgent();
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      await agent.poll();
+      const task = agent.snapshot().tasks.find((item) => item.title === "报销");
+      kernel.leaveStopRunning = true;
+      await agent.stopTask(task.id);
+      const stopping = agent.snapshot().tasks.find((item) => item.id === task.id);
+      assert.equal(stopping.status, "stopping");
+      assert.equal(stopping.status_line, "已请求停止");
+      kernel.runs.get(task.run_id).status = "cancelled";
+      await agent.poll();
+      const finished = agent.snapshot().tasks.find((item) => item.id === task.id);
+      assert.equal(finished.status, "stopped");
+      assert.equal(finished.status_line, "已停止");
     } finally {
       agent.close();
     }
@@ -1779,6 +1875,10 @@ class FakeKernel {
     await this.gate("stop");
     this.stops.push(runId);
     const run = await this.getRun(runId);
+    if (this.leaveStopRunning) {
+      run.remote_stop = "requested";
+      return run;
+    }
     run.status = "cancelled";
     run.remote_stop = run.executor_id === "inst-b" ? "requested" : "unsupported";
     return run;
@@ -1806,7 +1906,7 @@ class FakeKernel {
   }
 
   async getAnswer() {
-    return null;
+    return this.answerReceipt ?? null;
   }
 
   async sendReply(input) {

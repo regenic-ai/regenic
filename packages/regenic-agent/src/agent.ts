@@ -233,7 +233,7 @@ export class PersonalAgent {
         this.expireRunQuestions(run.run_id);
         if (TERMINAL.has(stopped.status)) this.finishRun(run);
         this.store.updateTask(task.id, {
-          ...(TERMINAL.has(stopped.status) ? {} : { status: "stopping" }),
+          status: TERMINAL.has(stopped.status) ? "stopped" : "stopping",
           status_line: remoteStopLine(stopped.remote_stop),
         });
       } finally {
@@ -756,7 +756,15 @@ export class PersonalAgent {
     if (run.bubble_id) this.store.setTurn(run.bubble_id, "done");
     if (!run.task_id) return;
     const task = this.store.tasks().find((item) => item.id === run.task_id);
-    if (!task || task.status !== "running") return;
+    if (!task || (task.status !== "running" && task.status !== "stopping")) return;
+    if (task.status === "stopping") {
+      const current = this.store.runs().find((item) => item.run_id === run.run_id) ?? run;
+      this.store.updateTask(task.id, {
+        status: "stopped",
+        status_line: finishedStopLine(current.status),
+      });
+      return;
+    }
     const waiting = this.store.cards().some((card) => {
       if (card.type !== "question" || card.run_id !== run.run_id) return false;
       if (card.status !== "open" && card.status !== "continuing") return false;
@@ -852,11 +860,10 @@ export class PersonalAgent {
     }
   }
 
-  /** Questions on a stopped run stay visible and can no longer be answered. */
+  /** A question that has not been submitted can no longer be answered. One already sent keeps its receipt. */
   private expireRunQuestions(runId: string): void {
     for (const card of this.store.cards()) {
-      if (card.type !== "question" || card.run_id !== runId) continue;
-      if (card.status === "done" || card.status === "expired" || card.status === "cancelled") continue;
+      if (card.type !== "question" || card.run_id !== runId || card.status !== "open") continue;
       this.store.updateCard(card.id, { status: "expired" });
       this.saveQuestion(card.id, { notice: "任务已停止，这道题不用再答" });
     }
@@ -919,6 +926,8 @@ export class PersonalAgent {
       const chainId = payload.chain_id ?? origin?.chain_id ?? null;
       const taskId = payload.task_id ?? origin?.task_id ?? null;
       if (!chainId) continue;
+      const task = taskId ? this.store.task(taskId) : null;
+      if (task && (task.status === "stopping" || task.status === "stopped")) continue;
       const onChain = this.store.runs().filter((run) => run.chain_id === chainId);
       if (onChain.some((run) => !TERMINAL.has(run.status))) continue;
       if (this.chainPending(chainId)) {
@@ -1186,5 +1195,11 @@ function remoteStopLine(value: string | undefined): string {
   if (value === "requested") return "已请求停止";
   if (value === "unsupported") return "本地已停止，远端可能还在收尾";
   if (value === "not_running") return "没有在跑";
+  return "已停止";
+}
+
+function finishedStopLine(status: string): string {
+  if (status === "completed") return "已完成";
+  if (status === "failed") return "已结束";
   return "已停止";
 }
