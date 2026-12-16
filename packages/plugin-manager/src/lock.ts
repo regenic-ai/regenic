@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export class LockHeldError extends Error {
@@ -36,7 +35,6 @@ export async function acquireLock(name: string, holder: string): Promise<HeldLoc
         holder,
         async release() {
           await new Promise<void>((resolve) => server.close(() => resolve()));
-          await unlink(file).catch(() => undefined);
         },
         async drop() {
           await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -47,21 +45,19 @@ export async function acquireLock(name: string, holder: string): Promise<HeldLoc
       if (code !== "EADDRINUSE") {
         throw error;
       }
-      const current = await readHolder(file);
-      if (current) {
-        throw new LockHeldError(name, current);
-      }
-      await unlink(file).catch(() => undefined);
+      const probe = await probeLock(file);
+      if (probe.holder !== null) throw new LockHeldError(name, probe.holder);
+      if (probe.stale && process.platform !== "win32") await reclaimSocket(name, file);
     }
   }
   throw new LockHeldError(name, "unknown");
 }
 
 export async function readLockHolder(name: string): Promise<string | null> {
-  return readHolder(socketPath(name));
+  return (await probeLock(socketPath(name))).holder;
 }
 
-export function lockKey(directory: string, kind: "kernel" | "commit"): string {
+export function lockKey(directory: string, kind: "kernel" | "commit" | "apply"): string {
   const digest = createHash("sha256").update(directory).digest("hex").slice(0, 24);
   return `regenic-${kind}-${digest}`;
 }
@@ -87,24 +83,59 @@ function listen(server: Server, file: string): Promise<void> {
   });
 }
 
-function readHolder(file: string): Promise<string | null> {
+async function reclaimSocket(name: string, file: string): Promise<void> {
+  // SQLite uses an OS-backed file lock. A crashed reclaimer releases it automatically.
+  const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
+  const guard = new DatabaseSync(`${file}.reclaim.sqlite`);
+  try {
+    try {
+      guard.exec("BEGIN IMMEDIATE");
+    } catch (error) {
+      if ((error as { errcode?: number }).errcode !== 5) throw error;
+      throw new LockHeldError(name, "socket recovery");
+    }
+
+    // The socket may have changed since the initial probe.
+    const probe = await probeLock(file);
+    if (probe.holder !== null) throw new LockHeldError(name, probe.holder);
+    if (probe.stale) await unlink(file);
+  } finally {
+    guard.close();
+  }
+}
+
+type LockProbe =
+  | { holder: string; stale: false }
+  | { holder: null; stale: boolean };
+
+function probeLock(file: string): Promise<LockProbe> {
   return new Promise((resolve) => {
     const socket = createConnection(file);
     let data = "";
+    let connected = false;
     const timer = setTimeout(() => {
       socket.destroy();
-      resolve(null);
+      resolve({ holder: "unknown", stale: false });
     }, 300);
+    socket.once("connect", () => {
+      connected = true;
+    });
     socket.on("data", (chunk) => {
       data += chunk.toString();
     });
-    socket.on("end", () => {
+    socket.once("end", () => {
       clearTimeout(timer);
-      resolve(data.trim() || "unknown");
+      resolve({ holder: data.trim() || "unknown", stale: false });
     });
-    socket.on("error", () => {
+    socket.once("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      resolve(null);
+      if (!connected && error.code === "ECONNREFUSED") {
+        resolve({ holder: null, stale: true });
+      } else if (!connected && error.code === "ENOENT") {
+        resolve({ holder: null, stale: false });
+      } else {
+        resolve({ holder: "unknown", stale: false });
+      }
     });
   });
 }

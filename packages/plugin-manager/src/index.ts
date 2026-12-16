@@ -115,4 +115,12 @@ export {
   pluginScheduleAllowed,
 } from "./plugin-pause";
 
-export { PluginApplyJournal, PluginApplyError, atomicApplyJson, changedPlugins, pluginRevision, pluginSnapshot, terminalApply, type PluginApplyOperation, type PluginSnapshot, type ApplyPhase } from "./apply";
+export {
+  PluginApplyJournal,
+  PluginApplyError,
+  atomicApplyJson,
+  terminalApply,
+  type PluginApplyOperation,
+  type ApplyPhase,
+} from "./apply";
+export { changedPlugins, pluginRevision, pluginSnapshot, type PluginSnapshot } from "./apply-snapshot";
