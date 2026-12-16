@@ -154,8 +154,17 @@ export function agentPageHtml(): string {
         messages: pendingMessages().map((item) => ({ text: item.text, client_id: item.clientId })),
       });
     }
+    function deliverableMessages() {
+      const batch = [];
+      for (const item of outgoing) {
+        if (item.acked) continue;
+        if (item.failed) break;
+        batch.push(item);
+      }
+      return batch;
+    }
     async function deliverQueue() {
-      const batch = pendingMessages().filter((item) => !item.failed);
+      const batch = deliverableMessages();
       if (!batch.length) return;
       for (const item of batch) item.inflight = true;
       renderOutgoing();
@@ -194,7 +203,7 @@ export function agentPageHtml(): string {
           item.saved = true;
         }
         await refresh();
-        if (pendingMessages().some((item) => !item.failed)) void deliverQueue();
+        if (deliverableMessages().length) void deliverQueue();
       } catch {
         for (const item of batch) {
           if (item.acked) continue;
@@ -247,7 +256,8 @@ export function agentPageHtml(): string {
         } else {
           const note = document.createElement("span");
           note.className = "note";
-          note.textContent = item.saved ? "已交给应用" : "正在保存";
+          const earlierFailed = outgoing.slice(0, outgoing.indexOf(item)).some((earlier) => !earlier.acked && earlier.failed);
+          note.textContent = earlierFailed ? "等前面的消息" : (item.saved ? "已交给应用" : "正在保存");
           node.appendChild(note);
         }
         chat.appendChild(node);

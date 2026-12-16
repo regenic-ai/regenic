@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
-const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } = require("node:fs");
 const { mkdtemp, readFile, readdir, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -260,6 +260,7 @@ describe("personal agent", () => {
     assert.match(composer, /client_id: item\.clientId/);
     assert.equal(composer.includes("seq:"), false);
     assert.match(page, /没有发出去，重试/);
+    assert.match(page, /等前面的消息/);
     assert.match(page, /正在保存/);
     assert.match(page, /已交给应用/);
     assert.match(page, /data-act="stop"/);
@@ -946,6 +947,62 @@ describe("personal agent", () => {
     assert.equal(readFileSync(join(dataDir, "outgoing.jsonl"), "utf8").includes("新的"), false);
   });
 
+  it("keeps the queue lock while its owner file has not received a pid", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "regenic-lock-"));
+    const hold = join(dataDir, "hold");
+    const child = spawn(process.execPath, ["-e", `
+      const { rememberOutgoing } = require(process.env.OUTBOX);
+      const fs = require("node:fs");
+      rememberOutgoing(process.env.DATA_DIR, [{ clientId: "hold", text: "持有" }], () => {
+        fs.writeFileSync(process.env.HOLD, "1");
+        while (fs.existsSync(process.env.HOLD)) {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        }
+      });
+    `], {
+      env: { ...process.env, OUTBOX: require.resolve("../dist/outbox"), DATA_DIR: dataDir, HOLD: hold },
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    try {
+      for (let i = 0; i < 100 && !existsSync(hold); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(existsSync(hold), true, stderr);
+      assert.equal(readFileSync(join(dataDir, "outgoing.lock", "owner"), "utf8").trim(), "");
+      assert.throws(
+        () => rememberOutgoing(dataDir, [{ clientId: "new", text: "新的" }]),
+        /队列正在被写入/,
+      );
+      assert.equal(existsSync(join(dataDir, "outgoing.lock")), true);
+      assert.equal(readFileSync(join(dataDir, "outgoing.lock", "owner"), "utf8").trim(), "");
+      const queued = existsSync(join(dataDir, "outgoing.jsonl"))
+        ? readFileSync(join(dataDir, "outgoing.jsonl"), "utf8")
+        : "";
+      assert.equal(queued.includes("新的"), false);
+    } finally {
+      if (existsSync(hold)) rmSync(hold);
+    }
+    const exit = await new Promise((resolve) => child.once("exit", resolve));
+    assert.equal(exit, 0, stderr);
+    const saved = readFileSync(join(dataDir, "outgoing.jsonl"), "utf8");
+    assert.match(saved, /持有/);
+    assert.equal(saved.includes("新的"), false);
+  });
+
+  it("takes a queue lock whose empty owner file has been left behind", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "regenic-lock-"));
+    const lock = join(dataDir, "outgoing.lock");
+    mkdirSync(lock);
+    const owner = join(lock, "owner");
+    writeFileSync(owner, "");
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(owner, old, old);
+    rememberOutgoing(dataDir, [{ clientId: "c1", text: "补上" }]);
+    assert.equal(existsSync(lock), false);
+    assert.deepEqual(readOutgoing(dataDir).map((item) => item.text), ["补上"]);
+  });
+
   it("takes the queue lock after its owner has exited", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "regenic-lock-"));
     const lock = join(dataDir, "outgoing.lock");
@@ -1111,6 +1168,104 @@ describe("personal agent", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
       assert.deepEqual(requests[1], ["还没发出去"]);
+    } finally {
+      await chrome.close();
+      pageServer.closeAllConnections();
+      await new Promise((resolve, reject) => pageServer.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("holds a later message until the failed one is sent again", async () => {
+    const { createServer } = require("node:http");
+    const { agentPageHtml } = require("../dist/page");
+    const requests = [];
+    const pageServer = createServer((req, res) => {
+      if (req.method === "GET" && (req.url === "/" || req.url === "")) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(agentPageHtml());
+        return;
+      }
+      if (req.method === "GET" && req.url === "/api/state") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          executor_id: null,
+          executors: [],
+          bubbles: [],
+          tasks: [],
+          cards: [],
+          memory: { about: "", rules: "", log: "" },
+        }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/api/messages") {
+        const chunks = [];
+        req.on("data", (chunk) => chunks.push(chunk));
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+          const messages = Array.isArray(parsed.messages) ? parsed.messages : [parsed];
+          requests.push(messages.map((item) => item.text));
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end("{}");
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+    const chrome = await openChrome(`http://127.0.0.1:${pageServer.address().port}/`);
+    try {
+      await chrome.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const wait = () => {
+          const send = document.querySelector("#send");
+          if (send && !send.disabled) resolve("ready");
+          else if (Date.now() - started > 8000) reject(new Error("send stayed disabled"));
+          else setTimeout(wait, 20);
+        };
+        wait();
+      })`);
+      await chrome.evaluate(`(() => {
+        document.querySelector("#draft").value = "先";
+        document.querySelector("#composer").requestSubmit();
+        return "sent";
+      })()`);
+      await chrome.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const wait = () => {
+          const retry = [...document.querySelectorAll("button")].some((button) => button.textContent === "没有发出去，重试");
+          if (retry) resolve("retry");
+          else if (Date.now() - started > 8000) reject(new Error(document.body.innerText));
+          else setTimeout(wait, 20);
+        };
+        wait();
+      })`);
+      await chrome.evaluate(`(() => {
+        document.querySelector("#draft").value = "后";
+        document.querySelector("#composer").requestSubmit();
+        return "sent";
+      })()`);
+      await chrome.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const wait = () => {
+          const text = document.querySelector("#chat").innerText;
+          if (text.includes("等前面的消息")) resolve(text);
+          else if (Date.now() - started > 8000) reject(new Error(text));
+          else setTimeout(wait, 20);
+        };
+        wait();
+      })`);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.deepEqual(requests, [["先"]]);
+      await chrome.evaluate(`(() => {
+        const retry = [...document.querySelectorAll("button")].find((button) => button.textContent === "没有发出去，重试");
+        retry.click();
+        return "retried";
+      })()`);
+      for (let i = 0; i < 50 && requests.length < 2; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.deepEqual(requests[1], ["先", "后"]);
     } finally {
       await chrome.close();
       pageServer.closeAllConnections();
@@ -1524,6 +1679,75 @@ describe("personal agent", () => {
       assert.equal(finished.status, "stopped");
       assert.equal(finished.status_line, "已停止");
     } finally {
+      agent.close();
+    }
+  });
+
+  it("does not start a task again after it was stopped while the start was still returning", async () => {
+    const { agent, kernel } = await openAgent();
+    let release = () => {};
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      kernel.holdStart = new Promise((resolve) => { release = resolve; });
+      const pending = agent.poll();
+      for (let i = 0; i < 50 && !kernel.holdStarted; i += 1) {
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      assert.equal(kernel.holdStarted, true);
+      const task = agent.snapshot().tasks.find((item) => item.title === "报销");
+      assert.equal(task.run_id, null);
+      await agent.stopTask(task.id);
+      assert.equal(agent.snapshot().tasks.find((item) => item.id === task.id).status, "stopped");
+      release();
+      await pending;
+      const settled = agent.snapshot().tasks.find((item) => item.id === task.id);
+      assert.equal(settled.status, "stopped");
+      assert.equal(kernel.stops.length, 1);
+      assert.equal(kernel.stops[0], settled.run_id);
+      assert.equal(kernel.starts.length, 2);
+      await agent.poll();
+      assert.equal(kernel.starts.length, 2);
+      assert.equal(agent.snapshot().tasks.find((item) => item.id === task.id).status, "stopped");
+    } finally {
+      release();
+      agent.close();
+    }
+  });
+
+  it("does not continue a task that was stopped while the next turn was starting", async () => {
+    const { agent, kernel } = await openAgent();
+    let release = () => {};
+    try {
+      await agent.postMessage("汇总一下", "work");
+      kernel.complete(kernel.starts[0].returned.run_id, "TASK 报销\n汇总发票");
+      await agent.poll();
+      const task = agent.snapshot().tasks.find((item) => item.title === "报销");
+      kernel.complete(task.run_id, "ASK\n要继续吗\n- 要");
+      await agent.poll();
+      const card = agent.snapshot().cards.find((item) => item.type === "question");
+      kernel.holdStart = new Promise((resolve) => { release = resolve; });
+      const pending = agent.answer(card.id, [{ id: "choice", selected: ["要"] }]);
+      for (let i = 0; i < 50 && !kernel.holdStarted; i += 1) {
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      assert.equal(kernel.holdStarted, true);
+      const starts = kernel.starts.length;
+      await agent.stopTask(task.id);
+      release();
+      await pending;
+      const settled = agent.snapshot().tasks.find((item) => item.id === task.id);
+      assert.equal(settled.status, "stopped");
+      assert.equal(kernel.stops.at(-1), settled.run_id);
+      assert.notEqual(settled.run_id, task.run_id);
+      const settledCard = agent.snapshot().cards.find((item) => item.id === card.id);
+      assert.equal(settledCard.status, "done");
+      assert.match(settledCard.payload.notice, /不再继续/);
+      await agent.poll();
+      assert.equal(kernel.starts.length, starts + 1);
+      assert.equal(agent.snapshot().tasks.find((item) => item.id === task.id).status, "stopped");
+    } finally {
+      release();
       agent.close();
     }
   });

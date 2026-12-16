@@ -253,6 +253,34 @@ export class PersonalAgent {
     });
   }
 
+  /** A start that returned after the task was stopped must not put the task back into running. */
+  private async keepStopped(taskId: string, started: RunSnapshot): Promise<void> {
+    this.store.transaction(() => {
+      if (!this.store.runs().some((item) => item.run_id === started.run_id)) {
+        this.rememberRun(started, "task", null, taskId);
+      }
+      const task = this.store.task(taskId);
+      if (!task || (task.status !== "stopped" && task.status !== "stopping")) return;
+      this.store.updateTask(taskId, { run_id: started.run_id });
+    });
+    try {
+      const stopped = await this.step(() => this.kernel.stopRun(started.run_id));
+      this.store.updateRun(started.run_id, { status: stopped.status });
+      const task = this.store.task(taskId);
+      if (!task || (task.status !== "stopped" && task.status !== "stopping")) return;
+      if (TERMINAL.has(stopped.status)) {
+        this.store.updateTask(taskId, { status: "stopped", status_line: "已停止" });
+        return;
+      }
+      this.store.updateTask(taskId, {
+        status: "stopping",
+        status_line: remoteStopLine(stopped.remote_stop),
+      });
+    } catch {
+      // The run id and the stop stay stored. A later poll asks the kernel again.
+    }
+  }
+
   snapshot(): AgentSnapshot {
     return {
       executor_id: this.store.meta("executor_id"),
@@ -284,6 +312,18 @@ export class PersonalAgent {
       if (bubble.turn_state !== "held" || !bubble.steer_run_id || !bubble.client_request_id) continue;
       const receipt = await this.step(() => this.kernel.getInput(bubble.steer_run_id!, bubble.client_request_id!));
       if (receipt) this.applySteer(bubble.id, receipt);
+    }
+    for (const task of this.store.tasks()) {
+      if ((task.status !== "stopped" && task.status !== "stopping") || !task.run_id) continue;
+      const run = this.store.runs().find((item) => item.run_id === task.run_id);
+      if (!run || TERMINAL.has(run.status)) continue;
+      await this.keepStopped(task.id, {
+        run_id: run.run_id,
+        chain_id: run.chain_id,
+        executor_id: run.executor_id,
+        status: run.status,
+        questions: [],
+      });
     }
     for (const run of this.store.runs()) {
       if (TERMINAL.has(run.status) && run.applied) continue;
@@ -576,7 +616,7 @@ export class PersonalAgent {
     const stepId = `${run.run_id}-${index}`;
     if (action.type === "quiet" || action.type === "note") {
       this.store.transaction(() => {
-        if (task) {
+        if (task && task.status !== "stopped" && task.status !== "stopping") {
           this.store.updateTask(task.id, {
             status_line: action.type === "quiet" ? "无新内容" : action.text,
           });
@@ -654,7 +694,7 @@ export class PersonalAgent {
       });
     }
     const saved = this.store.task(taskId);
-    if (saved?.status === "failed") {
+    if (saved?.status === "failed" || saved?.status === "stopped" || saved?.status === "stopping") {
       this.advance(run.run_id, index);
       return;
     }
@@ -670,6 +710,12 @@ export class PersonalAgent {
     }
     try {
       const started = await this.step(() => this.kernel.startRun(request));
+      const taskNow = this.store.task(taskId);
+      if (taskNow && (taskNow.status === "stopped" || taskNow.status === "stopping")) {
+        await this.keepStopped(taskId, started);
+        this.advance(run.run_id, index);
+        return;
+      }
       this.store.transaction(() => {
         if (!this.store.runs().some((item) => item.run_id === started.run_id)) {
           this.rememberRun(started, "task", null, taskId);
@@ -986,6 +1032,13 @@ export class PersonalAgent {
       const request = this.protocolStart(card.id, chainId, executorId, requestId, payload);
       try {
         const started = await this.step(() => this.kernel.startRun(request));
+        const taskNow = taskId ? this.store.task(taskId) : null;
+        if (taskId && taskNow && (taskNow.status === "stopped" || taskNow.status === "stopping")) {
+          await this.keepStopped(taskId, started);
+          this.store.updateCard(card.id, { status: "done" });
+          this.saveQuestion(card.id, { notice: "任务已停止，不再继续" });
+          continue;
+        }
         if (!this.store.runs().some((run) => run.run_id === started.run_id)) {
           this.rememberRun(started, taskId ? "task" : "front", null, taskId);
         }

@@ -1,12 +1,12 @@
 import {
   closeSync,
-  existsSync,
   fsyncSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -15,14 +15,23 @@ import { join } from "node:path";
 const FILE_NAME = "outgoing.jsonl";
 const LOCK_NAME = "outgoing.lock";
 const ALIVE_WAITS = 20;
+/** An owner file with no pid yet is still being published. Only an old one is reclaimed. */
+const OWNER_STALE_MS = 5_000;
 
 export interface OutgoingMessage {
   clientId: string;
   text: string;
 }
 
-/** Append the messages and wait until the file is on disk. */
-export function rememberOutgoing(dataDir: string, entries: OutgoingMessage[]): void {
+/**
+ * Append the messages and wait until the file is on disk.
+ * `beforeOwnerWrite` runs after the owner file exists and before its pid is published.
+ */
+export function rememberOutgoing(
+  dataDir: string,
+  entries: OutgoingMessage[],
+  beforeOwnerWrite?: () => void,
+): void {
   const items = normalize(entries);
   if (items.length === 0) return;
   withOutgoingLock(dataDir, () => {
@@ -33,7 +42,7 @@ export function rememberOutgoing(dataDir: string, entries: OutgoingMessage[]): v
     } finally {
       closeSync(fd);
     }
-  });
+  }, beforeOwnerWrite);
 }
 
 /** Messages still in the journal, in the order they were first saved. */
@@ -110,31 +119,26 @@ function readOutgoingUnlocked(dataDir: string): OutgoingMessage[] {
   return items;
 }
 
-function withOutgoingLock<T>(dataDir: string, work: () => T): T {
+function withOutgoingLock<T>(dataDir: string, work: () => T, beforeOwnerWrite?: () => void): T {
   mkdirSync(dataDir, { recursive: true });
-  let missingOwner = 0;
   for (let attempt = 0; attempt < ALIVE_WAITS; attempt += 1) {
-    if (acquireOutgoing(dataDir)) {
+    if (acquireOutgoing(dataDir, beforeOwnerWrite)) {
       try {
         return work();
       } finally {
         rmSync(join(dataDir, LOCK_NAME), { recursive: true, force: true });
       }
     }
-    const state = outgoingOwner(dataDir);
-    if (state === "dead" || (state === "starting" && missingOwner >= 4)) {
+    if (outgoingOwner(dataDir) === "dead") {
       rmSync(join(dataDir, LOCK_NAME), { recursive: true, force: true });
-      missingOwner = 0;
       continue;
     }
-    if (state === "starting") missingOwner += 1;
-    else missingOwner = 0;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
   throw new Error("队列正在被写入");
 }
 
-function acquireOutgoing(dataDir: string): boolean {
+function acquireOutgoing(dataDir: string, beforeOwnerWrite?: () => void): boolean {
   const lock = join(dataDir, LOCK_NAME);
   try {
     mkdirSync(lock);
@@ -142,30 +146,57 @@ function acquireOutgoing(dataDir: string): boolean {
     if (errorCode(error) !== "EEXIST") throw error;
     return false;
   }
-  const fd = openSync(join(lock, "owner"), "w");
+  const owner = join(lock, "owner");
+  const created = openSync(owner, "w");
+  closeSync(created);
   try {
-    writeSync(fd, `${process.pid}\n`);
-    fsyncSync(fd);
+    beforeOwnerWrite?.();
+    const next = join(lock, "owner.next");
+    const fd = openSync(next, "w");
+    try {
+      writeSync(fd, `${process.pid}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(next, owner);
+    const dir = openSync(lock, "r");
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
   } catch (error) {
     rmSync(lock, { recursive: true, force: true });
     throw error;
-  } finally {
-    closeSync(fd);
   }
   return true;
 }
 
-/** A live pid keeps the lock. A missing owner file is an acquire still in progress. */
+/**
+ * A published pid keeps the lock while that process is alive.
+ * An empty or missing owner file is not a dead holder: the pid is published by replacing that file.
+ */
 function outgoingOwner(dataDir: string): "alive" | "starting" | "dead" {
-  const owner = join(dataDir, LOCK_NAME, "owner");
-  if (!existsSync(owner)) return "starting";
-  let pid = Number.NaN;
+  const lock = join(dataDir, LOCK_NAME);
+  const owner = join(lock, "owner");
+  let text = "";
+  let publishedAt = Number.NaN;
   try {
-    pid = Number(readFileSync(owner, "utf8").trim());
+    publishedAt = statSync(owner).mtimeMs;
+    text = readFileSync(owner, "utf8").trim();
   } catch {
-    return "starting";
+    try {
+      publishedAt = statSync(lock).mtimeMs;
+    } catch {
+      return "dead";
+    }
+    return Date.now() - publishedAt > OWNER_STALE_MS ? "dead" : "starting";
   }
-  if (!Number.isInteger(pid) || pid <= 0) return "dead";
+  const pid = Number(text);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return Date.now() - publishedAt > OWNER_STALE_MS ? "dead" : "starting";
+  }
   try {
     process.kill(pid, 0);
     return "alive";
