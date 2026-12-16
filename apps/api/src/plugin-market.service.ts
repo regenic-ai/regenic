@@ -154,11 +154,12 @@ export class PluginMarketService {
     @Optional() @Inject(PluginLoadBaseline) private readonly baseline?: PluginLoadBaseline,
   ) {}
 
-  async catalog(refresh = false, env: NodeJS.ProcessEnv = process.env): Promise<{
+  async catalog(refresh = false, env: NodeJS.ProcessEnv = process.env, wait = false): Promise<{
     plugins: MarketPlugin[];
     sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }>;
     freshness?: MarketFreshness;
     stale_ids?: string[];
+    refreshing: boolean;
   }> {
     const seen = new Set<string>();
     const plugins: MarketPlugin[] = [];
@@ -173,11 +174,14 @@ export class PluginMarketService {
     }
     let officialFreshness: MarketFreshness | undefined;
     let officialStaleIds: string[] | undefined;
+    let officialRefreshing = false;
     if (env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() !== "off") {
       try {
-        const document = await this.npmMarket.readIndexDocument(refresh, env);
-        officialFreshness = this.npmMarket.freshness;
-        officialStaleIds = this.npmMarket.staleIds;
+        const read = await this.npmMarket.readIndexDocument(refresh, env, fetch, wait);
+        const document = read.document;
+        officialFreshness = read.freshness;
+        officialStaleIds = read.staleIds;
+        officialRefreshing = read.refreshing;
         const source: CatalogSource = {
           id: "official",
           label: catalogTitle(document) ?? "npm",
@@ -217,6 +221,7 @@ export class PluginMarketService {
       plugins,
       sources,
       ...(officialFreshness ? { freshness: officialFreshness, stale_ids: officialStaleIds ?? [] } : {}),
+      refreshing: officialRefreshing,
     };
   }
 
@@ -268,7 +273,13 @@ export class PluginMarketService {
       throw new ConflictException({ error: { code: blocked.code, message: blocked.message } });
     }
     if (item.source.type === "npm") {
-      return this.installFromMarket(item.id, version, env);
+      await this.npmMarket.settleOfficial?.(env);
+      const settled = await this.catalog(false, env);
+      const current = resolveIdentity(
+        id,
+        settled.plugins.map((candidate) => ({ ...candidate, aliases: candidate.legacy_ids })),
+      ) ?? item;
+      return this.installFromMarket(current.id, version, env);
     }
 
     // Source resolution, rather than the route name, determines directory access.
