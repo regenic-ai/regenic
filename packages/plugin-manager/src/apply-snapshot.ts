@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PluginEntry } from "./types";
 
-interface PluginSnapshotEntry {
+export interface PluginSnapshotEntry {
   version: string;
   enabled: boolean;
   source: string;

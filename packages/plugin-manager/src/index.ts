@@ -123,4 +123,10 @@ export {
   type PluginApplyOperation,
   type ApplyPhase,
 } from "./apply";
-export { changedPlugins, pluginRevision, pluginSnapshot, type PluginSnapshot } from "./apply-snapshot";
+export {
+  changedPlugins,
+  pluginRevision,
+  pluginSnapshot,
+  type PluginSnapshot,
+  type PluginSnapshotEntry,
+} from "./apply-snapshot";
