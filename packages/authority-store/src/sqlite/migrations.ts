@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 105;
+export const LATEST_SCHEMA_VERSION = 106;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2389,6 +2389,13 @@ export const MIGRATIONS = [
     sql: `
       ALTER TABLE work_runs ADD COLUMN reply_protocol INTEGER
         CHECK (reply_protocol IS NULL OR reply_protocol IN (0, 1));
+    `,
+  },
+  {
+    version: 106,
+    sql: `
+      ALTER TABLE work_runs ADD COLUMN run_mode TEXT
+        CHECK (run_mode IS NULL OR run_mode IN ('interactive', 'unattended'));
     `,
   },
 ] as const;

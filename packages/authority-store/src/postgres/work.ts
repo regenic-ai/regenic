@@ -1063,8 +1063,9 @@ async function putWorkRun(
           agent_thread_id, status, start_state, result_json, checkpoint_json, prompts_json,
           created_at, updated_at, version,
           write_back_required, write_back_target_json, trigger_kind, executor_config_json,
-          include_context, completion_policy_version, hide_on_success, reply_protocol
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+          include_context, completion_policy_version, hide_on_success, reply_protocol,
+          run_mode
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
         ON CONFLICT (id) DO UPDATE SET
           recipe_id = EXCLUDED.recipe_id,
           executor_type = EXCLUDED.executor_type,
@@ -1089,6 +1090,7 @@ async function putWorkRun(
           AND work_runs.completion_policy_version IS NOT DISTINCT FROM EXCLUDED.completion_policy_version
           AND work_runs.hide_on_success IS NOT DISTINCT FROM EXCLUDED.hide_on_success
           AND work_runs.reply_protocol IS NOT DISTINCT FROM EXCLUDED.reply_protocol
+          AND work_runs.run_mode IS NOT DISTINCT FROM EXCLUDED.run_mode
           AND (work_runs.status NOT IN ('completed', 'failed', 'cancelled')
             OR work_runs.status = EXCLUDED.status)
           AND (work_runs.status <> 'completed'
@@ -1119,6 +1121,7 @@ async function putWorkRun(
         run.completion_policy_version ?? null,
         run.hide_on_success ?? null,
         run.reply_protocol ?? null,
+        run.run_mode ?? null,
       ],
       client,
     );
@@ -2717,6 +2720,7 @@ interface WorkRunRow {
   completion_policy_version: WorkRun["completion_policy_version"] | null;
   hide_on_success: boolean | null;
   reply_protocol: boolean | null;
+  run_mode: WorkRun["run_mode"] | null;
   created_at: unknown;
   updated_at: unknown;
 }
@@ -2866,6 +2870,7 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.completion_policy_version !== null ? { completion_policy_version: row.completion_policy_version } : {}),
     ...(row.hide_on_success !== null ? { hide_on_success: asBool(row.hide_on_success) } : {}),
     ...(row.reply_protocol !== null ? { reply_protocol: asBool(row.reply_protocol) } : {}),
+    ...(row.run_mode ? { run_mode: row.run_mode } : {}),
     created_at: toIso(row.created_at),
     updated_at: toIso(row.updated_at),
   };

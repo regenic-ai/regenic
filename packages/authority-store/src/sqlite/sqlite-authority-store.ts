@@ -2449,6 +2449,10 @@ export class SqliteAuthorityStore
           if (!this.columnExists("work_runs", "reply_protocol")) {
             this.database.exec(migration.sql);
           }
+        } else if (migration.version === 106) {
+          if (!this.columnExists("work_runs", "run_mode")) {
+            this.database.exec(migration.sql);
+          }
         } else if (migration.version === 97) {
           // This database was already migrated, then its version was rewound
           // so an older checkout could open it. The column and triggers remain.

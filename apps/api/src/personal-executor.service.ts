@@ -5,7 +5,9 @@ import {
   asConnectorHost,
   DEFAULT_COPY_LOCALE,
   resolveExecutorCatalog,
+  projectExecutorCapabilities,
   type CopyLocale,
+  type PublicExecutorCapabilities,
   EXECUTOR_DEFAULTS_SEEDED_PREF,
   LocalExecutorPluginRegistry,
   createHttpTaskExecutor,
@@ -22,6 +24,7 @@ import {
   type ConnectorInstallation,
   type ExecutorCatalogEntry,
   type ExecutorInstallation,
+  type TaskExecutor,
   type ExecutorInstallStatus,
   type ExecutorKind,
   type JsonValue,
@@ -50,10 +53,7 @@ export interface EngineExecutorView {
   connector_id?: string;
   /** The connector installation that runs this agent's work, pinned or picked automatically. */
   runs_on?: string;
-  capabilities: {
-    prompts: boolean;
-    cancel: boolean;
-  };
+  capabilities: PublicExecutorCapabilities;
   base_url?: string;
   auth_env?: string;
 }
@@ -140,6 +140,10 @@ export class PersonalExecutorService {
     if (!this.runtime.isReady()) {
       return [];
     }
+    await this.ensureMounted();
+    if (!this.runtime.isReady()) {
+      return [];
+    }
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const authority = host.get("authority");
@@ -152,17 +156,20 @@ export class PersonalExecutorService {
       if (row.status !== "enabled") {
         continue;
       }
-      const executor = this.catalogExecutor(row, installations);
+      const projected = this.catalogExecutor(row, installations);
+      const live = host.get("executors").get(row.id);
+      const executor = live ?? projected;
       if (!executor) {
         continue;
       }
-      entries.push(
-        resolveExecutorCatalog(
+      entries.push({
+        ...resolveExecutorCatalog(
           executor.catalog(),
           executor.locales?.() ?? [],
           locale,
         ),
-      );
+        capabilities: this.projectedCapabilities(row, installations, executor),
+      });
     }
     return entries;
   }
@@ -716,6 +723,37 @@ export class PersonalExecutorService {
     return `${executors}\n--\n${connectors}`;
   }
 
+  private projectedCapabilities(
+    row: ExecutorInstallation,
+    connectors: ConnectorInstallation[],
+    executor: TaskExecutor | undefined,
+  ): PublicExecutorCapabilities {
+    if (!executor) {
+      return {
+        interactive: false,
+        steer: false,
+        cancel: false,
+        prompts: false,
+        continue: false,
+        mcp: false,
+      };
+    }
+    const pin = executorConfigText(row.config, "installation_id");
+    const runsOn = pin || (
+      row.kind === "local_connector" ? this.defaultCreatableId(connectors) : undefined
+    );
+    const selected = runsOn
+      ? connectors.find((item) => item.id === runsOn)
+      : undefined;
+    const declaredPrompts = executor.capabilities().prompts === true;
+    const prompts = declaredPrompts && (
+      !selected
+      || this.localBinding(selected)?.plugin?.catalog().attach !== "absentee"
+      || this.drivers.get(selected.connector_type)?.capabilities(selected).prompts === true
+    );
+    return projectExecutorCapabilities(executor, { prompts });
+  }
+
   private catalogExecutor(
     row: ExecutorInstallation,
     installations: ConnectorInstallation[],
@@ -971,8 +1009,6 @@ export class PersonalExecutorService {
     const executor = this.runtime.requireHost().get("executors").get(row.id);
     const runsOn = connector?.id ??
       (row.kind === "local_connector" && !pin ? this.defaultCreatableId(connectors) : undefined);
-    const selectedConnector = connectors.find((item) => item.id === runsOn);
-    const capabilities = executor?.capabilities();
     return {
       id: row.id,
       kind: row.kind,
@@ -981,12 +1017,7 @@ export class PersonalExecutorService {
       label: row.name,
       detail,
       connector_id: pin || undefined,
-      capabilities: {
-        prompts: capabilities?.prompts === true &&
-          (!selectedConnector || this.localBinding(selectedConnector)?.plugin?.catalog().attach !== "absentee" ||
-            this.drivers.get(selectedConnector.connector_type)?.capabilities(selectedConnector).prompts === true),
-        cancel: typeof executor?.cancel === "function",
-      },
+      capabilities: this.projectedCapabilities(row, connectors, executor),
       runs_on: runsOn,
       base_url:
         row.kind === "http"

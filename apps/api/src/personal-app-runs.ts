@@ -1,0 +1,286 @@
+import { randomUUID } from "node:crypto";
+import type {
+  ExecutorCatalogEntry,
+  ExecutorRunMode,
+  JsonValue,
+  ThreadPrompt,
+  WorkItem,
+  WorkItemStatus,
+  WorkRun,
+  WorkRunStatus,
+} from "@regenic/domain";
+import { PersonalConnectorError } from "./personal-errors";
+
+const APP_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const CHAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+const REQUEST_ID = /^[^\s]{1,128}$/;
+const TASK_LIMIT = 32_000;
+const CONTEXT_LIMIT = 8_000;
+
+export interface AppRunDeliverNone {
+  kind: "none";
+}
+
+export interface AppRunDeliverThread {
+  kind: "thread";
+  thread_id: string;
+}
+
+export type AppRunDeliver = AppRunDeliverNone | AppRunDeliverThread;
+
+export interface ParsedAppRunCreate {
+  appId: string;
+  chainId: string;
+  chainProvided: boolean;
+  executorId?: string;
+  mode: ExecutorRunMode;
+  task: string;
+  context?: JsonValue;
+  deliver: AppRunDeliver;
+  clientRequestId?: string;
+}
+
+export interface AppRunView {
+  run_id: string;
+  chain_id: string;
+  app_id: string;
+  executor_id: string;
+  mode: ExecutorRunMode;
+  status: WorkRunStatus;
+  work_status: WorkItemStatus;
+  reply_protocol: boolean;
+  remote_stop?: "requested" | "unsupported" | "not_running";
+  result?: { summary: string };
+  prompts?: ThreadPrompt[];
+  created_at: string;
+  updated_at: string;
+}
+
+export function appRunThreadId(appId: string, chainId: string): string {
+  return `app:${appId}:${chainId}`;
+}
+
+export function appRunWorkItemId(appId: string, chainId: string): string {
+  return `app-chain:${appId}:${chainId}`;
+}
+
+export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw invalid("Run request must be an object");
+  }
+  const record = body as Record<string, unknown>;
+  const appId = requiredId(record.app_id, "app_id", APP_ID);
+  const chainProvided = record.chain_id !== undefined && record.chain_id !== null;
+  const chainId = chainProvided
+    ? requiredId(record.chain_id, "chain_id", CHAIN_ID)
+    : randomUUID();
+  const executorId = optionalId(record.executor_id, "executor_id");
+  if (record.mode !== "interactive" && record.mode !== "unattended") {
+    throw invalid("mode must be interactive or unattended");
+  }
+  if (typeof record.task !== "string" || !record.task.trim() || record.task.trim().length > TASK_LIMIT) {
+    throw invalid("task is empty or too long");
+  }
+  const context = record.context === undefined ? undefined : jsonValue(record.context);
+  if (context !== undefined && JSON.stringify(context).length > CONTEXT_LIMIT) {
+    throw invalid("context is too long");
+  }
+  const deliver = parseDeliver(record.deliver);
+  const clientRequestId = record.client_request_id === undefined || record.client_request_id === null
+    ? undefined
+    : requiredId(record.client_request_id, "client_request_id", REQUEST_ID);
+  return {
+    appId,
+    chainId,
+    chainProvided,
+    ...(executorId ? { executorId } : {}),
+    mode: record.mode,
+    task: record.task.trim(),
+    ...(context !== undefined ? { context } : {}),
+    deliver,
+    ...(clientRequestId ? { clientRequestId } : {}),
+  };
+}
+
+export function appRunConfig(
+  input: ParsedAppRunCreate,
+): Record<string, JsonValue> {
+  return {
+    prompt: input.task,
+    app_id: input.appId,
+    chain_id: input.chainId,
+    ...(input.clientRequestId ? { client_request_id: input.clientRequestId } : {}),
+    deliver_kind: input.deliver.kind,
+    ...(input.deliver.kind === "thread" ? { deliver_thread_id: input.deliver.thread_id } : {}),
+    ...(input.context !== undefined ? { context: input.context } : {}),
+  };
+}
+
+export function appRunEvidence(input: ParsedAppRunCreate): string {
+  if (input.context === undefined) {
+    return input.task;
+  }
+  return `${input.task}\n\nCONTEXT\n${JSON.stringify(input.context)}`;
+}
+
+export function replayedAppRun(
+  runs: WorkRun[],
+  input: ParsedAppRunCreate,
+): WorkRun | undefined {
+  if (!input.clientRequestId) {
+    return undefined;
+  }
+  const prior = runs.find((run) =>
+    run.executor_config?.client_request_id === input.clientRequestId);
+  if (!prior) {
+    return undefined;
+  }
+  if (!sameAppRunRequest(prior, input)) {
+    throw new PersonalConnectorError(
+      "request_conflict",
+      "This client_request_id was already used with different content.",
+      409,
+    );
+  }
+  return prior;
+}
+
+export function appRunView(
+  item: WorkItem,
+  run: WorkRun,
+  remoteStop?: AppRunView["remote_stop"],
+): AppRunView {
+  const parsed = parseAppThread(item.thread_id);
+  if (!parsed) {
+    throw new PersonalConnectorError("not_found", "Run not found", 404);
+  }
+  const mode = run.run_mode;
+  if (mode !== "interactive" && mode !== "unattended") {
+    throw new PersonalConnectorError("not_found", "Run not found", 404);
+  }
+  return {
+    run_id: run.id,
+    chain_id: parsed.chainId,
+    app_id: parsed.appId,
+    executor_id: run.executor_type,
+    mode,
+    status: run.status,
+    work_status: item.status,
+    reply_protocol: run.reply_protocol === true,
+    ...(remoteStop ? { remote_stop: remoteStop } : {}),
+    ...(run.result?.summary ? { result: { summary: run.result.summary } } : {}),
+    ...(run.prompts?.length ? { prompts: run.prompts } : {}),
+    created_at: run.created_at,
+    updated_at: run.updated_at,
+  };
+}
+
+export function selectAppExecutor(
+  catalog: ExecutorCatalogEntry[],
+  input: ParsedAppRunCreate,
+): ExecutorCatalogEntry {
+  const requested = input.executorId;
+  const entry = requested
+    ? catalog.find((item) => item.executor_type === requested)
+    : catalog.find((item) => item.agent === true && item.capabilities?.interactive)
+      ?? catalog.find((item) => item.capabilities?.interactive);
+  if (!entry) {
+    throw new PersonalConnectorError(
+      "executor_unavailable",
+      requested ? "That executor is not installed" : "No executor is installed",
+      409,
+    );
+  }
+  if (input.mode === "interactive" && entry.capabilities?.interactive !== true) {
+    throw new PersonalConnectorError(
+      "executor_not_interactive",
+      "This executor cannot run interactive work",
+      409,
+    );
+  }
+  return entry;
+}
+
+function sameAppRunRequest(run: WorkRun, input: ParsedAppRunCreate): boolean {
+  const config = run.executor_config ?? {};
+  const deliverThread = input.deliver.kind === "thread" ? input.deliver.thread_id : undefined;
+  return config.prompt === input.task
+    && run.run_mode === input.mode
+    && config.app_id === input.appId
+    && config.chain_id === input.chainId
+    && config.deliver_kind === input.deliver.kind
+    && config.deliver_thread_id === deliverThread
+    && JSON.stringify(config.context ?? null) === JSON.stringify(input.context ?? null)
+    && (input.executorId === undefined || run.executor_type === input.executorId);
+}
+
+function parseAppThread(threadId: string): { appId: string; chainId: string } | undefined {
+  const match = /^app:([^:]+):([^:]+)$/.exec(threadId);
+  if (!match?.[1] || !match[2]) {
+    return undefined;
+  }
+  return { appId: match[1], chainId: match[2] };
+}
+
+function parseDeliver(value: unknown): AppRunDeliver {
+  if (value === undefined || value === null) {
+    return { kind: "none" };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw invalid("deliver must be an object");
+  }
+  const record = value as Record<string, unknown>;
+  if (record.kind === "none") {
+    return { kind: "none" };
+  }
+  if (record.kind === "thread") {
+    if (typeof record.thread_id !== "string" || !record.thread_id.trim() || record.thread_id.length > 256) {
+      throw invalid("deliver.thread_id is empty or too long");
+    }
+    return { kind: "thread", thread_id: record.thread_id.trim() };
+  }
+  throw invalid("deliver.kind must be none or thread");
+}
+
+function jsonValue(value: unknown): JsonValue {
+  if (
+    value === null
+    || typeof value === "string"
+    || typeof value === "boolean"
+    || (typeof value === "number" && Number.isFinite(value))
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => jsonValue(item));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, JsonValue> = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = jsonValue(item);
+    }
+    return out;
+  }
+  throw invalid("context must be JSON");
+}
+
+function requiredId(value: unknown, name: string, pattern: RegExp): string {
+  if (typeof value !== "string" || !pattern.test(value)) {
+    throw invalid(`${name} is invalid`);
+  }
+  return value;
+}
+
+function optionalId(value: unknown, name: string): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (typeof value !== "string" || !value.trim() || value !== value.trim() || value.length > 128) {
+    throw invalid(`${name} is invalid`);
+  }
+  return value;
+}
+
+function invalid(message: string): PersonalConnectorError {
+  return new PersonalConnectorError("invalid_config", message, 400);
+}

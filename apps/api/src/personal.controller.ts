@@ -606,6 +606,21 @@ export class PersonalController {
     return this.guard(() => this.work.tryRecipe(id, body ?? {}));
   }
 
+  @Post("runs")
+  createRun(@Body() body: unknown) {
+    return this.guard(() => this.work.createAppRun(body));
+  }
+
+  @Get("runs/:id")
+  getRun(@Param("id") id: string) {
+    return this.guard(() => this.work.getAppRun(id));
+  }
+
+  @Post("runs/:id/stop")
+  stopRun(@Param("id") id: string) {
+    return this.guard(() => this.work.stopAppRun(id));
+  }
+
   @Get("executors")
   listExecutors(
     @Query("locale") locale?: string,

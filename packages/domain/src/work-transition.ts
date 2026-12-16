@@ -44,6 +44,7 @@ export function assertWorkRunSnapshot(run: WorkRun, current?: WorkRun): void {
     || current.completion_policy_version !== run.completion_policy_version
     || current.hide_on_success !== run.hide_on_success
     || current.reply_protocol !== run.reply_protocol
+    || current.run_mode !== run.run_mode
     || !sameJson(current.executor_config, run.executor_config)
     || !sameJson(current.write_back_target, run.write_back_target)
   )) {

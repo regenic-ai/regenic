@@ -1,0 +1,120 @@
+# RFC 0013 — 应用运行链
+
+- **状态：** Draft
+- **日期：** 2026-12-16
+- **依赖：** [RFC 0009](0009-work-orchestration.md)、[RFC 0011](0011-conversation-lifecycle.md)、[个人代理](../PERSONAL_AGENT.md)
+- **实现范围：** R1、R2、R7。R3–R6 与 X2 只定边界，不在本文的第一段实现里。
+
+## 1. 决策
+
+| 关注点 | 决策 |
+| --- | --- |
+| 运行链 | 一条运行链是一张系统工单。线程是 `app:<app_id>:<chain_id>`，工单 id 是 `app-chain:<app_id>:<chain_id>`。配方 id 是 `system:app-run:<executor_id>`，匹配键不可被采集命中 |
+| 串行与并行 | 同一条链上，已有 `running` 或 `waiting_human` 的运行时，新的开跑返回 409 `chain_busy`。不同链是不同工单，可以同时跑。不占用自动化配方的并发名额 |
+| 身份 | `run_id` 由内核分配。`chain_id` 可由调用方提供；缺省时内核分配，重放必须带上同一次返回的 `chain_id`。`client_request_id` 在同一条链上幂等：同键同内容返回原运行，同键不同内容返回 409 `request_conflict` |
+| 执行器 | `executor_id` 是执行器安装 id，不是执行器种类名。缺省时从目录里选第一个 `interactive` 的具体安装。链一旦开出，执行器就冻在这张工单上；要换执行器就新开一条链 |
+| 模式 | 新运行持久化 `run_mode`：`interactive` 或 `unattended`。调用方显式指定 `unattended` 时追加现有回复规则。自动化没有单独指定模式时，仍只在配方开关打开时追加，并冻住 `reply_protocol`。交互模式不追加。历史运行没有 `run_mode`，仍按已有的 `reply_protocol` 解析，不回填 |
+| 停止 | `POST /v1/me/runs/:id/stop` 复用系统工单的取消：本地不再采纳这条运行的输出，并走现有取消任务。执行器没有 `cancel` 时，`remote_stop` 为 `unsupported`。本地状态随后可以变成 `cancelled`，这只表示内核停止采纳，不表示远端已经停下 |
+| 去向 | 缺省 `deliver.kind = none`，不进投递账本。显式 `deliver.kind = thread` 时，按现有写回冻结目标会话；目标不可用返回 409 `no_sender`。交互运行不会因为模式本身自动外发 |
+| 应用访问 | 这些路由在 `/v1/me` 下，原型用个人钥匙。扩展令牌不能调用。细粒度应用令牌是后续 K1，不在本 RFC 把个人钥匙拆开 |
+| 收件箱 | 应用链使用系统配方，不进入链路列表，也不作为工作台工单展示。执行器自己的 Agent 会话仍走现有隐藏名单，不因这条 API 改道进入收件箱 |
+| 提问 | 运行上已有的 `prompts` 可以读出。按题提交、回执和恢复是 X2，沿用本文的 `run_id`，不另起一套身份。旧的来源会话回答入口保持原样 |
+
+## 2. 状态
+
+运行沿用 RFC 0009 的运行状态：`running`、`waiting_human`、`completed`、`failed`、`cancelled`。
+
+工单状态仍是 `open`、`running`、`waiting_human`、`done`、`failed`、`skipped`。停止先把工单标成不再采纳（现有 dismiss），取消任务再把运行收到终态。
+
+同一条链的下一轮只在没有活跃运行时开跑。上一轮是 `done`、`failed`、`skipped` 或运行已终态时，可以再开一轮。内核在这一轮不追加到进行中的运行；`steer` 留给 R3。
+
+```text
+无活跃运行 --POST /v1/me/runs--> running 或 waiting_human
+running | waiting_human --POST stop，执行器有 cancel--> 本地停止，remote_stop=requested
+running | waiting_human --POST stop，执行器无 cancel--> 本地停止，remote_stop=unsupported
+已终态 --POST stop--> 原运行，remote_stop=not_running
+```
+
+## 3. 接口
+
+字段名用 `snake_case`。`mode` 必填。
+
+### 3.1 开跑
+
+`POST /v1/me/runs`
+
+```json
+{
+  "app_id": "regenic.agent",
+  "chain_id": "可选，调用方生成则重放必须原样带回",
+  "executor_id": "可选，执行器安装 id",
+  "mode": "interactive",
+  "task": "给执行器的最终任务说明",
+  "context": {},
+  "deliver": { "kind": "none" },
+  "client_request_id": "可选，1 到 128 字符"
+}
+```
+
+`deliver` 还可以是 `{ "kind": "thread", "thread_id": "<会话 id>" }`。
+
+成功返回：
+
+```json
+{
+  "run_id": "run-…",
+  "chain_id": "…",
+  "app_id": "regenic.agent",
+  "executor_id": "…",
+  "mode": "interactive",
+  "status": "running",
+  "work_status": "running",
+  "reply_protocol": false,
+  "created_at": "…",
+  "updated_at": "…"
+}
+```
+
+有未完结问题时，响应带上已落库的 `prompts`。
+
+`app_id` 以小写字母或数字开头，之后只含小写字母、数字、点、下划线和连字符，最长 64。`chain_id` 以字母或数字开头，之后只含字母、数字、点、下划线和连字符，最长 80。`task` 去掉首尾空白后为 1 到 32000 字符。`context` 若出现，必须是 JSON 值，序列化后不超过 8000 字符。它写进该次运行的证据，不写进共享配方。
+
+交互运行的任务说明不追加无人值守规则。执行器只看到内核拼好的最终文本。
+
+### 3.2 读取与停止
+
+`GET /v1/me/runs/:id` 返回同一份视图。不是应用链上的运行返回 404。
+
+`POST /v1/me/runs/:id/stop` 返回同一份视图，并带 `remote_stop`：
+
+| 值 | 含义 |
+| --- | --- |
+| `requested` | 执行器实现了 `cancel`，内核已把取消交给现有取消任务 |
+| `unsupported` | 执行器没有 `cancel`。内核已停止采纳输出，远端仍可能在跑 |
+| `not_running` | 这条运行已经不在 `running` 或 `waiting_human` |
+
+### 3.3 能力目录
+
+`GET /v1/me/executors` 的每一项，以及引擎页上的同一条安装，都从当前挂载的执行器读能力：
+
+| 字段 | 含义 | 缺省 |
+| --- | --- | --- |
+| `interactive` | 可以作为交互运行 | 能 `start` 且未声明 `interactive: false` |
+| `steer` | 运行中追加 | 未声明则为 false |
+| `cancel` | 实现了 `cancel` | 看方法是否存在 |
+| `prompts` | 能结构化提问 | 声明为 true，并且绑定的连接器也支持时才为 true |
+| `continue` | 能接着上一轮 Agent 会话 | 未声明则为 false |
+| `mcp` | 能把调用方的 MCP 交给这次运行 | 未声明则为 false |
+
+自动选择解析到上面的安装 id。应用按这些字段降级，不按执行器名字分支。
+
+## 4. 兼容
+
+- 已有自动化仍以 `unattended` 运行。开关关闭时不追加规则，`reply_protocol` 为 false，`run_mode` 仍是 `unattended`。
+- 已有辅助运行（检索问答等）仍是 `interactive`，不追加规则。
+- `run_mode` 为空的历史运行不改写。完成观察继续只看 `reply_protocol`：缺省按旧协议解析，显式 false 按原文交付。
+- 工作台的 `POST /v1/me/work-items/:id/run` 对系统工单仍返回 404。应用链只走 `/v1/me/runs`。
+
+## 5. 还不做
+
+运行中追加（R3）、运行条目与 `run.updated`（R4）、真正续接（R5）、调用方 MCP（R6）、按题回答与回执（X2）、DSH `cancel`（X1）、应用令牌分权（K1）。进行中的应用链在本阶段由调用方排队，不在内核里追加。

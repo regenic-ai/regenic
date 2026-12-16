@@ -776,6 +776,9 @@ describe("work observation transitions", () => {
       ...run, executor_type: "other",
     }, run), /execution snapshot are immutable/);
     assert.throws(() => assertWorkRunWrite({
+      ...run, run_mode: "interactive",
+    }, run), /execution snapshot are immutable/);
+    assert.throws(() => assertWorkRunWrite({
       ...run, recipe_id: "other-recipe",
     }, run), /execution snapshot are immutable/);
     assert.doesNotThrow(() => assertWorkRunWrite({

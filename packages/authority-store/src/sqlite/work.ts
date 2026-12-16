@@ -995,8 +995,9 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             agent_thread_id, status, start_state, result_json, checkpoint_json, prompts_json,
             created_at, updated_at, version,
             write_back_required, write_back_target_json, trigger_kind, executor_config_json,
-            include_context, completion_policy_version, hide_on_success, reply_protocol
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            include_context, completion_policy_version, hide_on_success, reply_protocol,
+            run_mode
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             recipe_id = excluded.recipe_id,
             executor_type = excluded.executor_type,
@@ -1021,6 +1022,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             AND work_runs.completion_policy_version IS excluded.completion_policy_version
             AND work_runs.hide_on_success IS excluded.hide_on_success
             AND work_runs.reply_protocol IS excluded.reply_protocol
+            AND work_runs.run_mode IS excluded.run_mode
           RETURNING *
         `,
       )
@@ -1048,6 +1050,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         run.completion_policy_version ?? null,
         run.hide_on_success === undefined ? null : Number(run.hide_on_success),
         run.reply_protocol === undefined ? null : Number(run.reply_protocol),
+        run.run_mode ?? null,
       ) as WorkRunRow | undefined;
     if (!row) throw new Error("Work run identity and write-back snapshot are immutable");
     return toWorkRun(row);
@@ -2251,6 +2254,7 @@ interface WorkRunRow {
   completion_policy_version: WorkRun["completion_policy_version"] | null;
   hide_on_success: number | null;
   reply_protocol: number | null;
+  run_mode: WorkRun["run_mode"] | null;
   created_at: string;
   updated_at: string;
 }
@@ -2398,6 +2402,7 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.completion_policy_version !== null ? { completion_policy_version: row.completion_policy_version } : {}),
     ...(row.hide_on_success !== null ? { hide_on_success: row.hide_on_success === 1 } : {}),
     ...(row.reply_protocol !== null ? { reply_protocol: row.reply_protocol === 1 } : {}),
+    ...(row.run_mode ? { run_mode: row.run_mode } : {}),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

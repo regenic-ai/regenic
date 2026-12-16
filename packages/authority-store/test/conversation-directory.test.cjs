@@ -237,6 +237,7 @@ describe("conversation attribute automation storage", () => {
     verified.close();
     assert.ok(runColumns.includes("prompts_json"));
     assert.ok(runColumns.includes("reply_protocol"));
+    assert.ok(runColumns.includes("run_mode"));
     assert.equal(row.raw_value, "1-2");
     assert.equal(row.number_value, null);
   });
