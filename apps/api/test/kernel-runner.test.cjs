@@ -11,7 +11,9 @@ test('runner recovery has a persistent budget and never loops forever on a crash
  try{
   const journal=new PluginApplyJournal(root);await journal.initialize();
   const target={demo:{version:'2',enabled:true,source:'npm'}};
-  const op=await journal.exclusive(()=>journal.accept('crash',pluginRevision(target),target,{},'old'));
+  const op=await journal.accept({ key: 'crash', expectedRevision: pluginRevision(target) }, async () => ({
+   target, before: {}, bootId: 'old',
+  }));
   await journal.update(op.id,{phase:'restarting',attempts:1});
   const fixture=join(root,'crash.cjs');const marker=join(root,'starts.log');
   await writeFile(fixture,`require('node:fs').appendFileSync(${JSON.stringify(marker)},String(process.pid)+String.fromCharCode(10));process.exit(1);`);

@@ -1,47 +1,145 @@
 const assert = require('node:assert/strict');
-const { mkdtemp, rm, readFile, writeFile } = require('node:fs/promises');
+const { mkdtemp, rm, readFile, symlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { PluginApplyJournal, pluginSnapshot, pluginRevision } = require('../dist');
-const entry = (version, enabled = true) => ({version, enabled, source: {type:'npm'}, kind:'connector'});
+const { PluginApplyJournal, changedPlugins, pluginSnapshot, pluginRevision } = require('../dist');
 
-test('apply journal survives restarts, deduplicates acceptance, and rejects stale/concurrent changes', async () => {
- const root = await mkdtemp(join(tmpdir(), 'regenic-apply-'));
- try {
-  const a = new PluginApplyJournal(root); const core = await a.initialize();
-  const before = pluginSnapshot({ demo: entry('1') }); const target = pluginSnapshot({ demo: entry('2') });
-  const rev = pluginRevision(target);
-  const op = await a.exclusive(() => a.accept('once', rev, target, before, 'boot-1'));
-  const b = new PluginApplyJournal(root); assert.equal(await b.initialize(), core);
-  assert.equal((await b.exclusive(() => b.accept('once', rev, target, before, 'boot-2'))).id, op.id);
-  await assert.rejects(b.exclusive(() => b.accept('once', 'different', target, before, 'boot-2')), {code:'idempotency_conflict'});
-  await assert.rejects(b.exclusive(() => b.accept('another', rev, target, before, 'boot-2')), {code:'plugin_apply_busy'});
-  await b.update(op.id, {phase:'failed', error:'busy task'});
-  await assert.rejects(b.exclusive(() => b.accept('stale', 'old-revision', target, before, 'boot-2')), {code:'plugin_revision_conflict'});
-  const retry = await b.exclusive(() => b.accept('retry', rev, target, before, 'boot-2'));
-  assert.notEqual(retry.id, op.id);
-  await b.update(retry.id, {phase:'succeeded'});
-  await b.update(retry.id, {phase:'restarting'});
-  assert.equal((await b.get(retry.id)).phase,'succeeded');
- } finally { await rm(root,{recursive:true,force:true}); }
+const entry = (version, enabled = true) => ({
+  version,
+  enabled,
+  source: { type: 'npm' },
+  kind: 'connector',
 });
 
-test('snapshot revisions cover enabled, removed, source and staged versions, independent of key ordering', () => {
- const before = pluginSnapshot({b:entry('1'),a:entry('1')});
- assert.equal(pluginRevision(before),pluginRevision(pluginSnapshot({a:entry('1'),b:entry('1')})));
- assert.notEqual(pluginRevision(before),pluginRevision(pluginSnapshot({a:entry('1',false),b:entry('1')})));
- const staged = {...entry('1'),pending:{action:'update',to:'2',restart:'restart_kernel'}};
- assert.equal(pluginSnapshot({a:staged}).a.version,'2');
- assert.equal(pluginSnapshot({a:staged},false).a.version,'1');
- assert.deepEqual(pluginSnapshot({a:{...entry('1'),uninstalled:true}}),{});
+async function journalDirectory(t) {
+  const root = await mkdtemp(join(tmpdir(), 'regenic-apply-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+test('journal recovers active work and deduplicates accepted requests across boots', async (t) => {
+  const root = await journalDirectory(t);
+  const first = new PluginApplyJournal(root);
+  const coreId = await first.initialize();
+  const before = pluginSnapshot({ demo: entry('1') });
+  const target = pluginSnapshot({ demo: entry('2') });
+  const revision = pluginRevision(target);
+  const operation = await first.accept({ key: 'once', expectedRevision: revision }, async () => ({ target, before, bootId: 'boot-1' }));
+
+  const second = new PluginApplyJournal(root);
+  const accept = (key, expected = revision) =>
+    second.accept({ key, expectedRevision: expected }, async () => ({ target, before, bootId: 'boot-2' }));
+  assert.equal(await second.initialize(), coreId);
+  assert.deepEqual(await second.active(), operation);
+  assert.deepEqual(await second.accept({ key: 'once', expectedRevision: revision }, async () =>
+    assert.fail('a stored acceptance does not prepare again')), operation);
+  await assert.rejects(accept('once', 'different'), { code: 'idempotency_conflict' });
+  await assert.rejects(accept('another'), { code: 'plugin_apply_busy' });
+
+  await second.update(operation.id, { phase: 'failed', error: 'busy task' });
+  await assert.rejects(accept('stale', 'old-revision'), { code: 'plugin_revision_conflict' });
+  const retry = await accept('retry');
+  assert.notEqual(retry.id, operation.id);
+  await second.update(retry.id, { phase: 'succeeded' });
+  await second.update(retry.id, { phase: 'restarting' });
+  assert.equal((await second.get(retry.id)).phase, 'succeeded');
+  assert.equal(await second.active(), null);
 });
 
-test('corrupt apply journals fail closed instead of replacing core identity or forgetting active work',async()=>{
- const root=await mkdtemp(join(tmpdir(),'regenic-apply-corrupt-'));
- try {
-  await writeFile(join(root,'apply-operations.json'),'{broken');
-  await assert.rejects(new PluginApplyJournal(root).initialize());
-  assert.equal(await readFile(join(root,'apply-operations.json'),'utf8'),'{broken');
- } finally {await rm(root,{recursive:true,force:true});}
+test('journal instances share a lock across operations on the same directory', async (t) => {
+  const root = await journalDirectory(t);
+  const first = new PluginApplyJournal(root);
+  const second = new PluginApplyJournal(root);
+  await first.exclusive(async () => {
+    await assert.rejects(second.exclusive(() => assert.fail('lock already held')), {
+      code: 'plugin_apply_busy',
+    });
+  });
+  assert.ok(await second.initialize());
+});
+
+test('real and symlinked journal directories share the same lock', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const root = await journalDirectory(t);
+  const alias = join(root, 'alias');
+  await symlink(root, alias, 'dir');
+
+  const journal = new PluginApplyJournal(root);
+  const throughAlias = new PluginApplyJournal(alias);
+  const coreId = await journal.initialize();
+  await journal.exclusive(() =>
+    assert.rejects(throughAlias.exclusive(() => assert.fail('lock already held')), {
+      code: 'plugin_apply_busy',
+    }));
+  assert.equal(await throughAlias.initialize(), coreId);
+});
+
+test('snapshot revisions cover enabled, removed, source and staged versions independent of key order', () => {
+  const before = pluginSnapshot({ b: entry('1'), a: entry('1') });
+  assert.equal(pluginRevision(before), pluginRevision(pluginSnapshot({ a: entry('1'), b: entry('1') })));
+  assert.notEqual(pluginRevision(before), pluginRevision(pluginSnapshot({ a: entry('1', false), b: entry('1') })));
+
+  const link = { type: 'directory', mode: 'link', path: '/plugins/demo' };
+  const copy = { path: '/plugins/demo', mode: 'copy', type: 'directory' };
+  const staged = {
+    ...entry('1'),
+    source: copy,
+    pending: { action: 'update', to: '2', previous_source: link, restart: 'restart_kernel' },
+  };
+  assert.equal(pluginSnapshot({ a: staged }).a.version, '2');
+  assert.deepEqual(pluginSnapshot({ a: staged }, false), pluginSnapshot({ a: { ...entry('1'), source: link } }));
+  assert.deepEqual(pluginSnapshot({ a: staged }), pluginSnapshot({
+    a: { ...entry('2'), source: { type: 'directory', mode: 'copy', path: '/plugins/demo' } },
+  }));
+
+  const uninstall = { ...entry('1'), pending: { action: 'uninstall', restart: 'restart_kernel' } };
+  assert.deepEqual(pluginSnapshot({ a: uninstall }), {});
+  assert.deepEqual(changedPlugins(pluginSnapshot({ a: uninstall }, false), pluginSnapshot({ a: uninstall })), ['a']);
+  assert.deepEqual(pluginSnapshot({ a: { ...entry('1'), uninstalled: true } }), {});
+});
+
+test('corrupt journals preserve on-disk metadata and fail closed', async (t) => {
+  const root = await journalDirectory(t);
+  const file = join(root, 'apply-operations.json');
+  const journal = new PluginApplyJournal(root);
+  await journal.initialize();
+  const target = pluginSnapshot({ demo: entry('1') });
+  const operation = await journal.accept({ key: 'once', expectedRevision: pluginRevision(target) }, async () => ({
+    target, before: {}, bootId: 'boot-1',
+  }));
+  const tornRecord = { ...operation, target: null };
+  for (const invalid of [
+    '{broken',
+    JSON.stringify({ format: 1, core_id: operation.core_id, operations: [tornRecord] }),
+  ]) {
+    await writeFile(file, invalid);
+    await assert.rejects(journal.initialize());
+    assert.equal(await readFile(file, 'utf8'), invalid);
+  }
+});
+
+test('acceptance prepares under the journal lock and phase updates inspect current state', async (t) => {
+  const root = await journalDirectory(t);
+  const journal = new PluginApplyJournal(root);
+  const contender = new PluginApplyJournal(root);
+  const target = pluginSnapshot({ demo: entry('1') });
+  const operation = await journal.accept({ key: 'once', expectedRevision: pluginRevision(target) }, async () => {
+    await assert.rejects(contender.exclusive(() => assert.fail('acceptance holds the lock')), {
+      code: 'plugin_apply_busy',
+    });
+    return { target, before: {}, bootId: 'boot-1' };
+  });
+  const transition = (op) => {
+    assert.equal(op.phase, 'prepared');
+    return { phase: 'restarting', attempts: op.attempts + 1 };
+  };
+  const results = await Promise.allSettled([
+    journal.update(operation.id, transition),
+    contender.update(operation.id, transition),
+  ]);
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+  await assert.rejects(contender.update(operation.id, transition));
+  assert.equal((await journal.get(operation.id)).attempts, 1);
 });
