@@ -175,7 +175,7 @@ export interface ExecutorContext {
   }): Promise<ConversationThread>;
   writeStdin(thread: ConversationThread, text: string): Promise<void>;
   listPrompts(thread: ConversationThread): Promise<ThreadPrompt[]>;
-  promptSnapshot?(thread: ConversationThread): Promise<readonly ThreadPrompt[] | undefined>;
+  promptSnapshot?(thread: ConversationThread): Promise<readonly ThreadPrompt[] | { questions_empty: true } | undefined>;
   /**
    * Answer a structured prompt owned by the spawned agent thread. Executors
    * call this from resume; orchestration must not know the connector protocol.

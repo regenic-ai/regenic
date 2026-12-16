@@ -86,6 +86,11 @@ export class DshMuxSubscriber {
     }
     const frame = parsed.value;
     if (frame.type === "baseline") {
+      if (isObject(frame.value) && isObject(frame.value.projections)) {
+        for (const [sessionId, projection] of Object.entries(frame.value.projections)) {
+          if (isObject(projection)) this.store.observeQuestionProjection(sessionId, projection.values);
+        }
+      }
       this.live?.notifyReconnect();
     } else if (frame.type === "projection" && typeof frame.sessionId === "string") {
       this.live?.notify(frame.sessionId);

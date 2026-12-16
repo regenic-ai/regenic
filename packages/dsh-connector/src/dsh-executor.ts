@@ -219,7 +219,13 @@ export const dshTaskExecutor: TaskExecutor = {
       };
     }
     const snapshot = await ctx.promptSnapshot?.(thread);
-    const prompts = snapshot === undefined ? await ctx.listPrompts(thread) : [...snapshot];
+    const live = snapshot && !("questions_empty" in snapshot)
+      ? [...snapshot]
+      : await ctx.listPrompts(thread);
+    const prompts = snapshot && "questions_empty" in snapshot
+      ? [...new Map([...(run.prompts ?? []).filter((prompt) => !prompt.prompt_id.startsWith("q:")), ...live]
+        .map((prompt) => [prompt.prompt_id, prompt])).values()]
+      : live;
     const transcript = await ctx.readTranscript(sysoutId);
     const observed = handleFromWait(waitFromAbsentee({ prompts, transcript }), {
       external_run_id: sysoutId,

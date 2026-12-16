@@ -512,6 +512,11 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     await submit(null, "source");
     await submit("run-1", "run");
     assert.deepEqual(routed, [["source", "source"], ["run-1", "run"]]);
+    const { ChannelDriverError } = require("@regenic/domain");
+    inbox.work.afterPrompt = async () => {
+      throw new ChannelDriverError("send_failed", "The question expired", "prompt_expired");
+    };
+    await assert.rejects(submit("run-1", "run"), { code: "prompt_expired", httpStatus: 410 });
   });
 
   it("answers a live DSH prompt through respond, not session.prompt", async () => {

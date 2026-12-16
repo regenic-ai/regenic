@@ -162,7 +162,15 @@ describe("DSH thread prompts", () => {
     assert.equal(store.snapshot("session").length, 1);
     first.onClose();
     assert.equal(store.snapshot("session"), undefined);
-    receiveSnapshot(await waitForSocket(1), []);
+    const reconnected = await waitForSocket(1);
+    reconnected.onMessage(JSON.stringify({
+      type: "item", streamId: reconnected.frame.streamId,
+      value: { type: "baseline", value: { projections: {
+        session: { asOfSeq: 5, values: { userQuestions: { active: [], settled: [] } } },
+      } } },
+    }));
+    assert.deepEqual(store.snapshot("session"), { questions_empty: true });
+    receiveSnapshot(reconnected, []);
     assert.deepEqual(store.snapshot("session"), []);
     assert.deepEqual(notified, ["session", "session"]);
   });

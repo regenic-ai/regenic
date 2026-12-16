@@ -1353,6 +1353,12 @@ export async function ackConversationAttention(input: {
   return body as ConversationPrefView;
 }
 
+export class ConversationPromptError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 export async function answerConversationPrompt(input: {
   prompt_run_id?: string | null;
   thread_id: string;
@@ -1368,7 +1374,8 @@ export async function answerConversationPrompt(input: {
     | { accepted: true; thread_id: string; prompt_id: string }
     | { error?: { message?: string } };
   if (!response.ok) {
-    throw new Error(
+    throw new ConversationPromptError(
+      response.status,
       "error" in body && body.error?.message
         ? body.error.message
         : `conversation prompt ${response.status}`,

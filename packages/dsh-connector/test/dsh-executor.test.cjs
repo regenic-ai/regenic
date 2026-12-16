@@ -187,6 +187,16 @@ describe("dshTaskExecutor", () => {
     assert.deepEqual(complete.prompts, []);
   });
 
+  it("clears old questions while preserving approvals after an empty question projection", async () => {
+    const approval = { prompt_id: "a:pending:1", presentation: "approval", questions: [] };
+    const handle = await dshTaskExecutor.status({
+      id: "run-1", agent_thread_id: "dsh:session-1", status: "waiting_human",
+      prompts: [approval, { prompt_id: "q:withdrawn", presentation: "choice", questions: [] }],
+    }, ctx({ promptSnapshot: async () => ({ questions_empty: true }) }));
+    assert.deepEqual(handle.prompts, [approval]);
+    assert.equal(handle.status, "waiting_human");
+  });
+
   it("maps a live prompt to waiting_human and DSH turn/end to exit", async () => {
     const waiting = await dshTaskExecutor.status(
       { id: "run-1", agent_thread_id: "dsh:session-1", status: "running" },

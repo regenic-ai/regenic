@@ -2290,6 +2290,9 @@ export class PersonalInboxService implements OnModuleDestroy {
       };
     } catch (error) {
       if (error instanceof ChannelDriverError) {
+        if (error.reason === "prompt_expired") {
+          throw new PersonalConnectorError("prompt_expired", error.message, 410);
+        }
         throw new PersonalConnectorError(
           error.code,
           error.message,

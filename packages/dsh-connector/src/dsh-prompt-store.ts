@@ -19,15 +19,30 @@ export class DshPromptStore {
   private readonly bySession = new Map<string, Map<string, ThreadPrompt>>();
   private revision = 0;
   private readonly synchronized = new Set<string>();
+  private readonly emptyQuestions = new Set<string>();
 
   invalidateSnapshots(): void {
     this.synchronized.clear();
+    this.emptyQuestions.clear();
     this.bySession.clear();
     this.revision += 1;
   }
 
-  snapshot(sessionId: string): ThreadPrompt[] | undefined {
-    return this.synchronized.has(sessionId) ? this.list(sessionId) : undefined;
+  snapshot(sessionId: string): ThreadPrompt[] | { questions_empty: true } | undefined {
+    if (this.synchronized.has(sessionId)) return this.list(sessionId);
+    return this.emptyQuestions.has(sessionId) ? { questions_empty: true } : undefined;
+  }
+
+  observeQuestionProjection(sessionId: string, values: unknown): boolean {
+    if (!isObject(values) || !isObject(values.userQuestions) ||
+      !Array.isArray(values.userQuestions.active)) return false;
+    if (values.userQuestions.active.length) return this.emptyQuestions.delete(sessionId);
+
+    this.emptyQuestions.add(sessionId);
+    for (const prompt of this.list(sessionId)) {
+      if (prompt.prompt_id.startsWith("q:")) this.remove(sessionId, prompt.prompt_id);
+    }
+    return true;
   }
 
   generation(): string {
@@ -79,6 +94,7 @@ export class DshPromptStore {
     if (type === "question/requested") {
       const prompt = questionPrompt(rpcId, frame);
       if (prompt) {
+        this.emptyQuestions.delete(sessionId);
         this.put(sessionId, prompt);
       }
       return;
