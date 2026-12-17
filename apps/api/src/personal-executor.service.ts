@@ -162,12 +162,21 @@ export class PersonalExecutorService {
       if (!executor) {
         continue;
       }
+      const entry = resolveExecutorCatalog(
+        executor.catalog(),
+        executor.locales?.() ?? [],
+        locale,
+      );
+      const installDescription = projected && live && genericExecutorCatalog(live)
+        ? resolveExecutorCatalog(
+            projected.catalog(),
+            projected.locales?.() ?? [],
+            locale,
+          ).description
+        : undefined;
       entries.push({
-        ...resolveExecutorCatalog(
-          executor.catalog(),
-          executor.locales?.() ?? [],
-          locale,
-        ),
+        ...entry,
+        ...(installDescription ? { description: installDescription } : {}),
         capabilities: this.projectedCapabilities(row, installations, executor),
       });
     }
@@ -1053,6 +1062,14 @@ function declaredHttpPlugin(
     resume: unavailable,
     status: unavailable,
   };
+}
+
+/** A mounted session or HTTP executor has no install-record description of its own. */
+function genericExecutorCatalog(executor: TaskExecutor): boolean {
+  const description = executor.catalog().description;
+  return description === undefined
+    || description === "session.description"
+    || description === "http.description";
 }
 
 function manifestDescription(installation: ConnectorInstallation): string | undefined {

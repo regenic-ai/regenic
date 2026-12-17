@@ -800,13 +800,14 @@ test("catalog reads the install record and a mid-refresh write is mounted", asyn
     new ChannelDriverRegistry().register(driver),
     new LocalExecutorPluginRegistry(),
   );
-  const catalog = await mounts.listCatalog();
-  assert.equal(binds, 0);
-  assert.equal(catalog[0]?.description, "Installed copy");
-  const first = mounts.ensureMounted();
-  await new Promise((resolve) => setImmediate(resolve));
+  const catalogPromise = mounts.listCatalog();
+  for (let attempt = 0; binds === 0 && attempt < 20; attempt += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(binds, 1);
   release();
-  await first;
+  const catalog = await catalogPromise;
+  assert.equal(catalog[0]?.description, "Installed copy");
   await writer;
   const rebuilt = clears;
   assert.ok(rebuilt >= 2);
