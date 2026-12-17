@@ -13,6 +13,7 @@ import {
   extensionPageUrl,
   installExtensionHost,
   listExtensions,
+  saveExtensionOutgoing,
   noteKernelReady,
   stopExtensionHost,
   syncManagedExtensions,
@@ -157,6 +158,48 @@ async function outboxPackage(root: string): Promise<string> {
 }
 
 describe("plugin main flows", () => {
+  it("asks the kernel to store outgoing messages without a data directory", async () => {
+    let body = "";
+    const server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk) => chunks.push(chunk));
+      request.on("end", () => {
+        body = Buffer.concat(chunks).toString();
+        assert.equal(request.method, "POST");
+        assert.equal(request.url, "/v1/me/extensions/regenic.agent/outgoing");
+        assert.equal(request.headers["x-regenic-personal-key"], "test-key");
+        response.writeHead(204);
+        response.end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      await saveExtensionOutgoing("", {
+        id: "regenic.agent",
+        origin: `http://127.0.0.1:${port}`,
+        key: "test-key",
+      }, [{ client_id: "c1", text: "交给内核" }]);
+      assert.deepEqual(JSON.parse(body), {
+        messages: [{ client_id: "c1", text: "交给内核" }],
+      });
+      assert.equal(body.includes("data_dir"), false);
+      await assert.rejects(
+        () => saveExtensionOutgoing("", {
+          id: "regenic.agent",
+          origin: `http://127.0.0.1:${port}`,
+          key: null,
+        }, [{ client_id: "c2", text: "没有钥匙" }]),
+        /没有可以保存消息的应用目录/,
+      );
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+    }
+  });
+
   after(async () => {
     await stopExtensionHost();
   });

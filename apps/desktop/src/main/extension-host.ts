@@ -521,19 +521,53 @@ async function retire(extension: RunningExtension, deleteData: boolean): Promise
   if (deleteData && extension.dataDir) rmSync(extension.dataDir, { recursive: true, force: true });
 }
 
-/** Save messages for the extension page that asked, and return only after they are on disk. */
-export function rememberExtensionOutgoing(
+/**
+ * Save messages for the extension page that asked, and return only after they are on disk.
+ * A directory this desktop process created is written here. When the kernel hosts the app,
+ * the kernel writes its own directory; this process never learns that path.
+ */
+export async function rememberExtensionOutgoing(
   contents: { id: number },
   entries: Array<{ client_id?: unknown; text?: unknown }>,
-): void {
+): Promise<void> {
   const extension = [...extensions.values()].find((item) => item.page?.matches(contents));
-  if (!extension?.dataDir) throw new Error("没有可以保存消息的应用目录");
+  if (!extension) throw new Error("没有可以保存消息的应用目录");
   const messages = entries.flatMap((item) => {
     const clientId = typeof item.client_id === "string" ? item.client_id : "";
     const text = typeof item.text === "string" ? item.text : "";
     return clientId.trim() && text.trim() ? [{ client_id: clientId, text }] : [];
   });
-  rememberOutgoing(extension.dataDir, messages);
+  await saveExtensionOutgoing(extension.dataDir, {
+    id: extension.manifest.id,
+    origin: deps?.getOrigin() ?? "",
+    key: deps?.getPersonalKey() ?? null,
+  }, messages);
+}
+
+/** Write a journal this process owns, or ask the kernel host to write the one it owns. */
+export async function saveExtensionOutgoing(
+  dataDir: string,
+  target: { id: string; origin: string; key: string | null },
+  entries: Array<{ client_id: string; text: string }>,
+): Promise<void> {
+  if (entries.length === 0) return;
+  if (dataDir) {
+    rememberOutgoing(dataDir, entries);
+    return;
+  }
+  if (!target.key) throw new Error("没有可以保存消息的应用目录");
+  const response = await fetch(
+    `${target.origin}/v1/me/extensions/${encodeURIComponent(target.id)}/outgoing`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-regenic-personal-key": target.key,
+      },
+      body: JSON.stringify({ messages: entries }),
+    },
+  ).catch(() => null);
+  if (!response?.ok) throw new Error("没有可以保存消息的应用目录");
 }
 
 export async function openExtensionRecord(payload: { target?: string; record_id?: string }): Promise<void> {
