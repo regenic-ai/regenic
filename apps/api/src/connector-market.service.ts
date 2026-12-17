@@ -92,6 +92,8 @@ export class ConnectorMarketService {
   private cache: CacheEntry | undefined;
   private fetchedUrl: string | null = null;
   private officialJob: Promise<OfficialJobResult> | null = null;
+  /** Installed registry package names to read with the allowlist, so a rename still has a version. */
+  private officialPackages: string[] = [];
   freshness: MarketFreshness = "live";
   staleIds: string[] = [];
   /** True while a list read returned local data and npm is still in flight. */
@@ -147,6 +149,7 @@ export class ConnectorMarketService {
     env: NodeJS.ProcessEnv = process.env,
     fetchImpl: typeof fetch = fetch,
     wait = false,
+    additionalPackages: readonly string[] = [],
   ): Promise<IndexDocumentRead> {
     const configuredUrl = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim();
     if (configuredUrl) {
@@ -154,7 +157,7 @@ export class ConnectorMarketService {
       const document = await this.readConfiguredIndex(refresh, configuredUrl, fetchImpl);
       return { document, refreshing: false, freshness: this.freshness, staleIds: [...this.staleIds] };
     }
-    return this.readOfficialIndex(refresh, env, fetchImpl, wait);
+    return this.readOfficialIndex(refresh, env, fetchImpl, wait, additionalPackages);
   }
 
   /**
@@ -236,7 +239,9 @@ export class ConnectorMarketService {
     env: NodeJS.ProcessEnv,
     fetchImpl: typeof fetch,
     wait: boolean,
+    additionalPackages: readonly string[] = [],
   ): Promise<IndexDocumentRead> {
+    this.noteOfficialPackages(additionalPackages);
     if (!refresh && this.freshOfficial()) {
       const pending = this.officialJob;
       if (wait && pending) {
@@ -269,6 +274,12 @@ export class ConnectorMarketService {
     };
   }
 
+  private noteOfficialPackages(names: readonly string[]): void {
+    for (const name of names) {
+      if (name && !this.officialPackages.includes(name)) this.officialPackages.push(name);
+    }
+  }
+
   private freshOfficial(): boolean {
     return this.cache?.url === OFFICIAL_CACHE_KEY && this.cache.expiresAt > Date.now();
   }
@@ -299,7 +310,7 @@ export class ConnectorMarketService {
         ? await readFile(path.join(marketDir, "connectors.txt"), "utf8")
         : await readOfficialAllowlist(fetchImpl);
       const assembled = await assembleOfficialCatalog({
-        packages: parsePackageList(text),
+        packages: [...new Set([...parsePackageList(text), ...this.officialPackages])],
         fetchImpl,
         previous: local && local.freshness !== "seed" ? local.plugins : new Map(),
         seed: pluginsById(seed),

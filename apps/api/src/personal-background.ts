@@ -18,6 +18,7 @@ import { PersonalExecutorService } from "./personal-executor.service";
 import { PersonalInboxService } from "./personal-inbox.service";
 import { AppHostService } from "./app-host.service";
 import { PersonalPluginService } from "./personal-plugin.service";
+import { PluginMarketService } from "./plugin-market.service";
 import { KernelRuntimeService } from "./kernel-runtime.service";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { PersonalContextProjectionService } from "./personal-context-projection.service";
@@ -76,6 +77,7 @@ function startBackgroundTimers(app: INestApplication): void {
   app.get(PersonalInboxService).startAfterListen();
   app.get(PersonalConnectorService).startAfterListen();
   app.get(PersonalPluginService).startAfterListen();
+  app.get(PluginMarketService).scheduleOfficialRecheck();
   app.get(AppHostService).startAfterListen(app);
   const executors = app.get(PersonalExecutorService);
   void executors.ensureMounted().catch((error) => {
@@ -89,6 +91,7 @@ function stopBackgroundTimers(app: INestApplication): void {
   stopOne(app, PersonalContextProjectionService);
   stopOne(app, PersonalConnectorService);
   stopOne(app, PersonalPluginService);
+  stopOne(app, PluginMarketService);
   stopOne(app, AppHostService);
   stopOne(app, PersonalWorkService);
 }

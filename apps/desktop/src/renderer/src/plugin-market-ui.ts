@@ -41,6 +41,33 @@ export function catalogReloadWaits(refreshing: boolean | undefined): boolean {
   return refreshing === true;
 }
 
+/**
+ * One registry check after the app is up. Editors do this so a version published
+ * around startup still reaches the installed list, without blocking the first paint.
+ */
+export const MARKET_RECHECK_AFTER_START_MS = 2 * 60 * 1000;
+
+/** Package name, extension id, and previous names are one plugin. A missing alias list is not a different plugin. */
+export function sameMarketPlugin(
+  left: { id: string; aliases?: readonly string[] | null },
+  right: { id: string; aliases?: readonly string[] | null },
+): boolean {
+  const keys = new Set(marketIdentityKeys(left));
+  return marketIdentityKeys(right).some((key) => keys.has(key));
+}
+
+function marketIdentityKeys(input: { id: string; aliases?: readonly string[] | null }): string[] {
+  return [...new Set([input.id, ...(input.aliases ?? [])].map((item) => item.trim()).filter(Boolean))];
+}
+
+/** Copy that belongs to the installed package when the market row did not attach. */
+export function installedMarketDescription(
+  entry: { summaries?: Record<string, string>; description?: string } | null | undefined,
+  locale: string,
+): string {
+  return localizedAppText(entry?.summaries, locale, entry?.description ?? "");
+}
+
 /** Whole-list fallback, one stale app, or no list at all. A refresh still in flight is not a failure. */
 export function marketListNotice(
   freshness?: string,

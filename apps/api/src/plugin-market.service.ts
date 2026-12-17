@@ -38,6 +38,9 @@ import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
 const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
+/** One registry check after the kernel is up, so a release published around startup is visible. */
+const MARKET_RECHECK_AFTER_START_MS = 2 * 60 * 1000;
+const SCOPED_PACKAGE_NAME = /^@[a-z0-9][a-z0-9._~-]*\/[a-z0-9][a-z0-9._~-]*$/u;
 
 const GIT_TIMEOUT_MS = 20_000;
 const BUILD_TIMEOUT_MS = 180_000;
@@ -133,6 +136,8 @@ interface PackageJson {
     dataUse?: Record<string, string>;
     releaseSummaries?: Record<string, string>;
     purpose?: "chat" | "tasks" | "board" | "tools";
+    legacyIds?: string[];
+    legacy_ids?: string[];
     connectionMode?: "none" | "any" | "all";
     primaryConnectorType?: string;
     categories?: string[];
@@ -146,6 +151,7 @@ export class PluginMarketService {
   private readonly restartNeeded = new Set<string>();
   private readonly history = new Map<string, { at: number; changes: MarketChange[]; behind: number }>();
   private readonly marketEntries = new Map<string, CatalogPlugin>();
+  private recheckTimer: ReturnType<typeof setTimeout> | null = null;
   constructor(
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
@@ -177,7 +183,8 @@ export class PluginMarketService {
     let officialRefreshing = false;
     if (env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() !== "off") {
       try {
-        const read = await this.npmMarket.readIndexDocument(refresh, env, fetch, wait);
+        const additionalPackages = await this.installedRegistryPackages(env);
+        const read = await this.npmMarket.readIndexDocument(refresh, env, fetch, wait, additionalPackages);
         const document = read.document;
         officialFreshness = read.freshness;
         officialStaleIds = read.staleIds;
@@ -234,11 +241,17 @@ export class PluginMarketService {
       const manifest = directory ? readPackage(directory) : null;
       const shown = packageTitle(manifest);
       const purpose = manifest?.regenic?.purpose;
+      const presentation = packagePresentation(manifest);
+      const description = manifest?.description?.trim() ?? "";
+      const aliases = publishedAliases(id, entry.aliases, manifest, directory ? readExtensionId(directory) : "");
       plugins[id] = {
         ...entry,
-        runtime: this.plugins.runtime(id, (entry as PluginEntry).aliases),
+        ...(aliases ? { aliases } : {}),
+        runtime: this.plugins.runtime(id, aliases ?? (entry as PluginEntry).aliases),
         ...(shown?.name ? { name: shown.name } : {}),
         ...(shown?.names ? { names: shown.names } : {}),
+        ...(description ? { description } : {}),
+        ...presentation,
         ...(["chat", "tasks", "board", "tools"].includes(purpose ?? "") ? { purpose } : {}),
       };
     }
@@ -378,6 +391,46 @@ export class PluginMarketService {
     } finally {
       await rm(path.dirname(staged.directory), { recursive: true, force: true });
     }
+  }
+
+  /** Scoped names of installed registry packages. A partial plugin host contributes none. */
+  private async installedRegistryPackages(env: NodeJS.ProcessEnv): Promise<string[]> {
+    if (typeof this.plugins.managedState !== "function") return [];
+    try {
+      const state = await this.plugins.managedState();
+      const pluginDir = this.plugins.managedPluginDirectory(env);
+      const names = new Set<string>();
+      for (const [id, entry] of Object.entries(state.plugins as Record<string, PluginEntry>)) {
+        const directory = pluginDir ? installedPackageDirectory(pluginDir, id, entry) : null;
+        const manifest = directory ? readPackage(directory) : null;
+        for (const name of registryPackageNames(id, entry, manifest)) names.add(name);
+      }
+      return [...names];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Ask the registry again after startup. The first paint can still be the saved
+   * catalog; this round is what makes a newer published version show on an installed app.
+   */
+  scheduleOfficialRecheck(env: NodeJS.ProcessEnv = process.env): void {
+    if (this.recheckTimer) return;
+    const timer = setTimeout(() => {
+      this.recheckTimer = null;
+      void this.catalog(true, env).catch((error: unknown) => {
+        console.warn("regenic plugin market: scheduled update check failed", error);
+      });
+    }, MARKET_RECHECK_AFTER_START_MS);
+    timer.unref?.();
+    this.recheckTimer = timer;
+  }
+
+  stopBackground(): void {
+    if (!this.recheckTimer) return;
+    clearTimeout(this.recheckTimer);
+    this.recheckTimer = null;
   }
 
   /** Fetches remotes for directory sources so `behind` reflects what pull would bring in. */
@@ -882,6 +935,46 @@ function publisherOf(manifest: PackageJson): string {
   }
   const scope = manifest.name?.startsWith("@") ? manifest.name.slice(1).split("/")[0] : null;
   return scope ?? "";
+}
+
+function isScopedPackageName(name: string): boolean {
+  return SCOPED_PACKAGE_NAME.test(name);
+}
+
+/** Names the registry can be asked about. Dev links stay on their own checkout. */
+function registryPackageNames(id: string, entry: PluginEntry, manifest: PackageJson | null): string[] {
+  if (entry.uninstalled || entry.source?.mode === "link" || entry.source?.type === "env" || entry.source?.type === "builtin") {
+    return [];
+  }
+  return [id, ...(entry.aliases ?? []), manifest?.name ?? ""].filter(isScopedPackageName);
+}
+
+/**
+ * Previous names plus the name in the package now on disk. The state key can
+ * still be the extension id from an earlier install.
+ */
+function publishedAliases(
+  id: string,
+  current: string[] | undefined,
+  manifest: PackageJson | null,
+  extensionId: string,
+): string[] | undefined {
+  const names = new Set((current ?? []).filter((name) => name && name !== id));
+  if (manifest?.name && manifest.name !== id) names.add(manifest.name);
+  for (const legacy of [...(manifest?.regenic?.legacyIds ?? []), ...(manifest?.regenic?.legacy_ids ?? [])]) {
+    if (typeof legacy === "string" && legacy.trim() && legacy.trim() !== id) names.add(legacy.trim());
+  }
+  if (extensionId && extensionId !== id) names.add(extensionId);
+  return names.size > 0 ? [...names] : current;
+}
+
+function readExtensionId(directory: string): string {
+  try {
+    const parsed = JSON.parse(readFileSync(path.join(directory, "regenic-extension.json"), "utf8")) as { id?: unknown };
+    return typeof parsed.id === "string" ? parsed.id.trim() : "";
+  } catch {
+    return "";
+  }
 }
 
 function packageTitle(manifest: PackageJson | null): { name?: string; names?: Record<string, string> } {

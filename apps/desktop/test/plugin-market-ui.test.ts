@@ -8,6 +8,8 @@ import {
   canRestartPluginKernel,
   friendlyActionError,
   hasMarketUpdate,
+  installedMarketDescription,
+  sameMarketPlugin,
   CatalogLoad,
   catalogReloadWaits,
   marketListNotice,
@@ -74,6 +76,36 @@ describe("market updates", () => {
       catalogVersion: "0.1.3",
       installedVersion: "0.1.0",
     }), false);
+  });
+
+  it("treats a package name and its extension id as the same app", () => {
+    assert.equal(sameMarketPlugin(
+      { id: "@regenic-ai/regenic-agent", aliases: ["regenic.agent"] },
+      { id: "regenic.agent" },
+    ), true);
+    assert.equal(sameMarketPlugin(
+      { id: "@regenic-ai/regenic-agent", aliases: ["regenic.agent"] },
+      { id: "@regenicapi/regenic-agent", aliases: ["@regenic-ai/regenic-agent"] },
+    ), true);
+    assert.equal(sameMarketPlugin(
+      { id: "@regenic-ai/regenic-agent", aliases: ["regenic.agent"] },
+      { id: "@regenicapi/other" },
+    ), false);
+    assert.equal(sameMarketPlugin(
+      { id: "@regenic-ai/regenic-agent" },
+      { id: "regenic.agent" },
+    ), false);
+  });
+
+  it("shows the installed package summary when the market row is not attached", () => {
+    assert.equal(installedMarketDescription({
+      summaries: { zh: "交代任务，并在个人工作区查看进展。" },
+      description: "A personal agent app",
+    }, "zh"), "交代任务，并在个人工作区查看进展。");
+    assert.equal(installedMarketDescription({
+      description: "A personal agent app",
+    }, "zh"), "A personal agent app");
+    assert.equal(installedMarketDescription(null, "zh"), "");
   });
 });
 

@@ -649,6 +649,8 @@ export async function fetchEngine(
 export interface ManagedPluginEntry {
   name?: string;
   names?: Record<string, string>;
+  description?: string;
+  summaries?: Record<string, string>;
   purpose?: "chat" | "tasks" | "board" | "tools";
   version: string;
   enabled: boolean;

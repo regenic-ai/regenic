@@ -31,3 +31,41 @@ test("installed app state exposes only a recognized purpose from its active pack
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("installed app state keeps the package name and extension id for market updates", async () => {
+  const root = await mkdtemp(join(tmpdir(), "regenic-installed-identity-"));
+  const linked = join(root, "linked");
+  await mkdir(linked);
+  const entry = {
+    kind: "app",
+    version: "0.1.0",
+    enabled: true,
+    source: { type: "directory", mode: "link", path: linked },
+  };
+  const plugins = {
+    managedState: async () => ({ plugins: { "regenic.agent": entry } }),
+    managedPluginDirectory: () => root,
+    runtime: () => null,
+  };
+  const market = new PluginMarketService(plugins, {});
+  try {
+    await writeFile(join(linked, "package.json"), JSON.stringify({
+      name: "@regenic-ai/regenic-agent",
+      description: "A personal agent app for Regenic, powered by installed executors.",
+      regenic: {
+        plugin: true,
+        purpose: "tasks",
+        legacyIds: ["regenic.agent"],
+        summaries: { zh: "交代任务，并在个人工作区查看进展。" },
+      },
+    }));
+    await writeFile(join(linked, "regenic-extension.json"), JSON.stringify({ id: "regenic.agent" }));
+    const shown = (await market.state()).plugins["regenic.agent"];
+    assert.equal(shown.purpose, "tasks");
+    assert.deepEqual(shown.aliases, ["@regenic-ai/regenic-agent"]);
+    assert.equal(shown.description, "A personal agent app for Regenic, powered by installed executors.");
+    assert.equal(shown.summaries.zh, "交代任务，并在个人工作区查看进展。");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
