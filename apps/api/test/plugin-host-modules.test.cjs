@@ -3,7 +3,12 @@ const { mkdirSync, mkdtempSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { describe, it } = require("node:test");
-const { hostRangeSatisfied, shareHostModules, unmetHostRange } = require("../dist/plugin-host-modules");
+const {
+  hostRangeSatisfied,
+  kernelHostVersions,
+  shareHostModules,
+  unmetHostRange,
+} = require("../dist/plugin-host-modules");
 
 const kernelContract = require("@regenic/connector-contract");
 
@@ -51,6 +56,12 @@ describe("host modules lent to installed plugins", () => {
     assert.equal(loaded.own, undefined);
     const error = new loaded.ChannelDriverError("invalid_config", "bad");
     assert.ok(error instanceof kernelContract.ChannelDriverError);
+  });
+
+  it("reads host module versions from the package that owns the entry", () => {
+    const versions = kernelHostVersions();
+    assert.match(versions["@regenic/connector-contract"], /^\d+\.\d+\.\d+$/);
+    assert.match(versions["@regenic/plugin-host"], /^\d+\.\d+\.\d+$/);
   });
 
   it("rejects a host range the kernel version does not satisfy", () => {

@@ -100,13 +100,40 @@ export function kernelHostVersions(): Record<string, string> {
   for (const name of HOST_MODULES) {
     let version = kernelVersions.get(name);
     if (!version) {
-      const manifest = kernelRequire(kernelRequire.resolve(`${name}/package.json`)) as { version?: string };
-      version = manifest.version ?? "0.0.0";
+      version = packageVersion(name);
       kernelVersions.set(name, version);
     }
     versions[name] = version;
   }
   return versions;
+}
+
+/**
+ * The contract package does not export `./package.json`. Resolve its entry,
+ * then walk up to the manifest that owns that file.
+ */
+function packageVersion(name: string): string {
+  let dir = path.dirname(kernelRequire.resolve(name));
+  while (true) {
+    const manifest = readManifestFile(dir);
+    if (manifest?.name === name) return manifest.version ?? "0.0.0";
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      throw new Error(`Kernel host module ${name} has no package version`);
+    }
+    dir = parent;
+  }
+}
+
+function readManifestFile(dir: string): { name?: string; version?: string } | null {
+  try {
+    return JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")) as {
+      name?: string;
+      version?: string;
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
