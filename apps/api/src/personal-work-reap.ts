@@ -30,6 +30,8 @@ export interface InboxTurnRow {
   turn?: { state: "open" | "ended"; ok?: boolean; reason?: string };
   activity?: string;
   text?: string;
+  /** Assistant speech. A user prompt or a status line is not an answer. */
+  assistant?: boolean;
 }
 
 export interface InboxTurnScan {
@@ -42,7 +44,11 @@ export interface InboxTurnScan {
   endedSummary?: string;
 }
 
-/** Newest-first rows. Live is the latest thread_status; any ended status can reap. */
+/**
+ * Newest-first rows. Live is the latest thread_status; any ended status can reap.
+ * An empty turn/end uses only the assistant line with no status between them.
+ * A later line, past a heartbeat, belongs to the next turn.
+ */
 export function scanInboxTurns(rows: readonly InboxTurnRow[]): InboxTurnScan {
   const live = rows.find((row) => row.status) ?? rows[0];
   let ended: InboxTurnRow | undefined;
@@ -59,8 +65,39 @@ export function scanInboxTurns(rows: readonly InboxTurnRow[]): InboxTurnScan {
     inboxEnded: Boolean(ended),
     endedOk: ended?.turn?.ok,
     endedReason: ended?.turn?.reason,
-    endedSummary: ended?.text?.trim() || undefined,
+    endedSummary: reapSummary(rows, ended),
   };
+}
+
+function reapSummary(
+  rows: readonly InboxTurnRow[],
+  ended: InboxTurnRow | undefined,
+): string | undefined {
+  const own = ended?.text?.trim();
+  if (own || !ended) return own || undefined;
+  return adjacentAssistant(rows, rows.indexOf(ended));
+}
+
+/** The utterance that arrived with this turn/end, on either side, before the next status. */
+function adjacentAssistant(rows: readonly InboxTurnRow[], endedIndex: number): string | undefined {
+  for (let i = endedIndex - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (row.status) break;
+    const text = assistantText(row);
+    if (text) return text;
+  }
+  for (let i = endedIndex + 1; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (row.status) break;
+    const text = assistantText(row);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+function assistantText(row: InboxTurnRow): string | undefined {
+  if (row.status || row.assistant !== true) return undefined;
+  return row.text?.trim() || undefined;
 }
 
 export function shouldForceReap(input: {
@@ -92,4 +129,19 @@ export function handleFromInboxEnd(
       turn: { state: "ended", ok, reason: scan.endedReason },
     },
   };
+}
+
+/**
+ * Close from an ended inbox row only when it has text a person can read.
+ * An empty turn/end while the session is still heartbeating stays running,
+ * so the later answer is not sealed away.
+ */
+export function answerFromInboxEnd(
+  run: Pick<WorkRun, "id" | "external_run_id" | "agent_thread_id" | "result">,
+  scan: InboxTurnScan,
+  transcript?: Transcript | null,
+): ExecutorRunHandle | undefined {
+  const closed = handleFromInboxEnd(run, scan, transcript);
+  if (!closed.result?.summary?.trim()) return undefined;
+  return closed;
 }

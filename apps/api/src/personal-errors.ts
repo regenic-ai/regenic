@@ -39,6 +39,23 @@ export function localWorkspaceStartError(error: unknown): PersonalConnectorError
   );
 }
 
+const MISSING_EXPORT = /appendAttributeChangeEvidence\) is not a function/;
+
+/**
+ * The host export the executor called was missing, and no session identity
+ * was saved. The run never started.
+ */
+export function localProgramStartError(error: unknown): PersonalConnectorError | undefined {
+  if (!(error instanceof TypeError) || !MISSING_EXPORT.test(error.message)) {
+    return undefined;
+  }
+  return new PersonalConnectorError(
+    "executor_start_failed",
+    "This run did not start. The executor failed before opening a session.",
+    409,
+  );
+}
+
 export function isDiskFullError(error: unknown): boolean {
   if (isDiskFullCode(nodeErrorCode(error))) {
     return true;
