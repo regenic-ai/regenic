@@ -41,14 +41,28 @@ export function catalogReloadWaits(refreshing: boolean | undefined): boolean {
   return refreshing === true;
 }
 
+/** Pause before another read when the kernel round is still pending or the last read failed. */
+export const CATALOG_RECHECK_RETRY_MS = 15_000;
+
 /**
  * How long the open page waits before rereading the catalog.
  * The kernel chooses the time; this page does not start its own registry check.
- * A past time rereads immediately. No time means the round already started or was not scheduled.
+ * A past time is zero so the first read can run immediately. No time means the round already started.
  */
 export function catalogRecheckDelay(recheckAt: number | null | undefined, now: number): number | null {
   if (typeof recheckAt !== "number" || !Number.isFinite(recheckAt)) return null;
   return Math.max(0, recheckAt - now);
+}
+
+/** Follow-up wait. A time still in the future is that remainder; a time already passed waits out the retry pause. */
+export function nextCatalogRecheckWait(
+  recheckAt: number | null | undefined,
+  now: number,
+  retryMs = CATALOG_RECHECK_RETRY_MS,
+): number | null {
+  const delay = catalogRecheckDelay(recheckAt, now);
+  if (delay === null) return null;
+  return delay > 0 ? delay : retryMs;
 }
 
 /** Package name, extension id, and previous names are one plugin. A missing alias list is not a different plugin. */
@@ -256,7 +270,10 @@ export function hasMarketUpdate(input: {
   return (input.behind ?? 0) > 0 && staged.length === 0;
 }
 
-/** A linked checkout stays on that directory. Registry updates are for an installed copy. */
+/**
+ * A local checkout does not take a registry version.
+ * Commits published on that checkout still show as an update.
+ */
 export function marketUpdateVisible(input: {
   source?: { type?: string; mode?: string } | null;
   blocked?: string | null;
@@ -266,7 +283,12 @@ export function marketUpdateVisible(input: {
   stagedVersion?: string | null;
   behind?: number;
 }): boolean {
-  if (input.blocked || isDevLinked(input.source)) return false;
+  if (input.blocked) return false;
+  if (isDevLinked(input.source)) {
+    if (!input.added) return false;
+    const staged = input.stagedVersion?.trim() ?? "";
+    return (input.behind ?? 0) > 0 && staged.length === 0;
+  }
   return hasMarketUpdate(input);
 }
 

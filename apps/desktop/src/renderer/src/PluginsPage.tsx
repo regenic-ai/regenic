@@ -42,6 +42,8 @@ import {
   latestReleaseSummary,
   localizedAppList,
   catalogRecheckDelay,
+  nextCatalogRecheckWait,
+  CATALOG_RECHECK_RETRY_MS,
   sameMarketPlugin,
   CatalogLoad,
   catalogReloadWaits,
@@ -262,10 +264,25 @@ export function PluginsPage({
   useEffect(() => {
     const delay = catalogRecheckDelay(catalog.recheck_at, Date.now());
     if (delay === null) return;
-    const timer = window.setTimeout(() => {
-      void reload(false, true).catch(() => undefined);
-    }, delay);
-    return () => window.clearTimeout(timer);
+    let cancelled = false;
+    let timer = 0;
+    const arm = (waitMs: number) => {
+      timer = window.setTimeout(() => {
+        void reload(false, true).then((next) => {
+          if (cancelled) return;
+          const again = nextCatalogRecheckWait(next?.recheck_at, Date.now());
+          if (again === null) return;
+          arm(again);
+        }).catch(() => {
+          if (!cancelled) arm(CATALOG_RECHECK_RETRY_MS);
+        });
+      }, waitMs);
+    };
+    arm(delay);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [catalog.recheck_at, reload]);
 
   useEffect(() => {

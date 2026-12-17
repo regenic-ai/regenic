@@ -11,6 +11,8 @@ import {
   marketUpdateVisible,
   installedMarketDescription,
   catalogRecheckDelay,
+  nextCatalogRecheckWait,
+  CATALOG_RECHECK_RETRY_MS,
   sameMarketPlugin,
   CatalogLoad,
   catalogReloadWaits,
@@ -72,12 +74,27 @@ describe("market updates", () => {
     }), false);
   });
 
-  it("keeps a linked checkout off the registry update", () => {
+  it("keeps a linked checkout off the registry update and shows commits on that checkout", () => {
     assert.equal(marketUpdateVisible({
       source: { type: "directory", mode: "link" },
       added: true,
       catalogVersion: "0.2.0",
       installedVersion: "0.1.0",
+    }), false);
+    assert.equal(marketUpdateVisible({
+      source: { type: "directory", mode: "link" },
+      added: true,
+      catalogVersion: "0.1.0",
+      installedVersion: "0.1.0",
+      behind: 2,
+    }), true);
+    assert.equal(marketUpdateVisible({
+      source: { type: "directory" },
+      added: true,
+      catalogVersion: "0.1.0",
+      installedVersion: "0.1.0",
+      behind: 2,
+      stagedVersion: "0.1.1",
     }), false);
     assert.equal(marketUpdateVisible({
       source: { type: "npm", mode: "copy" },
@@ -120,6 +137,9 @@ describe("market updates", () => {
     assert.equal(catalogRecheckDelay(at, at), 0);
     assert.equal(catalogRecheckDelay(at, at + 1), 0);
     assert.equal(catalogRecheckDelay(undefined, at), null);
+    assert.equal(nextCatalogRecheckWait(at, at - 90_000), 90_000);
+    assert.equal(nextCatalogRecheckWait(at, at + 1), CATALOG_RECHECK_RETRY_MS);
+    assert.equal(nextCatalogRecheckWait(undefined, at), null);
   });
 
   it("shows the installed package summary when the market row is not attached", () => {
