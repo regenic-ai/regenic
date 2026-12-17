@@ -108,6 +108,16 @@ import type {
   CommitWorkObservationResult,
   WorkDelivery,
   SearchAnswerRecord,
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  SettleRunAnswerInput,
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  SettleRunInput,
+  PlannedRunItem,
+  RunItem,
   ExecutorInstallation,
   BlobRecord,
   EventAttachmentReferenceBackfill,
@@ -358,6 +368,14 @@ import {
   getExecutorInstallation,
   getRecipe,
   getSearchAnswer,
+  getRunAnswer,
+  claimRunAnswer,
+  settleRunAnswer,
+  getRunInput,
+  claimRunInput,
+  settleRunInput,
+  appendRunItems,
+  listRunItems,
   putAggregateFactCache,
   getWorkDelivery,
   getWorkDeliveryByItem,
@@ -1784,6 +1802,56 @@ export class SqliteAuthorityStore
     return getSearchAnswer(this.database, orgId, id);
   }
 
+  async getRunAnswer(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunAnswerRequest | null> {
+    return getRunAnswer(this.database, orgId, runId, clientRequestId);
+  }
+
+  async claimRunAnswer(input: ClaimRunAnswerInput): Promise<ClaimRunAnswerResult> {
+    this.assertWritable();
+    return claimRunAnswer(this.database, input);
+  }
+
+  async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {
+    this.assertWritable();
+    return settleRunAnswer(this.database, input);
+  }
+
+  async getRunInput(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunInputRequest | null> {
+    return getRunInput(this.database, orgId, runId, clientRequestId);
+  }
+
+  async claimRunInput(input: ClaimRunInput): Promise<ClaimRunInputResult> {
+    this.assertWritable();
+    return claimRunInput(this.database, input);
+  }
+
+  async settleRunInput(input: SettleRunInput): Promise<RunInputRequest | null> {
+    this.assertWritable();
+    return settleRunInput(this.database, input);
+  }
+
+  async appendRunItems(input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+  }): Promise<RunItem[]> {
+    this.assertWritable();
+    return appendRunItems(this.database, input);
+  }
+
+  async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
+    return listRunItems(this.database, orgId, runId, after, limit);
+  }
+
   async putSearchAnswer(
     record: SearchAnswerRecord,
   ): Promise<SearchAnswerRecord> {
@@ -2447,6 +2515,14 @@ export class SqliteAuthorityStore
           }
         } else if (migration.version === 105) {
           if (!this.columnExists("work_runs", "reply_protocol")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 107) {
+          if (!this.columnExists("work_runs", "run_mode")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 111) {
+          if (!this.columnExists("work_runs", "question_epochs_json")) {
             this.database.exec(migration.sql);
           }
         } else if (migration.version === 97) {

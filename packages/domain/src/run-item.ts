@@ -1,0 +1,117 @@
+import { isDeepStrictEqual } from "node:util";
+import type {
+  ResultEnvelope,
+  ThreadPrompt,
+  Transcript,
+} from "@regenic/connector-contract";
+
+/** What an executor reported. Not a channel message and not a chat bubble. */
+export const RUN_ITEM_KINDS = ["transcript", "prompt", "result"] as const;
+
+export type RunItemKind = (typeof RUN_ITEM_KINDS)[number];
+
+export interface RunItem {
+  org_id: string;
+  run_id: string;
+  seq: number;
+  kind: RunItemKind;
+  body: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface PlannedRunItem {
+  kind: RunItemKind;
+  body: Record<string, unknown>;
+}
+
+export function runItemsFromHandle(handle: {
+  transcript?: Transcript;
+  prompts?: readonly ThreadPrompt[];
+  prompt_updates?: readonly ThreadPrompt[];
+  result?: ResultEnvelope;
+}): PlannedRunItem[] {
+  const items: PlannedRunItem[] = [];
+  const transcript = transcriptBody(handle.transcript);
+  if (transcript) items.push({ kind: "transcript", body: transcript });
+  const prompt = promptBody(handle);
+  if (prompt) items.push({ kind: "prompt", body: prompt });
+  const result = resultBody(handle.result);
+  if (result) items.push({ kind: "result", body: result });
+  return items;
+}
+
+/** Drop a report that repeats the latest stored body of the same kind. */
+export function unseenRunItems(
+  latest: Partial<Record<RunItemKind, Record<string, unknown>>>,
+  planned: readonly PlannedRunItem[],
+): PlannedRunItem[] {
+  const seen: Partial<Record<RunItemKind, Record<string, unknown>>> = { ...latest };
+  const fresh: PlannedRunItem[] = [];
+  for (const item of planned) {
+    if (seen[item.kind] && isDeepStrictEqual(seen[item.kind], item.body)) continue;
+    fresh.push(item);
+    seen[item.kind] = item.body;
+  }
+  return fresh;
+}
+
+function transcriptBody(transcript: Transcript | undefined): Record<string, unknown> | undefined {
+  if (!transcript) return undefined;
+  const text = transcript.text?.trim();
+  const body: Record<string, unknown> = { kind: transcript.kind };
+  if (text) body.text = text;
+  if (transcript.activity) body.activity = transcript.activity;
+  if (transcript.turn) {
+    body.turn = {
+      state: transcript.turn.state,
+      ...(transcript.turn.ok === undefined ? {} : { ok: transcript.turn.ok }),
+      ...(transcript.turn.reason ? { reason: transcript.turn.reason } : {}),
+    };
+  }
+  return text || transcript.activity || transcript.turn ? body : undefined;
+}
+
+function promptBody(handle: {
+  prompts?: readonly ThreadPrompt[];
+  prompt_updates?: readonly ThreadPrompt[];
+}): Record<string, unknown> | undefined {
+  if (handle.prompts) {
+    return { mode: "snapshot", prompts: handle.prompts.map(promptBodyOf) };
+  }
+  if (handle.prompt_updates?.length) {
+    return { mode: "update", prompts: handle.prompt_updates.map(promptBodyOf) };
+  }
+  return undefined;
+}
+
+function promptBodyOf(prompt: ThreadPrompt): Record<string, unknown> {
+  return {
+    prompt_id: prompt.prompt_id,
+    presentation: prompt.presentation,
+    ...(prompt.title ? { title: prompt.title } : {}),
+    ...(prompt.detail ? { detail: prompt.detail } : {}),
+    questions: prompt.questions.map((question) => ({
+      id: question.id,
+      prompt: question.prompt,
+      ...(question.options ? {
+        options: question.options.map((option) => ({
+          label: option.label,
+          ...(option.description ? { description: option.description } : {}),
+          ...(option.emphasized === true ? { emphasized: true } : {}),
+        })),
+      } : {}),
+      ...(question.multi_select === true ? { multi_select: true } : {}),
+      ...(question.allow_custom === true ? { allow_custom: true } : {}),
+    })),
+  };
+}
+
+function resultBody(result: ResultEnvelope | undefined): Record<string, unknown> | undefined {
+  const summary = result?.summary?.trim();
+  if (!summary) return undefined;
+  const evidence = result?.evidence_event_ids?.filter((id) => id.trim());
+  return {
+    summary,
+    ...(evidence && evidence.length > 0 ? { evidence_event_ids: evidence } : {}),
+  };
+}

@@ -20,6 +20,7 @@ import type {
 
 export type {
   ExecutorCapabilities,
+  PublicExecutorCapabilities,
   ExecutorCatalogEntry,
   ExecutorCatalogField,
   ExecutorContext,
@@ -62,6 +63,7 @@ export {
   appendAttributeChangeEvidence,
   handleFromWait,
   stageConversationWorkspace,
+  projectExecutorCapabilities,
   taskInstructionOf,
   withUnattendedReplyRules,
   workOutboundReply,

@@ -60,6 +60,7 @@ import {
   noteKernelLost,
   noteKernelReady,
   openExtensionRecord,
+  rememberExtensionOutgoing,
   publishExtensionTheme,
   removeExtension,
   setExtensionBounds,
@@ -1456,6 +1457,12 @@ app.whenReady().then(async () => {
   ipcMain.on("regenic:extension-open-record", (_event, payload: { target?: string; record_id?: string }) => {
     void openExtensionRecord(payload);
   });
+  ipcMain.handle(
+    "regenic:extension-remember-outgoing",
+    (event, entries: Array<{ client_id?: unknown; text?: unknown }>) => {
+      rememberExtensionOutgoing(event.sender, Array.isArray(entries) ? entries : []);
+    },
+  );
   ipcMain.handle("regenic:show-console", async () => {
     showConsole();
   });

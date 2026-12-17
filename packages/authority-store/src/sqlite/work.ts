@@ -5,6 +5,9 @@ import {
   flowConfigFromRecipe,
   parseFlowConfig,
   recipeFieldsFromFlow,
+  sameRunAnswerBody,
+  sameRunInputBody,
+  unseenRunItems,
 } from "@regenic/domain";
 import type {
   Recipe,
@@ -28,6 +31,19 @@ import type {
   ExecutorInstallation,
   AggregateFactCacheRecord,
   SearchAnswerRecord,
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  RunAnswerStatus,
+  SettleRunAnswerInput,
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  RunInputStatus,
+  SettleRunInput,
+  PlannedRunItem,
+  RunItem,
+  RunItemKind,
 } from "@regenic/domain";
 import {
   AGGREGATE_FACT_CACHE_MAX_ROWS,
@@ -995,8 +1011,9 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             agent_thread_id, status, start_state, result_json, checkpoint_json, prompts_json,
             created_at, updated_at, version,
             write_back_required, write_back_target_json, trigger_kind, executor_config_json,
-            include_context, completion_policy_version, hide_on_success, reply_protocol
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            include_context, completion_policy_version, hide_on_success, reply_protocol,
+            run_mode, question_epochs_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             recipe_id = excluded.recipe_id,
             executor_type = excluded.executor_type,
@@ -1007,6 +1024,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             result_json = excluded.result_json,
             checkpoint_json = excluded.checkpoint_json,
             prompts_json = excluded.prompts_json,
+            question_epochs_json = excluded.question_epochs_json,
             updated_at = excluded.updated_at,
             version = ${advanceVersion ? "work_runs.version + 1" : "excluded.version"}
           WHERE work_runs.org_id = excluded.org_id
@@ -1021,6 +1039,7 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
             AND work_runs.completion_policy_version IS excluded.completion_policy_version
             AND work_runs.hide_on_success IS excluded.hide_on_success
             AND work_runs.reply_protocol IS excluded.reply_protocol
+            AND work_runs.run_mode IS excluded.run_mode
           RETURNING *
         `,
       )
@@ -1048,6 +1067,8 @@ function writeWorkRun(db: Database.Database, run: WorkRun, advanceVersion = fals
         run.completion_policy_version ?? null,
         run.hide_on_success === undefined ? null : Number(run.hide_on_success),
         run.reply_protocol === undefined ? null : Number(run.reply_protocol),
+        run.run_mode ?? null,
+        run.question_epochs ? JSON.stringify(run.question_epochs) : null,
       ) as WorkRunRow | undefined;
     if (!row) throw new Error("Work run identity and write-back snapshot are immutable");
     return toWorkRun(row);
@@ -2251,6 +2272,8 @@ interface WorkRunRow {
   completion_policy_version: WorkRun["completion_policy_version"] | null;
   hide_on_success: number | null;
   reply_protocol: number | null;
+  run_mode: WorkRun["run_mode"] | null;
+  question_epochs_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -2387,6 +2410,9 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.prompts_json
       ? { prompts: JSON.parse(row.prompts_json) as NonNullable<WorkRun["prompts"]> }
       : {}),
+    ...(row.question_epochs_json
+      ? { question_epochs: JSON.parse(row.question_epochs_json) as NonNullable<WorkRun["question_epochs"]> }
+      : {}),
     version: row.version,
     ...(row.write_back_required !== null ? { write_back_required: row.write_back_required === 1 } : {}),
     ...(row.write_back_target_json ? { write_back_target: JSON.parse(row.write_back_target_json) } : {}),
@@ -2398,6 +2424,7 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.completion_policy_version !== null ? { completion_policy_version: row.completion_policy_version } : {}),
     ...(row.hide_on_success !== null ? { hide_on_success: row.hide_on_success === 1 } : {}),
     ...(row.reply_protocol !== null ? { reply_protocol: row.reply_protocol === 1 } : {}),
+    ...(row.run_mode ? { run_mode: row.run_mode } : {}),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -2477,6 +2504,290 @@ function parseChannelReceipt(
   } catch {
     return undefined;
   }
+}
+
+interface RunAnswerRow {
+  org_id: string;
+  run_id: string;
+  client_request_id: string;
+  question_id: string;
+  prompt_id: string;
+  question_version: string;
+  answers_json: string;
+  status: RunAnswerStatus;
+  detail: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getRunAnswer(
+  db: Database.Database,
+  orgId: string,
+  runId: string,
+  clientRequestId: string,
+): RunAnswerRequest | null {
+  const row = db.prepare(
+    `SELECT * FROM run_answer_requests
+     WHERE org_id = ? AND run_id = ? AND client_request_id = ?`,
+  ).get(orgId, runId, clientRequestId) as RunAnswerRow | undefined;
+  return row ? toRunAnswer(row) : null;
+}
+
+export function claimRunAnswer(
+  db: Database.Database,
+  input: ClaimRunAnswerInput,
+): ClaimRunAnswerResult {
+  const answersJson = JSON.stringify(input.answers);
+  return db.transaction(() => {
+    const inserted = db.prepare(`
+      INSERT OR IGNORE INTO run_answer_requests (
+        org_id, run_id, client_request_id, question_id, prompt_id, question_version,
+        answers_json, status, detail, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'claimed', NULL, ?, ?)
+    `).run(
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+      input.question_id,
+      input.prompt_id,
+      input.question_version,
+      answersJson,
+      input.now,
+      input.now,
+    );
+    if (inserted.changes === 1) {
+      const claimed = getRunAnswer(db, input.org_id, input.run_id, input.client_request_id);
+      if (!claimed) throw new Error("run answer claim did not persist");
+      return { outcome: "claimed" as const, request: claimed };
+    }
+    const existing = getRunAnswer(db, input.org_id, input.run_id, input.client_request_id);
+    if (existing) {
+      return sameRunAnswerBody(existing, input)
+        ? { outcome: "replay" as const, request: existing }
+        : { outcome: "conflict" as const, request: existing };
+    }
+    const open = db.prepare(`
+      SELECT * FROM run_answer_requests
+      WHERE org_id = ? AND run_id = ? AND question_id = ?
+        AND status IN ('claimed', 'accepted', 'uncertain')
+    `).get(input.org_id, input.run_id, input.question_id) as RunAnswerRow | undefined;
+    if (!open) throw new Error("run answer claim conflicted without a stored request");
+    return { outcome: "conflict" as const, request: toRunAnswer(open) };
+  })();
+}
+
+export function settleRunAnswer(
+  db: Database.Database,
+  input: SettleRunAnswerInput,
+): RunAnswerRequest | null {
+  return db.transaction(() => {
+    const row = db.prepare(`
+      UPDATE run_answer_requests
+      SET status = ?, detail = ?, updated_at = ?
+      WHERE org_id = ? AND run_id = ? AND client_request_id = ? AND status = 'claimed'
+      RETURNING *
+    `).get(
+      input.status,
+      input.detail ?? null,
+      input.now,
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+    ) as RunAnswerRow | undefined;
+    if (row) return toRunAnswer(row);
+    const current = getRunAnswer(db, input.org_id, input.run_id, input.client_request_id);
+    return current?.status === input.status ? current : null;
+  })();
+}
+
+interface RunInputRow {
+  org_id: string;
+  run_id: string;
+  client_request_id: string;
+  text: string;
+  status: RunInputStatus;
+  detail: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getRunInput(
+  db: Database.Database,
+  orgId: string,
+  runId: string,
+  clientRequestId: string,
+): RunInputRequest | null {
+  const row = db.prepare(
+    `SELECT * FROM run_input_requests
+     WHERE org_id = ? AND run_id = ? AND client_request_id = ?`,
+  ).get(orgId, runId, clientRequestId) as RunInputRow | undefined;
+  return row ? toRunInput(row) : null;
+}
+
+export function claimRunInput(
+  db: Database.Database,
+  input: ClaimRunInput,
+): ClaimRunInputResult {
+  return db.transaction(() => {
+    const inserted = db.prepare(`
+      INSERT OR IGNORE INTO run_input_requests (
+        org_id, run_id, client_request_id, text, status, detail, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, 'claimed', NULL, ?, ?)
+    `).run(
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+      input.text,
+      input.now,
+      input.now,
+    );
+    const existing = getRunInput(db, input.org_id, input.run_id, input.client_request_id);
+    if (!existing) throw new Error("run input claim did not persist");
+    if (inserted.changes === 1) return { outcome: "claimed" as const, request: existing };
+    return sameRunInputBody(existing, input)
+      ? { outcome: "replay" as const, request: existing }
+      : { outcome: "conflict" as const, request: existing };
+  })();
+}
+
+export function settleRunInput(
+  db: Database.Database,
+  input: SettleRunInput,
+): RunInputRequest | null {
+  return db.transaction(() => {
+    const row = db.prepare(`
+      UPDATE run_input_requests
+      SET status = ?, detail = ?, updated_at = ?
+      WHERE org_id = ? AND run_id = ? AND client_request_id = ? AND status = 'claimed'
+      RETURNING *
+    `).get(
+      input.status,
+      input.detail ?? null,
+      input.now,
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+    ) as RunInputRow | undefined;
+    if (row) return toRunInput(row);
+    const current = getRunInput(db, input.org_id, input.run_id, input.client_request_id);
+    return current?.status === input.status ? current : null;
+  })();
+}
+
+function toRunInput(row: RunInputRow): RunInputRequest {
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    client_request_id: row.client_request_id,
+    text: row.text,
+    status: row.status,
+    ...(row.detail ? { detail: row.detail } : {}),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function toRunAnswer(row: RunAnswerRow): RunAnswerRequest {
+  const answers = JSON.parse(row.answers_json) as RunAnswerRequest["answers"];
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    client_request_id: row.client_request_id,
+    question_id: row.question_id,
+    prompt_id: row.prompt_id,
+    question_version: row.question_version,
+    answers,
+    status: row.status,
+    ...(row.detail ? { detail: row.detail } : {}),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+interface RunItemRow {
+  org_id: string;
+  run_id: string;
+  seq: number;
+  kind: RunItemKind;
+  body_json: string;
+  created_at: string;
+}
+
+export function listRunItems(
+  db: Database.Database,
+  orgId: string,
+  runId: string,
+  after: number,
+  limit: number,
+): RunItem[] {
+  const rows = db.prepare(`
+    SELECT * FROM run_items
+    WHERE org_id = ? AND run_id = ? AND seq > ?
+    ORDER BY seq
+    LIMIT ?
+  `).all(orgId, runId, after, limit) as RunItemRow[];
+  return rows.map(toRunItem);
+}
+
+export function appendRunItems(
+  db: Database.Database,
+  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+): RunItem[] {
+  if (input.items.length === 0) return [];
+  return db.transaction(() => {
+    const run = db.prepare(
+      `SELECT id FROM work_runs WHERE org_id = ? AND id = ?`,
+    ).get(input.org_id, input.run_id);
+    if (!run) return [];
+    const latestRows = db.prepare(`
+      SELECT kind, body_json FROM run_items
+      WHERE org_id = ? AND run_id = ?
+        AND seq = (
+          SELECT MAX(seq) FROM run_items AS newer
+          WHERE newer.org_id = run_items.org_id
+            AND newer.run_id = run_items.run_id
+            AND newer.kind = run_items.kind
+        )
+    `).all(input.org_id, input.run_id) as Array<{ kind: RunItemKind; body_json: string }>;
+    const latest: Partial<Record<RunItemKind, Record<string, unknown>>> = {};
+    for (const row of latestRows) {
+      latest[row.kind] = JSON.parse(row.body_json) as Record<string, unknown>;
+    }
+    const fresh = unseenRunItems(latest, input.items);
+    if (fresh.length === 0) return [];
+    const max = db.prepare(
+      `SELECT COALESCE(MAX(seq), 0) AS seq FROM run_items WHERE org_id = ? AND run_id = ?`,
+    ).get(input.org_id, input.run_id) as { seq: number };
+    const insert = db.prepare(`
+      INSERT INTO run_items (org_id, run_id, seq, kind, body_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    const saved: RunItem[] = [];
+    fresh.forEach((item, index) => {
+      const seq = max.seq + index + 1;
+      insert.run(input.org_id, input.run_id, seq, item.kind, JSON.stringify(item.body), input.now);
+      saved.push({
+        org_id: input.org_id,
+        run_id: input.run_id,
+        seq,
+        kind: item.kind,
+        body: item.body,
+        created_at: input.now,
+      });
+    });
+    return saved;
+  })();
+}
+
+function toRunItem(row: RunItemRow): RunItem {
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    seq: row.seq,
+    kind: row.kind,
+    body: JSON.parse(row.body_json) as Record<string, unknown>,
+    created_at: row.created_at,
+  };
 }
 
 function parseDeliveryPayload(

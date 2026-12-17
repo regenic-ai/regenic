@@ -67,6 +67,10 @@ export class ExtensionPage {
     }
   }
 
+  matches(contents: { id: number }): boolean {
+    return this.view?.webContents.id === contents.id;
+  }
+
   /** Drop the page and the partition's secret hook. Used when the extension stops. */
   dispose(window: BrowserWindow | null): void {
     this.unmount(window);

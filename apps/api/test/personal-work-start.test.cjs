@@ -2215,6 +2215,7 @@ describe("durable executor start", () => {
     );
     const started = (await f.ports.authority.listWorkRuns(ORG, f.item.id)).at(-1);
     assert.equal(started.reply_protocol, true);
+    assert.equal(started.run_mode, "unattended");
   });
 
   it("applies unattended policy only to automation runs", async (t) => {
@@ -2237,6 +2238,7 @@ describe("durable executor start", () => {
     assert.equal(f.calls.stdinText.includes("\nQUIET\n"), false);
     const auxiliary = (await f.ports.authority.listWorkRuns(ORG, f.item.id)).at(-1);
     assert.equal(auxiliary.reply_protocol, false);
+    assert.equal(auxiliary.run_mode, "interactive");
   });
 
   it("skips unattended rules when the automation switch is off", async (t) => {
@@ -2253,6 +2255,7 @@ describe("durable executor start", () => {
     assert.equal(f.calls.stdinText.includes("## Unattended"), false);
     const started = (await f.ports.authority.listWorkRuns(ORG, f.item.id)).at(-1);
     assert.equal(started.reply_protocol, false);
+    assert.equal(started.run_mode, "unattended");
   });
 
   it("persists unresolved executor prompts on the run", async (t) => {
