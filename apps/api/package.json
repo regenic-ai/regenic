@@ -32,8 +32,13 @@
     "rxjs": "^7.8.1",
     "tar": "^7.4.3"
   },
+  "optionalDependencies": {
+    "@regenicapi/dsh-connector": "^0.1.4"
+  },
   "devDependencies": {
-    "@regenicapi/feishu-connector": "workspace:*",
+    "@regenicapi/cursor-connector": "^0.1.2",
+    "@regenicapi/feishu-connector": "^0.1.3",
+    "@regenicapi/server-app-connector": "^0.1.0",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
     "@types/pg": "^8.11.10",

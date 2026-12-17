@@ -6,11 +6,12 @@
     "node": "^22.14.0 || >=24.0.0"
   },
   "scripts": {
+    "postinstall": "node scripts/align-published-connectors.mjs",
     "build": "pnpm -r --filter=!@regenic/desktop run build",
     "dev:api": "pnpm --filter @regenic/api start:dev",
     "dev:worker": "pnpm --filter @regenic/worker start:dev",
     "dev:desktop": "pnpm --filter @regenic/desktop dev",
-    "local": "pnpm --filter @regenicapi/dsh-connector --filter @regenic/lexical-index --filter @regenic/local-cli build && node ./packages/local-cli/dist/main.js",
+    "local": "pnpm --filter @regenic/lexical-index --filter @regenic/local-cli build && node ./packages/local-cli/dist/main.js",
     "start:api": "pnpm --filter @regenic/api start",
     "start:worker": "pnpm --filter @regenic/worker start",
     "check:boundaries": "node scripts/check-dependency-boundaries.mjs",

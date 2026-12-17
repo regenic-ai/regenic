@@ -164,6 +164,8 @@ settings:
 
 overrides:
   extract-zip>yauzl: 3.4.0
+  '@regenic/connector-contract': workspace:*
+  '@regenic/plugin-host': workspace:*
 
 importers:
 
@@ -232,9 +234,15 @@ importers:
         specifier: ^7.4.3
         version: 7.5.22
     devDependencies:
+      '@regenicapi/cursor-connector':
+        specifier: ^0.1.2
+        version: 0.1.2(zod@4.6.7)
       '@regenicapi/feishu-connector':
-        specifier: workspace:*
-        version: link:../../packages/feishu-connector
+        specifier: ^0.1.3
+        version: 0.1.3
+      '@regenicapi/server-app-connector':
+        specifier: ^0.1.0
+        version: 0.1.1
       '@types/express':
         specifier: ^5.0.0
         version: 5.0.6
@@ -253,6 +261,10 @@ importers:
       ws:
         specifier: ^8.22.1
         version: 8.22.1
+    optionalDependencies:
+      '@regenicapi/dsh-connector':
+        specifier: ^0.1.4
+        version: 0.1.4
 
   apps/desktop:
     dependencies:
@@ -464,19 +476,19 @@ importers:
       '@regenic/plugin-host':
         specifier: workspace:*
         version: link:../plugin-host
-      '@regenicapi/dsh-connector':
-        specifier: workspace:*
-        version: link:../dsh-connector
     devDependencies:
       '@regenicapi/cursor-connector':
-        specifier: workspace:*
-        version: link:../cursor-connector
+        specifier: ^0.1.2
+        version: 0.1.2(zod@4.6.7)
+      '@regenicapi/dsh-connector':
+        specifier: ^0.1.4
+        version: 0.1.4
       '@regenicapi/feishu-connector':
-        specifier: workspace:*
-        version: link:../feishu-connector
+        specifier: ^0.1.3
+        version: 0.1.3
       '@regenicapi/server-app-connector':
-        specifier: workspace:*
-        version: link:../server-app-connector
+        specifier: ^0.1.0
+        version: 0.1.1
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.1
@@ -528,31 +540,6 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
-  packages/cursor-connector:
-    dependencies:
-      '@cursor/sdk':
-        specifier: ^1.2.0
-        version: 1.2.0(zod@4.6.7)
-      '@regenic/connector-contract':
-        specifier: workspace:*
-        version: link:../connector-contract
-      '@regenic/plugin-host':
-        specifier: workspace:*
-        version: link:../plugin-host
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@regenic/connector-test-utils':
-        specifier: workspace:*
-        version: link:../connector-test-utils
-      '@types/node':
-        specifier: ^22.10.2
-        version: 22.20.1
-      typescript:
-        specifier: ^5.7.2
-        version: 5.9.3
-
   packages/domain:
     dependencies:
       '@regenic/connector-contract':
@@ -575,31 +562,6 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
-  packages/dsh-connector:
-    dependencies:
-      '@regenic/connector-contract':
-        specifier: workspace:*
-        version: link:../connector-contract
-      '@regenic/plugin-host':
-        specifier: workspace:*
-        version: link:../plugin-host
-      ws:
-        specifier: ^8.22.1
-        version: 8.22.1
-    devDependencies:
-      '@regenic/connector-test-utils':
-        specifier: workspace:*
-        version: link:../connector-test-utils
-      '@types/node':
-        specifier: ^22.10.2
-        version: 22.20.1
-      '@types/ws':
-        specifier: ^8.18.2
-        version: 8.18.2
-      typescript:
-        specifier: ^5.7.2
-        version: 5.9.3
-
   packages/embedding-provider:
     dependencies:
       '@regenic/domain':
@@ -609,25 +571,6 @@ importers:
         specifier: workspace:*
         version: link:../plugin-host
     devDependencies:
-      '@types/node':
-        specifier: ^22.10.2
-        version: 22.20.1
-      typescript:
-        specifier: ^5.7.2
-        version: 5.9.3
-
-  packages/feishu-connector:
-    dependencies:
-      '@regenic/connector-contract':
-        specifier: workspace:*
-        version: link:../connector-contract
-      '@regenic/plugin-host':
-        specifier: workspace:*
-        version: link:../plugin-host
-    devDependencies:
-      '@regenic/connector-test-utils':
-        specifier: workspace:*
-        version: link:../connector-test-utils
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.1
@@ -693,8 +636,8 @@ importers:
         specifier: workspace:*
         version: link:../vector-index
       '@regenicapi/dsh-connector':
-        specifier: workspace:*
-        version: link:../dsh-connector
+        specifier: ^0.1.4
+        version: 0.1.4
     devDependencies:
       '@types/node':
         specifier: ^22.10.2
@@ -778,22 +721,6 @@ importers:
       '@types/better-sqlite3':
         specifier: ^7.6.13
         version: 7.6.13
-      '@types/node':
-        specifier: ^22.10.2
-        version: 22.20.1
-      typescript:
-        specifier: ^5.7.2
-        version: 5.9.3
-
-  packages/server-app-connector:
-    dependencies:
-      '@regenic/connector-contract':
-        specifier: workspace:*
-        version: link:../connector-contract
-      '@regenic/plugin-host':
-        specifier: workspace:*
-        version: link:../plugin-host
-    devDependencies:
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.1
@@ -1422,6 +1349,36 @@ packages:
     engines: {node: '>=8.0.0', npm: '>=5.0.0'}
     hasBin: true
 
+  '@regenicapi/cursor-connector@0.1.2':
+    resolution: {integrity: sha512-HceDqIhDHf+W7B0rTbKD4EjA9BqEj89TVFgoi/oU59xWrtqFCuXkMd/ObRhM106lZLH9HOHW3UshYajBidULXQ==}
+    engines: {node: '>=20'}
+    bundledDependencies:
+      - '@regenic/connector-contract'
+      - '@regenic/plugin-host'
+      - zod
+
+  '@regenicapi/dsh-connector@0.1.4':
+    resolution: {integrity: sha512-Yq/f+ID/Aqey+8f0PmLrQly21+dWIKUkfuexTg9BcpS0gs/C9FKYjSJMcHp8nOzf5xQSaSBvrAU5+cfLqJ3GwQ==}
+    engines: {node: '>=20'}
+    bundledDependencies:
+      - '@regenic/connector-contract'
+      - '@regenic/plugin-host'
+      - ws
+
+  '@regenicapi/feishu-connector@0.1.3':
+    resolution: {integrity: sha512-AV7hB3DS2PSt2kNtEhH04PAEIUiRBFlL2+letjkZDP5+ontf/VDj/R/91DXTt2WYCBFPnJLpmaiIAR7Ps8hPhA==}
+    engines: {node: '>=20'}
+    bundledDependencies:
+      - '@regenic/connector-contract'
+      - '@regenic/plugin-host'
+
+  '@regenicapi/server-app-connector@0.1.1':
+    resolution: {integrity: sha512-KTtfeNDl/G22xpR8Nk9wtqLb+vWzxtSHKlveEWOf+arx/g6JbZRipdcwsjwvjsBYUERo4G13tnBAHsyqySOtcQ==}
+    engines: {node: '>=20'}
+    bundledDependencies:
+      - '@regenic/connector-contract'
+      - '@regenic/plugin-host'
+
   '@rolldown/pluginutils@1.0.0-beta.27':
     resolution: {integrity: sha512-+d0F4MKMCbeVUJwG96uQ4SgAznZNSq93I3V+9NHA4OpvqG8mRCpGdKmK8l/dl02h2CCDHwW2FqilnTyDcAnqjA==}
 
@@ -1657,9 +1614,6 @@ packages:
 
   '@types/serve-static@2.2.0':
     resolution: {integrity: sha512-8mam4H1NHLtu7nmtalF7eyBH14QyOASmcxHhSfEoRyr0nP/YdoesEtU+uSRvMe96TW/HPTtkoKqQLl53N7UXMQ==}
-
-  '@types/ws@8.18.2':
-    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
 
   '@types/yauzl@2.10.3':
     resolution: {integrity: sha512-oJoftv0LSuaDZE3Le4DbKX+KS9G36NzOeSap90UIK0yMA/NhKJhqlSGtNDORNRaIbQfzjXDrQa0ytJ6mNRGz/Q==}
@@ -2477,32 +2431,32 @@ packages:
     resolution: {integrity: sha512-Oo+0REFV59/rz3gfJNKQiBlwfHaSESl1pcGyABQsnnIfWOFt6JNj5gCog2U6MLZ//IGYD+nA8nI+mTShREReaA==}
 
   sqlite-vec-darwin-arm64@0.1.9:
-    resolution: {integrity: sha1-D3POONgSfeWivp5HpSbhOlgWumM=}
+    resolution: {integrity: sha512-jSsZpE42OfBkGL/ItyJTVCUwl6o6Ka3U5rc4j+UBDIQzC1ulSSKMEhQLthsOnF/MdAf1MuAkYhkdKmmcjaIZQg==}
     cpu: [arm64]
     os: [darwin]
 
   sqlite-vec-darwin-x64@0.1.9:
-    resolution: {integrity: sha1-XJB7/18TNjEtDXexI8dRnVTZh0Y=}
+    resolution: {integrity: sha512-KDlVyqQT7pnOhU1ymB9gs7dMbSoVmKHitT+k1/xkjarcX8bBqPxWrGlK/R+C5WmWkfvWwyq5FfXfiBYCBs6PlA==}
     cpu: [x64]
     os: [darwin]
 
   sqlite-vec-linux-arm64@0.1.9:
-    resolution: {integrity: sha1-CON8EULPErdd5oZBnn25BfHvoHw=}
+    resolution: {integrity: sha512-5wXVJ9c9kR4CHm/wVqXb/R+XUHTdpZ4nWbPHlS+gc9qQFVHs92Km4bPnCKX4rtcPMzvNis+SIzMJR1SCEwpuUw==}
     cpu: [arm64]
     os: [linux]
 
   sqlite-vec-linux-x64@0.1.9:
-    resolution: {integrity: sha1-aSrw0FpsN8QQSeO1vc32BQjfr1w=}
+    resolution: {integrity: sha512-w3tCH8xK2finW8fQJ/m8uqKodXUZ9KAuAar2UIhz4BHILfpE0WM/MTGCRfa7RjYbrYim5Luk3guvMOGI7T7JQA==}
     cpu: [x64]
     os: [linux]
 
   sqlite-vec-windows-x64@0.1.9:
-    resolution: {integrity: sha1-WuOe/crj4rkzOj06zotM39NUF8A=}
+    resolution: {integrity: sha512-y3gEIyy/17bq2QFPQOWLE68TYWcRZkBQVA2XLrTPHNTOp55xJi/BBBmOm40tVMDMjtP+Elpk6UBUXdaq+46b0Q==}
     cpu: [x64]
     os: [win32]
 
   sqlite-vec@0.1.9:
-    resolution: {integrity: sha1-FjSsfRJcMt1iUCWRtx8tlh4qmqQ=}
+    resolution: {integrity: sha512-L7XJWRIBNvR9O5+vh1FQ+IGkh/3D2AzVksW5gdtk28m78Hy8skFD0pqReKH1Yp0/BUKRGcffgKvyO/EON5JXpA==}
 
   standard-as-callback@2.1.0:
     resolution: {integrity: sha512-qoRRSyROncaz1z0mvYqIE4lCd9p2R90i6GxW3uZv5ucSu8tU7B5HXUP1gG8pVZsYNVaXjk8ClXHPttLyxAL48A==}
@@ -3114,6 +3068,18 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
+  '@regenicapi/cursor-connector@0.1.2(zod@4.6.7)':
+    dependencies:
+      '@cursor/sdk': 1.2.0(zod@4.6.7)
+    transitivePeerDependencies:
+      - zod
+
+  '@regenicapi/dsh-connector@0.1.4': {}
+
+  '@regenicapi/feishu-connector@0.1.3': {}
+
+  '@regenicapi/server-app-connector@0.1.1': {}
+
   '@rolldown/pluginutils@1.0.0-beta.27': {}
 
   '@rollup/rollup-android-arm-eabi@4.62.5':
@@ -3312,10 +3278,6 @@ snapshots:
   '@types/serve-static@2.2.0':
     dependencies:
       '@types/http-errors': 2.0.5
-      '@types/node': 22.20.1
-
-  '@types/ws@8.18.2':
-    dependencies:
       '@types/node': 22.20.1
 
   '@types/yauzl@2.10.3':

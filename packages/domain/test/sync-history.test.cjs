@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
-const { readFileSync, readdirSync, statSync } = require("node:fs");
-const { join } = require("node:path");
+const { createRequire } = require("node:module");
+const { existsSync, readFileSync, readdirSync, statSync } = require("node:fs");
+const { dirname, join } = require("node:path");
 const {
   advanceSyncState,
   cursorKindFromPoll,
@@ -37,9 +38,8 @@ describe("history policy", () => {
   });
 
   it("is not read by connector packages", () => {
-    const roots = ["feishu-connector", "dsh-connector", "cursor-connector"].map(
-      (name) => join(__dirname, "..", "..", name, "src"),
-    );
+    const roots = connectorPackageScanRoots();
+    assert.ok(roots.length > 0, "expected published or in-tree connector sources to scan");
     const hits = [];
     for (const root of roots) {
       for (const file of sourceFiles(root)) {
@@ -492,6 +492,37 @@ describe("incremental phase release", () => {
   });
 });
 
+function connectorPackageScanRoots() {
+  const inTree = ["feishu-connector", "dsh-connector", "cursor-connector"]
+    .map((name) => join(__dirname, "..", "..", name, "src"))
+    .filter((dir) => existsSync(dir));
+  if (inTree.length > 0) {
+    return inTree;
+  }
+  const requireFromHost = createRequire(
+    join(__dirname, "..", "..", "connector-host", "package.json"),
+  );
+  return [
+    "@regenicapi/feishu-connector",
+    "@regenicapi/dsh-connector",
+    "@regenicapi/cursor-connector",
+  ].flatMap((spec) => {
+    try {
+      let dir = dirname(requireFromHost.resolve(spec));
+      for (let hop = 0; hop < 6; hop += 1) {
+        if (existsSync(join(dir, "package.json"))) {
+          const dist = join(dir, "dist");
+          return existsSync(dist) ? [dist] : [];
+        }
+        dir = dirname(dir);
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 function sourceFiles(dir) {
   const found = [];
   for (const name of readdirSync(dir)) {
@@ -499,7 +530,7 @@ function sourceFiles(dir) {
     const stat = statSync(path);
     if (stat.isDirectory()) {
       found.push(...sourceFiles(path));
-    } else if (name.endsWith(".ts")) {
+    } else if (name.endsWith(".ts") || name.endsWith(".js")) {
       found.push(path);
     }
   }
