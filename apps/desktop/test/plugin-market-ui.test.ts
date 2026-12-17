@@ -8,7 +8,9 @@ import {
   canRestartPluginKernel,
   friendlyActionError,
   hasMarketUpdate,
+  marketUpdateVisible,
   installedMarketDescription,
+  catalogRecheckDelay,
   sameMarketPlugin,
   CatalogLoad,
   catalogReloadWaits,
@@ -70,6 +72,21 @@ describe("market updates", () => {
     }), false);
   });
 
+  it("keeps a linked checkout off the registry update", () => {
+    assert.equal(marketUpdateVisible({
+      source: { type: "directory", mode: "link" },
+      added: true,
+      catalogVersion: "0.2.0",
+      installedVersion: "0.1.0",
+    }), false);
+    assert.equal(marketUpdateVisible({
+      source: { type: "npm", mode: "copy" },
+      added: true,
+      catalogVersion: "0.2.0",
+      installedVersion: "0.1.0",
+    }), true);
+  });
+
   it("does not offer an update for an app that is not added", () => {
     assert.equal(hasMarketUpdate({
       added: false,
@@ -95,6 +112,14 @@ describe("market updates", () => {
       { id: "@regenic-ai/regenic-agent" },
       { id: "regenic.agent" },
     ), false);
+  });
+
+  it("rereads the catalog when the kernel says the registry check is due", () => {
+    const at = 1_700_000_000_000;
+    assert.equal(catalogRecheckDelay(at, at - 90_000), 90_000);
+    assert.equal(catalogRecheckDelay(at, at), 0);
+    assert.equal(catalogRecheckDelay(at, at + 1), 0);
+    assert.equal(catalogRecheckDelay(undefined, at), null);
   });
 
   it("shows the installed package summary when the market row is not attached", () => {

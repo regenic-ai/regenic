@@ -738,6 +738,8 @@ export interface PluginCatalog {
   stale_ids?: string[];
   /** The list was painted from local data while one npm round is still running. */
   refreshing?: boolean;
+  /** Epoch milliseconds when the kernel will ask the registry again. */
+  recheck_at?: number;
 }
 
 export interface PluginInstallResult {
@@ -797,6 +799,7 @@ export async function fetchPluginCatalog(refresh = false, wait = false): Promise
     freshness: body.freshness,
     stale_ids: Array.isArray(body.stale_ids) ? body.stale_ids.filter((id) => typeof id === "string") : [],
     refreshing: body.refreshing === true,
+    ...(typeof body.recheck_at === "number" ? { recheck_at: body.recheck_at } : {}),
   };
 }
 

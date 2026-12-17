@@ -35,13 +35,13 @@ import {
   directSetupType,
   fixKind,
   friendlyActionError,
-  hasMarketUpdate,
+  marketUpdateVisible,
   installedMarketDescription,
   isAdded,
   isDevLinked,
   latestReleaseSummary,
   localizedAppList,
-  MARKET_RECHECK_AFTER_START_MS,
+  catalogRecheckDelay,
   sameMarketPlugin,
   CatalogLoad,
   catalogReloadWaits,
@@ -211,10 +211,10 @@ export function PluginsPage({
   const canApplyAutomatically = state?.apply_capability?.mode === "automatic";
   const applyStatusKey = pluginApplyStatusKey(state?.apply_capability?.mode);
 
-  const reload = useCallback(async (refresh = false) => {
+  const reload = useCallback(async (refresh = false, wait = false) => {
     const epoch = catalogLoad.current.begin();
     const [nextCatalog, nextState] = await Promise.all([
-      fetchPluginCatalog(refresh),
+      fetchPluginCatalog(refresh, wait),
       fetchPluginState(),
     ]);
     if (!catalogLoad.current.isCurrent(epoch)) return nextCatalog;
@@ -260,11 +260,13 @@ export function PluginsPage({
   }, [reload, t]);
 
   useEffect(() => {
+    const delay = catalogRecheckDelay(catalog.recheck_at, Date.now());
+    if (delay === null) return;
     const timer = window.setTimeout(() => {
-      void reload(true).catch(() => undefined);
-    }, MARKET_RECHECK_AFTER_START_MS);
+      void reload(false, true).catch(() => undefined);
+    }, delay);
     return () => window.clearTimeout(timer);
-  }, [reload]);
+  }, [catalog.recheck_at, reload]);
 
   useEffect(() => {
     if (!menuId) return;
@@ -1927,7 +1929,9 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
       catalog: plugin,
       entry,
       added,
-      hasUpdate: !plugin.install_blocked && hasMarketUpdate({
+      hasUpdate: marketUpdateVisible({
+        source: entry?.source,
+        blocked: plugin.install_blocked,
         added,
         catalogVersion: plugin.version,
         installedVersion: entry?.version ?? "",

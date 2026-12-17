@@ -40,7 +40,15 @@ import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPacka
 const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
 /** One registry check after the kernel is up, so a release published around startup is visible. */
 const MARKET_RECHECK_AFTER_START_MS = 2 * 60 * 1000;
-const SCOPED_PACKAGE_NAME = /^@[a-z0-9][a-z0-9._~-]*\/[a-z0-9][a-z0-9._~-]*$/u;
+
+/** True when the startup registry round is due and this process has not started it. */
+export function scheduledRecheckDue(input: {
+  recheckAt: number | null;
+  started: boolean;
+  now: number;
+}): boolean {
+  return input.recheckAt !== null && !input.started && input.now >= input.recheckAt;
+}
 
 const GIT_TIMEOUT_MS = 20_000;
 const BUILD_TIMEOUT_MS = 180_000;
@@ -152,6 +160,8 @@ export class PluginMarketService {
   private readonly history = new Map<string, { at: number; changes: MarketChange[]; behind: number }>();
   private readonly marketEntries = new Map<string, CatalogPlugin>();
   private recheckTimer: ReturnType<typeof setTimeout> | null = null;
+  private recheckAt: number | null = null;
+  private recheckStarted = false;
   constructor(
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
@@ -166,7 +176,16 @@ export class PluginMarketService {
     freshness?: MarketFreshness;
     stale_ids?: string[];
     refreshing: boolean;
+    /** When the kernel will ask the registry again. Absent after that round has started. */
+    recheck_at?: number;
   }> {
+    const due = scheduledRecheckDue({
+      recheckAt: this.recheckAt,
+      started: this.recheckStarted,
+      now: Date.now(),
+    });
+    const force = refresh || (wait && due);
+    if (force) this.recheckStarted = true;
     const seen = new Set<string>();
     const plugins: MarketPlugin[] = [];
     const sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }> = [];
@@ -183,8 +202,7 @@ export class PluginMarketService {
     let officialRefreshing = false;
     if (env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() !== "off") {
       try {
-        const additionalPackages = await this.installedRegistryPackages(env);
-        const read = await this.npmMarket.readIndexDocument(refresh, env, fetch, wait, additionalPackages);
+        const read = await this.npmMarket.readIndexDocument(force, env, fetch, wait);
         const document = read.document;
         officialFreshness = read.freshness;
         officialStaleIds = read.staleIds;
@@ -224,11 +242,13 @@ export class PluginMarketService {
         }
       }
     }
+    const recheckAt = this.recheckStarted ? null : this.recheckAt;
     return {
       plugins,
       sources,
       ...(officialFreshness ? { freshness: officialFreshness, stale_ids: officialStaleIds ?? [] } : {}),
       refreshing: officialRefreshing,
+      ...(recheckAt !== null ? { recheck_at: recheckAt } : {}),
     };
   }
 
@@ -393,32 +413,16 @@ export class PluginMarketService {
     }
   }
 
-  /** Scoped names of installed registry packages. A partial plugin host contributes none. */
-  private async installedRegistryPackages(env: NodeJS.ProcessEnv): Promise<string[]> {
-    if (typeof this.plugins.managedState !== "function") return [];
-    try {
-      const state = await this.plugins.managedState();
-      const pluginDir = this.plugins.managedPluginDirectory(env);
-      const names = new Set<string>();
-      for (const [id, entry] of Object.entries(state.plugins as Record<string, PluginEntry>)) {
-        const directory = pluginDir ? installedPackageDirectory(pluginDir, id, entry) : null;
-        const manifest = directory ? readPackage(directory) : null;
-        for (const name of registryPackageNames(id, entry, manifest)) names.add(name);
-      }
-      return [...names];
-    } catch {
-      return [];
-    }
-  }
-
   /**
-   * Ask the registry again after startup. The first paint can still be the saved
-   * catalog; this round is what makes a newer published version show on an installed app.
+   * Ask the registry once after startup. The first paint can stay on the saved
+   * catalog. A newer published version shows after this round, on the same install path.
    */
   scheduleOfficialRecheck(env: NodeJS.ProcessEnv = process.env): void {
-    if (this.recheckTimer) return;
+    if (this.recheckTimer || this.recheckAt !== null) return;
+    this.recheckAt = Date.now() + MARKET_RECHECK_AFTER_START_MS;
     const timer = setTimeout(() => {
       this.recheckTimer = null;
+      if (this.recheckStarted) return;
       void this.catalog(true, env).catch((error: unknown) => {
         console.warn("regenic plugin market: scheduled update check failed", error);
       });
@@ -428,9 +432,10 @@ export class PluginMarketService {
   }
 
   stopBackground(): void {
-    if (!this.recheckTimer) return;
-    clearTimeout(this.recheckTimer);
+    if (this.recheckTimer) clearTimeout(this.recheckTimer);
     this.recheckTimer = null;
+    this.recheckAt = null;
+    this.recheckStarted = false;
   }
 
   /** Fetches remotes for directory sources so `behind` reflects what pull would bring in. */
@@ -935,18 +940,6 @@ function publisherOf(manifest: PackageJson): string {
   }
   const scope = manifest.name?.startsWith("@") ? manifest.name.slice(1).split("/")[0] : null;
   return scope ?? "";
-}
-
-function isScopedPackageName(name: string): boolean {
-  return SCOPED_PACKAGE_NAME.test(name);
-}
-
-/** Names the registry can be asked about. Dev links stay on their own checkout. */
-function registryPackageNames(id: string, entry: PluginEntry, manifest: PackageJson | null): string[] {
-  if (entry.uninstalled || entry.source?.mode === "link" || entry.source?.type === "env" || entry.source?.type === "builtin") {
-    return [];
-  }
-  return [id, ...(entry.aliases ?? []), manifest?.name ?? ""].filter(isScopedPackageName);
 }
 
 /**

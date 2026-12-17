@@ -42,10 +42,14 @@ export function catalogReloadWaits(refreshing: boolean | undefined): boolean {
 }
 
 /**
- * One registry check after the app is up. Editors do this so a version published
- * around startup still reaches the installed list, without blocking the first paint.
+ * How long the open page waits before rereading the catalog.
+ * The kernel chooses the time; this page does not start its own registry check.
+ * A past time rereads immediately. No time means the round already started or was not scheduled.
  */
-export const MARKET_RECHECK_AFTER_START_MS = 2 * 60 * 1000;
+export function catalogRecheckDelay(recheckAt: number | null | undefined, now: number): number | null {
+  if (typeof recheckAt !== "number" || !Number.isFinite(recheckAt)) return null;
+  return Math.max(0, recheckAt - now);
+}
 
 /** Package name, extension id, and previous names are one plugin. A missing alias list is not a different plugin. */
 export function sameMarketPlugin(
@@ -250,6 +254,20 @@ export function hasMarketUpdate(input: {
   const current = staged || input.installedVersion;
   if (compareMarketVersions(input.catalogVersion, current) > 0) return true;
   return (input.behind ?? 0) > 0 && staged.length === 0;
+}
+
+/** A linked checkout stays on that directory. Registry updates are for an installed copy. */
+export function marketUpdateVisible(input: {
+  source?: { type?: string; mode?: string } | null;
+  blocked?: string | null;
+  added: boolean;
+  catalogVersion: string;
+  installedVersion: string;
+  stagedVersion?: string | null;
+  behind?: number;
+}): boolean {
+  if (input.blocked || isDevLinked(input.source)) return false;
+  return hasMarketUpdate(input);
 }
 
 function compareMarketVersions(left: string, right: string): number {

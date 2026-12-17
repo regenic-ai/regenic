@@ -3,7 +3,7 @@ const { mkdtemp, mkdir, writeFile, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { PluginMarketService } = require("../dist/plugin-market.service.js");
+const { PluginMarketService, scheduledRecheckDue } = require("../dist/plugin-market.service.js");
 
 test("installed app state exposes only a recognized purpose from its active package", async () => {
   const root = await mkdtemp(join(tmpdir(), "regenic-installed-purpose-"));
@@ -68,4 +68,12 @@ test("installed app state keeps the package name and extension id for market upd
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("the startup registry round starts once, when a waiting read reaches its time", () => {
+  const at = 1_700_000_000_000;
+  assert.equal(scheduledRecheckDue({ recheckAt: at, started: false, now: at - 1 }), false);
+  assert.equal(scheduledRecheckDue({ recheckAt: at, started: false, now: at }), true);
+  assert.equal(scheduledRecheckDue({ recheckAt: at, started: true, now: at + 10 }), false);
+  assert.equal(scheduledRecheckDue({ recheckAt: null, started: false, now: at }), false);
 });
