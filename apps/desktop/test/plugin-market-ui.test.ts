@@ -81,6 +81,7 @@ describe("appPurpose", () => {
   it("uses the publisher-declared purpose without inspecting app copy", () => {
     assert.equal(appPurpose({ purpose: "chat" }), "chat");
     assert.equal(appPurpose({ purpose: "board" }), "board");
+    assert.equal(appPurpose({ purpose: "tasks" }), "tasks");
     assert.equal(appPurpose({}), "tools");
   });
 });

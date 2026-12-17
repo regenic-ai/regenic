@@ -1938,7 +1938,7 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
   for (const [id, entry] of Object.entries(entries)) {
     if (used.has(id) || rows.some((row) => row.id === id)) continue;
     const fallback = entry.name || id.replace(/^@[^/]+\//, "");
-    const purpose = appPurpose({});
+    const purpose = appPurpose(entry);
     rows.push({
       id,
       name: displayName(fallback, entry.names, locale),
