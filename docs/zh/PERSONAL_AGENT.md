@@ -559,7 +559,7 @@ sequenceDiagram
 
 ### 5.1 包与声明
 
-包名暂定 `@regenicapi/regenic-agent`，`kind: app`。目录里放 `regenic-extension.json`：
+包名是 `@regenic-ai/regenic-agent`，`kind: app`。目录里放 `regenic-extension.json`：
 
 ```json
 {
