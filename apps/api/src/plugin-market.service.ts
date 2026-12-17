@@ -41,13 +41,21 @@ const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
 /** One registry check after the kernel is up, so a release published around startup is visible. */
 const MARKET_RECHECK_AFTER_START_MS = 2 * 60 * 1000;
 
-/** True when the startup registry round is due and this process has not started it. */
+/** True when the startup registry round is due and has not yet returned a registry result. */
 export function scheduledRecheckDue(input: {
   recheckAt: number | null;
-  started: boolean;
+  done: boolean;
   now: number;
 }): boolean {
-  return input.recheckAt !== null && !input.started && input.now >= input.recheckAt;
+  return input.recheckAt !== null && !input.done && input.now >= input.recheckAt;
+}
+
+/**
+ * A forced read counts only when the registry answered.
+ * A seed or the previous cache leaves the check pending so the open page can read again.
+ */
+export function officialRecheckSettled(freshness: string | undefined): boolean {
+  return freshness === "live" || freshness === "mixed";
 }
 
 const GIT_TIMEOUT_MS = 20_000;
@@ -161,7 +169,7 @@ export class PluginMarketService {
   private readonly marketEntries = new Map<string, CatalogPlugin>();
   private recheckTimer: ReturnType<typeof setTimeout> | null = null;
   private recheckAt: number | null = null;
-  private recheckStarted = false;
+  private recheckDone = false;
   constructor(
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
@@ -176,16 +184,16 @@ export class PluginMarketService {
     freshness?: MarketFreshness;
     stale_ids?: string[];
     refreshing: boolean;
-    /** When the kernel will ask the registry again. Absent after that round has started. */
+    /** When the kernel will ask the registry again. Absent after that round returns a registry result. */
     recheck_at?: number;
   }> {
+    const marketOff = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() === "off";
     const due = scheduledRecheckDue({
       recheckAt: this.recheckAt,
-      started: this.recheckStarted,
+      done: this.recheckDone,
       now: Date.now(),
     });
     const force = refresh || (wait && due);
-    if (force) this.recheckStarted = true;
     const seen = new Set<string>();
     const plugins: MarketPlugin[] = [];
     const sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }> = [];
@@ -242,7 +250,10 @@ export class PluginMarketService {
         }
       }
     }
-    const recheckAt = this.recheckStarted ? null : this.recheckAt;
+    if (this.recheckAt !== null && !this.recheckDone && (marketOff || (force && officialRecheckSettled(officialFreshness)))) {
+      this.recheckDone = true;
+    }
+    const recheckAt = this.recheckDone ? null : this.recheckAt;
     return {
       plugins,
       sources,
@@ -422,7 +433,7 @@ export class PluginMarketService {
     this.recheckAt = Date.now() + MARKET_RECHECK_AFTER_START_MS;
     const timer = setTimeout(() => {
       this.recheckTimer = null;
-      if (this.recheckStarted) return;
+      if (this.recheckDone) return;
       void this.catalog(true, env).catch((error: unknown) => {
         console.warn("regenic plugin market: scheduled update check failed", error);
       });
@@ -435,7 +446,7 @@ export class PluginMarketService {
     if (this.recheckTimer) clearTimeout(this.recheckTimer);
     this.recheckTimer = null;
     this.recheckAt = null;
-    this.recheckStarted = false;
+    this.recheckDone = false;
   }
 
   /** Fetches remotes for directory sources so `behind` reflects what pull would bring in. */

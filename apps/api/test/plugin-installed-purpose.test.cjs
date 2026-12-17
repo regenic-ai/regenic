@@ -3,7 +3,7 @@ const { mkdtemp, mkdir, writeFile, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { PluginMarketService, scheduledRecheckDue } = require("../dist/plugin-market.service.js");
+const { PluginMarketService, scheduledRecheckDue, officialRecheckSettled } = require("../dist/plugin-market.service.js");
 
 test("installed app state exposes only a recognized purpose from its active package", async () => {
   const root = await mkdtemp(join(tmpdir(), "regenic-installed-purpose-"));
@@ -70,10 +70,15 @@ test("installed app state keeps the package name and extension id for market upd
   }
 });
 
-test("the startup registry round starts once, when a waiting read reaches its time", () => {
+test("the startup registry round stays due until the registry answers", () => {
   const at = 1_700_000_000_000;
-  assert.equal(scheduledRecheckDue({ recheckAt: at, started: false, now: at - 1 }), false);
-  assert.equal(scheduledRecheckDue({ recheckAt: at, started: false, now: at }), true);
-  assert.equal(scheduledRecheckDue({ recheckAt: at, started: true, now: at + 10 }), false);
-  assert.equal(scheduledRecheckDue({ recheckAt: null, started: false, now: at }), false);
+  assert.equal(scheduledRecheckDue({ recheckAt: at, done: false, now: at - 1 }), false);
+  assert.equal(scheduledRecheckDue({ recheckAt: at, done: false, now: at }), true);
+  assert.equal(scheduledRecheckDue({ recheckAt: at, done: true, now: at + 10 }), false);
+  assert.equal(scheduledRecheckDue({ recheckAt: null, done: false, now: at }), false);
+  assert.equal(officialRecheckSettled("live"), true);
+  assert.equal(officialRecheckSettled("mixed"), true);
+  assert.equal(officialRecheckSettled("cached"), false);
+  assert.equal(officialRecheckSettled("seed"), false);
+  assert.equal(officialRecheckSettled(undefined), false);
 });
