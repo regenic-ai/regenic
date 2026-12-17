@@ -108,9 +108,10 @@ export class PluginStateController {
     @Headers() headers: HeaderMap,
     @Headers("host") host?: string,
     @Query("refresh") refresh?: string,
+    @Query("wait") wait?: string,
   ) {
     proxied(this.plugins, headers, host);
-    return this.market.catalog(refresh === "1");
+    return this.market.catalog(refresh === "1", process.env, wait === "1");
   }
 
   @Get("plugins/manifest")
