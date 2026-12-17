@@ -39,6 +39,26 @@ export function localWorkspaceStartError(error: unknown): PersonalConnectorError
   );
 }
 
+const LOCAL_PROGRAM_START = /is not a function|is not defined/;
+
+/**
+ * The executor threw in this process before any session identity was saved.
+ * That is a local crash, not an unconfirmed remote start.
+ */
+export function localProgramStartError(error: unknown): PersonalConnectorError | undefined {
+  if (!(error instanceof TypeError) && !(error instanceof ReferenceError)) {
+    return undefined;
+  }
+  if (!LOCAL_PROGRAM_START.test(error.message)) {
+    return undefined;
+  }
+  return new PersonalConnectorError(
+    "executor_start_failed",
+    "This run did not start. The executor failed before opening a session.",
+    409,
+  );
+}
+
 export function isDiskFullError(error: unknown): boolean {
   if (isDiskFullCode(nodeErrorCode(error))) {
     return true;

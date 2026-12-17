@@ -54,7 +54,12 @@ import {
 import { resolveInboxBodies, resolveInboxBody } from "./inbox-body";
 import { forEachInboxSweepPage } from "./inbox-sweep-page";
 import { loadRememberedTaskStamps } from "./personal-task-stamp";
-import { isDiskFullError, localWorkspaceStartError, PersonalConnectorError } from "./personal-errors";
+import {
+  isDiskFullError,
+  localProgramStartError,
+  localWorkspaceStartError,
+  PersonalConnectorError,
+} from "./personal-errors";
 import { WORKSPACE_PAUSED_MESSAGE } from "./workspace-disk";
 import { PersonalWorkChannel } from "./personal-work-channel";
 import { PersonalWorkWait } from "./personal-work-wait";
@@ -1544,8 +1549,9 @@ function definiteLocalStartFailure(
     return error;
   }
   // The work folder is created before any executor identity is saved.
-  // A filesystem refusal there means the run never started.
-  return localWorkspaceStartError(error);
+  // A filesystem refusal there means the run never started. So does a
+  // programming error that fires before any session identity exists.
+  return localWorkspaceStartError(error) ?? localProgramStartError(error);
 }
 
 function failedRunCount(runs: WorkRun[]): number {

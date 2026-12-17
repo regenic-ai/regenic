@@ -411,6 +411,7 @@ export class PersonalWorkChannel {
     let liveBody: InboxBody = {};
     let visibleBody: InboxBody | undefined;
     let foundEnded = false;
+    let newerEdge: InboxItem[] = [];
 
     for (let page = 0; page < SYSOUT_SCAN_PAGES && !foundEnded; page += 1) {
       const items = await this.listSysoutPage(threadId, cursor);
@@ -427,30 +428,35 @@ export class PersonalWorkChannel {
           batch.push(row);
         }
       }
-      const bodies = await this.bodiesFor(batch);
-      for (const row of newest) {
-        if (!isThreadStatus(row)) {
-          if (row === visible) {
-            visibleBody = bodyOf(row, bodies);
-          }
-          continue;
-        }
-        const body = bodyOf(row, bodies);
+      const bodies = new Map(await this.bodiesFor(batch));
+      if (visible && visibleBody === undefined) {
+        visibleBody = bodyOf(visible, bodies);
+      }
+      let endedIndex = -1;
+      for (let i = 0; i < newest.length; i += 1) {
+        if (!isThreadStatus(newest[i])) continue;
+        const body = bodyOf(newest[i], bodies);
         if (!live) {
-          live = row;
+          live = newest[i];
           liveBody = body;
         }
-        scanRows.push({
-          status: true,
-          turn: body.surface?.turn,
-          activity: body.surface?.activity,
-          text: body.body_text,
-        });
         if (body.surface?.turn?.state === "ended") {
-          foundEnded = true;
+          endedIndex = i;
+          break;
         }
       }
-      if (foundEnded || items.length < INBOX_PAGE_MAX) {
+      if (endedIndex >= 0) {
+        await this.appendEndedFace(scanRows, newest, endedIndex, newerEdge, items, threadId, bodies);
+        foundEnded = true;
+        break;
+      }
+      for (const row of newest) {
+        if (!isThreadStatus(row)) continue;
+        const body = bodyOf(row, bodies);
+        scanRows.push(statusScan(body));
+      }
+      newerEdge = openEdge(newest);
+      if (items.length < INBOX_PAGE_MAX) {
         break;
       }
       cursor = olderThan(items);
@@ -475,6 +481,57 @@ export class PersonalWorkChannel {
         : null,
       scan,
     };
+  }
+
+  /**
+   * Status rows up through the turn/end, plus at most a few lines touching it.
+   * A line past another status belongs to another turn and is not loaded.
+   */
+  private async appendEndedFace(
+    scanRows: InboxTurnRow[],
+    newest: readonly InboxItem[],
+    endedIndex: number,
+    newerEdge: readonly InboxItem[],
+    items: readonly InboxItem[],
+    threadId: string,
+    bodies: Map<string, InboxBody>,
+  ): Promise<void> {
+    const endedBody = bodyOf(newest[endedIndex], bodies);
+    const wantSpeech = !endedBody.body_text?.trim();
+    const newer = wantSpeech ? cappedBeside(newest, endedIndex, -1) : [];
+    const older = wantSpeech ? cappedBeside(newest, endedIndex, 1) : [];
+    const fromPrior = wantSpeech && endedIndex === 0
+      ? newerEdge.slice(-BESIDE_CAP)
+      : [];
+    const fromNext = wantSpeech && endedIndex === newest.length - 1 && items.length >= INBOX_PAGE_MAX
+      ? await this.olderSpeech(threadId, items)
+      : [];
+    const extra = [...fromPrior, ...newer, ...older, ...fromNext].filter((row) => {
+      const hash = row.event.content_hash;
+      return hash !== undefined && hash !== "" && !bodies.has(hash);
+    });
+    if (extra.length > 0) {
+      for (const [hash, body] of await this.bodiesFor(extra)) bodies.set(hash, body);
+    }
+    for (const row of fromPrior) scanRows.push(speechScan(row, bodies));
+    for (let i = 0; i < endedIndex; i += 1) {
+      if (isThreadStatus(newest[i])) scanRows.push(statusScan(bodyOf(newest[i], bodies)));
+    }
+    for (const row of [...newer].reverse()) scanRows.push(speechScan(row, bodies));
+    scanRows.push(statusScan(endedBody));
+    for (const row of older) scanRows.push(speechScan(row, bodies));
+    for (const row of fromNext) scanRows.push(speechScan(row, bodies));
+  }
+
+  private async olderSpeech(threadId: string, items: readonly InboxItem[]): Promise<InboxItem[]> {
+    const cursor = olderThan(items);
+    if (!cursor) return [];
+    const speech: InboxItem[] = [];
+    for (const row of newestLiveRows(await this.listSysoutPage(threadId, cursor))) {
+      if (isThreadStatus(row) || speech.length >= BESIDE_CAP) break;
+      speech.push(row);
+    }
+    return speech;
   }
 
   /**
@@ -743,6 +800,48 @@ interface SysoutCursor {
 
 function isThreadStatus(row: InboxItem): boolean {
   return row.decision.reason_codes.includes("thread_status");
+}
+
+function statusScan(body: InboxBody): InboxTurnRow {
+  return {
+    status: true,
+    turn: body.surface?.turn,
+    activity: body.surface?.activity,
+    text: body.body_text,
+  };
+}
+
+function speechScan(row: InboxItem, bodies: Map<string, InboxBody>): InboxTurnRow {
+  const body = bodyOf(row, bodies);
+  return {
+    status: false,
+    turn: body.surface?.turn,
+    activity: body.surface?.activity,
+    text: body.body_text,
+    assistant: body.surface?.kind === "assistant",
+  };
+}
+
+const BESIDE_CAP = 4;
+
+/** Nearest non-status rows on one side, stopping at the next status. */
+function cappedBeside(rows: readonly InboxItem[], index: number, step: -1 | 1): InboxItem[] {
+  const beside: InboxItem[] = [];
+  for (let i = index + step; i >= 0 && i < rows.length && beside.length < BESIDE_CAP; i += step) {
+    if (isThreadStatus(rows[i])) break;
+    beside.push(rows[i]);
+  }
+  return beside;
+}
+
+/** Non-status rows at the old edge of a page. They are the newer side of the next page. */
+function openEdge(rows: readonly InboxItem[]): InboxItem[] {
+  const edge: InboxItem[] = [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    if (isThreadStatus(rows[i])) break;
+    edge.push(rows[i]);
+  }
+  return edge.reverse();
 }
 
 function newestLiveRows(items: readonly InboxItem[]): InboxItem[] {

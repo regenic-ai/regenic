@@ -17,16 +17,16 @@ function minute(index) {
   return new Date(Date.UTC(2026, 9, 20, 0, index)).toISOString();
 }
 
-function surface(turn, activity) {
+function surface(turn, activity, kind = "system") {
   return {
     role: "metadata",
     media_type: "application/vnd.regenic.surface+json",
     text: JSON.stringify({
       channel: "dsh",
-      kind: "system",
+      kind,
       direction: "inbound",
       ...(activity ? { activity } : {}),
-      turn,
+      ...(turn ? { turn } : {}),
     }),
   };
 }
@@ -124,5 +124,72 @@ describe("sysout reap reads", () => {
     assert.equal(transcript?.activity, "working");
     assert.equal(transcript?.turn?.state, "open");
     assert.ok(reads() < 10, `expected a handful of blob reads, got ${reads()}`);
+  });
+
+  it("keeps the assistant reply when turn/end itself is empty", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-sysout-say-"));
+    const authority = new SqliteAuthorityStore(join(root, "authority.db"));
+    const blobs = new FsBlobStore(join(root, "blobs"));
+    t.after(async () => {
+      authority.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    const say = "SAY\n最近两天合了 19 个 PR";
+    await new IngestionService(blobs, authority).ingest({
+      schema_version: INGEST_SCHEMA_VERSION,
+      connector_id: "dsh-session",
+      org_id: ORG,
+      delivery_id: "delivery-say",
+      received_at: minute(5),
+      records: [
+        record(1, {
+          content: [{ role: "body", media_type: "text/plain", text: "看下最近regenic做了哪些事" }],
+        }),
+        record(2, {
+          actor: { id: "assistant" },
+          content: [
+            { role: "body", media_type: "text/plain", text: say },
+            surface(undefined, undefined, "assistant"),
+          ],
+        }),
+        record(3, {
+          type: "thread_status",
+          content: [
+            { role: "body", media_type: "text/plain", text: "" },
+            surface({ state: "ended", ok: true, reason: "completed" }),
+          ],
+        }),
+        record(4, {
+          type: "thread_status",
+          content: [
+            { role: "body", media_type: "text/plain", text: "Still working." },
+            surface({ state: "open" }, "working"),
+          ],
+        }),
+        record(5, {
+          actor: { id: "assistant" },
+          content: [
+            { role: "body", media_type: "text/plain", text: "SAY\n更完整的回答" },
+            surface(undefined, undefined, "assistant"),
+          ],
+        }),
+      ],
+    });
+    const head = await authority.listInbox(ORG, {
+      thread_ids: ["dsh:session-a"],
+      siblings: true,
+      limit: 1,
+    });
+    const runtime = {
+      orgId: () => ORG,
+      requireHost: () => ({ get: (name) => ({ authority, blobs })[name] }),
+    };
+    const inspected = await new PersonalWorkChannel(runtime, {}).inspectSysout(head[0].event.thread_id);
+    assert.equal(inspected.scan.liveTurn, "open");
+    assert.equal(inspected.scan.liveActivity, "working");
+    assert.equal(inspected.scan.inboxEnded, true);
+    assert.equal(inspected.scan.endedSummary, say);
+    assert.equal(inspected.transcript?.activity, "working");
+    assert.equal(inspected.transcript?.text, undefined);
   });
 });

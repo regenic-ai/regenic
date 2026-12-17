@@ -16,7 +16,7 @@ import { PersonalRuntimeService } from "./personal-runtime.service";
 import type { PersonalWorkWait } from "./personal-work-wait";
 import { isWorkTickShutdown } from "./personal-work-support";
 import {
-  handleFromInboxEnd,
+  answerFromInboxEnd,
   isStaleWork,
   shouldForceReap,
   workAgeMs,
@@ -137,7 +137,9 @@ export class PersonalWorkSupervise {
     let handle = await executor.status(run, ctx);
     this.requireMatchingHandle(run, handle);
     const now = Date.now();
-    if (item.status !== "skipped" && isStaleWork(item.created_at, now, workReapStaleMs()) && handle.status === "running") {
+    // App chains reuse one work item for every question. Age the attempt, not the chain,
+    // or a new question is reaped as soon as the first turn/end lands.
+    if (item.status !== "skipped" && isStaleWork(run.created_at, now, workReapStaleMs()) && handle.status === "running") {
       handle = await this.reapIfInboxEnded(item, run, handle, executor, ctx, now);
     }
     await this.applyFreshHandle(item, recipe, run, handle);
@@ -302,7 +304,7 @@ export class PersonalWorkSupervise {
     if (latest.status !== "running") {
       return latest;
     }
-    return handleFromInboxEnd(run, scan, transcript);
+    return answerFromInboxEnd(run, scan, transcript) ?? handle;
   }
 
   private requireMatchingHandle(run: WorkRun, handle: ExecutorRunHandle): void {

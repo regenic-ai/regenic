@@ -2408,6 +2408,45 @@ describe("durable executor start", () => {
     assert.equal(f.calls.stdin, 0);
   });
 
+  it("fails a start that crashes before opening a session and releases the chain", async (t) => {
+    const f = await fixture(t);
+    f.setExecutor({
+      executor_type: "session",
+      capabilities: () => ({ start: true }),
+      catalog: () => ({ executor_type: "session", label: { literal: "S" }, fields: [] }),
+      async start() {
+        throw new TypeError("(0 , connector_contract_1.appendAttributeChangeEvidence) is not a function");
+      },
+    });
+    await assert.rejects(
+      f.dispatch().startItem(f.item, f.recipe, "evidence", "manual"),
+      (error) => {
+        assert.equal(error.code, "executor_start_failed");
+        assert.equal(error.httpStatus, 409);
+        assert.match(error.message, /did not start/);
+        assert.doesNotMatch(error.message, /could not be confirmed/);
+        return true;
+      },
+    );
+    const run = (await f.ports.authority.listWorkRuns(ORG, f.item.id))[0];
+    assert.equal(run.status, "failed");
+    assert.equal(run.start_state, undefined);
+    assert.equal(run.external_run_id, undefined);
+    assert.equal(run.agent_thread_id, undefined);
+    assert.match(run.result.summary, /did not start/);
+    assert.equal(await f.ports.authority.getActiveWorkRun(ORG, f.item.id), null);
+    assert.equal(f.calls.spawn, 0);
+    f.setExecutor(createSessionTaskExecutor({ executor_type: "session", source: "dsh" }));
+    const again = await f.dispatch().startItem(
+      await f.ports.authority.getWorkItem(ORG, f.item.id),
+      f.recipe,
+      "evidence",
+      "manual",
+    );
+    assert.match(again.external_run_id, /^dsh:session-/);
+    assert.equal((await f.ports.authority.getActiveWorkRun(ORG, f.item.id)).id, again.id);
+  });
+
   it("fails a start that cannot create its work folder and releases the slot", async (t) => {
     const f = await fixture(t);
     f.hooks.spawn = async () => {
