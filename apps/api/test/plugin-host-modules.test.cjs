@@ -3,7 +3,12 @@ const { mkdirSync, mkdtempSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { describe, it } = require("node:test");
-const { shareHostModules } = require("../dist/plugin-host-modules");
+const {
+  hostRangeSatisfied,
+  kernelHostVersions,
+  shareHostModules,
+  unmetHostRange,
+} = require("../dist/plugin-host-modules");
 
 const kernelContract = require("@regenic/connector-contract");
 
@@ -39,11 +44,50 @@ describe("host modules lent to installed plugins", () => {
     assert.ok(error instanceof kernelContract.ChannelDriverError);
   });
 
-  it("a plugin that ships its own copy as a dependency keeps it", () => {
+  it("a plugin that still bundles the contract gets the kernel copy", () => {
     const root = mkdtempSync(join(tmpdir(), "regenic-host-"));
-    const dir = plugin(root, "own-plugin", { dependencies: { "@regenic/connector-contract": "^0.3.0" } }, true);
+    const dir = plugin(root, "bundled-plugin", {
+      dependencies: { "@regenic/connector-contract": ">=0.3.0" },
+      bundleDependencies: ["@regenic/connector-contract"],
+    }, true);
     shareHostModules(root);
-    assert.equal(require(dir).own, true);
+    const loaded = require(dir);
+    assert.equal(loaded.ChannelDriverError, kernelContract.ChannelDriverError);
+    assert.equal(loaded.own, undefined);
+    const error = new loaded.ChannelDriverError("invalid_config", "bad");
+    assert.ok(error instanceof kernelContract.ChannelDriverError);
+  });
+
+  it("reads host module versions from the package that owns the entry", () => {
+    const versions = kernelHostVersions();
+    assert.match(versions["@regenic/connector-contract"], /^\d+\.\d+\.\d+$/);
+    assert.match(versions["@regenic/plugin-host"], /^\d+\.\d+\.\d+$/);
+  });
+
+  it("rejects a host range the kernel version does not satisfy", () => {
+    assert.equal(hostRangeSatisfied("0.3.1", ">=0.3.1"), true);
+    assert.equal(hostRangeSatisfied("0.3.0", ">=0.3.1"), false);
+    assert.equal(hostRangeSatisfied("0.3.1", "^0.3.0"), true);
+    assert.equal(hostRangeSatisfied("0.4.0", "^0.3.0"), false);
+    assert.equal(hostRangeSatisfied("0.3.1", "workspace:*"), true);
+    assert.equal(unmetHostRange(undefined, { "@regenic/connector-contract": "0.3.1" }), undefined);
+    assert.equal(
+      unmetHostRange(
+        { peerDependencies: { "@regenic/connector-contract": ">=0.3.1" } },
+        { "@regenic/connector-contract": "0.3.1", "@regenic/plugin-host": "0.1.0" },
+      ),
+      undefined,
+    );
+    assert.match(
+      unmetHostRange(
+        {
+          peerDependencies: { "@regenic/connector-contract": ">=0.4.0" },
+          dependencies: { "@regenic/connector-contract": ">=0.3.0" },
+        },
+        { "@regenic/connector-contract": "0.3.1", "@regenic/plugin-host": "0.1.0" },
+      ) ?? "",
+      /@regenic\/connector-contract@0\.3\.1 does not satisfy >=0\.4\.0/,
+    );
   });
 
   it("code outside the plugin directory resolves normally", () => {

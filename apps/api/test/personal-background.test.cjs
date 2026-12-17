@@ -45,6 +45,7 @@ function fakeApp() {
             started.push(`mount:${name}`);
             return Promise.resolve();
           },
+          scheduleOfficialRecheck() {},
         };
         services.set(name, service);
       }

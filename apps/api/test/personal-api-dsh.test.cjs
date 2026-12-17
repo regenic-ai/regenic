@@ -497,6 +497,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       },
     };
     inbox.work = {
+      runsOwningPrompt: async () => [],
       afterPrompt: async (_threadId, answer, runId) => {
         if (!answer) throw new Error("source answer resumed the run");
         routed.push([runId, answer.answers[0].id]);

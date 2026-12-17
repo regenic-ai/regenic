@@ -17,7 +17,7 @@ import {
   configureLegacyConnectorResolution,
 } from "@regenic/connector-host";
 import { managedLoadPathsSync } from "@regenic/plugin-manager";
-import { shareHostModules } from "./plugin-host-modules";
+import { kernelHostVersions, shareHostModules, unmetHostRange } from "./plugin-host-modules";
 import { resolvePluginDirectory } from "./plugin-directory";
 
 const nodeRequire = createRequire(__filename);
@@ -50,6 +50,8 @@ interface PluginPackage {
   version?: string;
   dir: string;
   manifest?: RegenicPluginManifest;
+  peerDependencies?: Record<string, string>;
+  dependencies?: Record<string, string>;
 }
 
 interface PluginContributes {
@@ -719,6 +721,8 @@ function readPluginPackage(spec: string): PluginPackage | undefined {
         const pkg = nodeRequire(candidate) as {
           name?: string;
           version?: string;
+          peerDependencies?: Record<string, string>;
+          dependencies?: Record<string, string>;
           regenic?: RegenicPluginManifest;
         };
         return {
@@ -726,6 +730,8 @@ function readPluginPackage(spec: string): PluginPackage | undefined {
           version: pkg.version,
           dir,
           manifest: pkg.regenic,
+          peerDependencies: pkg.peerDependencies,
+          dependencies: pkg.dependencies,
         };
       }
       const parent = path.dirname(dir);
@@ -801,6 +807,19 @@ function loadPlugin(
   const engine = meta?.manifest?.engines?.regenic?.trim();
   if (engine && engine !== CONNECTOR_PROTOCOL) {
     const message = `regenic extra connector: ${spec} needs engines.regenic ${CONNECTOR_PROTOCOL}, got ${engine}`;
+    recordInventory(spec, meta, options.origin, {
+      status: "skipped",
+      error: message,
+    });
+    if (options.required) {
+      throw new Error(message);
+    }
+    console.warn(message);
+    return { drivers: [], executors: [] };
+  }
+  const unmet = unmetHostRange(meta, kernelHostVersions());
+  if (unmet) {
+    const message = `regenic extra connector: ${spec} ${unmet}`;
     recordInventory(spec, meta, options.origin, {
       status: "skipped",
       error: message,

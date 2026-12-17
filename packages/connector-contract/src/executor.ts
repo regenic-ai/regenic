@@ -764,32 +764,61 @@ export async function stageConversationWorkspace(
 }
 
 /**
+ * Plugin policy for {@link prepareLocalAgentStart}. Omit it and the helper
+ * asks the context whether this session can call the context tools, then
+ * attaches those tools on spawn. A plugin that connects the tools itself
+ * passes `self_serve` and does not get a second MCP attachment.
+ */
+export interface LocalAgentStartOptions {
+  /** When false, keep `input.evidence_text` and do not stage a workspace. */
+  local?: boolean;
+  /**
+   * The plugin already decided whether the agent reads context itself.
+   * `true` stages only the task. It does not attach MCP on spawn.
+   */
+  self_serve?: boolean;
+  /** Identifiers written into the self-serve task file, such as `run_id`. */
+  self_serve_fields?: WorkSelfServe;
+}
+
+/**
  * Stages the workspace for a local agent spawned through spawnSysout. When the
  * agent can call the context tools itself, only the task is staged and the
  * tools ride along on the spawn; otherwise the chat is pushed as files.
+ * Column-change evidence is applied here, after a workspace replaces the
+ * original evidence. Executors pass policy; they do not format that evidence.
  */
 export async function prepareLocalAgentStart(
   input: ExecutorStartInput,
   ctx: ExecutorContext,
+  options?: LocalAgentStartOptions,
 ): Promise<{
   spawn: { cwd?: string; mcp_servers?: Record<string, WorkMcpServer> };
   evidence_text: string;
   self_serve: boolean;
 }> {
   const conversation = input.conversation;
-  const access = conversation?.access;
-  const selfServe = Boolean(
-    access &&
-      conversation?.task &&
-      ctx.writeWorkFiles &&
-      (await ctx.sysoutSupportsMcp?.().catch(() => false)),
-  );
-  const staged = await stageConversationWorkspace(
-    ctx,
-    conversation,
-    input.work_item.id,
-    selfServe ? { self_serve: {} } : undefined,
-  );
+  const local = options?.local !== false;
+  const access = local ? conversation?.access : undefined;
+  const canStage = Boolean(local && access && conversation?.task && ctx.writeWorkFiles);
+  let selfServe = false;
+  let attachMcp = false;
+  if (canStage) {
+    if (options?.self_serve === undefined) {
+      selfServe = (await ctx.sysoutSupportsMcp?.().catch(() => false)) === true;
+      attachMcp = selfServe;
+    } else {
+      selfServe = options.self_serve;
+    }
+  }
+  const staged = local
+    ? await stageConversationWorkspace(
+        ctx,
+        conversation,
+        input.work_item.id,
+        selfServe ? { self_serve: options?.self_serve_fields ?? {} } : undefined,
+      )
+    : undefined;
   const evidence_text = appendAttributeChangeEvidence(
     staged?.cwd
       ? formatWorkEvidence({
@@ -807,7 +836,7 @@ export async function prepareLocalAgentStart(
   return {
     spawn: {
       ...(staged?.cwd ? { cwd: staged.cwd } : {}),
-      ...(selfServe && staged?.cwd && access
+      ...(attachMcp && staged?.cwd && access
         ? { mcp_servers: workContextMcpServers(access) }
         : {}),
     },

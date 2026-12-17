@@ -203,6 +203,40 @@ describe("prepareLocalAgentStart", () => {
     assert.match(prepared.evidence_text, /status: open/);
   });
 
+  it("lets a plugin stage its own self-serve task without attaching spawn MCP", async () => {
+    const c = ctx({ sysoutSupportsMcp: async () => true });
+    const prepared = await prepareLocalAgentStart(startInput(conversation), c.value, {
+      self_serve: true,
+      self_serve_fields: { run_id: "run-now" },
+    });
+    assert.equal(prepared.self_serve, true);
+    assert.equal(prepared.spawn.mcp_servers, undefined);
+    assert.equal(prepared.spawn.cwd, "/tmp/work");
+    assert.match(c.written[0][WORK_AGENTS_FILENAME], /Pass run_id "run-now"/);
+    assert.equal(c.written[0][WORK_AGENTS_FILENAME].includes("A: earlier"), false);
+  });
+
+  it("keeps the original evidence when the plugin disallows a local workspace", async () => {
+    const c = ctx({
+      writeWorkFiles: async () => {
+        throw new Error("staged");
+      },
+    });
+    const prepared = await prepareLocalAgentStart({
+      ...startInput(conversation),
+      attribute_change: {
+        event_id: "evt-1",
+        ordinal: 2,
+        changed_keys: ["status"],
+        before: null,
+        after: { status: "open" },
+      },
+    }, c.value, { local: false });
+    assert.equal(prepared.evidence_text, "INLINE");
+    assert.equal(prepared.spawn.cwd, undefined);
+    assert.equal(prepared.self_serve, false);
+  });
+
   it("falls back to pushing the chat without MCP support", async () => {
     const c = ctx();
     const prepared = await prepareLocalAgentStart(startInput(conversation), c.value);

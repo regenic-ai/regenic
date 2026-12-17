@@ -150,7 +150,7 @@ async function fixture(t, maxConcurrent, { initialStatus = "open", withTrigger =
   const dispatch = (supervisor = supervise()) => new PersonalWorkDispatch(
     runtime, channel, supervisor, { attach: () => { calls.attach += 1; } },
   );
-  const service = (events = { workUpdated() {} }, inbox = { touchInboxDigest() {} }) => new PersonalWorkService(
+  const service = (events = { workUpdated() {}, runUpdated() {} }, inbox = { touchInboxDigest() {} }) => new PersonalWorkService(
     runtime, {}, { ensureMounted: async () => {} }, inbox, {}, events,
   );
   return {

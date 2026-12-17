@@ -162,12 +162,17 @@ export class PersonalExecutorService {
       if (!executor) {
         continue;
       }
+      const entry = resolveExecutorCatalog(
+        executor.catalog(),
+        executor.locales?.() ?? [],
+        locale,
+      );
+      const installDescription = projected
+        ? literalCatalogDescription(projected)
+        : undefined;
       entries.push({
-        ...resolveExecutorCatalog(
-          executor.catalog(),
-          executor.locales?.() ?? [],
-          locale,
-        ),
+        ...entry,
+        ...(installDescription ? { description: installDescription } : {}),
         capabilities: this.projectedCapabilities(row, installations, executor),
       });
     }
@@ -1053,6 +1058,16 @@ function declaredHttpPlugin(
     resume: unavailable,
     status: unavailable,
   };
+}
+
+/** Install records store their catalog sentence as a literal, not a copy key. */
+function literalCatalogDescription(executor: TaskExecutor): string | undefined {
+  const description = executor.catalog().description;
+  if (!description || typeof description !== "object" || !("literal" in description)) {
+    return undefined;
+  }
+  const text = description.literal.replace(/\s+/g, " ").trim();
+  return text || undefined;
 }
 
 function manifestDescription(installation: ConnectorInstallation): string | undefined {
