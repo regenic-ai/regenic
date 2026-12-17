@@ -35,11 +35,16 @@ import {
   directSetupType,
   fixKind,
   friendlyActionError,
-  hasMarketUpdate,
+  marketUpdateVisible,
+  installedMarketDescription,
   isAdded,
   isDevLinked,
   latestReleaseSummary,
   localizedAppList,
+  catalogRecheckDelay,
+  nextCatalogRecheckWait,
+  CATALOG_RECHECK_RETRY_MS,
+  sameMarketPlugin,
   CatalogLoad,
   catalogReloadWaits,
   marketListNotice,
@@ -208,10 +213,10 @@ export function PluginsPage({
   const canApplyAutomatically = state?.apply_capability?.mode === "automatic";
   const applyStatusKey = pluginApplyStatusKey(state?.apply_capability?.mode);
 
-  const reload = useCallback(async (refresh = false) => {
+  const reload = useCallback(async (refresh = false, wait = false) => {
     const epoch = catalogLoad.current.begin();
     const [nextCatalog, nextState] = await Promise.all([
-      fetchPluginCatalog(refresh),
+      fetchPluginCatalog(refresh, wait),
       fetchPluginState(),
     ]);
     if (!catalogLoad.current.isCurrent(epoch)) return nextCatalog;
@@ -255,6 +260,30 @@ export function PluginsPage({
       catalogLoad.current.retire();
     };
   }, [reload, t]);
+
+  useEffect(() => {
+    const delay = catalogRecheckDelay(catalog.recheck_at, Date.now());
+    if (delay === null) return;
+    let cancelled = false;
+    let timer = 0;
+    const arm = (waitMs: number) => {
+      timer = window.setTimeout(() => {
+        void reload(false, true).then((next) => {
+          if (cancelled) return;
+          const again = nextCatalogRecheckWait(next?.recheck_at, Date.now());
+          if (again === null) return;
+          arm(again);
+        }).catch(() => {
+          if (!cancelled) arm(CATALOG_RECHECK_RETRY_MS);
+        });
+      }, waitMs);
+    };
+    arm(delay);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [catalog.recheck_at, reload]);
 
   useEffect(() => {
     if (!menuId) return;
@@ -1866,16 +1895,11 @@ function displayName(
   return names?.[language]?.trim() || names?.en?.trim() || name;
 }
 
-function pluginKeys(id: string, aliases: string[] = []): string[] {
-  return [...new Set([id, ...aliases].map((item) => item.trim()).filter(Boolean))];
-}
-
 function samePlugin(
-  left: { id: string; aliases?: string[] },
-  right: { id: string; aliases?: string[] },
+  left: { id: string; aliases?: readonly string[] | null },
+  right: { id: string; aliases?: readonly string[] | null },
 ): boolean {
-  const keys = new Set(pluginKeys(left.id, left.aliases));
-  return pluginKeys(right.id, right.aliases).some((key) => keys.has(key));
+  return sameMarketPlugin(left, right);
 }
 
 function matchingAppPage(
@@ -1910,7 +1934,8 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
     return {
       id: plugin.id,
       name: displayName(plugin.name, plugin.names ?? entry?.names, locale),
-      description: localizedAppText(plugin.summaries, locale, plugin.description),
+      description: localizedAppText(plugin.summaries, locale, plugin.description)
+        || installedMarketDescription(entry, locale),
       publisher: plugin.publisher,
       official: plugin.official,
       kind: plugin.kind,
@@ -1921,7 +1946,9 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
       catalog: plugin,
       entry,
       added,
-      hasUpdate: !plugin.install_blocked && hasMarketUpdate({
+      hasUpdate: marketUpdateVisible({
+        source: entry?.source,
+        blocked: plugin.install_blocked,
         added,
         catalogVersion: plugin.version,
         installedVersion: entry?.version ?? "",
@@ -1942,7 +1969,7 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
     rows.push({
       id,
       name: displayName(fallback, entry.names, locale),
-      description: "",
+      description: installedMarketDescription(entry, locale),
       publisher: id.startsWith("@") ? id.slice(1).split("/")[0] ?? "" : "",
       official: false,
       kind: entry.kind,

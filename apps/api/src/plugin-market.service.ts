@@ -38,6 +38,25 @@ import { PersonalPluginService } from "./personal-plugin.service";
 import { marketInstallRegistry, parseRegistries, readUserNpmrc, stagePluginPackage } from "./plugin-npm";
 
 const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
+/** One registry check after the kernel is up, so a release published around startup is visible. */
+const MARKET_RECHECK_AFTER_START_MS = 2 * 60 * 1000;
+
+/** True when the startup registry round is due and has not yet returned a registry result. */
+export function scheduledRecheckDue(input: {
+  recheckAt: number | null;
+  done: boolean;
+  now: number;
+}): boolean {
+  return input.recheckAt !== null && !input.done && input.now >= input.recheckAt;
+}
+
+/**
+ * A forced read counts only when the registry answered.
+ * A seed or the previous cache leaves the check pending so the open page can read again.
+ */
+export function officialRecheckSettled(freshness: string | undefined): boolean {
+  return freshness === "live" || freshness === "mixed";
+}
 
 const GIT_TIMEOUT_MS = 20_000;
 const BUILD_TIMEOUT_MS = 180_000;
@@ -133,6 +152,8 @@ interface PackageJson {
     dataUse?: Record<string, string>;
     releaseSummaries?: Record<string, string>;
     purpose?: "chat" | "tasks" | "board" | "tools";
+    legacyIds?: string[];
+    legacy_ids?: string[];
     connectionMode?: "none" | "any" | "all";
     primaryConnectorType?: string;
     categories?: string[];
@@ -146,6 +167,9 @@ export class PluginMarketService {
   private readonly restartNeeded = new Set<string>();
   private readonly history = new Map<string, { at: number; changes: MarketChange[]; behind: number }>();
   private readonly marketEntries = new Map<string, CatalogPlugin>();
+  private recheckTimer: ReturnType<typeof setTimeout> | null = null;
+  private recheckAt: number | null = null;
+  private recheckDone = false;
   constructor(
     @Inject(PersonalPluginService)
     private readonly plugins: PersonalPluginService,
@@ -160,7 +184,16 @@ export class PluginMarketService {
     freshness?: MarketFreshness;
     stale_ids?: string[];
     refreshing: boolean;
+    /** When the kernel will ask the registry again. Absent after that round returns a registry result. */
+    recheck_at?: number;
   }> {
+    const marketOff = env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() === "off";
+    const due = scheduledRecheckDue({
+      recheckAt: this.recheckAt,
+      done: this.recheckDone,
+      now: Date.now(),
+    });
+    const force = refresh || (wait && due);
     const seen = new Set<string>();
     const plugins: MarketPlugin[] = [];
     const sources: Array<{ type: MarketSourceType; label: string; path?: string; error?: string; freshness?: MarketFreshness }> = [];
@@ -177,7 +210,7 @@ export class PluginMarketService {
     let officialRefreshing = false;
     if (env.REGENIC_CONNECTOR_MARKET_INDEX_URL?.trim().toLowerCase() !== "off") {
       try {
-        const read = await this.npmMarket.readIndexDocument(refresh, env, fetch, wait);
+        const read = await this.npmMarket.readIndexDocument(force, env, fetch, wait);
         const document = read.document;
         officialFreshness = read.freshness;
         officialStaleIds = read.staleIds;
@@ -217,11 +250,16 @@ export class PluginMarketService {
         }
       }
     }
+    if (this.recheckAt !== null && !this.recheckDone && (marketOff || (force && officialRecheckSettled(officialFreshness)))) {
+      this.recheckDone = true;
+    }
+    const recheckAt = this.recheckDone ? null : this.recheckAt;
     return {
       plugins,
       sources,
       ...(officialFreshness ? { freshness: officialFreshness, stale_ids: officialStaleIds ?? [] } : {}),
       refreshing: officialRefreshing,
+      ...(recheckAt !== null ? { recheck_at: recheckAt } : {}),
     };
   }
 
@@ -234,11 +272,17 @@ export class PluginMarketService {
       const manifest = directory ? readPackage(directory) : null;
       const shown = packageTitle(manifest);
       const purpose = manifest?.regenic?.purpose;
+      const presentation = packagePresentation(manifest);
+      const description = manifest?.description?.trim() ?? "";
+      const aliases = publishedAliases(id, entry.aliases, manifest, directory ? readExtensionId(directory) : "");
       plugins[id] = {
         ...entry,
-        runtime: this.plugins.runtime(id, (entry as PluginEntry).aliases),
+        ...(aliases ? { aliases } : {}),
+        runtime: this.plugins.runtime(id, aliases ?? (entry as PluginEntry).aliases),
         ...(shown?.name ? { name: shown.name } : {}),
         ...(shown?.names ? { names: shown.names } : {}),
+        ...(description ? { description } : {}),
+        ...presentation,
         ...(["chat", "tasks", "board", "tools"].includes(purpose ?? "") ? { purpose } : {}),
       };
     }
@@ -378,6 +422,31 @@ export class PluginMarketService {
     } finally {
       await rm(path.dirname(staged.directory), { recursive: true, force: true });
     }
+  }
+
+  /**
+   * Ask the registry once after startup. The first paint can stay on the saved
+   * catalog. A newer published version shows after this round, on the same install path.
+   */
+  scheduleOfficialRecheck(env: NodeJS.ProcessEnv = process.env): void {
+    if (this.recheckTimer || this.recheckAt !== null) return;
+    this.recheckAt = Date.now() + MARKET_RECHECK_AFTER_START_MS;
+    const timer = setTimeout(() => {
+      this.recheckTimer = null;
+      if (this.recheckDone) return;
+      void this.catalog(true, env).catch((error: unknown) => {
+        console.warn("regenic plugin market: scheduled update check failed", error);
+      });
+    }, MARKET_RECHECK_AFTER_START_MS);
+    timer.unref?.();
+    this.recheckTimer = timer;
+  }
+
+  stopBackground(): void {
+    if (this.recheckTimer) clearTimeout(this.recheckTimer);
+    this.recheckTimer = null;
+    this.recheckAt = null;
+    this.recheckDone = false;
   }
 
   /** Fetches remotes for directory sources so `behind` reflects what pull would bring in. */
@@ -882,6 +951,34 @@ function publisherOf(manifest: PackageJson): string {
   }
   const scope = manifest.name?.startsWith("@") ? manifest.name.slice(1).split("/")[0] : null;
   return scope ?? "";
+}
+
+/**
+ * Previous names plus the name in the package now on disk. The state key can
+ * still be the extension id from an earlier install.
+ */
+function publishedAliases(
+  id: string,
+  current: string[] | undefined,
+  manifest: PackageJson | null,
+  extensionId: string,
+): string[] | undefined {
+  const names = new Set((current ?? []).filter((name) => name && name !== id));
+  if (manifest?.name && manifest.name !== id) names.add(manifest.name);
+  for (const legacy of [...(manifest?.regenic?.legacyIds ?? []), ...(manifest?.regenic?.legacy_ids ?? [])]) {
+    if (typeof legacy === "string" && legacy.trim() && legacy.trim() !== id) names.add(legacy.trim());
+  }
+  if (extensionId && extensionId !== id) names.add(extensionId);
+  return names.size > 0 ? [...names] : current;
+}
+
+function readExtensionId(directory: string): string {
+  try {
+    const parsed = JSON.parse(readFileSync(path.join(directory, "regenic-extension.json"), "utf8")) as { id?: unknown };
+    return typeof parsed.id === "string" ? parsed.id.trim() : "";
+  } catch {
+    return "";
+  }
 }
 
 function packageTitle(manifest: PackageJson | null): { name?: string; names?: Record<string, string> } {

@@ -41,6 +41,51 @@ export function catalogReloadWaits(refreshing: boolean | undefined): boolean {
   return refreshing === true;
 }
 
+/** Pause before another read when the kernel round is still pending or the last read failed. */
+export const CATALOG_RECHECK_RETRY_MS = 15_000;
+
+/**
+ * How long the open page waits before rereading the catalog.
+ * The kernel chooses the time; this page does not start its own registry check.
+ * A past time is zero so the first read can run immediately. No time means the round already started.
+ */
+export function catalogRecheckDelay(recheckAt: number | null | undefined, now: number): number | null {
+  if (typeof recheckAt !== "number" || !Number.isFinite(recheckAt)) return null;
+  return Math.max(0, recheckAt - now);
+}
+
+/** Follow-up wait. A time still in the future is that remainder; a time already passed waits out the retry pause. */
+export function nextCatalogRecheckWait(
+  recheckAt: number | null | undefined,
+  now: number,
+  retryMs = CATALOG_RECHECK_RETRY_MS,
+): number | null {
+  const delay = catalogRecheckDelay(recheckAt, now);
+  if (delay === null) return null;
+  return delay > 0 ? delay : retryMs;
+}
+
+/** Package name, extension id, and previous names are one plugin. A missing alias list is not a different plugin. */
+export function sameMarketPlugin(
+  left: { id: string; aliases?: readonly string[] | null },
+  right: { id: string; aliases?: readonly string[] | null },
+): boolean {
+  const keys = new Set(marketIdentityKeys(left));
+  return marketIdentityKeys(right).some((key) => keys.has(key));
+}
+
+function marketIdentityKeys(input: { id: string; aliases?: readonly string[] | null }): string[] {
+  return [...new Set([input.id, ...(input.aliases ?? [])].map((item) => item.trim()).filter(Boolean))];
+}
+
+/** Copy that belongs to the installed package when the market row did not attach. */
+export function installedMarketDescription(
+  entry: { summaries?: Record<string, string>; description?: string } | null | undefined,
+  locale: string,
+): string {
+  return localizedAppText(entry?.summaries, locale, entry?.description ?? "");
+}
+
 /** Whole-list fallback, one stale app, or no list at all. A refresh still in flight is not a failure. */
 export function marketListNotice(
   freshness?: string,
@@ -223,6 +268,28 @@ export function hasMarketUpdate(input: {
   const current = staged || input.installedVersion;
   if (compareMarketVersions(input.catalogVersion, current) > 0) return true;
   return (input.behind ?? 0) > 0 && staged.length === 0;
+}
+
+/**
+ * A local checkout does not take a registry version.
+ * Commits published on that checkout still show as an update.
+ */
+export function marketUpdateVisible(input: {
+  source?: { type?: string; mode?: string } | null;
+  blocked?: string | null;
+  added: boolean;
+  catalogVersion: string;
+  installedVersion: string;
+  stagedVersion?: string | null;
+  behind?: number;
+}): boolean {
+  if (input.blocked) return false;
+  if (isDevLinked(input.source)) {
+    if (!input.added) return false;
+    const staged = input.stagedVersion?.trim() ?? "";
+    return (input.behind ?? 0) > 0 && staged.length === 0;
+  }
+  return hasMarketUpdate(input);
 }
 
 function compareMarketVersions(left: string, right: string): number {
