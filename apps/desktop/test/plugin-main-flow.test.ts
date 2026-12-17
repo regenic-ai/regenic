@@ -9,14 +9,11 @@ import {
   kernelRestartRequired,
   managedAppDirectoriesSync,
 } from "@regenic/plugin-manager";
-import { execFile } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import {
   extensionPageUrl,
   installExtensionHost,
   listExtensions,
   noteKernelReady,
-  openExtensionPage,
   stopExtensionHost,
   syncManagedExtensions,
 } from "../src/main/extension-host.ts";
@@ -67,15 +64,6 @@ async function insightsPackage(root: string): Promise<string> {
 
 async function listenKernel(): Promise<{ origin: string; close: () => Promise<void> }> {
   const server = createServer((request, response) => {
-    if (request.method === "GET" && request.url === "/v1/me/executors") {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify([{
-        id: "inst-a",
-        label: "DSH",
-        capabilities: { interactive: true, prompts: true },
-      }]));
-      return;
-    }
     if (request.method === "PUT" && request.url?.startsWith("/v1/me/extensions/")) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end("{}");
@@ -353,56 +341,4 @@ describe("plugin main flows", () => {
     }
   });
 
-  it("安装个人代理后，侧栏能打开主聊天", async () => {
-    const root = fileURLToPath(new URL("../../..", import.meta.url));
-    await new Promise<void>((resolve, reject) => {
-      execFile("pnpm", ["--filter", "@regenicapi/regenic-agent", "build"], { cwd: root }, (error, stdout, stderr) => {
-        if (error) reject(new Error(stderr || stdout || error.message));
-        else resolve();
-      });
-    });
-    const work = await mkdtemp(join(tmpdir(), "regenic-flow-agent-"));
-    const pluginDir = join(work, "plugins");
-    const dataRoot = join(work, "data");
-    await mkdir(pluginDir);
-    await mkdir(dataRoot);
-    const system = new PluginSystem({
-      pluginDir,
-      dataRoot,
-      databasePath: join(work, "versions.sqlite"),
-    });
-    const kernel = await listenKernel();
-    try {
-      const entry = await system.installFromDirectory(join(root, "packages/regenic-agent"), "copy");
-      assert.equal(entry.kind, "app");
-      assert.equal(kernelRestartRequired(entry), false);
-      installExtensionHost({
-        getWindow: () => null,
-        getOrigin: () => kernel.origin,
-        getPersonalKey: () => "test-key",
-        getDataRoot: () => dataRoot,
-        getPluginDir: () => pluginDir,
-        getLocale: () => "zh",
-        nodeBinary: () => process.execPath,
-        localKernel: () => true,
-      });
-      await noteKernelReady();
-      const listed = await waitUntilReady("regenic.agent");
-      assert.equal(listed.pages[0]?.id, "chat");
-      assert.equal(extensionNavLabel(listed.pages[0]?.label, listed.pages[0]?.labels, "zh"), "代理");
-      const pageUrl = extensionPageUrl("regenic.agent", "chat");
-      assert.ok(pageUrl);
-      const hidden = await fetch(pageUrl);
-      assert.equal(hidden.status, 401);
-      const opened = await openExtensionPage("regenic.agent", "chat");
-      assert.equal(opened?.status, 200);
-      assert.match(opened?.body ?? "", /个人代理/);
-      assert.match(opened?.body ?? "", /id="chat"/);
-      assert.match(opened?.body ?? "", /交代一件事/);
-    } finally {
-      await stopExtensionHost();
-      await kernel.close();
-      system.close();
-    }
-  });
 });

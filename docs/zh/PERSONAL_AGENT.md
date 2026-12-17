@@ -559,22 +559,9 @@ sequenceDiagram
 
 ### 5.1 包与声明
 
-包名暂定 `@regenicapi/regenic-agent`，`kind: app`。目录里放 `regenic-extension.json`：
+应用源码在 [regenic-agent](https://github.com/regenic-ai/regenic-agent)，包名 `@regenicapi/regenic-agent`，`kind: app`。本仓库不包含这份源码，也不 import 这个包。内核用插件管理器从应用自己的目录安装，桌面端再按声明拉起进程。应用只通过 HTTP 调用 `/v1/me`。
 
-```json
-{
-  "id": "regenic.agent",
-  "name": "个人代理",
-  "protocol": "1",
-  "start": { "command": "node", "args": ["dist/main.js"] },
-  "subscribe": ["message", "conversation", "work_run", "recipe"],
-  "pages": [
-    { "id": "chat", "nav_label": "代理", "nav_labels": { "zh": "代理", "en": "Agent" }, "path": "/" }
-  ]
-}
-```
-
-`subscribe` 必须非空。`message`、`conversation` 用于渠道监视；`work_run`、`recipe` 用于观察「直接发到渠道」的目标。
+扩展 ID 是 `regenic.agent`，数据目录按这个 ID 存放。`regenic-extension.json` 放在应用仓库里，当前只订阅 `message`。渠道监视需要的 `conversation`，以及观察「直接发到渠道」目标需要的 `work_run`、`recipe`，等对应能力落地后再加；`subscribe` 必须非空。
 
 ### 5.2 进程内模块
 

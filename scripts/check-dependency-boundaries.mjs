@@ -138,28 +138,6 @@ for (const entry of readdirSync(path.join(root, "packages"), { withFileTypes: tr
   }
 }
 
-scan("packages/regenic-agent", (file, source) => {
-  for (const spec of importedSpecs(source)) {
-    if (
-      spec.startsWith("@regenic/") ||
-      (spec.startsWith("@regenicapi/") && spec !== "@regenicapi/regenic-agent")
-    ) {
-      violations.push(
-        `${relativePath(file)}: Personal agent imports kernel or connector package ${spec}`,
-      );
-    }
-    if (spec.startsWith(".")) {
-      const resolved = path.resolve(path.dirname(file), spec);
-      const home = path.join(root, "packages", "regenic-agent");
-      if (resolved !== home && !resolved.startsWith(`${home}${path.sep}`)) {
-        violations.push(
-          `${relativePath(file)}: Personal agent imports outside its package ${spec}`,
-        );
-      }
-    }
-  }
-});
-
 if (violations.length > 0) {
   console.error("Dependency boundary violations:");
   for (const violation of violations) {
