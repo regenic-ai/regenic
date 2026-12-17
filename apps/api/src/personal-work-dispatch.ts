@@ -41,6 +41,8 @@ import {
   withUnattendedReplyRules,
   workSubjectFromEvent,
   type ExecutorContext,
+  type ExecutorRunMode,
+  type JsonValue,
   type Recipe,
   type TaskExecutor,
   type WorkItem,
@@ -67,6 +69,25 @@ const FAILED_RETRY_PAGE = 20;
 function persistedRunTriggerKind(recipe: Recipe): "push" | "pull" | "manual" {
   const kind = recipeTriggerOf(recipe).kind;
   return kind === "attribute_change" ? "push" : kind;
+}
+
+interface RunStartOptions {
+  write_back?: boolean;
+  write_back_thread_id?: string;
+  rebind?: boolean;
+  run_mode?: ExecutorRunMode;
+  executor_config?: Record<string, JsonValue>;
+  command?: {
+    org_id: string;
+    work_item_id: string;
+    expected_version: number;
+    command_id: string;
+    issued_at: string;
+  };
+  onReplay?: () => void;
+  executor?: TaskExecutor;
+  /** Reuse this agent session instead of opening a new one. */
+  continue_thread_id?: string;
 }
 
 export class PersonalWorkDispatch {
@@ -798,19 +819,7 @@ export class PersonalWorkDispatch {
     recipe: Recipe,
     evidenceText?: string,
     mode: "auto" | "manual" | "auxiliary" = "auto",
-    options?: {
-      write_back?: boolean;
-      rebind?: boolean;
-      command?: {
-        org_id: string;
-        work_item_id: string;
-        expected_version: number;
-        command_id: string;
-        issued_at: string;
-      };
-      onReplay?: () => void;
-      executor?: TaskExecutor;
-    },
+    options?: RunStartOptions,
   ): Promise<WorkRun | undefined> {
     if (await this.workspacePaused()) {
       if (mode === "auto") {
@@ -960,18 +969,7 @@ export class PersonalWorkDispatch {
     executor: TaskExecutor,
     evidenceText: string | undefined,
     mode: "auto" | "manual" | "auxiliary",
-    options?: {
-      write_back?: boolean;
-      rebind?: boolean;
-      command?: {
-        org_id: string;
-        work_item_id: string;
-        expected_version: number;
-        command_id: string;
-        issued_at: string;
-      };
-      onReplay?: () => void;
-    },
+    options?: RunStartOptions,
   ): Promise<WorkRun | undefined> {
     const host = this.runtime.requireHost();
     const now = new Date().toISOString();
@@ -984,10 +982,12 @@ export class PersonalWorkDispatch {
         })
       : { lines: [], overflow: false };
     const runId = `run-${randomUUID()}`;
-    const history = formatWorkRunHistory(
-      await host.get("authority").listWorkRuns(item.org_id, item.id),
-      runId,
-    );
+    const history = options?.continue_thread_id
+      ? undefined
+      : formatWorkRunHistory(
+        await host.get("authority").listWorkRuns(item.org_id, item.id),
+        runId,
+      );
     const composed = composeWorkConversation({
       include_context: includeContext,
       history,
@@ -1006,7 +1006,7 @@ export class PersonalWorkDispatch {
     if (writeBackRequired) {
       try {
         writeBackTarget = await this.channel.freezeWriteBackTarget(
-          recipe.write_back_thread_id ?? item.thread_id,
+          options?.write_back_thread_id ?? recipe.write_back_thread_id ?? item.thread_id,
         );
       } catch (error) {
         const definite = definiteLocalStartFailure(error);
@@ -1022,20 +1022,25 @@ export class PersonalWorkDispatch {
     const visibilityIntentVersion =
       (await authority.getConversationPref(item.org_id, item.thread_id))
         ?.visibility_version ?? 0;
+    const runMode: ExecutorRunMode = options?.run_mode
+      ?? (mode === "auxiliary" ? "interactive" : "unattended");
     const run: WorkRun & { status: "running"; start_state: "pending" } = {
       id: runId,
       org_id: item.org_id,
       work_item_id: item.id,
       recipe_id: recipe.id,
       executor_type: executor.executor_type,
-      executor_config: recipe.executor_config,
+      executor_config: options?.executor_config ?? recipe.executor_config,
       include_context: includeContext,
       status: "running",
       start_state: "pending",
       write_back_required: writeBackRequired,
       trigger_kind: persistedRunTriggerKind(recipe),
       hide_on_success: recipe.hide_on_success === true,
-      reply_protocol: mode !== "auxiliary" && recipeWantsUnattended(recipe),
+      run_mode: runMode,
+      reply_protocol: runMode === "unattended" && (
+        options?.run_mode === "unattended" || recipeWantsUnattended(recipe)
+      ),
       ...(!isSystemRecipeId(recipe.id) && this.completionPolicyVersion?.() === 1
         ? { completion_policy_version: 1 as const } : {}),
       ...(writeBackTarget ? { write_back_target: writeBackTarget } : {}),
@@ -1084,7 +1089,16 @@ export class PersonalWorkDispatch {
       return undefined;
     }
     try {
-      return await this.startReservedItem(item, recipe, executor, run, composed, workspace, mode);
+      return await this.startReservedItem(
+        item,
+        recipe,
+        executor,
+        run,
+        composed,
+        workspace,
+        mode,
+        options,
+      );
     } catch (error) {
       if (mode === "auxiliary") {
         const [savedItem, savedRun] = await Promise.all([
@@ -1111,6 +1125,7 @@ export class PersonalWorkDispatch {
     composed: ReturnType<typeof composeWorkConversation>,
     workspace: boolean,
     mode: "auto" | "manual" | "auxiliary",
+    options?: RunStartOptions,
   ): Promise<WorkRun | undefined> {
     const host = this.runtime.requireHost();
     const authority = host.get("authority");
@@ -1128,14 +1143,13 @@ export class PersonalWorkDispatch {
     );
     let handle;
     try {
-      const runMode = mode === "auxiliary" ? "interactive" : "unattended";
       const instruction = taskInstructionOf(frozenRecipe.executor_config);
       const injectUnattendedRules =
         run.reply_protocol === true;
       handle = await executor.start(
         {
           run_id: run.id,
-          mode: runMode,
+          mode: run.run_mode ?? (mode === "auxiliary" ? "interactive" : "unattended"),
           work_item: runningItem,
           recipe: frozenRecipe,
           task_instruction: injectUnattendedRules
@@ -1153,6 +1167,9 @@ export class PersonalWorkDispatch {
           ),
           ...(runningItem.trigger_context
             ? { attribute_change: runningItem.trigger_context }
+            : {}),
+          ...(options?.continue_thread_id
+            ? { continue_thread_id: options.continue_thread_id }
             : {}),
           conversation: frozenRecipe.include_context
             ? {

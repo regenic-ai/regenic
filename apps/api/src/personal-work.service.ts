@@ -43,6 +43,9 @@ import {
   type FlowConfig,
   type PersonalDispatchPolicy,
   type PromptAnswer,
+  openRunQuestions,
+  projectExecutorCapabilities,
+  sameRunAnswerBody,
   createSessionTaskExecutor,
   type Recipe,
   type RecipeMatch,
@@ -65,6 +68,19 @@ import {
 import { resolveInboxBodies, resolveInboxBody } from "./inbox-body";
 import { forEachInboxSweepPage } from "./inbox-sweep-page";
 import { PersonalConnectorError, storeBusyError } from "./personal-errors";
+import {
+  answerWasRejected,
+  assertAnswerFitsPrompt,
+  parseRunAnswer,
+  runAnswerView,
+  type RunAnswerView,
+} from "./personal-run-answers";
+import {
+  inputWasRejected,
+  parseRunInput,
+  runInputView,
+  type RunInputView,
+} from "./personal-run-inputs";
 import { PersonalInboxService } from "./personal-inbox.service";
 import { PersonalExecutorService } from "./personal-executor.service";
 import { PersonalConnectorService } from "./personal-connector.service";
@@ -85,12 +101,27 @@ import { PersonalEventsService } from "./personal-events.service";
 import { releaseFinishedAgentThread } from "./personal-work-lifecycle";
 import { PersonalAgentContextAccessService } from "./personal-agent-context-access.service";
 import {
+  APP_RUN_PURPOSE,
+  isAppRunRecipeId,
   isSearchAnswerRecipeId,
   isSystemRecipeId,
   SEARCH_ANSWER_TIMEOUT_MS,
   searchAnswerIdFromWorkItem,
   systemRecipeId,
 } from "./personal-system-work";
+import {
+  appRunConfig,
+  appRunEvidence,
+  continueAgentThread,
+  appRunThreadId,
+  appRunView,
+  appRunWorkItemId,
+  parseAppRunCreate,
+  replayedAppRun,
+  selectAppExecutor,
+  type AppRunView,
+  type ParsedAppRunCreate,
+} from "./personal-app-runs";
 
 export type { RecipeInput } from "./personal-work-recipe";
 export type { WorkInboxFace } from "./personal-work-faces";
@@ -273,7 +304,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     this.channel = new PersonalWorkChannel(runtime, drivers);
     this.supervise = new PersonalWorkSupervise(runtime, this.channel, () => {
       this.inbox.touchInboxDigest();
-    }, (workItemId) => this.events.workUpdated(workItemId));
+    }, (workItemId) => this.events.workUpdated(workItemId), (runId) => this.events.runUpdated(runId));
     this.waits = new PersonalWorkWait(runtime, drivers, connectors, this.supervise);
     this.supervise.bindWaits(this.waits);
     this.dispatch = new PersonalWorkDispatch(
@@ -1328,6 +1359,536 @@ export class PersonalWorkService implements OnModuleDestroy {
       prepared,
       input.evidence_text,
     );
+  }
+
+  async createAppRun(body: unknown): Promise<AppRunView> {
+    const input = parseAppRunCreate(body);
+    await this.executors.ensureMounted();
+    const host = this.runtime.requireHost();
+    const orgId = this.runtime.orgId();
+    const authority = host.get("authority");
+    const workItemId = appRunWorkItemId(input.appId, input.chainId);
+    const threadId = appRunThreadId(input.appId, input.chainId);
+    const existing = await authority.getWorkItem(orgId, workItemId);
+    const boundExecutor = existing?.recipe_id?.startsWith(`system:${APP_RUN_PURPOSE}:`)
+      ? existing.recipe_id.slice(`system:${APP_RUN_PURPOSE}:`.length)
+      : undefined;
+    if (existing && (!boundExecutor || existing.thread_id !== threadId)) {
+      throw new PersonalConnectorError(
+        "chain_conflict",
+        "This chain id already belongs to different work.",
+        409,
+      );
+    }
+    if (existing && input.executorId && input.executorId !== boundExecutor) {
+      throw new PersonalConnectorError(
+        "executor_mismatch",
+        "This chain is already bound to another executor. Start a new chain to switch.",
+        409,
+      );
+    }
+    const executor = selectAppExecutor(
+      await this.listExecutors(),
+      boundExecutor ? { ...input, executorId: boundExecutor } : input,
+    );
+    const prepared = await this.prepareAppRunChain({
+      id: workItemId,
+      threadId,
+      chainId: input.chainId,
+      executorType: executor.executor_type,
+    });
+    const replay = await this.replayAppRun(prepared.work_item, input);
+    if (replay) {
+      return replay;
+    }
+    const active = await authority.getActiveWorkRun(orgId, prepared.work_item.id);
+    if (active) {
+      throw new PersonalConnectorError(
+        "chain_busy",
+        "This chain already has a run in progress.",
+        409,
+      );
+    }
+    const continueThreadId = continueAgentThread(
+      input.continue,
+      executor.capabilities?.continue === true,
+      await authority.listWorkRuns(orgId, prepared.work_item.id),
+    );
+    try {
+      const started = await this.dispatch.startItem(
+        prepared.work_item,
+        prepared.recipe,
+        appRunEvidence(input),
+        "manual",
+        {
+          write_back: input.deliver.kind === "thread",
+          ...(input.deliver.kind === "thread"
+            ? { write_back_thread_id: input.deliver.thread_id }
+            : {}),
+          run_mode: input.mode,
+          executor_config: appRunConfig(input, continueThreadId !== undefined),
+          ...(continueThreadId ? { continue_thread_id: continueThreadId } : {}),
+        },
+      );
+      if (!started) {
+        throw new PersonalConnectorError(
+          "execution_start_conflict",
+          "This chain already has a run in progress.",
+          409,
+        );
+      }
+      const item = await authority.getWorkItem(orgId, prepared.work_item.id);
+      return appRunView(item ?? prepared.work_item, started);
+    } catch (error) {
+      if (error instanceof PersonalConnectorError && (
+        error.code === "execution_start_conflict" || error.code === "command_conflict"
+      )) {
+        const again = await this.replayAppRun(prepared.work_item, input);
+        if (again) {
+          return again;
+        }
+        throw new PersonalConnectorError(
+          "chain_busy",
+          "This chain already has a run in progress.",
+          409,
+        );
+      }
+      throw error;
+    }
+  }
+
+  async getAppRun(id: string): Promise<AppRunView> {
+    const loaded = await this.loadAppRun(id);
+    return appRunView(loaded.item, loaded.run);
+  }
+
+  async listRunItems(id: string, afterRaw: string | undefined): Promise<{
+    run_id: string;
+    items: Array<{ seq: number; kind: string; body: Record<string, unknown>; created_at: string }>;
+    cursor: number;
+  }> {
+    const after = parseRunItemCursor(afterRaw);
+    const loaded = await this.loadOwnedRun(id);
+    const items = await this.runtime.requireHost().get("authority").listRunItems(
+      loaded.run.org_id,
+      loaded.run.id,
+      after,
+      100,
+    );
+    return {
+      run_id: loaded.run.id,
+      items: items.map((item) => ({
+        seq: item.seq,
+        kind: item.kind,
+        body: item.body,
+        created_at: item.created_at,
+      })),
+      cursor: items.length > 0 ? items[items.length - 1].seq : after,
+    };
+  }
+
+  async stopAppRun(id: string): Promise<AppRunView> {
+    const loaded = await this.loadAppRun(id);
+    const idle = loaded.run.status !== "running" && loaded.run.status !== "waiting_human";
+    if (idle || !isActiveWorkStatus(loaded.item.status)) {
+      return appRunView(loaded.item, loaded.run, "not_running");
+    }
+    await this.executors.ensureMounted();
+    const executor = this.runtime.requireHost().get("executors").get(loaded.run.executor_type);
+    const remoteStop = typeof executor?.cancel === "function" ? "requested" : "unsupported";
+    const stopped = await this.cancelAuxiliaryExecution(loaded.item.id);
+    return appRunView(
+      stopped.work_item,
+      stopped.run ?? loaded.run,
+      remoteStop,
+    );
+  }
+
+  async answerRun(id: string, body: unknown): Promise<RunAnswerView> {
+    const input = parseRunAnswer(body);
+    const loaded = await this.loadOwnedRun(id);
+    const authority = this.runtime.requireHost().get("authority");
+    const existing = await authority.getRunAnswer(
+      loaded.run.org_id,
+      loaded.run.id,
+      input.clientRequestId,
+    );
+    if (existing) {
+      if (!sameRunAnswerBody(existing, {
+        question_id: input.questionId,
+        prompt_id: existing.prompt_id,
+        question_version: existing.question_version,
+        answers: input.answers,
+      })) {
+        throw new PersonalConnectorError(
+          "request_conflict",
+          "This client_request_id was already used with different content.",
+          409,
+        );
+      }
+      return runAnswerView(existing);
+    }
+    if (loaded.run.status !== "running" && loaded.run.status !== "waiting_human") {
+      throw new PersonalConnectorError(
+        "run_not_answerable",
+        "This run is no longer waiting for an answer.",
+        409,
+      );
+    }
+    const open = openRunQuestions(loaded.run);
+    const question = open.find((item) => item.question_id === input.questionId);
+    if (!question) {
+      const current = open.map((item) => item.question_id);
+      throw new PersonalConnectorError(
+        "question_closed",
+        current.length
+          ? `This question is no longer open. Current questions: ${current.join(", ")}.`
+          : "This question is no longer open. Refresh the run before answering.",
+        409,
+      );
+    }
+    assertAnswerFitsPrompt(question.prompt, input.answers);
+    await this.executors.ensureMounted();
+    const executor = this.runtime.requireHost().get("executors").get(loaded.run.executor_type);
+    if (!executor?.resume) {
+      throw new PersonalConnectorError(
+        "unavailable",
+        "This work cannot accept a prompt answer right now",
+        409,
+      );
+    }
+    const now = new Date().toISOString();
+    const claimed = await authority.claimRunAnswer({
+      org_id: loaded.run.org_id,
+      run_id: loaded.run.id,
+      client_request_id: input.clientRequestId,
+      question_id: question.question_id,
+      prompt_id: question.prompt_id,
+      question_version: question.version,
+      answers: input.answers,
+      now,
+    });
+    if (claimed.outcome !== "claimed") {
+      if (claimed.outcome === "replay") return runAnswerView(claimed.request);
+      throw new PersonalConnectorError(
+        claimed.request.client_request_id === input.clientRequestId
+          ? "request_conflict"
+          : "answer_conflict",
+        claimed.request.client_request_id === input.clientRequestId
+          ? "This client_request_id was already used with different content."
+          : "This question already has an answer in progress.",
+        409,
+      );
+    }
+    let handle: ExecutorRunHandle;
+    try {
+      handle = await executor.resume(
+        {
+          run: loaded.run,
+          work_item: loaded.item,
+          recipe: loaded.recipe,
+          answer: { prompt_id: question.prompt_id, answers: input.answers },
+        },
+        this.channel.contextFor(executor),
+      );
+    } catch (error) {
+      const rejected = answerWasRejected(error);
+      const settled = await authority.settleRunAnswer({
+        org_id: loaded.run.org_id,
+        run_id: loaded.run.id,
+        client_request_id: input.clientRequestId,
+        status: rejected ? "rejected" : "uncertain",
+        detail: error instanceof Error ? error.message.slice(0, 300) : undefined,
+        now: new Date().toISOString(),
+      });
+      return runAnswerView(settled ?? { ...claimed.request, status: rejected ? "rejected" : "uncertain" });
+    }
+    const accepted = await authority.settleRunAnswer({
+      org_id: loaded.run.org_id,
+      run_id: loaded.run.id,
+      client_request_id: input.clientRequestId,
+      status: "accepted",
+      now: new Date().toISOString(),
+    });
+    try {
+      await this.supervise.applyHandle(loaded.item, loaded.recipe, loaded.run, handle);
+    } catch (error) {
+      console.error("run answer observation failed", {
+        run_id: loaded.run.id,
+        client_request_id: input.clientRequestId,
+      }, error);
+    }
+    const stored = accepted ?? await authority.getRunAnswer(
+      loaded.run.org_id,
+      loaded.run.id,
+      input.clientRequestId,
+    );
+    if (stored?.status === "accepted") return runAnswerView(stored);
+    return runAnswerView(stored ?? { ...claimed.request, status: "uncertain" });
+  }
+
+  async getRunAnswer(id: string, clientRequestId: string): Promise<RunAnswerView> {
+    const loaded = await this.loadOwnedRun(id);
+    const requestId = clientRequestId.trim();
+    const receipt = requestId
+      ? await this.runtime.requireHost().get("authority").getRunAnswer(
+        loaded.run.org_id,
+        loaded.run.id,
+        requestId,
+      )
+      : null;
+    if (!receipt) {
+      throw new PersonalConnectorError("not_found", "Answer receipt not found", 404);
+    }
+    return runAnswerView(receipt);
+  }
+
+  async steerRun(id: string, body: unknown): Promise<RunInputView> {
+    const input = parseRunInput(body);
+    const loaded = await this.loadOwnedRun(id);
+    const authority = this.runtime.requireHost().get("authority");
+    const existing = await authority.getRunInput(
+      loaded.run.org_id,
+      loaded.run.id,
+      input.clientRequestId,
+    );
+    if (existing) {
+      if (existing.text !== input.text) {
+        throw new PersonalConnectorError(
+          "request_conflict",
+          "This client_request_id was already used with different content.",
+          409,
+        );
+      }
+      return runInputView(existing);
+    }
+    if (loaded.run.status !== "running" && loaded.run.status !== "waiting_human") {
+      throw new PersonalConnectorError(
+        "run_not_steerable",
+        "This run is no longer accepting input.",
+        409,
+      );
+    }
+    await this.executors.ensureMounted();
+    const executor = this.runtime.requireHost().get("executors").get(loaded.run.executor_type);
+    if (!executor?.resume || projectExecutorCapabilities(executor).steer !== true) {
+      throw new PersonalConnectorError(
+        "steer_unsupported",
+        "This executor cannot take input while a run is going.",
+        409,
+      );
+    }
+    const now = new Date().toISOString();
+    const claimed = await authority.claimRunInput({
+      org_id: loaded.run.org_id,
+      run_id: loaded.run.id,
+      client_request_id: input.clientRequestId,
+      text: input.text,
+      now,
+    });
+    if (claimed.outcome !== "claimed") {
+      if (claimed.outcome === "replay") return runInputView(claimed.request);
+      throw new PersonalConnectorError(
+        "request_conflict",
+        "This client_request_id was already used with different content.",
+        409,
+      );
+    }
+    let handle: ExecutorRunHandle;
+    try {
+      handle = await executor.resume(
+        {
+          run: loaded.run,
+          work_item: loaded.item,
+          recipe: loaded.recipe,
+          input: input.text,
+        },
+        this.channel.contextFor(executor),
+      );
+    } catch (error) {
+      const rejected = inputWasRejected(error);
+      const settled = await authority.settleRunInput({
+        org_id: loaded.run.org_id,
+        run_id: loaded.run.id,
+        client_request_id: input.clientRequestId,
+        status: rejected ? "rejected" : "uncertain",
+        detail: error instanceof Error ? error.message.slice(0, 300) : undefined,
+        now: new Date().toISOString(),
+      });
+      return runInputView(settled ?? { ...claimed.request, status: rejected ? "rejected" : "uncertain" });
+    }
+    const delivered = await authority.settleRunInput({
+      org_id: loaded.run.org_id,
+      run_id: loaded.run.id,
+      client_request_id: input.clientRequestId,
+      status: "delivered",
+      now: new Date().toISOString(),
+    });
+    try {
+      await this.supervise.applyHandle(loaded.item, loaded.recipe, loaded.run, handle);
+    } catch (error) {
+      console.error("run input observation failed", {
+        run_id: loaded.run.id,
+        client_request_id: input.clientRequestId,
+      }, error);
+    }
+    const stored = delivered ?? await authority.getRunInput(
+      loaded.run.org_id,
+      loaded.run.id,
+      input.clientRequestId,
+    );
+    if (stored?.status === "delivered") return runInputView(stored);
+    return runInputView(stored ?? { ...claimed.request, status: "uncertain" });
+  }
+
+  async getRunInput(id: string, clientRequestId: string): Promise<RunInputView> {
+    const loaded = await this.loadOwnedRun(id);
+    const requestId = clientRequestId.trim();
+    const receipt = requestId
+      ? await this.runtime.requireHost().get("authority").getRunInput(
+        loaded.run.org_id,
+        loaded.run.id,
+        requestId,
+      )
+      : null;
+    if (!receipt) {
+      throw new PersonalConnectorError("not_found", "Input receipt not found", 404);
+    }
+    return runInputView(receipt);
+  }
+
+  async runsOwningPrompt(promptId: string): Promise<WorkRun[]> {
+    if (!this.runtime.isReady() || !promptId) return [];
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const items = await authority.listWorkItems(orgId, {
+      statuses: ["running", "waiting_human"],
+    });
+    const runs = await authority.listWorkRunsByIds(
+      orgId,
+      items.flatMap((item) => item.current_run_id ? [item.current_run_id] : []),
+    );
+    return runs.filter((run) =>
+      (run.status === "running" || run.status === "waiting_human")
+      && run.prompts?.some((prompt) => prompt.prompt_id === promptId),
+    );
+  }
+
+  private async replayAppRun(item: WorkItem, input: ParsedAppRunCreate): Promise<AppRunView | undefined> {
+    const runs = await this.runtime.requireHost().get("authority").listWorkRuns(item.org_id, item.id);
+    const prior = replayedAppRun(runs, input);
+    if (!prior) {
+      return undefined;
+    }
+    const current = await this.runtime.requireHost().get("authority").getWorkItem(item.org_id, item.id);
+    return appRunView(current ?? item, prior);
+  }
+
+  private async loadOwnedRun(id: string): Promise<{ item: WorkItem; run: WorkRun; recipe: Recipe }> {
+    const trimmed = id.trim();
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const run = trimmed ? await authority.getWorkRun(orgId, trimmed) : null;
+    const item = run ? await authority.getWorkItem(orgId, run.work_item_id) : null;
+    const recipe = item?.recipe_id ? await authority.getRecipe(orgId, item.recipe_id) : null;
+    if (!run || !item || !recipe) {
+      throw new PersonalConnectorError("not_found", "Run not found", 404);
+    }
+    return { item, run, recipe };
+  }
+
+  private async loadAppRun(id: string): Promise<{ item: WorkItem; run: WorkRun }> {
+    const trimmed = id.trim();
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const run = trimmed ? await authority.getWorkRun(orgId, trimmed) : null;
+    const item = run ? await authority.getWorkItem(orgId, run.work_item_id) : null;
+    if (!run || !item || !isAppRunRecipeId(item.recipe_id) || !item.thread_id.startsWith("app:")) {
+      throw new PersonalConnectorError("not_found", "Run not found", 404);
+    }
+    return { item, run };
+  }
+
+  private async prepareAppRunChain(input: {
+    id: string;
+    threadId: string;
+    chainId: string;
+    executorType: string;
+  }): Promise<{ work_item: WorkItem; recipe: Recipe }> {
+    const host = this.runtime.requireHost();
+    const orgId = this.runtime.orgId();
+    const authority = host.get("authority");
+    const recipeId = systemRecipeId(APP_RUN_PURPOSE, input.executorType);
+    const existing = await authority.getWorkItem(orgId, input.id);
+    if (existing) {
+      if (existing.thread_id !== input.threadId || existing.recipe_id !== recipeId) {
+        throw new PersonalConnectorError(
+          "chain_conflict",
+          "This chain id already belongs to different work.",
+          409,
+        );
+      }
+      const recipe = await authority.getRecipe(orgId, recipeId);
+      if (!recipe) {
+        throw new PersonalConnectorError("invalid_config", "System execution recipe is missing", 500);
+      }
+      return { work_item: existing, recipe };
+    }
+    const now = new Date().toISOString();
+    const expectedRecipe = await authority.getRecipe(orgId, recipeId);
+    const recipe: Recipe = {
+      id: recipeId,
+      org_id: orgId,
+      name: "System: app-run",
+      match: { unit_kind: `__system.${APP_RUN_PURPOSE}` },
+      trigger: { kind: "manual" },
+      executor_type: input.executorType,
+      executor_config: {},
+      can_write_back: false,
+      hide_on_success: false,
+      include_context: false,
+      unattended: false,
+      enabled: true,
+      created_at: expectedRecipe?.created_at ?? now,
+      updated_at: now,
+    };
+    const item: WorkItem = {
+      id: input.id,
+      org_id: orgId,
+      thread_id: input.threadId,
+      unit_key: input.chainId,
+      record_class: "utterance",
+      thread_facet: "agent",
+      status: "open",
+      recipe_id: recipe.id,
+      created_at: now,
+      updated_at: now,
+    };
+    const created = await authority.createWorkItem({
+      item,
+      recipe,
+      expected_recipe: expectedRecipe,
+    });
+    if (created.outcome === "conflict" && created.reason === "work_exists") {
+      const raced = await authority.getWorkItem(orgId, input.id);
+      const stored = await authority.getRecipe(orgId, recipeId);
+      if (!raced || !stored || raced.thread_id !== input.threadId || raced.recipe_id !== recipeId) {
+        throw new PersonalConnectorError(
+          "chain_conflict",
+          "This chain id already belongs to different work.",
+          409,
+        );
+      }
+      return { work_item: raced, recipe: stored };
+    }
+    if (created.outcome !== "applied") {
+      throw new PersonalConnectorError(
+        "execution_prepare_conflict",
+        `Application run preparation rejected: ${created.reason}. Refresh the execution.`,
+        409,
+      );
+    }
+    return { work_item: created.item, recipe: created.recipe };
   }
 
   async refreshAuxiliaryExecution(
@@ -2599,4 +3160,16 @@ function missingCatalogFields(
     }
   }
   return undefined;
+}
+
+function parseRunItemCursor(value: string | undefined): number {
+  if (value === undefined || value.trim() === "") return 0;
+  if (!/^\d+$/.test(value.trim())) {
+    throw new PersonalConnectorError("invalid_config", "after must be a non-negative integer", 400);
+  }
+  const after = Number(value);
+  if (!Number.isSafeInteger(after)) {
+    throw new PersonalConnectorError("invalid_config", "after must be a non-negative integer", 400);
+  }
+  return after;
 }

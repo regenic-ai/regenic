@@ -1,6 +1,7 @@
 import {
   recipeTriggerOf,
   recipeWantsWriteBack,
+  runItemsFromHandle,
   workRunHandleMatchesExecution,
   type ExecutorContext,
   type ExecutorRunHandle,
@@ -38,6 +39,7 @@ export class PersonalWorkSupervise {
     private readonly channel: PersonalWorkChannel,
     private readonly touchInboxDigest?: () => void,
     private readonly workUpdated?: (workItemId: string) => void,
+    private readonly runUpdated?: (runId: string) => void,
   ) {}
 
   bindWaits(waits: PersonalWorkWait): void {
@@ -391,6 +393,9 @@ export class PersonalWorkSupervise {
         409,
       );
     }
+    if (await this.recordRunItems(run, handle, now)) {
+      this.runUpdated?.(run.id);
+    }
     const { transition } = result;
     const nextRun = transition.run;
     if (transition.item.status === "skipped" && item.status === "skipped") {
@@ -414,6 +419,18 @@ export class PersonalWorkSupervise {
     if (transition.changed) {
       this.workUpdated?.(item.id);
     }
+  }
+
+  private async recordRunItems(run: WorkRun, handle: ExecutorRunHandle, now: string): Promise<boolean> {
+    const items = runItemsFromHandle(handle);
+    if (items.length === 0) return false;
+    const saved = await this.runtime.requireHost().get("authority").appendRunItems({
+      org_id: run.org_id,
+      run_id: run.id,
+      items,
+      now,
+    });
+    return saved.length > 0;
   }
 
   private forgetWork(workItemId: string): void {

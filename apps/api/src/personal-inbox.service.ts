@@ -1877,7 +1877,13 @@ export class PersonalInboxService implements OnModuleDestroy {
     const includeReceipts = query.heads !== true;
     const [hiddenIds, bound] = await Promise.all([hiddenIdsP, boundPromptsP]);
     const hidden = new Set([...hiddenIds, ...promptPage.hide]);
-    const agentThreads = [...new Set(bound.values())].flatMap((id) => {
+    const visibleThreadIds = new Set(
+      [...resolved, ...receiptPage.extras].map((row) => row.threadId),
+    );
+    const agentThreads = [...new Set(
+      [...bound].flatMap(([threadId, agentId]) =>
+        visibleThreadIds.has(threadId) ? [agentId] : []),
+    )].flatMap((id) => {
       try {
         return [parseConversationThread(id)];
       } catch {
@@ -2246,6 +2252,14 @@ export class PersonalInboxService implements OnModuleDestroy {
       } catch {
         executionOwnsPrompt = false;
       }
+    }
+    const owners = await this.work.runsOwningPrompt(promptId);
+    if (owners.length > 1) {
+      throw new PersonalConnectorError(
+        "execution_observation_conflict",
+        "Multiple questions match. Refresh the conversation before answering.",
+        409,
+      );
     }
     try {
       const sourceOwnsPrompt = typeof requestedRunId !== "string" &&

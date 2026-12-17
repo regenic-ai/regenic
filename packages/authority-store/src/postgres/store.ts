@@ -119,6 +119,16 @@ import type {
   CommitWorkObservation,
   CommitWorkObservationResult,
   SearchAnswerRecord,
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  SettleRunAnswerInput,
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  SettleRunInput,
+  PlannedRunItem,
+  RunItem,
   WorkDelivery,
   ExecutorInstallation,
   BlobRecord,
@@ -408,6 +418,14 @@ import {
   getExecutorInstallation,
   getRecipe,
   getSearchAnswer,
+  getRunAnswer,
+  claimRunAnswer,
+  settleRunAnswer,
+  getRunInput,
+  claimRunInput,
+  settleRunInput,
+  appendRunItems,
+  listRunItems,
   putAggregateFactCache,
   getWorkDelivery,
   getWorkDeliveryByItem,
@@ -1735,6 +1753,51 @@ export class PostgresAuthorityStore
     id: string,
   ): Promise<SearchAnswerRecord | null> {
     return getSearchAnswer(this.sql, orgId, id);
+  }
+
+  async getRunAnswer(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunAnswerRequest | null> {
+    return getRunAnswer(this.sql, orgId, runId, clientRequestId);
+  }
+
+  async claimRunAnswer(input: ClaimRunAnswerInput): Promise<ClaimRunAnswerResult> {
+    return claimRunAnswer(this.sql, input);
+  }
+
+  async settleRunAnswer(input: SettleRunAnswerInput): Promise<RunAnswerRequest | null> {
+    return settleRunAnswer(this.sql, input);
+  }
+
+  async getRunInput(
+    orgId: string,
+    runId: string,
+    clientRequestId: string,
+  ): Promise<RunInputRequest | null> {
+    return getRunInput(this.sql, orgId, runId, clientRequestId);
+  }
+
+  async claimRunInput(input: ClaimRunInput): Promise<ClaimRunInputResult> {
+    return claimRunInput(this.sql, input);
+  }
+
+  async settleRunInput(input: SettleRunInput): Promise<RunInputRequest | null> {
+    return settleRunInput(this.sql, input);
+  }
+
+  async appendRunItems(input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+  }): Promise<RunItem[]> {
+    return appendRunItems(this.sql, input);
+  }
+
+  async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
+    return listRunItems(this.sql, orgId, runId, after, limit);
   }
 
   async putSearchAnswer(

@@ -5,6 +5,9 @@ import {
   flowConfigFromRecipe,
   parseFlowConfig,
   recipeFieldsFromFlow,
+  sameRunAnswerBody,
+  sameRunInputBody,
+  unseenRunItems,
 } from "@regenic/domain";
 import type {
   Recipe,
@@ -28,6 +31,19 @@ import type {
   ExecutorInstallation,
   AggregateFactCacheRecord,
   SearchAnswerRecord,
+  ClaimRunAnswerInput,
+  ClaimRunAnswerResult,
+  RunAnswerRequest,
+  RunAnswerStatus,
+  SettleRunAnswerInput,
+  ClaimRunInput,
+  ClaimRunInputResult,
+  RunInputRequest,
+  RunInputStatus,
+  SettleRunInput,
+  PlannedRunItem,
+  RunItem,
+  RunItemKind,
 } from "@regenic/domain";
 import {
   AGGREGATE_FACT_CACHE_MAX_ROWS,
@@ -1063,8 +1079,9 @@ async function putWorkRun(
           agent_thread_id, status, start_state, result_json, checkpoint_json, prompts_json,
           created_at, updated_at, version,
           write_back_required, write_back_target_json, trigger_kind, executor_config_json,
-          include_context, completion_policy_version, hide_on_success, reply_protocol
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+          include_context, completion_policy_version, hide_on_success, reply_protocol,
+          run_mode, question_epochs_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
         ON CONFLICT (id) DO UPDATE SET
           recipe_id = EXCLUDED.recipe_id,
           executor_type = EXCLUDED.executor_type,
@@ -1075,6 +1092,7 @@ async function putWorkRun(
           result_json = EXCLUDED.result_json,
           checkpoint_json = EXCLUDED.checkpoint_json,
           prompts_json = EXCLUDED.prompts_json,
+          question_epochs_json = EXCLUDED.question_epochs_json,
           updated_at = EXCLUDED.updated_at,
           version = ${advanceVersion ? "work_runs.version + 1" : "EXCLUDED.version"}
         WHERE work_runs.org_id = EXCLUDED.org_id
@@ -1089,6 +1107,7 @@ async function putWorkRun(
           AND work_runs.completion_policy_version IS NOT DISTINCT FROM EXCLUDED.completion_policy_version
           AND work_runs.hide_on_success IS NOT DISTINCT FROM EXCLUDED.hide_on_success
           AND work_runs.reply_protocol IS NOT DISTINCT FROM EXCLUDED.reply_protocol
+          AND work_runs.run_mode IS NOT DISTINCT FROM EXCLUDED.run_mode
           AND (work_runs.status NOT IN ('completed', 'failed', 'cancelled')
             OR work_runs.status = EXCLUDED.status)
           AND (work_runs.status <> 'completed'
@@ -1119,6 +1138,8 @@ async function putWorkRun(
         run.completion_policy_version ?? null,
         run.hide_on_success ?? null,
         run.reply_protocol ?? null,
+        run.run_mode ?? null,
+        jsonb(run.question_epochs),
       ],
       client,
     );
@@ -2717,6 +2738,8 @@ interface WorkRunRow {
   completion_policy_version: WorkRun["completion_policy_version"] | null;
   hide_on_success: boolean | null;
   reply_protocol: boolean | null;
+  run_mode: WorkRun["run_mode"] | null;
+  question_epochs_json: unknown;
   created_at: unknown;
   updated_at: unknown;
 }
@@ -2855,6 +2878,9 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.prompts_json
       ? { prompts: asJson<NonNullable<WorkRun["prompts"]>>(row.prompts_json) }
       : {}),
+    ...(row.question_epochs_json
+      ? { question_epochs: asJson<NonNullable<WorkRun["question_epochs"]>>(row.question_epochs_json) }
+      : {}),
     version: asNumber(row.version),
     ...(row.write_back_required !== null ? { write_back_required: row.write_back_required } : {}),
     ...(row.write_back_target_json ? { write_back_target: asJson<NonNullable<WorkRun["write_back_target"]>>(row.write_back_target_json) } : {}),
@@ -2866,6 +2892,7 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     ...(row.completion_policy_version !== null ? { completion_policy_version: row.completion_policy_version } : {}),
     ...(row.hide_on_success !== null ? { hide_on_success: asBool(row.hide_on_success) } : {}),
     ...(row.reply_protocol !== null ? { reply_protocol: asBool(row.reply_protocol) } : {}),
+    ...(row.run_mode ? { run_mode: row.run_mode } : {}),
     created_at: toIso(row.created_at),
     updated_at: toIso(row.updated_at),
   };
@@ -2945,6 +2972,297 @@ function parseChannelReceipt(
   } catch {
     return undefined;
   }
+}
+
+interface RunAnswerRow {
+  org_id: string;
+  run_id: string;
+  client_request_id: string;
+  question_id: string;
+  prompt_id: string;
+  question_version: string;
+  answers_json: unknown;
+  status: RunAnswerStatus;
+  detail: string | null;
+  created_at: unknown;
+  updated_at: unknown;
+}
+
+export async function getRunAnswer(
+  db: PgSql,
+  orgId: string,
+  runId: string,
+  clientRequestId: string,
+  client?: PoolClient,
+): Promise<RunAnswerRequest | null> {
+  const row = await db.queryOne<RunAnswerRow>(
+    `SELECT * FROM run_answer_requests
+     WHERE org_id = $1 AND run_id = $2 AND client_request_id = $3`,
+    [orgId, runId, clientRequestId],
+    client,
+  );
+  return row ? toRunAnswer(row) : null;
+}
+
+export async function claimRunAnswer(
+  db: PgSql,
+  input: ClaimRunAnswerInput,
+): Promise<ClaimRunAnswerResult> {
+  return db.withTx(async (client) => {
+    const inserted = await db.queryOne<RunAnswerRow>(`
+      INSERT INTO run_answer_requests (
+        org_id, run_id, client_request_id, question_id, prompt_id, question_version,
+        answers_json, status, detail, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'claimed', NULL, $8, $8)
+      ON CONFLICT DO NOTHING
+      RETURNING *
+    `, [
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+      input.question_id,
+      input.prompt_id,
+      input.question_version,
+      jsonb(input.answers),
+      input.now,
+    ], client);
+    if (inserted) return { outcome: "claimed", request: toRunAnswer(inserted) };
+    const existing = await getRunAnswer(db, input.org_id, input.run_id, input.client_request_id, client);
+    if (existing) {
+      return sameRunAnswerBody(existing, input)
+        ? { outcome: "replay", request: existing }
+        : { outcome: "conflict", request: existing };
+    }
+    const open = await db.queryOne<RunAnswerRow>(`
+      SELECT * FROM run_answer_requests
+      WHERE org_id = $1 AND run_id = $2 AND question_id = $3
+        AND status IN ('claimed', 'accepted', 'uncertain')
+    `, [input.org_id, input.run_id, input.question_id], client);
+    if (!open) throw new Error("run answer claim conflicted without a stored request");
+    return { outcome: "conflict", request: toRunAnswer(open) };
+  });
+}
+
+export async function settleRunAnswer(
+  db: PgSql,
+  input: SettleRunAnswerInput,
+): Promise<RunAnswerRequest | null> {
+  return db.withTx(async (client) => {
+    const row = await db.queryOne<RunAnswerRow>(`
+      UPDATE run_answer_requests
+      SET status = $1, detail = $2, updated_at = $3
+      WHERE org_id = $4 AND run_id = $5 AND client_request_id = $6 AND status = 'claimed'
+      RETURNING *
+    `, [
+      input.status,
+      input.detail ?? null,
+      input.now,
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+    ], client);
+    if (row) return toRunAnswer(row);
+    const current = await getRunAnswer(db, input.org_id, input.run_id, input.client_request_id, client);
+    return current?.status === input.status ? current : null;
+  });
+}
+
+interface RunInputRow {
+  org_id: string;
+  run_id: string;
+  client_request_id: string;
+  text: string;
+  status: RunInputStatus;
+  detail: string | null;
+  created_at: unknown;
+  updated_at: unknown;
+}
+
+export async function getRunInput(
+  db: PgSql,
+  orgId: string,
+  runId: string,
+  clientRequestId: string,
+  client?: PoolClient,
+): Promise<RunInputRequest | null> {
+  const row = await db.queryOne<RunInputRow>(
+    `SELECT * FROM run_input_requests
+     WHERE org_id = $1 AND run_id = $2 AND client_request_id = $3`,
+    [orgId, runId, clientRequestId],
+    client,
+  );
+  return row ? toRunInput(row) : null;
+}
+
+export async function claimRunInput(
+  db: PgSql,
+  input: ClaimRunInput,
+): Promise<ClaimRunInputResult> {
+  return db.withTx(async (client) => {
+    const inserted = await db.queryOne<RunInputRow>(`
+      INSERT INTO run_input_requests (
+        org_id, run_id, client_request_id, text, status, detail, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, 'claimed', NULL, $5, $5)
+      ON CONFLICT DO NOTHING
+      RETURNING *
+    `, [
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+      input.text,
+      input.now,
+    ], client);
+    if (inserted) return { outcome: "claimed", request: toRunInput(inserted) };
+    const existing = await getRunInput(db, input.org_id, input.run_id, input.client_request_id, client);
+    if (!existing) throw new Error("run input claim conflicted without a stored request");
+    return sameRunInputBody(existing, input)
+      ? { outcome: "replay", request: existing }
+      : { outcome: "conflict", request: existing };
+  });
+}
+
+export async function settleRunInput(
+  db: PgSql,
+  input: SettleRunInput,
+): Promise<RunInputRequest | null> {
+  return db.withTx(async (client) => {
+    const row = await db.queryOne<RunInputRow>(`
+      UPDATE run_input_requests
+      SET status = $1, detail = $2, updated_at = $3
+      WHERE org_id = $4 AND run_id = $5 AND client_request_id = $6 AND status = 'claimed'
+      RETURNING *
+    `, [
+      input.status,
+      input.detail ?? null,
+      input.now,
+      input.org_id,
+      input.run_id,
+      input.client_request_id,
+    ], client);
+    if (row) return toRunInput(row);
+    const current = await getRunInput(db, input.org_id, input.run_id, input.client_request_id, client);
+    return current?.status === input.status ? current : null;
+  });
+}
+
+function toRunInput(row: RunInputRow): RunInputRequest {
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    client_request_id: row.client_request_id,
+    text: row.text,
+    status: row.status,
+    ...(row.detail ? { detail: row.detail } : {}),
+    created_at: toIso(row.created_at),
+    updated_at: toIso(row.updated_at),
+  };
+}
+
+function toRunAnswer(row: RunAnswerRow): RunAnswerRequest {
+  const answers = asJson<RunAnswerRequest["answers"]>(row.answers_json);
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    client_request_id: row.client_request_id,
+    question_id: row.question_id,
+    prompt_id: row.prompt_id,
+    question_version: row.question_version,
+    answers,
+    status: row.status,
+    ...(row.detail ? { detail: row.detail } : {}),
+    created_at: toIso(row.created_at),
+    updated_at: toIso(row.updated_at),
+  };
+}
+
+interface RunItemRow {
+  org_id: string;
+  run_id: string;
+  seq: number;
+  kind: RunItemKind;
+  body_json: unknown;
+  created_at: unknown;
+}
+
+export async function listRunItems(
+  db: PgSql,
+  orgId: string,
+  runId: string,
+  after: number,
+  limit: number,
+  client?: PoolClient,
+): Promise<RunItem[]> {
+  const rows = await db.query<RunItemRow>(`
+    SELECT * FROM run_items
+    WHERE org_id = $1 AND run_id = $2 AND seq > $3
+    ORDER BY seq
+    LIMIT $4
+  `, [orgId, runId, after, limit], client);
+  return rows.map(toRunItem);
+}
+
+export async function appendRunItems(
+  db: PgSql,
+  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+): Promise<RunItem[]> {
+  if (input.items.length === 0) return [];
+  return db.withTx(async (client) => {
+    const run = await db.queryOne<{ id: string }>(
+      `SELECT id FROM work_runs WHERE org_id = $1 AND id = $2 FOR UPDATE`,
+      [input.org_id, input.run_id],
+      client,
+    );
+    if (!run) return [];
+    const latestRows = await db.query<{ kind: RunItemKind; body_json: unknown }>(`
+      SELECT kind, body_json FROM run_items
+      WHERE org_id = $1 AND run_id = $2
+        AND seq = (
+          SELECT MAX(seq) FROM run_items AS newer
+          WHERE newer.org_id = run_items.org_id
+            AND newer.run_id = run_items.run_id
+            AND newer.kind = run_items.kind
+        )
+    `, [input.org_id, input.run_id], client);
+    const latest: Partial<Record<RunItemKind, Record<string, unknown>>> = {};
+    for (const row of latestRows) {
+      latest[row.kind] = asJson<Record<string, unknown>>(row.body_json);
+    }
+    const fresh = unseenRunItems(latest, input.items);
+    if (fresh.length === 0) return [];
+    const max = await db.queryOne<{ seq: number }>(
+      `SELECT COALESCE(MAX(seq), 0) AS seq FROM run_items WHERE org_id = $1 AND run_id = $2`,
+      [input.org_id, input.run_id],
+      client,
+    );
+    const saved: RunItem[] = [];
+    for (const [index, item] of fresh.entries()) {
+      const seq = Number(max?.seq ?? 0) + index + 1;
+      await db.query(`
+        INSERT INTO run_items (org_id, run_id, seq, kind, body_json, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6)
+      `, [input.org_id, input.run_id, seq, item.kind, jsonb(item.body), input.now], client);
+      saved.push({
+        org_id: input.org_id,
+        run_id: input.run_id,
+        seq,
+        kind: item.kind,
+        body: item.body,
+        created_at: input.now,
+      });
+    }
+    return saved;
+  });
+}
+
+function toRunItem(row: RunItemRow): RunItem {
+  return {
+    org_id: row.org_id,
+    run_id: row.run_id,
+    seq: Number(row.seq),
+    kind: row.kind,
+    body: asJson<Record<string, unknown>>(row.body_json),
+    created_at: toIso(row.created_at),
+  };
 }
 
 function parseDeliveryPayload(

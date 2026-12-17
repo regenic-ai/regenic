@@ -914,6 +914,89 @@
           }
         }
       ]
+    },
+    {
+      "id": "@regenic-ai/regenic-agent",
+      "kind": "app",
+      "purpose": "chat",
+      "connection_mode": "none",
+      "name": "个人代理",
+      "names": {
+        "en": "Agent",
+        "zh": "个人代理"
+      },
+      "publisher": {
+        "id": "regenic",
+        "name": "Regenic",
+        "official": true
+      },
+      "summary": "A personal agent app for Regenic, powered by installed executors.",
+      "summaries": {
+        "en": "Send tasks from the sidebar and follow the work in one place.",
+        "zh": "在侧栏交代任务，并在同一处查看进展。"
+      },
+      "capabilities": {
+        "en": [
+          "Send a task",
+          "Choose an installed executor",
+          "Answer questions in the chat"
+        ],
+        "zh": [
+          "交代任务",
+          "选择已安装的执行器",
+          "在对话里回答问题"
+        ]
+      },
+      "data_use": {
+        "en": "Keeps conversations, tasks, and memory in this app's data directory.",
+        "zh": "会在本应用的数据目录中保存对话、任务和记忆。"
+      },
+      "categories": [
+        "productivity"
+      ],
+      "legacy_ids": [
+        "regenic.agent"
+      ],
+      "keywords": [
+        "ai-agent",
+        "personal-agent",
+        "regenic-plugin"
+      ],
+      "homepage": "https://github.com/regenic-ai/regenic-agent#readme",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "published_at": "2026-12-17T03:20:38.385Z",
+          "channel": "stable",
+          "engines": {
+            "regenic": "1.0",
+            "page_bridge": "1",
+            "extension_protocol": "1"
+          },
+          "restart": "none",
+          "changelog_md": "### Added\n\n- Initial release of the Regenic personal agent application.\n- Conversations, tasks, question cards, and memory stored in the application data directory.\n- Task execution delegated to an installed Regenic executor through the kernel `/v1/me` API.\n- A sidebar chat page, including a first-open greeting with suggestions taken from recent conversations.\n- Installation, contribution, and security documentation in English and Chinese.\n- MIT license.\n\n[0.1.0]: https://github.com/regenic-ai/regenic-agent/releases/tag/v0.1.0",
+          "permissions": [
+            "events:read",
+            "network:loopback"
+          ],
+          "data_version": 1,
+          "integrity": "sha512-NpoyCtEmeul+UBNqwOq/Smu357LxSnzvjN/+/c2Tp6pdA2Kji7ZdpAol2xG6e0EX4tpcJOslBWmVea5KPjS0/g==",
+          "registry": "npm",
+          "contributes": {
+            "pages": [
+              {
+                "id": "chat",
+                "nav_label": "代理",
+                "path": "/"
+              }
+            ]
+          },
+          "summaries": {
+            "en": "Initial release of the personal agent app.",
+            "zh": "个人代理应用的首个版本。"
+          }
+        }
+      ]
     }
   ]
 }

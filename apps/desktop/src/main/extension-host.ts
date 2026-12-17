@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import type { BrowserWindow } from "electron";
 import { extensionPageNav, type ExtensionPageNav } from "../shared/extension-nav.ts";
 import type { ExtensionPage, ExtensionPageTheme } from "./extension-page.ts";
+import { rememberOutgoing } from "./extension-outbox.ts";
 import { extensionLoopbackUrl, extensionProtocolSupported } from "./extension-protocol.ts";
 
 export interface ExtensionPageView {
@@ -105,6 +106,22 @@ export async function stopExtensionHost(): Promise<void> {
 
 export function listExtensions(): ExtensionStatus[] {
   return [...extensions.values()].map(statusOf).concat(duplicates);
+}
+
+/** Open a ready extension page the way the sidebar does, with the page secret. */
+export async function openExtensionPage(
+  extensionId: string,
+  pageId: string,
+): Promise<{ status: number; body: string } | null> {
+  const extension = extensions.get(extensionId);
+  const url = extensionPageUrl(extensionId, pageId);
+  if (!extension || !url) return null;
+  return forwardExtensionRequest(url, {
+    pluginId: extension.manifest.id,
+    targetPluginId: extension.manifest.id,
+    extensionProtocol: extension.manifest.protocol,
+    pageSecret: extension.pageSecret,
+  });
 }
 
 /** Loopback URL the sidebar would open for this page, or null if the plugin is not ready. */
@@ -379,6 +396,7 @@ function startProcess(extension: RunningExtension): void {
       ...process.env,
       REGENIC_EXTENSION_ID: extension.manifest.id,
       REGENIC_API_ORIGIN: deps!.getOrigin(),
+      REGENIC_PERSONAL_API_KEY: deps!.getPersonalKey() ?? "",
       REGENIC_EXTENSION_TOKEN: extension.token,
       REGENIC_EXTENSION_PAGE_SECRET: extension.pageSecret,
       PORT: String(extension.port),
@@ -501,6 +519,21 @@ async function retire(extension: RunningExtension, deleteData: boolean): Promise
   extension.page?.dispose(deps?.getWindow() ?? null);
   extension.page = null;
   if (deleteData && extension.dataDir) rmSync(extension.dataDir, { recursive: true, force: true });
+}
+
+/** Save messages for the extension page that asked, and return only after they are on disk. */
+export function rememberExtensionOutgoing(
+  contents: { id: number },
+  entries: Array<{ client_id?: unknown; text?: unknown }>,
+): void {
+  const extension = [...extensions.values()].find((item) => item.page?.matches(contents));
+  if (!extension?.dataDir) throw new Error("没有可以保存消息的应用目录");
+  const messages = entries.flatMap((item) => {
+    const clientId = typeof item.client_id === "string" ? item.client_id : "";
+    const text = typeof item.text === "string" ? item.text : "";
+    return clientId.trim() && text.trim() ? [{ client_id: clientId, text }] : [];
+  });
+  rememberOutgoing(extension.dataDir, messages);
 }
 
 export async function openExtensionRecord(payload: { target?: string; record_id?: string }): Promise<void> {

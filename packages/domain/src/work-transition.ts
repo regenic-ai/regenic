@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { nextQuestionEpochs } from "./run-answer";
 import type { ExecutorRunHandle } from "./executor";
 import type { SearchAnswerRecord } from "./search-answer";
 import {
@@ -44,6 +45,7 @@ export function assertWorkRunSnapshot(run: WorkRun, current?: WorkRun): void {
     || current.completion_policy_version !== run.completion_policy_version
     || current.hide_on_success !== run.hide_on_success
     || current.reply_protocol !== run.reply_protocol
+    || current.run_mode !== run.run_mode
     || !sameJson(current.executor_config, run.executor_config)
     || !sameJson(current.write_back_target, run.write_back_target)
   )) {
@@ -1338,11 +1340,14 @@ export function planWorkObservation(input: {
     updated_at: now,
     ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
   };
-  if (isActiveWorkStatus(workStatusFromRun(handle.status)) && prompts?.length) {
-    nextRun.prompts = prompts;
-  } else {
-    delete nextRun.prompts;
-  }
+  const openPrompts = isActiveWorkStatus(workStatusFromRun(handle.status)) && prompts?.length
+    ? prompts
+    : [];
+  const questionEpochs = nextQuestionEpochs(run.question_epochs, run.prompts, openPrompts);
+  if (questionEpochs) nextRun.question_epochs = questionEpochs;
+  else delete nextRun.question_epochs;
+  if (openPrompts.length) nextRun.prompts = openPrompts;
+  else delete nextRun.prompts;
   assertWorkRunWrite(nextRun, run);
   assertWorkRunExecutionIdentityWrite(nextRun, run);
   const status = workStatusFromRun(nextRun.status);
@@ -1381,5 +1386,6 @@ function workRunChanged(before: WorkRun, after: WorkRun): boolean {
     || before.external_run_id !== after.external_run_id
     || before.agent_thread_id !== after.agent_thread_id
     || !sameJson(before.prompts, after.prompts)
+    || !sameJson(before.question_epochs, after.question_epochs)
     || JSON.stringify(before.result) !== JSON.stringify(after.result);
 }

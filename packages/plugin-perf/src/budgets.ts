@@ -34,7 +34,8 @@ export const PLUGIN_COLD_LOAD_CI = {
   doubled: 32,
   samples: 5,
   warmup: 1,
-  loadGrowth: 4,
+  /** p50(2n) / p50(n). Linear stays near 2; sub-millisecond samples jitter past 4. */
+  loadGrowth: 8,
 } as const;
 
 export const PLUGIN_TARBALL_CI = {

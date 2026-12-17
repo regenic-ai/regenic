@@ -6,6 +6,7 @@ export const SEARCH_ANSWER_MAP_WORK_ITEM_PREFIX = `${SEARCH_ANSWER_MAP_PURPOSE}:
 export const SEARCH_ANSWER_PLAN_PURPOSE = "search-answer-plan";
 export const SEARCH_ANSWER_PLAN_WORK_ITEM_PREFIX = `${SEARCH_ANSWER_PLAN_PURPOSE}:`;
 export const SEARCH_ANSWER_TIMEOUT_MS = 5 * 60_000;
+export const APP_RUN_PURPOSE = "app-run";
 
 export function systemRecipeId(purpose: string, executorType: string): string {
   return `${SYSTEM_RECIPE_PREFIX}${purpose}:${executorType}`;
@@ -13,6 +14,10 @@ export function systemRecipeId(purpose: string, executorType: string): string {
 
 export function isSystemRecipeId(id: string | undefined): boolean {
   return Boolean(id?.startsWith(SYSTEM_RECIPE_PREFIX));
+}
+
+export function isAppRunRecipeId(id: string | undefined): boolean {
+  return Boolean(id?.startsWith(`${SYSTEM_RECIPE_PREFIX}${APP_RUN_PURPOSE}:`));
 }
 
 export function isSearchAnswerRecipeId(id: string | undefined): boolean {

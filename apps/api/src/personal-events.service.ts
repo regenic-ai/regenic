@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import {
   PERSONAL_SSE_INBOX_DIGEST,
   PERSONAL_SSE_THREAD_UPDATED,
+  PERSONAL_SSE_RUN_UPDATED,
   PERSONAL_SSE_WORK_UPDATED,
   type PersonalSseEventType,
   type PersonalSsePayload,
@@ -43,6 +44,14 @@ export class PersonalEventsService {
     this.bus.emit(PERSONAL_SSE_WORK_UPDATED, { work_item_id: id });
   }
 
+  runUpdated(run_id: string): void {
+    const id = run_id.trim();
+    if (!id) {
+      return;
+    }
+    this.bus.emit(PERSONAL_SSE_RUN_UPDATED, { run_id: id });
+  }
+
   subscribe(listener: PersonalEventListener): () => void {
     const onDigest = (payload: PersonalEventPayload["inbox.digest"]) =>
       listener(PERSONAL_SSE_INBOX_DIGEST, payload);
@@ -50,13 +59,17 @@ export class PersonalEventsService {
       listener(PERSONAL_SSE_THREAD_UPDATED, payload);
     const onWork = (payload: PersonalEventPayload["work.updated"]) =>
       listener(PERSONAL_SSE_WORK_UPDATED, payload);
+    const onRun = (payload: PersonalEventPayload["run.updated"]) =>
+      listener(PERSONAL_SSE_RUN_UPDATED, payload);
     this.bus.on(PERSONAL_SSE_INBOX_DIGEST, onDigest);
     this.bus.on(PERSONAL_SSE_THREAD_UPDATED, onThread);
     this.bus.on(PERSONAL_SSE_WORK_UPDATED, onWork);
+    this.bus.on(PERSONAL_SSE_RUN_UPDATED, onRun);
     return () => {
       this.bus.off(PERSONAL_SSE_INBOX_DIGEST, onDigest);
       this.bus.off(PERSONAL_SSE_THREAD_UPDATED, onThread);
       this.bus.off(PERSONAL_SSE_WORK_UPDATED, onWork);
+      this.bus.off(PERSONAL_SSE_RUN_UPDATED, onRun);
     };
   }
 }

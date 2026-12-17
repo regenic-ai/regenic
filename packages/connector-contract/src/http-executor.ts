@@ -8,6 +8,7 @@ import {
   type ExecutorStartInput,
   type ResultEnvelope,
   type TaskExecutor,
+  type Transcript,
   type WorkRun,
   type WorkRunStatus,
 } from "./executor";
@@ -51,7 +52,14 @@ export function createHttpTaskExecutor(options: HttpExecutorOptions): TaskExecut
     executor_type: options.executor_type,
 
     capabilities() {
-      return { start: true, resume: true, status: true, prompts: true };
+      return {
+        start: true,
+        resume: true,
+        status: true,
+        prompts: true,
+        steer: true,
+        continue: true,
+      };
     },
 
     locales() {
@@ -79,6 +87,9 @@ export function createHttpTaskExecutor(options: HttpExecutorOptions): TaskExecut
           ...(input.attribute_change ? { attribute_change: input.attribute_change } : {}),
           executor_config: input.recipe.executor_config,
           ...(input.run_id ? { run_id: input.run_id } : {}),
+          ...(input.continue_thread_id
+            ? { continue_thread_id: input.continue_thread_id }
+            : {}),
         },
         idempotencyKey: input.run_id,
       });
@@ -87,6 +98,22 @@ export function createHttpTaskExecutor(options: HttpExecutorOptions): TaskExecut
 
     async resume(input: ExecutorResumeInput, ctx: ExecutorContext) {
       const runId = requireExternalRunId(input.run);
+      const followUp = input.input?.trim();
+      if (followUp && input.answer) {
+        throw new Error("HTTP executor cannot steer and answer in one call");
+      }
+      if (followUp) {
+        const body = await callHttpExecutor(request, {
+          url: `${baseUrl}/v1/runs/${encodeURIComponent(runId)}/input`,
+          method: "POST",
+          authEnv: options.auth_env,
+          authToken: options.auth_token,
+          timeoutMs,
+          env: ctx.env,
+          payload: { text: followUp },
+        });
+        return handleFromHttp(body, runId);
+      }
       const body = await callHttpExecutor(request, {
         url: `${baseUrl}/v1/runs/${encodeURIComponent(runId)}/resume`,
         method: "POST",
@@ -157,6 +184,7 @@ export function handleFromHttp(
     status,
     result: parseHttpResult(record.result),
     prompts: parseHttpPrompts(record.prompts),
+    transcript: parseHttpTranscript(record.transcript),
   };
 }
 
@@ -245,6 +273,36 @@ function parseHttpResult(value: unknown): ResultEnvelope | undefined {
           (item): item is string => typeof item === "string",
         )
       : undefined,
+  };
+}
+
+function parseHttpTranscript(value: unknown): Transcript | undefined {
+  const record = asRecord(value);
+  const kind = record.kind;
+  if (kind !== "user" && kind !== "assistant" && kind !== "system") return undefined;
+  const text = typeof record.text === "string" && record.text.trim() ? record.text : undefined;
+  const activity = record.activity === "working" || record.activity === "awaiting_user"
+    ? record.activity
+    : undefined;
+  const turnRecord = asRecord(record.turn);
+  const turnState: "open" | "ended" | undefined = turnRecord.state === "open" || turnRecord.state === "ended"
+    ? turnRecord.state
+    : undefined;
+  const turn = turnState
+    ? {
+        state: turnState,
+        ...(typeof turnRecord.ok === "boolean" ? { ok: turnRecord.ok } : {}),
+        ...(typeof turnRecord.reason === "string" && turnRecord.reason.trim()
+          ? { reason: turnRecord.reason }
+          : {}),
+      }
+    : undefined;
+  if (!text && !activity && !turn) return undefined;
+  return {
+    kind,
+    ...(text ? { text } : {}),
+    ...(activity ? { activity } : {}),
+    ...(turn ? { turn } : {}),
   };
 }
 

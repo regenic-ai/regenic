@@ -559,22 +559,9 @@ sequenceDiagram
 
 ### 5.1 包与声明
 
-包名暂定 `@regenicapi/regenic-agent`，`kind: app`。目录里放 `regenic-extension.json`：
+应用源码在 [regenic-agent](https://github.com/regenic-ai/regenic-agent)，包名 `@regenic-ai/regenic-agent`，`kind: app`。本仓库不包含这份源码，也不 import 这个包。内核用插件管理器从应用自己的目录安装，桌面端再按声明拉起进程。应用只通过 HTTP 调用 `/v1/me`。
 
-```json
-{
-  "id": "regenic.agent",
-  "name": "个人代理",
-  "protocol": "1",
-  "start": { "command": "node", "args": ["dist/main.js"] },
-  "subscribe": ["message", "conversation", "work_run", "recipe"],
-  "pages": [
-    { "id": "chat", "nav_label": "代理", "nav_labels": { "zh": "代理", "en": "Agent" }, "path": "/" }
-  ]
-}
-```
-
-`subscribe` 必须非空。`message`、`conversation` 用于渠道监视；`work_run`、`recipe` 用于观察「直接发到渠道」的目标。
+扩展 ID 是 `regenic.agent`，数据目录按这个 ID 存放。`regenic-extension.json` 放在应用仓库里，当前只订阅 `message`。渠道监视需要的 `conversation`，以及观察「直接发到渠道」目标需要的 `work_run`、`recipe`，等对应能力落地后再加；`subscribe` 必须非空。
 
 ### 5.2 进程内模块
 
@@ -702,12 +689,14 @@ REMEMBER rule
 | --- | --- |
 | `SAY` | 接下来的文字是一个气泡 |
 | `QUIET` | 不说话（任务运行「没有新内容」时用） |
-| `ASK` | 接下来是问题，后面每行 `- ` 开头的是选项 |
+| `ASK` | 接下来是问题。以 `- ` 开头的行是选项，默认只能选一个。没有选项时用户填写一句回答。回答记在提出问题的那条链上，这一轮结束后再开下一轮，不进入主聊天 |
 | `SEND <thread_id>` | 接下来是发到该会话的草稿，生成发送卡 |
 | `TASK <标题>` | 接下来是任务说明，开一条任务链 |
 | `REMEMBER about\|rule\|log` | 接下来一行写进对应记忆 |
 | `GOAL` | 接下来一行是目标的 JSON |
 | `NOTE` | 之后的内容只进活动，不给人看 |
+
+文字协议的问题要等这一轮结束才解析出来。卡片外观和执行器的结构化问题相同，但回答不会变成主聊天里的一条新指令：先记下答案属于哪条链，再在那条链上开下一轮。执行器运行中的结构化问题仍提交给原来的运行。
 
 **工具协议**：执行器声明 `mcp` 时使用。应用在开跑时把 `/mcp` 作为 `mcp_servers` 传入（R6），与内核的只读上下文工具并列。每一次工具调用都写进 `activity`，所以活动记录天然完整。检索和读会话由内核上下文工具提供，应用不重复实现。
 
@@ -826,7 +815,7 @@ REMEMBER rule
 
 1. 运行链在内核里落成系统工单后，工单的并发上限、「一条会话同时只有一张活跃工单」的规则怎样适用？前台链需要「上一轮没结束就排队」，任务链之间需要并行。
 2. 系统工单现在对 `run` 和 `dismiss` 返回 404。`/v1/me/runs` 的停止，是复用工单的取消任务（cancellation job），还是单独实现？
-3. 运行条目（R4）落库的粒度和保留期：每条工具调用都存，还是只存执行器在 `transcript` 里报告的？是否随工单按 RFC 0005 回收？
+3. 运行条目（R4）这一阶段只存执行器报上的 transcript、问题快照或增量和结果摘要，不拆内部工具调用。条目跟运行保留，不另设回收；是否随工单按 RFC 0005 回收仍待定。
 4. `continue` 对 DSH 意味着同一个会话里的下一轮。DSH 会话是否自己压缩上下文？前台链的轮换阈值要按它定。
 5. `interactive` 运行的结果，是否也允许进投递账本、等发送前审批落地后成为待审批草稿？这样目标运行和链路运行可以共用同一套去向。
 6. 前台每一轮都是一次模型调用。巡检、轮换预热的成本，是否需要在设置里给出上限？

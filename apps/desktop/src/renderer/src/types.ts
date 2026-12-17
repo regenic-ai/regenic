@@ -309,6 +309,14 @@ export interface ExecutorCatalogEntry {
   kind?: ExecutorKind;
   agent?: boolean;
   fields: ExecutorCatalogField[];
+  capabilities?: {
+    interactive: boolean;
+    steer: boolean;
+    cancel: boolean;
+    prompts: boolean;
+    continue: boolean;
+    mcp: boolean;
+  };
 }
 
 export interface AgentContextRead {
@@ -333,6 +341,10 @@ export interface EngineExecutorView {
   capabilities: {
     prompts: boolean;
     cancel: boolean;
+    interactive?: boolean;
+    steer?: boolean;
+    continue?: boolean;
+    mcp?: boolean;
   };
   base_url?: string;
   auth_env?: string;
