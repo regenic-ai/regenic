@@ -2517,11 +2517,11 @@ export class SqliteAuthorityStore
           if (!this.columnExists("work_runs", "reply_protocol")) {
             this.database.exec(migration.sql);
           }
-        } else if (migration.version === 106) {
+        } else if (migration.version === 107) {
           if (!this.columnExists("work_runs", "run_mode")) {
             this.database.exec(migration.sql);
           }
-        } else if (migration.version === 110) {
+        } else if (migration.version === 111) {
           if (!this.columnExists("work_runs", "question_epochs_json")) {
             this.database.exec(migration.sql);
           }

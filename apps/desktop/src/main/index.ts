@@ -952,8 +952,14 @@ async function applyKernelPreference(
   }
   saveKernelPreference(settingsFile(), { mode: "local" });
   const localPreference = loadDesktopPreference(settingsFile());
-  if (localPreference.semanticEnabled && localPreference.database?.driver !== "postgres") await managedSemantic().start();
-  await startLocalKernel();
+  // A missing or stale semantic model must not keep the console on the previous kernel.
+  await startDatabaseRuntime({
+    database: localPreference.database,
+    semanticEnabled: localPreference.semanticEnabled,
+    startSemantic: () => managedSemantic().start(),
+    startKernel: () => startLocalKernel(),
+    onSemanticError: reportSemanticStartupError,
+  });
   broadcastOrigin();
 }
 

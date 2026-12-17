@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 110;
+export const LATEST_SCHEMA_VERSION = 111;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -157,6 +157,22 @@ export const RECIPE_UNATTENDED_COLUMN_SQL = `
 export const RUN_PROMPTS_COLUMN_SQL = `
   ALTER TABLE work_runs ADD COLUMN prompts_json TEXT
     CHECK (prompts_json IS NULL OR json_valid(prompts_json))
+`;
+
+const AGGREGATE_FACT_CACHE_SQL = `
+  CREATE TABLE IF NOT EXISTS aggregate_fact_cache (
+    org_id TEXT NOT NULL,
+    spec_hash TEXT NOT NULL,
+    extractor_version TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    facts_json TEXT NOT NULL CHECK (json_valid(facts_json)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (org_id, spec_hash, extractor_version, event_id)
+  );
+  CREATE INDEX IF NOT EXISTS aggregate_fact_cache_event_idx
+    ON aggregate_fact_cache (org_id, event_id);
 `;
 
 export const MIGRATIONS = [
@@ -1636,21 +1652,7 @@ export const MIGRATIONS = [
   },
   {
     version: 81,
-    sql: `
-      CREATE TABLE IF NOT EXISTS aggregate_fact_cache (
-        org_id TEXT NOT NULL,
-        spec_hash TEXT NOT NULL,
-        extractor_version TEXT NOT NULL,
-        event_id TEXT NOT NULL,
-        content_hash TEXT NOT NULL,
-        facts_json TEXT NOT NULL CHECK (json_valid(facts_json)),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (org_id, spec_hash, extractor_version, event_id)
-      );
-      CREATE INDEX IF NOT EXISTS aggregate_fact_cache_event_idx
-        ON aggregate_fact_cache (org_id, event_id);
-    `,
+    sql: AGGREGATE_FACT_CACHE_SQL,
   },
   {
     version: 82,
@@ -2392,14 +2394,21 @@ export const MIGRATIONS = [
     `,
   },
   {
+    // Some local databases were already past version 81 when this table was
+    // added, so they never created it. Clear local data then fails with
+    // "no such table: aggregate_fact_cache".
     version: 106,
+    sql: AGGREGATE_FACT_CACHE_SQL,
+  },
+  {
+    version: 107,
     sql: `
       ALTER TABLE work_runs ADD COLUMN run_mode TEXT
         CHECK (run_mode IS NULL OR run_mode IN ('interactive', 'unattended'));
     `,
   },
   {
-    version: 107,
+    version: 108,
     sql: `
       CREATE TABLE IF NOT EXISTS run_answer_requests (
         org_id TEXT NOT NULL,
@@ -2421,7 +2430,7 @@ export const MIGRATIONS = [
     `,
   },
   {
-    version: 108,
+    version: 109,
     sql: `
       CREATE TABLE IF NOT EXISTS run_input_requests (
         org_id TEXT NOT NULL,
@@ -2437,7 +2446,7 @@ export const MIGRATIONS = [
     `,
   },
   {
-    version: 109,
+    version: 110,
     sql: `
       CREATE TABLE IF NOT EXISTS run_items (
         org_id TEXT NOT NULL,
@@ -2451,7 +2460,7 @@ export const MIGRATIONS = [
     `,
   },
   {
-    version: 110,
+    version: 111,
     sql: `
       ALTER TABLE work_runs ADD COLUMN question_epochs_json TEXT
         CHECK (question_epochs_json IS NULL OR json_valid(question_epochs_json));

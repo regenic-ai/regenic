@@ -8,6 +8,8 @@ import {
   canRestartPluginKernel,
   friendlyActionError,
   hasMarketUpdate,
+  CatalogLoad,
+  catalogReloadWaits,
   marketListNotice,
   staleMarketNames,
   isAdded,
@@ -28,6 +30,16 @@ import {
 describe("market updates", () => {
   it("marks a saved official list as not the current npm result", () => {
     assert.equal(marketListNotice("live"), null);
+    assert.equal(marketListNotice("seed", false, true), null);
+    const load = new CatalogLoad();
+    const first = load.begin();
+    assert.equal(catalogReloadWaits(true), true);
+    const second = load.begin();
+    assert.equal(load.isCurrent(first), false);
+    assert.equal(catalogReloadWaits(true), true);
+    assert.equal(load.isCurrent(second), true);
+    load.retire();
+    assert.equal(load.isCurrent(second), false);
     assert.equal(marketListNotice("cached"), "stale");
     assert.equal(marketListNotice("seed"), "stale");
     assert.equal(marketListNotice("mixed"), "partial");
@@ -69,6 +81,7 @@ describe("appPurpose", () => {
   it("uses the publisher-declared purpose without inspecting app copy", () => {
     assert.equal(appPurpose({ purpose: "chat" }), "chat");
     assert.equal(appPurpose({ purpose: "board" }), "board");
+    assert.equal(appPurpose({ purpose: "tasks" }), "tasks");
     assert.equal(appPurpose({}), "tools");
   });
 });

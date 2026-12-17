@@ -40,6 +40,8 @@ import {
   isDevLinked,
   latestReleaseSummary,
   localizedAppList,
+  CatalogLoad,
+  catalogReloadWaits,
   marketListNotice,
   staleMarketNames,
   localizedAppText,
@@ -199,6 +201,7 @@ export function PluginsPage({
   const [changesOpen, setChangesOpen] = useState(false);
   const [historyRow, setHistoryRow] = useState<Row | null>(null);
   const appliedFocus = useRef<number | null>(null);
+  const catalogLoad = useRef(new CatalogLoad());
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [applyLaterKey, setApplyLaterKey] = useState<string | null>(null);
   const [applyConfirmIds, setApplyConfirmIds] = useState<string[] | null>(null);
@@ -206,10 +209,12 @@ export function PluginsPage({
   const applyStatusKey = pluginApplyStatusKey(state?.apply_capability?.mode);
 
   const reload = useCallback(async (refresh = false) => {
+    const epoch = catalogLoad.current.begin();
     const [nextCatalog, nextState] = await Promise.all([
       fetchPluginCatalog(refresh),
       fetchPluginState(),
     ]);
+    if (!catalogLoad.current.isCurrent(epoch)) return nextCatalog;
     setCatalog(nextCatalog);
     setState(nextState);
     if (nextState.available) {
@@ -219,23 +224,35 @@ export function PluginsPage({
       setLoadError(t("plugins.unavailable"));
       setLoadDetail(nextState.error ?? null);
     }
+    if (catalogReloadWaits(nextCatalog.refreshing)) {
+      void fetchPluginCatalog(false, true).then((settled) => {
+        if (!catalogLoad.current.isCurrent(epoch)) return;
+        setCatalog(settled);
+      }).catch(() => {
+        if (!catalogLoad.current.isCurrent(epoch)) return;
+        setCatalog((current) => ({ ...current, refreshing: false }));
+      });
+    }
+    return nextCatalog;
   }, [t]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     reload()
+      .then(() => {
+        if (!cancelled) setLoading(false);
+      })
       .catch((cause: unknown) => {
         if (!cancelled) {
           setLoadError(t("plugins.unavailable"));
           setLoadDetail(errorText(cause));
+          setLoading(false);
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
+      catalogLoad.current.retire();
     };
   }, [reload, t]);
 
@@ -249,7 +266,7 @@ export function PluginsPage({
   }, [menuId]);
 
   const officialError = catalog.sources.some((source) => source.type === "npm" && !source.path && source.error);
-  const marketNotice = marketListNotice(catalog.freshness, officialError);
+  const marketNotice = marketListNotice(catalog.freshness, officialError, catalog.refreshing);
   const staleNames = staleMarketNames(catalog.plugins, catalog.stale_ids ?? [], locale.startsWith("zh") ? "、" : ", ");
   const rows = useMemo(() => buildRows(catalog.plugins, state?.plugins ?? {}, locale), [catalog, state, locale]);
   const installedTypes = useMemo(
@@ -333,15 +350,6 @@ export function PluginsPage({
     }
     return covered;
   }, [installedTypes, rows]);
-  const coveredPluginIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const row of rows) {
-      if (!row.added && !appIsOnKernel(row.entry?.runtime?.connector_types ?? [], installedTypes)) continue;
-      ids.add(row.id);
-      for (const alias of row.entry?.aliases ?? []) ids.add(alias);
-    }
-    return ids;
-  }, [installedTypes, rows]);
   const kernel = useMemo(() => kernelSurfaces({
     installations: (engine?.installations ?? []).map((item) => ({
       id: item.id,
@@ -353,16 +361,8 @@ export function PluginsPage({
       connectorType: item.connector_type,
       title: item.title,
     })),
-    plugins: (engine?.plugins ?? []).map((item) => ({
-      id: item.id,
-      name: item.display_name || item.package_name || item.id,
-      origin: item.origin,
-      installSource: item.install_source,
-      drivers: item.drivers,
-    })),
     coveredTypes,
-    coveredPluginIds,
-  }), [coveredPluginIds, coveredTypes, engine]);
+  }), [coveredTypes, engine]);
   const kernelVisible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return kernel;
@@ -995,6 +995,12 @@ export function PluginsPage({
               ×
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {catalog.refreshing ? (
+        <div className="plugins-notice plugins-banner" role="status">
+          <p>{t("plugins.marketRefreshing")}</p>
         </div>
       ) : null}
 
@@ -1932,7 +1938,7 @@ function buildRows(plugins: CatalogPlugin[], entries: Record<string, ManagedPlug
   for (const [id, entry] of Object.entries(entries)) {
     if (used.has(id) || rows.some((row) => row.id === id)) continue;
     const fallback = entry.name || id.replace(/^@[^/]+\//, "");
-    const purpose = appPurpose({});
+    const purpose = appPurpose(entry);
     rows.push({
       id,
       name: displayName(fallback, entry.names, locale),

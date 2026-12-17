@@ -649,6 +649,7 @@ export async function fetchEngine(
 export interface ManagedPluginEntry {
   name?: string;
   names?: Record<string, string>;
+  purpose?: "chat" | "tasks" | "board" | "tools";
   version: string;
   enabled: boolean;
   kind: string;
@@ -733,6 +734,8 @@ export interface PluginCatalog {
   sources: Array<{ type: string; label: string; path?: string; error?: string; freshness?: "live" | "cached" | "seed" | "mixed" }>;
   freshness?: "live" | "cached" | "seed" | "mixed";
   stale_ids?: string[];
+  /** The list was painted from local data while one npm round is still running. */
+  refreshing?: boolean;
 }
 
 export interface PluginInstallResult {
@@ -778,13 +781,20 @@ export function exportPluginManifest(): Promise<unknown> {
   return pluginRequest("/v1/me/plugins/manifest");
 }
 
-export async function fetchPluginCatalog(refresh = false): Promise<PluginCatalog> {
-  const body = await pluginRequest<Partial<PluginCatalog>>(`/v1/me/plugins/catalog${refresh ? "?refresh=1" : ""}`);
+export async function fetchPluginCatalog(refresh = false, wait = false): Promise<PluginCatalog> {
+  const params = new URLSearchParams();
+  if (refresh) params.set("refresh", "1");
+  if (wait) params.set("wait", "1");
+  const query = params.toString();
+  const body = await pluginRequest<Partial<PluginCatalog>>(
+    `/v1/me/plugins/catalog${query ? `?${query}` : ""}`,
+  );
   return {
     plugins: Array.isArray(body.plugins) ? body.plugins : [],
     sources: Array.isArray(body.sources) ? body.sources : [],
     freshness: body.freshness,
     stale_ids: Array.isArray(body.stale_ids) ? body.stale_ids.filter((id) => typeof id === "string") : [],
+    refreshing: body.refreshing === true,
   };
 }
 

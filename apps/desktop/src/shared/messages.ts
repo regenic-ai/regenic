@@ -1346,6 +1346,8 @@ export const en = {
   "settings.applying": "Applying…",
   "settings.readError": "Cannot read desktop settings",
   "settings.applyError": "Could not apply kernel address",
+  "settings.semanticNeedsInstall":
+    "Switched to this computer. Download and install the semantic model before semantic search can run.",
   "settings.unavailable": "Desktop settings are not available",
   "settings.store": "Local data",
   "settings.storeLead":
@@ -1514,6 +1516,7 @@ export const en = {
   "plugins.verifiedBy": "From Regenic",
   "plugins.loading": "Loading apps…",
   "plugins.unavailable": "The app list can’t be opened right now.",
+  "plugins.marketRefreshing": "Updating the app list from npm. Showing the saved list for now.",
   "plugins.marketStale": "Couldn’t refresh the app list from npm. Showing the last saved list.",
   "plugins.marketStalePartial": "Couldn’t refresh {names} from npm. The rest of the list is current.",
   "plugins.retry": "Try again",
@@ -2052,6 +2055,14 @@ export type MessageKey = keyof typeof en;
 
 export function isMessageKey(value: string): value is MessageKey {
   return Object.prototype.hasOwnProperty.call(en, value);
+}
+
+/** Electron IPC wraps a thrown message key as `Error invoking remote method '...': Error: <key>`. */
+export function messageKeyInError(message: string): MessageKey | undefined {
+  if (isMessageKey(message)) return message;
+  const matched = /(?:^|:\s)Error: ([a-z][\w.-]*)$/.exec(message);
+  const key = matched?.[1];
+  return key && isMessageKey(key) ? key : undefined;
 }
 
 export const zh: Record<MessageKey, string> = {
@@ -3377,6 +3388,8 @@ export const zh: Record<MessageKey, string> = {
   "settings.applying": "应用中…",
   "settings.readError": "读不到桌面设置",
   "settings.applyError": "内核地址应用失败",
+  "settings.semanticNeedsInstall":
+    "已切换到本机。语义模型下载安装后，语义检索才会可用。",
   "settings.unavailable": "桌面设置不可用",
   "settings.store": "本机数据",
   "settings.storeLead":
@@ -3534,6 +3547,7 @@ export const zh: Record<MessageKey, string> = {
   "plugins.verifiedBy": "Regenic 提供",
   "plugins.loading": "正在加载应用…",
   "plugins.unavailable": "应用列表暂时打不开。",
+  "plugins.marketRefreshing": "正在从 npm 更新应用列表，先显示已保存的结果。",
   "plugins.marketStale": "没能从 npm 刷新应用列表，显示的是上次保存的结果。",
   "plugins.marketStalePartial": "这些应用没能从 npm 刷新：{names}。其余列表是当前的。",
   "plugins.retry": "重试",

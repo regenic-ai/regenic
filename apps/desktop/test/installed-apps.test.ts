@@ -11,36 +11,19 @@ describe("kernel surfaces", () => {
         { id: "inst-2", connectorType: "feishu", label: "Feishu", status: "needs_attention" },
       ],
       catalog: [{ connectorType: "feishu", title: "飞书" }],
-      plugins: [{
-        id: "@bioby/regenic-crm-order-connector",
-        name: "CRM orders",
-        origin: "extra",
-        installSource: "local",
-        drivers: ["crm"],
-      }],
       coveredTypes: new Set(["feishu"]),
-      coveredPluginIds: new Set(),
     });
     assert.deepEqual(surfaces.map((item) => item.name), ["Orders"]);
     assert.equal(surfaces[0]?.connectorType, "crm");
     assert.deepEqual(surfaces[0]?.installationIds, ["inst-1"]);
   });
 
-  it("shows an extra plugin that has no installation yet", () => {
+  it("does not list a loaded plugin that has no connection", () => {
     const surfaces = kernelSurfaces({
       installations: [],
-      catalog: [],
-      plugins: [{
-        id: "local-plugin",
-        name: "Local helper",
-        origin: "extra",
-        installSource: "local",
-        drivers: [],
-      }],
+      catalog: [{ connectorType: "feishu-chat", title: "Feishu" }],
       coveredTypes: new Set(),
-      coveredPluginIds: new Set(),
     });
-    assert.equal(surfaces[0]?.name, "Local helper");
-    assert.equal(surfaces[0]?.connectorType, null);
+    assert.deepEqual(surfaces, []);
   });
 });

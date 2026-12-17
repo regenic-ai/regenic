@@ -1877,7 +1877,13 @@ export class PersonalInboxService implements OnModuleDestroy {
     const includeReceipts = query.heads !== true;
     const [hiddenIds, bound] = await Promise.all([hiddenIdsP, boundPromptsP]);
     const hidden = new Set([...hiddenIds, ...promptPage.hide]);
-    const agentThreads = [...new Set(bound.values())].flatMap((id) => {
+    const visibleThreadIds = new Set(
+      [...resolved, ...receiptPage.extras].map((row) => row.threadId),
+    );
+    const agentThreads = [...new Set(
+      [...bound].flatMap(([threadId, agentId]) =>
+        visibleThreadIds.has(threadId) ? [agentId] : []),
+    )].flatMap((id) => {
       try {
         return [parseConversationThread(id)];
       } catch {
