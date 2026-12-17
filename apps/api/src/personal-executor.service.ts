@@ -167,12 +167,8 @@ export class PersonalExecutorService {
         executor.locales?.() ?? [],
         locale,
       );
-      const installDescription = projected && live && genericExecutorCatalog(live)
-        ? resolveExecutorCatalog(
-            projected.catalog(),
-            projected.locales?.() ?? [],
-            locale,
-          ).description
+      const installDescription = projected
+        ? literalCatalogDescription(projected)
         : undefined;
       entries.push({
         ...entry,
@@ -1064,12 +1060,14 @@ function declaredHttpPlugin(
   };
 }
 
-/** A mounted session or HTTP executor has no install-record description of its own. */
-function genericExecutorCatalog(executor: TaskExecutor): boolean {
+/** Install records store their catalog sentence as a literal, not a copy key. */
+function literalCatalogDescription(executor: TaskExecutor): string | undefined {
   const description = executor.catalog().description;
-  return description === undefined
-    || description === "session.description"
-    || description === "http.description";
+  if (!description || typeof description !== "object" || !("literal" in description)) {
+    return undefined;
+  }
+  const text = description.literal.replace(/\s+/g, " ").trim();
+  return text || undefined;
 }
 
 function manifestDescription(installation: ConnectorInstallation): string | undefined {
