@@ -44,6 +44,8 @@ export function createSessionTaskExecutor(meta?: {
         resume: true,
         status: true,
         prompts: meta?.prompts === true,
+        steer: true,
+        continue: true,
         local_workspace: true,
         wait: true,
       };
@@ -77,6 +79,15 @@ export function createSessionTaskExecutor(meta?: {
       const prompt = input.task_instruction;
       const evidence_text = prepared.evidence_text;
       const stdin = composeSessionStdin({ prompt, evidence_text });
+      const prior = input.continue_thread_id?.trim();
+      if (prior) {
+        await ctx.writeStdin(parseConversationThread(prior), stdin);
+        return {
+          external_run_id: prior,
+          agent_thread_id: prior,
+          status: "running" as const,
+        };
+      }
       const withTask = (await ctx.sysoutCreateWithTask?.()) === true;
       const thread = await ctx.spawnSysout({
         ...prepared.spawn,
@@ -94,6 +105,14 @@ export function createSessionTaskExecutor(meta?: {
     },
 
     async resume(input: ExecutorResumeInput, ctx: ExecutorContext) {
+      const followUp = input.input?.trim();
+      if (followUp) {
+        const sysoutId = input.run.agent_thread_id ?? input.run.external_run_id;
+        if (!sysoutId) {
+          throw new Error("Session executor cannot take more input");
+        }
+        await ctx.writeStdin(parseConversationThread(sysoutId), followUp);
+      }
       if (input.answer) {
         const sysoutId = input.run.agent_thread_id ?? input.run.external_run_id;
         if (!sysoutId || !ctx.answerPrompt) {

@@ -9,6 +9,11 @@ const coreApps = ["apps/api/src", "apps/worker/src", "apps/desktop/src"];
 for (const relative of coreApps) {
   scan(relative, (file, source) => {
     for (const spec of importedSpecs(source)) {
+      if (spec === "@regenicapi/regenic-agent" || spec.startsWith("@regenicapi/regenic-agent/")) {
+        violations.push(
+          `${relativePath(file)}: Core application imports the personal agent ${spec}`,
+        );
+      }
       if (
         relative === "apps/api/src" &&
         path.basename(file).startsWith("personal-connector-") &&

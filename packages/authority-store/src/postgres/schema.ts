@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 102;
+export const PG_SCHEMA_VERSION = 107;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1212,6 +1212,71 @@ ON CONFLICT DO NOTHING;
     version: 102,
     sql: `ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS reply_protocol BOOLEAN;`,
   },
+  {
+    version: 103,
+    sql: `
+      ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS run_mode TEXT;
+      ALTER TABLE work_runs DROP CONSTRAINT IF EXISTS work_runs_run_mode_check;
+      ALTER TABLE work_runs ADD CONSTRAINT work_runs_run_mode_check
+        CHECK (run_mode IS NULL OR run_mode IN ('interactive', 'unattended'))
+    `,
+  },
+  {
+    version: 104,
+    sql: `
+      CREATE TABLE IF NOT EXISTS run_answer_requests (
+        org_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        client_request_id TEXT NOT NULL,
+        question_id TEXT NOT NULL,
+        prompt_id TEXT NOT NULL,
+        question_version TEXT NOT NULL,
+        answers_json JSONB NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('claimed', 'accepted', 'rejected', 'uncertain')),
+        detail TEXT,
+        created_at TIMESTAMPTZ NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, run_id, client_request_id)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS run_answer_requests_open_question
+        ON run_answer_requests (org_id, run_id, question_id)
+        WHERE status IN ('claimed', 'accepted', 'uncertain')
+    `,
+  },
+  {
+    version: 105,
+    sql: `
+      CREATE TABLE IF NOT EXISTS run_input_requests (
+        org_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        client_request_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('claimed', 'delivered', 'rejected', 'uncertain')),
+        detail TEXT,
+        created_at TIMESTAMPTZ NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, run_id, client_request_id)
+      )
+    `,
+  },
+  {
+    version: 106,
+    sql: `
+      CREATE TABLE IF NOT EXISTS run_items (
+        org_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result')),
+        body_json JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, run_id, seq)
+      )
+    `,
+  },
+  {
+    version: 107,
+    sql: `ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS question_epochs_json JSONB`,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1507,7 +1572,9 @@ CREATE TABLE work_runs (
   result_json JSONB,
   checkpoint_json JSONB,
   prompts_json JSONB,
+  question_epochs_json JSONB,
   reply_protocol BOOLEAN,
+  run_mode TEXT CHECK (run_mode IS NULL OR run_mode IN ('interactive', 'unattended')),
   write_back_required BOOLEAN,
   trigger_kind TEXT CHECK (trigger_kind IN ('push', 'pull', 'manual')),
   write_back_target_json JSONB,
@@ -1525,6 +1592,47 @@ CREATE INDEX work_runs_item_idx ON work_runs (org_id, work_item_id, updated_at);
 CREATE INDEX work_runs_recipe_idx ON work_runs (org_id, recipe_id, updated_at, id);
 CREATE INDEX work_runs_agent_thread_idx ON work_runs (org_id, agent_thread_id)
   WHERE agent_thread_id IS NOT NULL AND agent_thread_id <> '';
+
+CREATE TABLE run_answer_requests (
+  org_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  client_request_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  prompt_id TEXT NOT NULL,
+  question_version TEXT NOT NULL,
+  answers_json JSONB NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('claimed', 'accepted', 'rejected', 'uncertain')),
+  detail TEXT,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, run_id, client_request_id)
+);
+
+CREATE UNIQUE INDEX run_answer_requests_open_question
+  ON run_answer_requests (org_id, run_id, question_id)
+  WHERE status IN ('claimed', 'accepted', 'uncertain');
+
+CREATE TABLE run_input_requests (
+  org_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  client_request_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('claimed', 'delivered', 'rejected', 'uncertain')),
+  detail TEXT,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, run_id, client_request_id)
+);
+
+CREATE TABLE run_items (
+  org_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  seq INTEGER NOT NULL CHECK (seq > 0),
+  kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result')),
+  body_json JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, run_id, seq)
+);
 CREATE UNIQUE INDEX work_runs_org_id_idx ON work_runs (org_id, id);
 
 CREATE TABLE search_answers (

@@ -2253,6 +2253,14 @@ export class PersonalInboxService implements OnModuleDestroy {
         executionOwnsPrompt = false;
       }
     }
+    const owners = await this.work.runsOwningPrompt(promptId);
+    if (owners.length > 1) {
+      throw new PersonalConnectorError(
+        "execution_observation_conflict",
+        "Multiple questions match. Refresh the conversation before answering.",
+        409,
+      );
+    }
     try {
       const sourceOwnsPrompt = typeof requestedRunId !== "string" &&
         (await this.drivers.listPrompts(installations, thread, host))

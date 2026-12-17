@@ -81,6 +81,11 @@ export interface WorkRun {
   result?: ResultEnvelope;
   /** Latest unresolved structured prompts reported by this execution. */
   prompts?: ThreadPrompt[];
+  /**
+   * How many times each prompt body has already been closed on this run.
+   * The next time that body is asked, its question id uses this count.
+   */
+  question_epochs?: Record<string, number>;
   /** Executor notes for this attempt. Absent until the executor writes them. */
   checkpoint?: RunCheckpoint;
   /** Frozen before external start; absent only for historical runs. */
@@ -96,6 +101,11 @@ export interface WorkRun {
    * Absent on historical runs, which always received it.
    */
   reply_protocol?: boolean;
+  /**
+   * Why this run was opened. Absent only on runs started before the column
+   * existed; those keep their historical reply_protocol behavior.
+   */
+  run_mode?: ExecutorRunMode;
   created_at: string;
   updated_at: string;
 }
@@ -111,6 +121,16 @@ export interface ExecutorCapabilities {
   resume: boolean;
   status: boolean;
   prompts?: boolean;
+  /** Foreground chat. Omitted means the executor can run interactive work. */
+  interactive?: boolean;
+  /** Accept more input while a run is still going. */
+  steer?: boolean;
+  /** Stop the remote execution. The cancel method is the source of truth. */
+  cancel?: boolean;
+  /** Reuse the previous agent session on the next run of the same chain. */
+  continue?: boolean;
+  /** Accept caller MCP servers for this run. */
+  mcp?: boolean;
   /**
    * Same-machine absentee agents can read a workspace file. The kernel may
    * pack a longer background and let the executor point at it instead of
@@ -122,6 +142,34 @@ export interface ExecutorCapabilities {
    * After start, the kernel subscribes via ChannelDriver.waitThread.
    */
   wait?: boolean;
+}
+
+/** Capabilities an application can branch on. Read from the mounted executor. */
+export interface PublicExecutorCapabilities {
+  interactive: boolean;
+  steer: boolean;
+  cancel: boolean;
+  prompts: boolean;
+  continue: boolean;
+  mcp: boolean;
+}
+
+export function projectExecutorCapabilities(
+  executor: {
+    capabilities(): ExecutorCapabilities;
+    cancel?: unknown;
+  },
+  options?: { prompts?: boolean },
+): PublicExecutorCapabilities {
+  const declared = executor.capabilities();
+  return {
+    interactive: declared.start === true && declared.interactive !== false,
+    steer: declared.steer === true,
+    cancel: typeof executor.cancel === "function",
+    prompts: options?.prompts ?? declared.prompts === true,
+    continue: declared.continue === true,
+    mcp: declared.mcp === true,
+  };
 }
 
 /**
@@ -153,6 +201,8 @@ export interface ExecutorCatalogEntry {
   /** This executor is an Agent. Connectors are not executors. */
   agent?: boolean;
   fields: ExecutorCatalogField[];
+  /** Resolved from the mounted executor, not from a static name. */
+  capabilities?: PublicExecutorCapabilities;
 }
 
 export interface ExecutorContext {
@@ -300,6 +350,11 @@ export interface ExecutorStartInput {
   /** Set when this run was opened by a conversation-column change. */
   attribute_change?: ExecutorAttributeChange;
   conversation?: WorkConversationEvidence;
+  /**
+   * Previous agent session on this chain. Present only when the executor
+   * declared continue and the caller asked to reuse it.
+   */
+  continue_thread_id?: string;
 }
 
 export function taskInstructionOf(
@@ -319,6 +374,8 @@ export interface ExecutorResumeInput {
   work_item: ExecutorWorkRef;
   recipe: ExecutorRecipeRef;
   answer?: PromptAnswer;
+  /** More text for a run that is still going. Absent on an answer. */
+  input?: string;
 }
 
 export interface ExecutorRunHandle {
