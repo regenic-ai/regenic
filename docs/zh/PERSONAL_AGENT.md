@@ -559,7 +559,7 @@ sequenceDiagram
 
 ### 5.1 包与声明
 
-应用源码在 [regenic-agent](https://github.com/regenic-ai/regenic-agent)，包名 `@regenicapi/regenic-agent`，`kind: app`。本仓库不包含这份源码，也不 import 这个包。内核用插件管理器从应用自己的目录安装，桌面端再按声明拉起进程。应用只通过 HTTP 调用 `/v1/me`。
+应用源码在 [regenic-agent](https://github.com/regenic-ai/regenic-agent)，包名 `@regenic-ai/regenic-agent`，`kind: app`。本仓库不包含这份源码，也不 import 这个包。内核用插件管理器从应用自己的目录安装，桌面端再按声明拉起进程。应用只通过 HTTP 调用 `/v1/me`。
 
 扩展 ID 是 `regenic.agent`，数据目录按这个 ID 存放。`regenic-extension.json` 放在应用仓库里，当前只订阅 `message`。渠道监视需要的 `conversation`，以及观察「直接发到渠道」目标需要的 `work_run`、`recipe`，等对应能力落地后再加；`subscribe` 必须非空。
 

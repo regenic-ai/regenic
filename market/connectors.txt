@@ -7,3 +7,4 @@
 @regenicapi/server-app-connector
 @regenicapi/wecom-connector
 @regenicapi/regenic-insights
+@regenic-ai/regenic-agent

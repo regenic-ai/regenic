@@ -53,6 +53,28 @@
       "connectionMode": "any"
     }
   },
+  "@regenic-ai/regenic-agent": {
+    "regenic": {
+      "summaries": {
+        "en": "Send tasks from the sidebar and follow the work in one place.",
+        "zh": "在侧栏交代任务，并在同一处查看进展。"
+      },
+      "capabilities": {
+        "en": ["Send a task", "Choose an installed executor", "Answer questions in the chat"],
+        "zh": ["交代任务", "选择已安装的执行器", "在对话里回答问题"]
+      },
+      "dataUse": {
+        "en": "Keeps conversations, tasks, and memory in this app's data directory.",
+        "zh": "会在本应用的数据目录中保存对话、任务和记忆。"
+      },
+      "releaseSummaries": {
+        "en": "Initial release of the personal agent app.",
+        "zh": "个人代理应用的首个版本。"
+      },
+      "purpose": "chat",
+      "connectionMode": "none"
+    }
+  },
   "@regenicapi/regenic-insights": {
     "regenic": {
       "summaries": {
