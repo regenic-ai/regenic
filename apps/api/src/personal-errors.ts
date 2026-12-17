@@ -39,17 +39,14 @@ export function localWorkspaceStartError(error: unknown): PersonalConnectorError
   );
 }
 
-const LOCAL_PROGRAM_START = /is not a function|is not defined/;
+const MISSING_EXPORT = /appendAttributeChangeEvidence\) is not a function/;
 
 /**
- * The executor threw in this process before any session identity was saved.
- * That is a local crash, not an unconfirmed remote start.
+ * The host export the executor called was missing, and no session identity
+ * was saved. The run never started.
  */
 export function localProgramStartError(error: unknown): PersonalConnectorError | undefined {
-  if (!(error instanceof TypeError) && !(error instanceof ReferenceError)) {
-    return undefined;
-  }
-  if (!LOCAL_PROGRAM_START.test(error.message)) {
+  if (!(error instanceof TypeError) || !MISSING_EXPORT.test(error.message)) {
     return undefined;
   }
   return new PersonalConnectorError(
