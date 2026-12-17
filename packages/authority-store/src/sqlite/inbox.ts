@@ -1366,8 +1366,9 @@ function inboxSql(db: Database.Database, orgId: string, query?: InboxQuery): { s
       return {
         sql: `
           SELECT ${INBOX_COLUMNS}
-          FROM message_dispositions d
-          JOIN events e ON e.id = d.event_id
+          FROM ${query.thread_ids?.length
+            ? "events e CROSS JOIN message_dispositions d ON d.event_id = e.id"
+            : "message_dispositions d JOIN events e ON e.id = d.event_id"}
           WHERE ${clauses.join(" AND ")}
             AND ${isCurrentHeadSql("e")}
           ${tail.orderSql}
