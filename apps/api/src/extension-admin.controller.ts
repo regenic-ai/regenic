@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
@@ -7,11 +8,12 @@ import {
   HttpStatus,
   Inject,
   Param,
+  Post,
   Put,
-  Body,
   Query,
   UseGuards,
 } from "@nestjs/common";
+import type { OutgoingEntry } from "@regenic/plugin-manager";
 import { PersonalApiGuard } from "./personal-api.guard";
 import { AppHostService } from "./app-host.service";
 import { ExtensionRegistry, type ExtensionRegistration } from "./extension-registry";
@@ -49,6 +51,24 @@ export class ExtensionAdminController {
     this.registry.delete(id);
   }
 
+  @Post("extensions/:id/outgoing")
+  @HttpCode(204)
+  rememberOutgoing(@Param("id") id: string, @Body() body: unknown): void {
+    const entries = outgoingEntries(body);
+    if (!entries) {
+      throw new HttpException(
+        { error: { code: "invalid_outgoing", message: "Outgoing messages are not valid" } },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (!this.apps.rememberOutgoing(id, entries)) {
+      throw new HttpException(
+        { error: { code: "extension_unavailable", message: "This app is not hosted here" } },
+        HttpStatus.NOT_FOUND,
+      );
+    }
+  }
+
   @Get("extensions/resolve")
   resolve(
     @Query("target") target: string,
@@ -63,4 +83,20 @@ export class ExtensionAdminController {
     }
     return found;
   }
+}
+
+function outgoingEntries(body: unknown): OutgoingEntry[] | null {
+  if (!body || typeof body !== "object") return null;
+  const messages = (body as { messages?: unknown }).messages;
+  if (!Array.isArray(messages) || messages.length > 100) return null;
+  const entries: OutgoingEntry[] = [];
+  for (const item of messages) {
+    if (!item || typeof item !== "object") return null;
+    const clientId = (item as { client_id?: unknown }).client_id;
+    const text = (item as { text?: unknown }).text;
+    if (typeof clientId !== "string" || typeof text !== "string") return null;
+    if (clientId.length > 200 || text.length > 100_000) return null;
+    entries.push({ client_id: clientId, text });
+  }
+  return entries;
 }

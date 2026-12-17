@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { forwardExtensionRequest } from "./app-access";
 import { managedAppDirectoriesSync } from "./layout";
+import { rememberOutgoing as appendOutgoing, type OutgoingEntry } from "./outgoing-journal";
 
 export type AppHostStatus = "starting" | "ready" | "unavailable";
 
@@ -103,6 +104,17 @@ export class AppProcessHost {
   get(id: string): AppHostApp | null {
     const app = this.apps.get(id);
     return app ? snapshot(app) : null;
+  }
+
+  /**
+   * Append to the journal of an app this host already owns.
+   * The directory stays inside the host; a missing app is refused.
+   */
+  rememberOutgoing(id: string, entries: OutgoingEntry[]): boolean {
+    const app = this.apps.get(id);
+    if (!app?.dataDir) return false;
+    appendOutgoing(app.dataDir, entries);
+    return true;
   }
 
   sync(): Promise<void> {

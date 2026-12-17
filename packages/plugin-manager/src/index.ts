@@ -64,6 +64,7 @@ export {
   type AppHostOptions,
   type AppHostStatus,
 } from "./app-host";
+export { rememberOutgoing, type OutgoingEntry } from "./outgoing-journal";
 export { startWatchdog, type WatchdogOptions } from "./watchdog";
 export { listenBootProbe, protectBoot, type ProtectBootOptions } from "./boot";
 export {

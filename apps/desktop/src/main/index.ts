@@ -1459,9 +1459,8 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle(
     "regenic:extension-remember-outgoing",
-    (event, entries: Array<{ client_id?: unknown; text?: unknown }>) => {
-      rememberExtensionOutgoing(event.sender, Array.isArray(entries) ? entries : []);
-    },
+    (event, entries: Array<{ client_id?: unknown; text?: unknown }>) =>
+      rememberExtensionOutgoing(event.sender, Array.isArray(entries) ? entries : []),
   );
   ipcMain.handle("regenic:show-console", async () => {
     showConsole();

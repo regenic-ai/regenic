@@ -13,5 +13,23 @@ describe("kernel app host", () => {
     const body = await response.json();
     assert.equal(body.host, "kernel");
     assert.deepEqual(body.apps, []);
+    const missing = await fetch(`${origin}/v1/me/extensions/regenic.agent/outgoing`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-regenic-personal-key": "synthetic-key",
+      },
+      body: JSON.stringify({ messages: [{ client_id: "c1", text: "你好" }] }),
+    });
+    assert.equal(missing.status, 404);
+    const invalid = await fetch(`${origin}/v1/me/extensions/regenic.agent/outgoing`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-regenic-personal-key": "synthetic-key",
+      },
+      body: JSON.stringify({ data_dir: "/tmp/extensions/regenic.agent" }),
+    });
+    assert.equal(invalid.status, 400);
   });
 });

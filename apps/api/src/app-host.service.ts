@@ -1,7 +1,12 @@
 import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import type { INestApplication } from "@nestjs/common";
 import { loadEnv } from "@regenic/config";
-import { AppProcessHost, resolvePluginDataRoot, type AppHostApp } from "@regenic/plugin-manager";
+import {
+  AppProcessHost,
+  resolvePluginDataRoot,
+  type AppHostApp,
+  type OutgoingEntry,
+} from "@regenic/plugin-manager";
 import { resolvePluginDirectory } from "./channel-plugins";
 import { ExtensionRegistry } from "./extension-registry";
 import { PersonalPluginService } from "./personal-plugin.service";
@@ -56,6 +61,11 @@ export class AppHostService implements OnModuleDestroy {
 
   sync(): Promise<void> {
     return this.host?.sync() ?? Promise.resolve();
+  }
+
+  /** Ask the kernel host to store messages. The desktop never learns the directory. */
+  rememberOutgoing(id: string, entries: OutgoingEntry[]): boolean {
+    return this.host?.rememberOutgoing(id, entries) ?? false;
   }
 
   stopBackground(): void {

@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
 const { mkdir, mkdtemp, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -83,7 +84,17 @@ describe("AppProcessHost", () => {
       await host.sync();
       const ready = await waitUntilReady(host, "bioby.insights");
       assert.equal(ready.managed, true);
+      assert.equal(Object.hasOwn(ready, "data_dir"), false);
       assert.deepEqual(registered, ["bioby.insights"]);
+      assert.equal(host.rememberOutgoing("missing", [{ client_id: "c1", text: "没有" }]), false);
+      assert.equal(host.rememberOutgoing("bioby.insights", [
+        { client_id: "c1", text: "还在" },
+      ]), true);
+      const journal = readFileSync(
+        join(dataRoot, "extensions", "bioby.insights", "outgoing.jsonl"),
+        "utf8",
+      );
+      assert.equal(journal.trim(), JSON.stringify({ client_id: "c1", text: "还在" }));
       const pageUrl = appLoopbackUrl(ready.port, "/");
       assert.ok(pageUrl);
       const page = await fetch(pageUrl);
