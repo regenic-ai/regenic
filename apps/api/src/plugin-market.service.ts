@@ -231,12 +231,15 @@ export class PluginMarketService {
     const pluginDir = this.plugins.managedPluginDirectory(env);
     for (const [id, entry] of Object.entries(base.plugins as Record<string, PluginEntry>)) {
       const directory = pluginDir ? installedPackageDirectory(pluginDir, id, entry) : null;
-      const shown = directory ? packageTitle(readPackage(directory)) : null;
+      const manifest = directory ? readPackage(directory) : null;
+      const shown = packageTitle(manifest);
+      const purpose = manifest?.regenic?.purpose;
       plugins[id] = {
         ...entry,
         runtime: this.plugins.runtime(id, (entry as PluginEntry).aliases),
         ...(shown?.name ? { name: shown.name } : {}),
         ...(shown?.names ? { names: shown.names } : {}),
+        ...(["chat", "tasks", "board", "tools"].includes(purpose ?? "") ? { purpose } : {}),
       };
     }
     return {
