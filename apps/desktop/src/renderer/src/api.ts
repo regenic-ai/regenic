@@ -612,6 +612,7 @@ export async function fetchEngine(
       ...item,
       syncable: item.syncable === true,
       can_reply: item.can_reply === true,
+      can_prompt: item.can_prompt === true,
       can_create: item.can_create === true,
       create_with_task: item.create_with_task === true,
       can_pair: item.can_pair === true,

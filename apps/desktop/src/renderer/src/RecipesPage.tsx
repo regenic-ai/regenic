@@ -518,10 +518,10 @@ export function RecipesPage({
     [conversations, draft.thread_id, draft.thread_title, sourceLabels],
   );
   const writeBackOptions = useMemo(
-    () => writeBackChoices(draft, conversations, t, sourceLabels),
-    [conversations, draft, sourceLabels, t],
+    () => writeBackChoices(draft, conversations, t, sourceLabels, sources),
+    [conversations, draft, sourceLabels, sources, t],
   );
-  const canWriteBack = writeBackAvailable(draft, conversations);
+  const canWriteBack = writeBackAvailable(draft, conversations, undefined, sources);
   const writeBackUnchanged = savedRecipe?.can_write_back &&
     (savedRecipe.write_back_thread_id ?? "") === draft.write_back_thread_id &&
     (Boolean(draft.write_back_thread_id) ||
@@ -1698,8 +1698,8 @@ export function RecipesPage({
                 <button
                   type="button"
                   className="ghost"
-                  disabled={busy || !writeBackAvailable(draft, conversations, tryThreadId)}
-                  title={t(writeBackAvailable(draft, conversations, tryThreadId)
+                  disabled={busy || !writeBackAvailable(draft, conversations, tryThreadId, sources)}
+                  title={t(writeBackAvailable(draft, conversations, tryThreadId, sources)
                     ? "recipes.trySendTitle" : "recipes.writeBackUnavailable")}
                   onClick={() => {
                     void runTryOnce(true);

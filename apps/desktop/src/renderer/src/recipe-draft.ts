@@ -738,18 +738,37 @@ export function recipeToggleInput(recipe: RecipeView) {
   };
 }
 
+function promptWriteBackSource(
+  sourceId: string | undefined,
+  sources: readonly RecipeSourceOption[],
+): boolean {
+  const source = sourceId?.trim();
+  if (!source) {
+    return false;
+  }
+  return sources.some((item) => item.id === source && item.can_prompt === true);
+}
+
 export function writeBackAvailable(
   draft: RecipeDraft,
   conversations: RecipeConversationOption[],
   sampleThreadId?: string,
+  sources: readonly RecipeSourceOption[] = [],
 ): boolean {
   const destination =
     draft.write_back_thread_id || sampleThreadId || draftMatch(draft).thread_id;
   if (destination) {
-    return conversations.some((item) => item.id === destination && item.can_send === true);
+    const found = conversations.find((item) => item.id === destination);
+    if (found?.can_send === true) {
+      return true;
+    }
+    return promptWriteBackSource(found?.source, sources);
   }
-  return (matchingConversations(draftScopeMatch(draft), conversations, draft.trigger_kind) ?? [])
-    .some((item) => item.can_send === true);
+  if ((matchingConversations(draftScopeMatch(draft), conversations, draft.trigger_kind) ?? [])
+    .some((item) => item.can_send === true)) {
+    return true;
+  }
+  return promptWriteBackSource(draftScopeMatch(draft).source, sources);
 }
 
 export function writeBackChoices(
@@ -757,9 +776,10 @@ export function writeBackChoices(
   conversations: RecipeConversationOption[],
   t: Translate,
   sourceLabels: ReadonlyMap<string, string> = new Map(),
+  sources: readonly RecipeSourceOption[] = [],
 ): Array<{ value: string; label: string; detail?: string }> {
   return [
-    ...(writeBackAvailable({ ...draft, write_back_thread_id: "" }, conversations)
+    ...(writeBackAvailable({ ...draft, write_back_thread_id: "" }, conversations, undefined, sources)
       ? [{ value: "", label: t("recipes.writeBackOriginal") }]
       : []),
     ...conversations.filter((item) => item.can_send === true)

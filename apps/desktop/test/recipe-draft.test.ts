@@ -240,6 +240,31 @@ describe("recipe draft", () => {
     assert.equal(writeBackAvailable({ ...draft, scope: "source", source: "feishu" }, conversations), false);
   });
 
+  it("keeps the original conversation saveable when the app answers a prompt instead of sending chat", () => {
+    const conversations = [
+      {
+        id: "crm:order:1",
+        label: "订单 AI 内审",
+        source: "crm",
+        record_class: "task" as const,
+        unit_kind: "crm.order_review",
+        can_send: false,
+      },
+    ];
+    const draft = {
+      ...emptyDraft(),
+      scope: "source" as const,
+      source: "crm",
+      unit_kind: "crm.order_review",
+      can_write_back: true,
+      write_back_thread_id: "",
+    };
+    const sources = [{ id: "crm", label: "CRM", can_prompt: true }];
+    assert.equal(writeBackAvailable(draft, conversations, undefined, sources), true);
+    assert.equal(writeBackChoices(draft, conversations, t, new Map(), sources)[0]?.value, "");
+    assert.equal(writeBackAvailable(draft, conversations), false);
+  });
+
   it("drops hidden fields once the scope changes", () => {
     const draft = { ...draftFromRecipe(rule), scope: "tasks" as const };
     assert.deepEqual(draftMatch(draft), { record_class: "task", unit_kind: "message" });

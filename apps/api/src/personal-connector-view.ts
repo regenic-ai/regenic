@@ -378,6 +378,8 @@ export interface EngineInstallationView {
   settings: Record<string, string | number | boolean | string[]>;
   syncable: boolean;
   can_reply: boolean;
+  /** Live thread prompts can carry a result when the channel cannot send chat. */
+  can_prompt: boolean;
   can_create: boolean;
   create_with_task: boolean;
   can_pair: boolean;
@@ -528,6 +530,7 @@ export function toInstallationView(
     ),
     syncable: enabled && capabilities.sync && installationSyncAllowed(installation),
     can_reply: enabled && capabilities.reply,
+    can_prompt: enabled && capabilities.prompts === true,
     can_create: enabled && capabilities.create,
     create_with_task: enabled && capabilities.create === true && capabilities.create_with_task === true,
     can_pair: enabled && capabilities.pairing_code === true,

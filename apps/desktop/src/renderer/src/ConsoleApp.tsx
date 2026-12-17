@@ -1965,16 +1965,19 @@ export function ConsoleApp() {
         item,
       ]),
     );
-    return [
-      ...new Map(
-        (engine?.installations ?? []).map((item) => [
-          item.channel ?? item.connector_type,
-          item.channel_label ?? item.label,
-        ]),
-      ).entries(),
-    ].map(([id, label]) => ({
+    const byChannel = new Map<string, { label: string; can_prompt: boolean }>();
+    for (const item of engine?.installations ?? []) {
+      const id = item.channel ?? item.connector_type;
+      const current = byChannel.get(id);
+      byChannel.set(id, {
+        label: current?.label ?? item.channel_label ?? item.label,
+        can_prompt: Boolean(current?.can_prompt || item.can_prompt),
+      });
+    }
+    return [...byChannel.entries()].map(([id, channel]) => ({
       id,
-      label,
+      label: channel.label,
+      can_prompt: channel.can_prompt,
       unit_kinds: catalogsBySource.get(id)?.unit_kinds ?? [],
       conversation_fields: catalogsBySource.get(id)?.conversation_fields ?? [],
     }));

@@ -487,6 +487,8 @@ export interface RecipeSourceOption {
   label: string;
   unit_kinds?: RecipeUnitKindOption[];
   conversation_fields?: ConversationFieldOptionDefinition[];
+  /** Results can be written back by answering a live prompt, without chat send. */
+  can_prompt?: boolean;
 }
 
 export interface RecipeConversationOption {
@@ -895,6 +897,7 @@ export interface EngineInstallationView {
   settings?: Record<string, string | number | boolean | string[]>;
   syncable: boolean;
   can_reply: boolean;
+  can_prompt?: boolean;
   can_create: boolean;
   create_with_task?: boolean;
   can_pair?: boolean;
