@@ -1009,6 +1009,52 @@ describe("work observation transaction boundaries", () => {
     assert.equal(superseded.result.summary, "");
     assert.equal(superseded.status, "completed");
   });
+
+  it("cites a sealed run from an assistant message that copies its request id", () => {
+    const { sealedEvidenceLink } = require("../dist/personal-work-reap");
+    const run = {
+      status: "completed",
+      checkpoint: { prompt_request_id: "prompt-a" },
+      result: { summary: "" },
+    };
+    assert.deepEqual(sealedEvidenceLink(run, {
+      eventId: "evt-1",
+      requestId: "prompt-a",
+      purpose: "message",
+      kind: "assistant",
+    }), { kind: "result", body: { evidence_event_ids: ["evt-1"] } });
+    assert.equal(sealedEvidenceLink(run, {
+      eventId: "evt-user",
+      requestId: "prompt-a",
+      purpose: "message",
+      kind: "user",
+    }), null);
+    assert.equal(sealedEvidenceLink(run, {
+      eventId: "evt-ask",
+      requestId: "prompt-a",
+      purpose: "question",
+      kind: "assistant",
+    }), null);
+    assert.equal(sealedEvidenceLink(run, {
+      eventId: "evt-2",
+      purpose: "message",
+      kind: "assistant",
+    }), null);
+    assert.equal(sealedEvidenceLink({ ...run, status: "running" }, {
+      eventId: "evt-1",
+      requestId: "prompt-a",
+      purpose: "message",
+      kind: "assistant",
+    }), null);
+    assert.equal(sealedEvidenceLink(run, {
+      eventId: "evt-1",
+      requestId: "other",
+      purpose: "message",
+      kind: "assistant",
+    }), null);
+    assert.equal(run.status, "completed");
+    assert.equal(run.result.summary, "");
+  });
 });
 
 describe("finished agent thread selection", () => {

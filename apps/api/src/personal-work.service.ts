@@ -28,6 +28,7 @@ import {
   recipeConversationTitle,
   recipeMatches,
   recordClassFromType,
+  resolveMessageSurface,
   shouldFlushDelivery,
   shouldRefreshActiveRun,
   taskInstructionOf,
@@ -99,7 +100,7 @@ import { PersonalWorkWait } from "./personal-work-wait";
 import { PersonalWorkSupervise } from "./personal-work-supervise";
 import { PersonalEventsService } from "./personal-events.service";
 import { releaseFinishedAgentThread } from "./personal-work-lifecycle";
-import { sealedEmptySourceItem } from "./personal-work-reap";
+import { promptRequestIdOf, sealedEmptySourceItem, sealedEvidenceLink } from "./personal-work-reap";
 import { PersonalAgentContextAccessService } from "./personal-agent-context-access.service";
 import {
   APP_RUN_PURPOSE,
@@ -280,6 +281,8 @@ export class PersonalWorkService implements OnModuleDestroy {
   private readonly cancellationOwner = `lifecycle-cancel:${randomUUID()}`;
   private backgroundStarted = false;
   private maintenanceHold = false;
+  private linkingEvidence = false;
+  private evidenceSince: { at: string; id: string } | undefined;
   private readonly channel: PersonalWorkChannel;
   private readonly dispatch: PersonalWorkDispatch;
   private readonly supervise: PersonalWorkSupervise;
@@ -401,6 +404,13 @@ export class PersonalWorkService implements OnModuleDestroy {
       this.tickSupervise(),
       this.tickFlush(),
     ]);
+    try {
+      await this.linkSealedEvidence();
+    } catch (error) {
+      if (!isWorkTickShutdown(error)) {
+        console.error("sealed evidence link failed", error);
+      }
+    }
   }
 
   /** What the agent looked up in chats while working this run. */
@@ -1504,6 +1514,13 @@ export class PersonalWorkService implements OnModuleDestroy {
         console.error("sealed source backfill failed", error);
       }
     }
+    try {
+      await this.linkSealedEvidence();
+    } catch (error) {
+      if (!isWorkTickShutdown(error)) {
+        console.error("sealed evidence link failed", error);
+      }
+    }
   }
 
   private async backfillSealedEmptySources(): Promise<void> {
@@ -1530,6 +1547,164 @@ export class PersonalWorkService implements OnModuleDestroy {
       now: new Date().toISOString(),
       preserveKinds: ["source"],
     });
+  }
+
+  /**
+   * When a sealed run's request id shows up on an assistant message, cite that
+   * event. The first pass reads the stored session. Later passes read only
+   * messages ingested since the previous pass. Nothing is rerun.
+   */
+  private authorityStore() {
+    return this.runtime.requireHost().get("authority");
+  }
+
+  private async linkSealedEvidence(): Promise<void> {
+    if (this.linkingEvidence || !this.runtime.isReady()) return;
+    this.linkingEvidence = true;
+    try {
+      const authority = this.authorityStore();
+      const orgId = this.runtime.orgId();
+      if (!this.evidenceSince) {
+        const recent = await authority.listEvents(orgId, { order: "recent", limit: 1 });
+        const head = recent[0];
+        this.evidenceSince = head
+          ? { at: head.ingested_at, id: head.id }
+          : { at: new Date().toISOString(), id: "" };
+        await this.linkStoredSessionEvidence(authority, orgId);
+        return;
+      }
+      const events = await authority.listEvents(orgId, {
+        since: this.evidenceSince.at,
+        since_id: this.evidenceSince.id,
+        order: "ingested",
+        limit: 100,
+      });
+      if (events.length === 0) return;
+      await this.linkEvidenceEvents(authority, orgId, events);
+      const last = events[events.length - 1];
+      if (last) this.evidenceSince = { at: last.ingested_at, id: last.id };
+    } finally {
+      this.linkingEvidence = false;
+    }
+  }
+
+  private async linkStoredSessionEvidence(
+    authority: ReturnType<PersonalWorkService["authorityStore"]>,
+    orgId: string,
+  ): Promise<void> {
+    const runs = await this.sealedRunsByRequest(authority, orgId);
+    const threads = new Map<string, true>();
+    for (const run of runs.values()) {
+      const thread = run.agent_thread_id?.trim();
+      if (thread) threads.set(thread, true);
+    }
+    for (const thread of threads.keys()) {
+      let after: string | undefined;
+      for (let page = 0; page < 3; page += 1) {
+        const events = await authority.listEvents(orgId, {
+          target: thread,
+          order: "recent",
+          limit: 100,
+          ...(after ? { after_id: after } : {}),
+        });
+        if (events.length === 0) break;
+        await this.linkEvidenceEvents(authority, orgId, events, runs);
+        if (events.length < 100) break;
+        after = events[events.length - 1]?.id;
+        if (!after) break;
+      }
+    }
+  }
+
+  private async linkEvidenceEvents(
+    authority: ReturnType<PersonalWorkService["authorityStore"]>,
+    orgId: string,
+    events: readonly { id: string; source: string; external_id: string; content_hash?: string }[],
+    known?: ReadonlyMap<string, WorkRun>,
+  ): Promise<void> {
+    const runs = known ?? await this.sealedRunsByRequest(authority, orgId);
+    if (runs.size === 0 || events.length === 0) return;
+    const bodies = await resolveInboxBodies(
+      authority,
+      this.runtime.requireHost().get("blobs"),
+      events.map((event) => event.content_hash),
+      "meta",
+    );
+    const cited = new Map<string, Set<string>>();
+    for (const event of events) {
+      const body = event.content_hash ? bodies.get(event.content_hash) : undefined;
+      const surface = resolveMessageSurface({
+        source: event.source,
+        external_id: event.external_id,
+        body_text: body?.body_text,
+        stored: body?.surface,
+      });
+      const run = surface.request_id ? runs.get(surface.request_id) : undefined;
+      if (!run) continue;
+      const link = sealedEvidenceLink(run, {
+        eventId: event.id,
+        requestId: surface.request_id,
+        purpose: surface.purpose,
+        kind: surface.kind,
+      });
+      if (!link) continue;
+      if (await this.evidenceCited(authority, orgId, run.id, event.id, cited)) continue;
+      await authority.appendRunItems({
+        org_id: orgId,
+        run_id: run.id,
+        items: [link],
+        now: new Date().toISOString(),
+      });
+      cited.get(run.id)?.add(event.id);
+    }
+  }
+
+  private async sealedRunsByRequest(
+    authority: ReturnType<PersonalWorkService["authorityStore"]>,
+    orgId: string,
+  ): Promise<Map<string, WorkRun>> {
+    const groups = new Map<string, WorkRun[]>();
+    for (const run of await authority.listWorkRuns(orgId)) {
+      if (run.status !== "completed" && run.status !== "failed") continue;
+      const requestId = promptRequestIdOf(run.checkpoint);
+      if (!requestId || !run.agent_thread_id?.trim()) continue;
+      const list = groups.get(requestId) ?? [];
+      list.push(run);
+      groups.set(requestId, list);
+    }
+    const unique = new Map<string, WorkRun>();
+    for (const [requestId, list] of groups) {
+      if (list.length === 1) unique.set(requestId, list[0]);
+    }
+    return unique;
+  }
+
+  private async evidenceCited(
+    authority: ReturnType<PersonalWorkService["authorityStore"]>,
+    orgId: string,
+    runId: string,
+    eventId: string,
+    cache: Map<string, Set<string>>,
+  ): Promise<boolean> {
+    let cited = cache.get(runId);
+    if (!cited) {
+      cited = new Set();
+      let after = 0;
+      for (let page = 0; page < 5; page += 1) {
+        const items = await authority.listRunItems(orgId, runId, after, 100);
+        if (items.length === 0) break;
+        for (const item of items) {
+          if (item.kind !== "result" || !Array.isArray(item.body.evidence_event_ids)) continue;
+          for (const id of item.body.evidence_event_ids) {
+            if (typeof id === "string" && id.trim()) cited.add(id.trim());
+          }
+        }
+        after = items[items.length - 1]?.seq ?? after;
+        if (items.length < 100) break;
+      }
+      cache.set(runId, cited);
+    }
+    return cited.has(eventId);
   }
 
   async stopAppRun(id: string): Promise<AppRunView> {

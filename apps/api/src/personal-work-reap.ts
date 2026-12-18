@@ -266,6 +266,24 @@ export function sealedEmptySourceItem(
   };
 }
 
+/**
+ * A link from a sealed run to a message that already copied its request id.
+ * The body cites the event and nothing else. Text is not copied, the sealed
+ * status stays, and a user echo or a question is not a result.
+ */
+export function sealedEvidenceLink(
+  run: { status: string; checkpoint?: WorkRun["checkpoint"] },
+  message: { eventId: string; requestId?: string; purpose?: string; kind?: string },
+): { kind: "result"; body: { evidence_event_ids: string[] } } | null {
+  if (run.status !== "completed" && run.status !== "failed") return null;
+  const stored = promptRequestIdOf(run.checkpoint);
+  if (!stored || message.requestId !== stored) return null;
+  if (message.kind !== "assistant" || message.purpose !== "message") return null;
+  const eventId = message.eventId.trim();
+  if (!/^[\x21-\x7e]{1,128}$/.test(eventId)) return null;
+  return { kind: "result", body: { evidence_event_ids: [eventId] } };
+}
+
 export function withPromptRequestId(
   checkpoint: WorkRun["checkpoint"],
   requestId: string,
