@@ -1,6 +1,6 @@
 import { t } from "../../shared/i18n.ts";
 import { plainMessageText } from "./copy-message.ts";
-import type { InboxViewItem, MessageDirection, MessageKind } from "./types";
+import type { InboxAttachment, InboxViewItem, MessageDirection, MessageKind } from "./types";
 import type { InboxThread } from "./inbox";
 
 export type MessageRole = MessageKind;
@@ -729,6 +729,31 @@ export function activityFactDetail(item: {
     return undefined;
   }
   return encoded.length > 400 ? `${encoded.slice(0, 400)}…` : encoded;
+}
+
+/**
+ * The attachment that holds the rest of a truncated source object.
+ * A payload that already fits does not point at a second copy.
+ */
+export function activitySourceFile(item: {
+  event?: { attrs?: { payload?: unknown } };
+  attachments?: InboxAttachment[];
+}): InboxAttachment | undefined {
+  const payload = item.event?.attrs?.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return undefined;
+  }
+  const marker = payload as { retained?: unknown; reason?: unknown; content_part?: unknown };
+  if (marker.retained !== false || marker.reason !== "truncated" || marker.content_part !== "source.json") {
+    return undefined;
+  }
+  return (item.attachments ?? []).find((file) =>
+    file.filename === "source.json"
+    && typeof file.part_index === "number"
+    && Number.isInteger(file.part_index)
+    && file.part_index >= 0
+    && (Boolean(file.content_hash) || Boolean(file.data_base64) || (file.byte_size !== undefined && file.byte_size > 0))
+  );
 }
 
 function isReadable(item: InboxViewItem): boolean {

@@ -829,6 +829,18 @@
   display: none;
 }
 
+.chat-activity-file {
+  display: block;
+  margin: 6px auto 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 .chat-activity-detail {
   max-width: 52ch;
   margin: 6px auto 0;

@@ -24,6 +24,7 @@ import type { InboxViewItem } from "./types";
 import {
   activityFactDetail,
   activityFactLabel,
+  activitySourceFile,
   isQuestionCard,
   messageRole,
   messageSpeakerLabel,
@@ -440,6 +441,7 @@ export const ThreadMessageList = memo(
             role !== "system";
           const findCurrent = Boolean(findQuery.trim()) && item.event.id === findEventId;
           const activityDetail = item.record_class === "activity" ? activityFactDetail(item) : undefined;
+          const sourceFile = item.record_class === "activity" ? activitySourceFile(item) : undefined;
           return (
             <WindowItem
               key={item.event.id}
@@ -454,12 +456,25 @@ export const ThreadMessageList = memo(
             >
               {item.record_class === "activity" ? (
                 <div className="chat-activity">
-                  {activityDetail ? (
+                  {activityDetail || sourceFile ? (
                     <details>
                       <summary>
                         {activityFactLabel(item)} · {formatChatTime(item.event.occurred_at)}
                       </summary>
-                      <pre className="chat-activity-detail">{activityDetail}</pre>
+                      {activityDetail ? (
+                        <pre className="chat-activity-detail">{activityDetail}</pre>
+                      ) : null}
+                      {sourceFile ? (
+                        <button
+                          type="button"
+                          className="chat-activity-file"
+                          onClick={() => {
+                            void openAttachmentFile(item.event.id, sourceFile);
+                          }}
+                        >
+                          {t("thread.openSourceFile")}
+                        </button>
+                      ) : null}
                     </details>
                   ) : (
                     <span>

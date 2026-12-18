@@ -4,6 +4,7 @@ import type { InboxThread } from "../src/renderer/src/inbox.ts";
 import {
   activityFactDetail,
   activityFactLabel,
+  activitySourceFile,
   isQuestionCard,
   readingMessages,
   threadFace,
@@ -220,6 +221,32 @@ describe("reading messages", () => {
     assert.equal(activityFactLabel(tool), "bash");
     assert.equal(activityFactLabel({ ...tool, native_type: "tool/call" }), "tool/call · bash");
     assert.match(activityFactDetail(tool) ?? "", /"arguments":"ls"/);
+    assert.equal(activitySourceFile(tool), undefined);
+    const stored = {
+      ...tool,
+      attachments: [{
+        filename: "source.json",
+        media_type: "application/json",
+        part_index: 2,
+        byte_size: 9000,
+        content_hash: "abc",
+      }],
+      event: {
+        ...tool.event,
+        attrs: {
+          payload: {
+            retained: false,
+            reason: "truncated",
+            bytes: 9000,
+            preview: "{\"name\":\"bash\"",
+            content_part: "source.json",
+          },
+        },
+      },
+    };
+    assert.equal(activitySourceFile(stored)?.part_index, 2);
+    assert.equal(activitySourceFile({ ...stored, attachments: [] }), undefined);
+    assert.match(activityFactDetail(stored) ?? "", /truncated/);
     const question = {
       ...item({
         id: "q-1",
