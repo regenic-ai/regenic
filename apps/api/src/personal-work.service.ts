@@ -99,6 +99,7 @@ import { PersonalWorkWait } from "./personal-work-wait";
 import { PersonalWorkSupervise } from "./personal-work-supervise";
 import { PersonalEventsService } from "./personal-events.service";
 import { releaseFinishedAgentThread } from "./personal-work-lifecycle";
+import { sealedEmptySourceItem } from "./personal-work-reap";
 import { PersonalAgentContextAccessService } from "./personal-agent-context-access.service";
 import {
   APP_RUN_PURPOSE,
@@ -1469,6 +1470,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   }> {
     const after = parseRunItemCursor(afterRaw);
     const loaded = await this.loadOwnedRun(id);
+    await this.noteSealedEmptySource(loaded.run);
     const items = await this.runtime.requireHost().get("authority").listRunItems(
       loaded.run.org_id,
       loaded.run.id,
@@ -1485,6 +1487,28 @@ export class PersonalWorkService implements OnModuleDestroy {
       })),
       cursor: items.length > 0 ? items[items.length - 1].seq : after,
     };
+  }
+
+  /**
+   * An already sealed empty run keeps its status and its empty result.
+   * Reading its items records the stored session once, including when a later
+   * run has replaced it and when no request id was saved.
+   */
+  private async noteSealedEmptySource(run: WorkRun): Promise<void> {
+    const executor = this.runtime.requireHost().get("executors").get(run.executor_type);
+    const holdsUnproven = typeof executor?.capabilities === "function"
+      && executor.capabilities().output_proven === false;
+    const item = sealedEmptySourceItem(run, holdsUnproven);
+    if (!item) return;
+    const authority = this.runtime.requireHost().get("authority");
+    const existing = await authority.listLatestSourceItems(run.org_id, [run.id]);
+    if (existing.length > 0) return;
+    await authority.appendRunItems({
+      org_id: run.org_id,
+      run_id: run.id,
+      items: [item],
+      now: new Date().toISOString(),
+    });
   }
 
   async stopAppRun(id: string): Promise<AppRunView> {

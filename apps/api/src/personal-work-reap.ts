@@ -238,6 +238,33 @@ export function promptRequestIdOf(checkpoint: WorkRun["checkpoint"]): string | u
   return typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
 }
 
+/**
+ * A sealed run with no answer stays unresolved.
+ * The stored session is the reference. This does not copy text into the result,
+ * does not change the terminal status, and does not start another attempt.
+ * A run that never declared unproven output, and has no stored request id, is left alone.
+ */
+export function sealedEmptySourceItem(
+  run: WorkRun,
+  holdsUnproven: boolean,
+): { kind: "source"; body: Record<string, unknown> } | null {
+  if (run.status !== "completed" && run.status !== "failed") return null;
+  const summary = run.result?.summary;
+  if (typeof summary === "string" && summary.trim()) return null;
+  const thread = run.agent_thread_id?.trim();
+  if (!thread) return null;
+  const requestId = promptRequestIdOf(run.checkpoint);
+  if (!holdsUnproven && !requestId) return null;
+  return {
+    kind: "source",
+    body: {
+      thread_id: thread,
+      output: "unresolved",
+      ...(requestId ? { request_id: requestId } : {}),
+    },
+  };
+}
+
 export function withPromptRequestId(
   checkpoint: WorkRun["checkpoint"],
   requestId: string,

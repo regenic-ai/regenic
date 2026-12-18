@@ -975,6 +975,40 @@ describe("work observation transaction boundaries", () => {
     const items = await authority.listRunItems(ORG, initialRun.id, 0, 20);
     assert.equal(items.some((row) => row.kind === "source"), false);
   });
+
+  it("names a source for a sealed empty run without rewriting the result", () => {
+    const { sealedEmptySourceItem } = require("../dist/personal-work-reap");
+    const sealed = {
+      status: "completed",
+      agent_thread_id: "sess-old",
+      result: { summary: "" },
+    };
+    const superseded = {
+      id: "run-old",
+      current_owner: "run-new",
+      ...sealed,
+    };
+    assert.deepEqual(sealedEmptySourceItem(superseded, true), {
+      kind: "source",
+      body: { thread_id: "sess-old", output: "unresolved" },
+    });
+    assert.equal(sealedEmptySourceItem({ ...sealed, status: "failed" }, true).body.thread_id, "sess-old");
+    assert.equal(sealedEmptySourceItem(sealed, false), null);
+    const legacy = sealedEmptySourceItem({
+      ...sealed,
+      checkpoint: { prompt_request_id: "prompt-a" },
+    }, false);
+    assert.equal(legacy.body.request_id, "prompt-a");
+    assert.equal(legacy.body.output, "unresolved");
+    assert.equal(sealedEmptySourceItem({
+      ...sealed,
+      result: { summary: "已经写下的回答" },
+    }, true), null);
+    assert.equal(sealedEmptySourceItem({ ...sealed, status: "running" }, true), null);
+    assert.equal(sealedEmptySourceItem({ ...sealed, agent_thread_id: "  " }, true), null);
+    assert.equal(superseded.result.summary, "");
+    assert.equal(superseded.status, "completed");
+  });
 });
 
 describe("finished agent thread selection", () => {
