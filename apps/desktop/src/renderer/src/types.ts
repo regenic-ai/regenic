@@ -107,6 +107,7 @@ export interface EventRecord {
   parent_event_id?: string;
   occurred_at: string;
   ingested_at: string;
+  attrs?: { payload?: unknown };
 }
 
 export interface InboxAttachment {

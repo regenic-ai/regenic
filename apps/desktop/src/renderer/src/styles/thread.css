@@ -811,6 +811,37 @@
   font-size: 12px;
 }
 
+.chat-activity {
+  display: flex;
+  justify-content: center;
+  margin: -4px 0;
+  color: var(--subtle);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.chat-activity summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.chat-activity summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-activity-detail {
+  max-width: 52ch;
+  margin: 6px auto 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: var(--radius-card);
+  background: var(--wash-6);
+  font: inherit;
+  color: var(--muted);
+}
+
 .chat-system {
   display: flex;
   justify-content: center;

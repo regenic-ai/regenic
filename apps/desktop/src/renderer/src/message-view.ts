@@ -688,9 +688,37 @@ export function readingMessages(
   return coalesceReading(source.filter(isReadable));
 }
 
+export function activityFactLabel(item: { body_text?: string }): string {
+  const text = item.body_text?.replace(/\s+/g, " ").trim();
+  return text && text.length > 0 ? text : "activity";
+}
+
+export function activityFactDetail(item: {
+  body_text?: string;
+  event?: { attrs?: { payload?: unknown } };
+}): string | undefined {
+  const payload = item.event?.attrs?.payload;
+  if (payload === undefined || payload === null) {
+    return undefined;
+  }
+  let encoded: string;
+  try {
+    encoded = typeof payload === "string" ? payload : JSON.stringify(payload);
+  } catch {
+    return undefined;
+  }
+  if (!encoded || encoded === "{}" || encoded === activityFactLabel(item)) {
+    return undefined;
+  }
+  return encoded.length > 400 ? `${encoded.slice(0, 400)}…` : encoded;
+}
+
 function isReadable(item: InboxViewItem): boolean {
-  if (item.activity === "working" || item.record_class === "activity") {
+  if (item.activity === "working") {
     return false;
+  }
+  if (item.record_class === "activity") {
+    return activityFactLabel(item) !== "activity" || Boolean(activityFactDetail(item));
   }
   const text = item.body_text?.trim() ?? "";
   return text.length > 0 || (item.attachments?.length ?? 0) > 0;
@@ -770,7 +798,13 @@ function appendReading(
   const merged = previous.length > 0 ? previous.slice() : [];
   for (const item of added) {
     const last = merged[merged.length - 1];
-    if (last && sameSpeaker(last, item) && sameUtterance(last, item)) {
+    if (
+      last &&
+      last.record_class !== "activity" &&
+      item.record_class !== "activity" &&
+      sameSpeaker(last, item) &&
+      sameUtterance(last, item)
+    ) {
       continue;
     }
     merged.push(item);

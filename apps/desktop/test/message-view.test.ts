@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { InboxThread } from "../src/renderer/src/inbox.ts";
 import {
+  activityFactDetail,
+  activityFactLabel,
   readingMessages,
   threadFace,
   receiptCopy,
@@ -181,7 +183,7 @@ describe("reading messages", () => {
     assert.deepEqual(reading.map((entry) => entry.event.id), ["out-1"]);
   });
 
-  it("keeps a tool fact out of the reading list", () => {
+  it("shows a tool fact without using it as the conversation face", () => {
     const outbound = item({
       id: "out-1",
       external_id: "session-1:out:rpc",
@@ -196,10 +198,26 @@ describe("reading messages", () => {
         direction: "inbound",
       }),
       record_class: "activity" as const,
+      event: {
+        id: "tool-1",
+        org_id: "org",
+        source: "dsh",
+        external_id: "session-1:4",
+        operation: "create",
+        occurred_at: "2026-08-23T12:00:00.000Z",
+        ingested_at: "2026-08-23T12:00:00.000Z",
+        attrs: { payload: { name: "bash", arguments: "ls" } },
+      },
     };
-    const reading = readingMessages(thread([outbound, tool]));
-    assert.deepEqual(reading.map((entry) => entry.event.id), ["out-1"]);
+    const again = {
+      ...tool,
+      event: { ...tool.event, id: "tool-2", external_id: "session-1:5" },
+    };
+    const reading = readingMessages(thread([outbound, tool, again]));
+    assert.deepEqual(reading.map((entry) => entry.event.id), ["out-1", "tool-1", "tool-2"]);
     assert.equal(threadFace(thread([outbound, tool]))?.event.id, "out-1");
+    assert.equal(activityFactLabel(tool), "bash");
+    assert.match(activityFactDetail(tool) ?? "", /"arguments":"ls"/);
   });
 
   it("does not treat a heads-only row with no body as readable", () => {

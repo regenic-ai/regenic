@@ -22,6 +22,8 @@ import { useLocale } from "./LocaleContext";
 import { MessageBody } from "./MessageBody";
 import type { InboxViewItem } from "./types";
 import {
+  activityFactDetail,
+  activityFactLabel,
   messageRole,
   messageSpeakerLabel,
   messageSpeakerMark,
@@ -435,6 +437,7 @@ export const ThreadMessageList = memo(
             sameSpeaker(previous, item) &&
             role !== "system";
           const findCurrent = Boolean(findQuery.trim()) && item.event.id === findEventId;
+          const activityDetail = item.record_class === "activity" ? activityFactDetail(item) : undefined;
           return (
             <WindowItem
               key={item.event.id}
@@ -447,7 +450,22 @@ export const ThreadMessageList = memo(
               size={items.length}
               onMeasure={onMeasure}
             >
-              {role === "system" && item.thread_facet !== "ticket" ? (
+              {item.record_class === "activity" ? (
+                <div className="chat-activity">
+                  {activityDetail ? (
+                    <details>
+                      <summary>
+                        {activityFactLabel(item)} · {formatChatTime(item.event.occurred_at)}
+                      </summary>
+                      <pre className="chat-activity-detail">{activityDetail}</pre>
+                    </details>
+                  ) : (
+                    <span>
+                      {activityFactLabel(item)} · {formatChatTime(item.event.occurred_at)}
+                    </span>
+                  )}
+                </div>
+              ) : role === "system" && item.thread_facet !== "ticket" ? (
                 <div
                   className="chat-system"
                   onContextMenu={(event) =>
