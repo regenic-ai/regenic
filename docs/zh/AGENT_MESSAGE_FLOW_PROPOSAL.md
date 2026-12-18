@@ -1,7 +1,7 @@
 # 助手消息流与执行结果同步方案
 
 - **状态：** 讨论草案；字段、事件名和接口均为提案，不表示现已实现。
-- **相关：** [个人代理](PERSONAL_AGENT.md) · [个人代理实施计划](PERSONAL_AGENT_IMPLEMENTATION_PLAN.md) · [执行观测](RUN_OBSERVATION.md) · [应用运行 RFC](rfcs/0013-application-runs.md)
+- **相关：** [Agent 应用连接器会话协议](AGENT_CONNECTOR_PROTOCOL.md) · [个人代理](PERSONAL_AGENT.md) · [个人代理实施计划](PERSONAL_AGENT_IMPLEMENTATION_PLAN.md) · [执行观测](RUN_OBSERVATION.md) · [应用运行 RFC](rfcs/0013-application-runs.md)
 
 ## 问题
 
