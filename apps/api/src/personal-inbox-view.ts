@@ -20,6 +20,7 @@ import {
   type ListTitleMode,
   type MessageDirection,
   type MessageKind,
+  type MessageSurface,
   type MessageReceipt,
   type RecordClass,
   type SyncStore,
@@ -66,6 +67,8 @@ export interface InboxViewItem {
   unit_kind_label: string | null;
   actor_label: string | null;
   activity?: ThreadActivity;
+  native_type?: string;
+  purpose?: MessageSurface["purpose"];
   prompts: Array<ThreadPrompt & { prompt_run_id: string | null }>;
   unread: boolean;
   unread_count: number;
@@ -144,6 +147,8 @@ export function decorateInboxItem(
       drivers.unitKindLabel(surface.channel, surface.unit_kind, locale) ?? null,
     actor_label: surface.actor_label ?? null,
     activity: surface.activity,
+    ...(surface.native_type ? { native_type: surface.native_type } : {}),
+    ...(surface.purpose ? { purpose: surface.purpose } : {}),
     prompts,
     unread: attention.unread,
     unread_count: attention.unread_count ?? (attention.unread ? 1 : 0),

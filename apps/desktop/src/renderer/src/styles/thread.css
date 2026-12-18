@@ -842,6 +842,24 @@
   color: var(--muted);
 }
 
+.chat-question {
+  max-width: 52ch;
+  margin: 8px 0 8px 36px;
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  background: var(--wash-6);
+}
+
+.chat-question .chat-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 6px;
+  color: var(--subtle);
+  font-size: 11px;
+  line-height: 16px;
+}
+
 .chat-system {
   display: flex;
   justify-content: center;

@@ -688,9 +688,23 @@ export function readingMessages(
   return coalesceReading(source.filter(isReadable));
 }
 
-export function activityFactLabel(item: { body_text?: string }): string {
+export function activityFactLabel(item: {
+  body_text?: string;
+  native_type?: string;
+}): string {
   const text = item.body_text?.replace(/\s+/g, " ").trim();
-  return text && text.length > 0 ? text : "activity";
+  const native = item.native_type?.trim();
+  if (native && text && native !== text) {
+    return `${native} · ${text}`;
+  }
+  if (text && text.length > 0) {
+    return text;
+  }
+  return native && native.length > 0 ? native : "activity";
+}
+
+export function isQuestionCard(item: { purpose?: string }): boolean {
+  return item.purpose === "question";
 }
 
 export function activityFactDetail(item: {

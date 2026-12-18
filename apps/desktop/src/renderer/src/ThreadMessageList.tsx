@@ -24,6 +24,7 @@ import type { InboxViewItem } from "./types";
 import {
   activityFactDetail,
   activityFactLabel,
+  isQuestionCard,
   messageRole,
   messageSpeakerLabel,
   messageSpeakerMark,
@@ -94,6 +95,7 @@ export const ThreadMessageList = memo(
     findEventId = null,
     focusEventId = null,
   }, ref) {
+  const { t } = useLocale();
   const scrollRef = useRef<HTMLDivElement>(null);
   const sizesRef = useRef(new Map<string, number>());
   const offsetsRef = useRef<number[]>([0]);
@@ -464,6 +466,32 @@ export const ThreadMessageList = memo(
                       {activityFactLabel(item)} · {formatChatTime(item.event.occurred_at)}
                     </span>
                   )}
+                </div>
+              ) : isQuestionCard(item) ? (
+                <div
+                  className="chat-question"
+                  onContextMenu={(event) =>
+                    openMessageMenu(event, item, setMenu)
+                  }
+                >
+                  <div className="chat-meta">
+                    <strong>{t("thread.question")}</strong>
+                    <span>{formatChatTime(item.event.occurred_at)}</span>
+                    <span className="chat-actions">
+                      <ChatCopyButton item={item} />
+                    </span>
+                  </div>
+                  <MessageBody
+                    text={item.body_text ?? ""}
+                    attachments={item.attachments}
+                    findQuery={findQuery}
+                    findCurrent={findCurrent}
+                    eventId={item.event.id}
+                    onOpenFile={(file) => openAttachmentFile(item.event.id, file)}
+                    onPreviewImage={(fileIndex) =>
+                      openPreview(previewImageId(item.event.id, fileIndex))
+                    }
+                  />
                 </div>
               ) : role === "system" && item.thread_facet !== "ticket" ? (
                 <div

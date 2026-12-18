@@ -4,6 +4,7 @@ import type { InboxThread } from "../src/renderer/src/inbox.ts";
 import {
   activityFactDetail,
   activityFactLabel,
+  isQuestionCard,
   readingMessages,
   threadFace,
   receiptCopy,
@@ -217,7 +218,25 @@ describe("reading messages", () => {
     assert.deepEqual(reading.map((entry) => entry.event.id), ["out-1", "tool-1", "tool-2"]);
     assert.equal(threadFace(thread([outbound, tool]))?.event.id, "out-1");
     assert.equal(activityFactLabel(tool), "bash");
+    assert.equal(activityFactLabel({ ...tool, native_type: "tool/call" }), "tool/call · bash");
     assert.match(activityFactDetail(tool) ?? "", /"arguments":"ls"/);
+    const question = {
+      ...item({
+        id: "q-1",
+        external_id: "session-1:6",
+        text: "Which file?",
+        kind: "assistant",
+        direction: "inbound",
+      }),
+      purpose: "question" as const,
+    };
+    assert.deepEqual(
+      readingMessages(thread([question])).map((entry) => entry.event.id),
+      ["q-1"],
+    );
+    assert.equal(isQuestionCard(question), true);
+    assert.equal(isQuestionCard(outbound), false);
+    assert.equal(threadFace(thread([outbound, question]))?.event.id, "out-1");
   });
 
   it("does not treat a heads-only row with no body as readable", () => {

@@ -254,6 +254,8 @@ export interface InboxViewItem {
   unit_kind_label?: string | null;
   actor_label?: string | null;
   activity?: ThreadActivity;
+  native_type?: string;
+  purpose?: "message" | "status" | "tool" | "question" | "unknown";
   prompts?: ThreadPrompt[];
   unread?: boolean;
   unread_count?: number;

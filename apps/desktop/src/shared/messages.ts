@@ -711,6 +711,7 @@ export const en = {
   "label.read": "Read",
   "label.sent": "Sent",
 
+  "thread.question": "Question",
   "activity.awaiting": "Waiting for your reply in the original channel.",
   "activity.working": "The other side is still working.",
   "activity.sent": "Sent. Waiting for a reply from the original channel.",
@@ -2769,6 +2770,7 @@ export const zh: Record<MessageKey, string> = {
   "label.read": "已读",
   "label.sent": "已发送",
 
+  "thread.question": "提问",
   "activity.awaiting": "原来的渠道在等你回复。",
   "activity.working": "对方还在处理。",
   "activity.sent": "已发送，正在等原来的渠道回复。",

@@ -265,6 +265,39 @@ describe("message contract", () => {
     );
   });
 
+  it("keeps source purpose, native type, and request id on the resolved surface", () => {
+    const record = channelRecord({
+      channel: "dsh",
+      kind: "system",
+      direction: "inbound",
+      external_id: "sess:4",
+      occurred_at: "2026-08-23T00:00:00.000Z",
+      actor_id: "dsh",
+      scope_id: "sess",
+      type: "activity",
+      native_type: "tool/call",
+      purpose: "tool",
+      request_id: "rpc-1",
+      text: "bash",
+    });
+    const surface = resolveMessageSurface({
+      source: "dsh",
+      external_id: "sess:4",
+      stored: surfaceFromParts(record.content),
+    });
+    assert.equal(surface.type, "activity");
+    assert.equal(surface.native_type, "tool/call");
+    assert.equal(surface.purpose, "tool");
+    assert.equal(surface.request_id, "rpc-1");
+    const dropped = resolveMessageSurface({
+      source: "dsh",
+      external_id: "sess:4",
+      stored: { ...surface, purpose: "not-a-purpose", native_type: "has space" },
+    });
+    assert.equal(dropped.purpose, undefined);
+    assert.equal(dropped.native_type, undefined);
+  });
+
   it("prefers stored surface and only infers for legacy events", () => {
     assert.deepEqual(
       resolveMessageSurface({
