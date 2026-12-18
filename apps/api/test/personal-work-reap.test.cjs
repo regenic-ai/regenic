@@ -39,6 +39,11 @@ describe("work reap helpers", () => {
     assert.equal(shouldForceReap({ handleStatus: "running", inboxEnded: false }), false);
   });
 
+  it("does not force-complete a DSH run using an unbound session end", () => {
+    assert.equal(shouldForceReap({ handleStatus: "running", inboxEnded: true, sysoutId: "dsh:session-1" }), false);
+    assert.equal(shouldForceReap({ handleStatus: "running", inboxEnded: true, sysoutId: "other:session-1" }), true);
+  });
+
   it("uses the assistant line beside an empty turn/end", () => {
     const scan = scanInboxTurns([
       { status: true, turn: { state: "open" }, activity: "working", text: "Still working." },

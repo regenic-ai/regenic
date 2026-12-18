@@ -103,7 +103,11 @@ function assistantText(row: InboxTurnRow): string | undefined {
 export function shouldForceReap(input: {
   handleStatus: WorkRunStatus;
   inboxEnded: boolean;
+  sysoutId?: string;
 }): boolean {
+  // DSH's thread identifies a session, not a run or a prompt turn. An older
+  // turn/end in that session cannot override the executor's running status.
+  if (input.sysoutId?.startsWith("dsh:")) return false;
   return input.handleStatus === "running" && input.inboxEnded;
 }
 
