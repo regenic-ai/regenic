@@ -118,6 +118,7 @@ import type {
   SettleRunInput,
   PlannedRunItem,
   RunItem,
+  RunItemKind,
   ExecutorInstallation,
   BlobRecord,
   EventAttachmentReferenceBackfill,
@@ -1844,6 +1845,7 @@ export class SqliteAuthorityStore
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]> {
     this.assertWritable();
     return appendRunItems(this.database, input);

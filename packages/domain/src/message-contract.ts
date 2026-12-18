@@ -275,17 +275,31 @@ function readTurn(value: unknown): MessageTurn | undefined {
     return undefined;
   }
   const turn = value as MessageTurn;
+  const index = typeof turn.index === "number"
+    && Number.isInteger(turn.index)
+    && turn.index >= 0
+    && turn.index <= 1_000_000_000
+    ? turn.index
+    : undefined;
   if (turn.state === "open") {
-    return { state: "open" };
+    return {
+      state: "open",
+      ...(index !== undefined ? { index } : {}),
+      ...(turn.synthetic === true ? { synthetic: true } : {}),
+    };
   }
-  if (turn.state !== "ended") {
-    return undefined;
+  if (turn.state === "ended") {
+    return {
+      state: "ended",
+      ok: turn.ok !== false,
+      ...(typeof turn.reason === "string" && turn.reason.trim()
+        ? { reason: turn.reason.trim() }
+        : {}),
+      ...(index !== undefined ? { index } : {}),
+    };
   }
-  return {
-    state: "ended",
-    ok: turn.ok !== false,
-    ...(typeof turn.reason === "string" && turn.reason.trim()
-      ? { reason: turn.reason.trim() }
-      : {}),
-  };
+  if (index !== undefined) {
+    return { index };
+  }
+  return undefined;
 }

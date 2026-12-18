@@ -1356,6 +1356,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]> {
     if (input.items.length === 0) return [];
     if (!this.runs.get(input.run_id) || this.runs.get(input.run_id)?.org_id !== input.org_id) return [];
@@ -1363,7 +1364,10 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     const current = this.runItems.get(key) ?? [];
     const latest: Partial<Record<RunItemKind, Record<string, unknown>>> = {};
     for (const item of current) latest[item.kind] = item.body;
-    const fresh = unseenRunItems(latest, input.items);
+    const preserved = new Set(input.preserveKinds ?? []);
+    const fresh = unseenRunItems(latest, input.items).filter((item) =>
+      !(preserved.has(item.kind) && latest[item.kind]),
+    );
     const saved = fresh.map((item, index) => ({
       org_id: input.org_id,
       run_id: input.run_id,

@@ -129,6 +129,7 @@ import type {
   SettleRunInput,
   PlannedRunItem,
   RunItem,
+  RunItemKind,
   WorkDelivery,
   ExecutorInstallation,
   BlobRecord,
@@ -1793,6 +1794,7 @@ export class PostgresAuthorityStore
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]> {
     return appendRunItems(this.sql, input);
   }

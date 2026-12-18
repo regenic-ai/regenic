@@ -27,7 +27,8 @@ export function isStaleWork(
 
 export interface InboxTurnRow {
   status: boolean;
-  turn?: { state: "open" | "ended"; ok?: boolean; reason?: string; index?: number; synthetic?: true };
+  /** `state` is a native boundary. A turn number alone leaves it unset. */
+  turn?: { state?: "open" | "ended"; ok?: boolean; reason?: string; index?: number; synthetic?: true };
   activity?: string;
   text?: string;
   /** Assistant speech. A user prompt or a status line is not an answer. */

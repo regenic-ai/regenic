@@ -2777,7 +2777,13 @@ export function listRunItems(
 
 export function appendRunItems(
   db: Database.Database,
-  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+  input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+    preserveKinds?: readonly RunItemKind[];
+  },
 ): RunItem[] {
   if (input.items.length === 0) return [];
   return db.transaction(() => {
@@ -2799,7 +2805,10 @@ export function appendRunItems(
     for (const row of latestRows) {
       latest[row.kind] = JSON.parse(row.body_json) as Record<string, unknown>;
     }
-    const fresh = unseenRunItems(latest, input.items);
+    const preserved = new Set(input.preserveKinds ?? []);
+    const fresh = unseenRunItems(latest, input.items).filter((item) =>
+      !(preserved.has(item.kind) && latest[item.kind]),
+    );
     if (fresh.length === 0) return [];
     const max = db.prepare(
       `SELECT COALESCE(MAX(seq), 0) AS seq FROM run_items WHERE org_id = ? AND run_id = ?`,

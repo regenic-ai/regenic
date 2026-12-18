@@ -22,7 +22,7 @@ import type {
   RunInputRequest,
   SettleRunInput,
 } from "./run-input";
-import type { PlannedRunItem, RunItem } from "./run-item";
+import type { PlannedRunItem, RunItem, RunItemKind } from "./run-item";
 import type {
   CommitWorkObservation, CommitWorkObservationResult,
   WorkRunStartCheckpoint, WorkRunStartCheckpointResult,
@@ -617,6 +617,8 @@ export interface WorkStore {
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    /** A kind already stored on the run is left untouched, even when the body differs. */
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]>;
   /** Items with seq greater than `after`, in order, at most `limit`. */
   listRunItems(

@@ -85,7 +85,8 @@ function transcriptBody(transcript: Transcript | undefined): Record<string, unkn
   if (transcript.activity) body.activity = transcript.activity;
   if (transcript.turn) {
     body.turn = {
-      state: transcript.turn.state,
+      ...(transcript.turn.state ? { state: transcript.turn.state } : {}),
+      ...(transcript.turn.index === undefined ? {} : { index: transcript.turn.index }),
       ...(transcript.turn.ok === undefined ? {} : { ok: transcript.turn.ok }),
       ...(transcript.turn.reason ? { reason: transcript.turn.reason } : {}),
     };

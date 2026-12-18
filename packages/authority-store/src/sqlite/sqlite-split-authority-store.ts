@@ -149,6 +149,7 @@ import type {
   SettleRunInput,
   PlannedRunItem,
   RunItem,
+  RunItemKind,
   WorkStore,
   ExecutorInstallation,
   ExecutorStore,
@@ -1273,6 +1274,7 @@ export class SqliteSplitAuthorityStore
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]> {
     return this.writer.call("appendRunItems", [input]);
   }

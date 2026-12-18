@@ -3250,7 +3250,13 @@ export async function listRunItems(
 
 export async function appendRunItems(
   db: PgSql,
-  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+  input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+    preserveKinds?: readonly RunItemKind[];
+  },
   client?: PoolClient,
 ): Promise<RunItem[]> {
   if (input.items.length === 0) return [];
@@ -3260,7 +3266,13 @@ export async function appendRunItems(
 
 async function writeRunItems(
   db: PgSql,
-  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+  input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+    preserveKinds?: readonly RunItemKind[];
+  },
   client: PoolClient,
 ): Promise<RunItem[]> {
     const run = await db.queryOne<{ id: string }>(
@@ -3283,7 +3295,10 @@ async function writeRunItems(
     for (const row of latestRows) {
       latest[row.kind] = asJson<Record<string, unknown>>(row.body_json);
     }
-    const fresh = unseenRunItems(latest, input.items);
+    const preserved = new Set(input.preserveKinds ?? []);
+    const fresh = unseenRunItems(latest, input.items).filter((item) =>
+      !(preserved.has(item.kind) && latest[item.kind]),
+    );
     if (fresh.length === 0) return [];
     const max = await db.queryOne<{ seq: number }>(
       `SELECT COALESCE(MAX(seq), 0) AS seq FROM run_items WHERE org_id = $1 AND run_id = $2`,

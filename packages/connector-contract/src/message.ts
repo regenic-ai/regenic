@@ -27,10 +27,11 @@ export type MessageDirection = "inbound" | "outbound";
 export type ThreadActivity = "awaiting_user" | "working";
 
 export interface MessageTurn {
-  state: "open" | "ended";
+  /** A native boundary. Absent when `index` only names the line. */
+  state?: "open" | "ended";
   ok?: boolean;
   reason?: string;
-  /** Host turn number from the native boundary. Absent on a synthesized heartbeat. */
+  /** Host turn number. It identifies the line and does not by itself open or close the turn. */
   index?: number;
   /** This open marker was synthesized. It is not a native turn/start. */
   synthetic?: true;
@@ -415,15 +416,18 @@ function readTurn(value: unknown): MessageTurn | undefined {
       ...(turn.synthetic === true ? { synthetic: true } : {}),
     };
   }
-  if (turn.state !== "ended") {
-    return undefined;
+  if (turn.state === "ended") {
+    return {
+      state: "ended",
+      ok: turn.ok !== false,
+      ...(typeof turn.reason === "string" && turn.reason.trim()
+        ? { reason: turn.reason.trim() }
+        : {}),
+      ...(index !== undefined ? { index } : {}),
+    };
   }
-  return {
-    state: "ended",
-    ok: turn.ok !== false,
-    ...(typeof turn.reason === "string" && turn.reason.trim()
-      ? { reason: turn.reason.trim() }
-      : {}),
-    ...(index !== undefined ? { index } : {}),
-  };
+  if (index !== undefined) {
+    return { index };
+  }
+  return undefined;
 }

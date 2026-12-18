@@ -160,6 +160,22 @@ describe("message contract", () => {
     });
   });
 
+  it("keeps a turn number that does not close the turn", () => {
+    const record = channelRecord({
+      channel: "dsh",
+      kind: "assistant",
+      direction: "inbound",
+      external_id: "sess-1:10",
+      occurred_at: "2026-08-21T00:00:00.000Z",
+      actor_id: "assistant",
+      scope_id: "sess-1",
+      type: "message",
+      turn: { index: 2 },
+      text: "still going",
+    });
+    assert.deepEqual(surfaceFromParts(record.content).turn, { index: 2 });
+  });
+
   it("keeps connector activity on the stored surface", () => {
     const record = channelRecord({
       channel: "dsh",

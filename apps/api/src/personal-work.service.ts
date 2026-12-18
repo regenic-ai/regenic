@@ -329,11 +329,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       return;
     }
     this.backgroundStarted = true;
-    void this.executors?.ensureMounted().catch((error) => {
-      if (!isWorkTickShutdown(error)) {
-        console.error("executor mount failed", error);
-      }
-    });
+    void this.mountThenBackfill();
     this.timer = setInterval(() => {
       void this.afterConnectorTick();
     }, WORK_TICK_MS);
@@ -1470,7 +1466,6 @@ export class PersonalWorkService implements OnModuleDestroy {
   }> {
     const after = parseRunItemCursor(afterRaw);
     const loaded = await this.loadOwnedRun(id);
-    await this.noteSealedEmptySource(loaded.run);
     const items = await this.runtime.requireHost().get("authority").listRunItems(
       loaded.run.org_id,
       loaded.run.id,
@@ -1490,10 +1485,35 @@ export class PersonalWorkService implements OnModuleDestroy {
   }
 
   /**
-   * An already sealed empty run keeps its status and its empty result.
-   * Reading its items records the stored session once, including when a later
-   * run has replaced it and when no request id was saved.
+   * Record the stored session of already sealed empty runs once after executors mount.
+   * Reading a run does not write. A source row that is already there stays, including
+   * one that names a claimed status. The insert checks that inside the same write.
    */
+  private async mountThenBackfill(): Promise<void> {
+    try {
+      await this.executors?.ensureMounted();
+    } catch (error) {
+      if (!isWorkTickShutdown(error)) {
+        console.error("executor mount failed", error);
+      }
+    }
+    try {
+      await this.backfillSealedEmptySources();
+    } catch (error) {
+      if (!isWorkTickShutdown(error)) {
+        console.error("sealed source backfill failed", error);
+      }
+    }
+  }
+
+  private async backfillSealedEmptySources(): Promise<void> {
+    const authority = this.runtime.requireHost().get("authority");
+    const runs = await authority.listWorkRuns(this.runtime.orgId());
+    for (const run of runs) {
+      await this.noteSealedEmptySource(run);
+    }
+  }
+
   private async noteSealedEmptySource(run: WorkRun): Promise<void> {
     const executor = this.runtime.requireHost().get("executors").get(run.executor_type);
     const holdsUnproven = typeof executor?.capabilities === "function"
@@ -1508,6 +1528,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       run_id: run.id,
       items: [item],
       now: new Date().toISOString(),
+      preserveKinds: ["source"],
     });
   }
 
