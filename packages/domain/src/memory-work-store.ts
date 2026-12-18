@@ -633,7 +633,18 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       run: run?.org_id === expectedItem.org_id ? run : null,
       delivery: delivery ?? null,
     });
-    if (prepared.outcome !== "applied") return prepared;
+    if (prepared.outcome !== "applied") {
+      if (prepared.outcome === "ignored" && input.run_items?.length) {
+        const saved = await this.appendRunItems({
+          org_id: expectedItem.org_id,
+          run_id: expectedRun.id,
+          items: input.run_items,
+          now: input.now,
+        });
+        return saved.length > 0 ? { ...prepared, saved_run_items: saved } : prepared;
+      }
+      return prepared;
+    }
     const nextRun = structuredClone(prepared.transition.run);
     const nextItem = { ...prepared.transition.item };
     const nextDelivery = prepared.delivery ? structuredClone(prepared.delivery) : undefined;
@@ -653,7 +664,17 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     this.items.set(nextItem.id, nextItem);
     if (nextDelivery) this.deliveries.set(nextDelivery.id, nextDelivery);
     this.observationEvents.push(...savedEvents);
-    return { outcome: "applied", transition: prepared.transition };
+    const saved = input.run_items?.length
+      ? await this.appendRunItems({
+        org_id: expectedItem.org_id,
+        run_id: nextRun.id,
+        items: input.run_items,
+        now: input.now,
+      })
+      : [];
+    return saved.length > 0
+      ? { outcome: "applied", transition: prepared.transition, saved_run_items: saved }
+      : { outcome: "applied", transition: prepared.transition };
   }
 
   async dismissWorkItem(input: WorkDismissal): Promise<WorkDismissalResult> {

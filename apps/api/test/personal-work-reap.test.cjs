@@ -46,9 +46,9 @@ describe("work reap helpers", () => {
     assert.equal(shouldForceReap({ handleStatus: "running", inboxEnded: false }), false);
   });
 
-  it("does not force-complete a DSH run using an unbound session end", () => {
-    assert.equal(shouldForceReap({ handleStatus: "running", inboxEnded: true, sysoutId: "dsh:session-1" }), false);
-    assert.equal(shouldForceReap({ handleStatus: "running", inboxEnded: true, sysoutId: "other:session-1" }), true);
+  it("does not force-complete a request-bound run from a session end", () => {
+    assert.equal(shouldForceReap({ handleStatus: "running", inboxEnded: true, requestBound: true }), false);
+    assert.equal(shouldForceReap({ handleStatus: "running", inboxEnded: true }), true);
   });
 
   it("uses the assistant line beside an empty turn/end", () => {
@@ -142,9 +142,7 @@ describe("work reap helpers", () => {
     assert.equal(bound.summary, "这一轮的回答");
     assert.equal(resolveBoundPrompt(rows, "prompt-b").ended, false);
     const scan = scanInboxTurns(rows, { promptRequestId: "prompt-a" });
-    const handle = answerFromBoundTurn({ id: "run-1", agent_thread_id: "dsh:sess" }, scan);
-    assert.equal(handle.status, "completed");
-    assert.equal(handle.result.summary, "这一轮的回答");
+    assert.equal(answerFromBoundTurn({ id: "run-1", agent_thread_id: "dsh:sess" }, scan), undefined);
   });
 
   it("does not attribute a turn that holds two prompts or a late line", () => {
@@ -293,9 +291,10 @@ describe("work reap helpers", () => {
     assert.equal(second.boundSummary, "结束后的回答");
     const done = observationForBoundPrompt(run, {
       external_run_id: "dsh:sess",
-      status: "running",
+      status: "completed",
+      result: { summary: "结束后的回答" },
     }, second);
-    assert.equal(done.status, "completed");
-    assert.equal(done.result.summary, "结束后的回答");
+    assert.equal(done.status, "running");
+    assert.equal(done.result, undefined);
   });
 });

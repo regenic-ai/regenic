@@ -967,7 +967,18 @@ export async function commitWorkObservation(
       run: run ? toWorkRun(run) : null,
       delivery: delivery ? toWorkDelivery(delivery) : null,
     });
-    if (prepared.outcome !== "applied") return prepared;
+    if (prepared.outcome !== "applied") {
+      if (prepared.outcome === "ignored" && input.run_items?.length) {
+        const saved = appendRunItems(db, {
+          org_id: orgId,
+          run_id: input.expected_run.id,
+          items: input.run_items,
+          now: input.now,
+        });
+        return saved.length > 0 ? { ...prepared, saved_run_items: saved } : prepared;
+      }
+      return prepared;
+    }
     writeWorkRun(db, prepared.transition.run);
     if (prepared.delivery) writeWorkDelivery(db, prepared.delivery, true);
     if (prepared.transition.item.status !== input.expected_item.status) {
@@ -996,7 +1007,17 @@ export async function commitWorkObservation(
     if (input.expected_run.status !== "completed" && prepared.transition.run.status === "completed") {
       finishSuccessfulWorkWithinTransaction(db, orgId, input.expected_item.id, input.expected_run.id, input.now);
     }
-    return { outcome: "applied", transition: prepared.transition };
+    const saved = input.run_items?.length
+      ? appendRunItems(db, {
+        org_id: orgId,
+        run_id: prepared.transition.run.id,
+        items: input.run_items,
+        now: input.now,
+      })
+      : [];
+    return saved.length > 0
+      ? { outcome: "applied", transition: prepared.transition, saved_run_items: saved }
+      : { outcome: "applied", transition: prepared.transition };
   }).immediate();
 }
 

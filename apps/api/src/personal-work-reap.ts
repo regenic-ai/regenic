@@ -288,11 +288,10 @@ function assistantText(row: InboxTurnRow): string | undefined {
 export function shouldForceReap(input: {
   handleStatus: WorkRunStatus;
   inboxEnded: boolean;
-  sysoutId?: string;
+  /** A stored request id is not a session-end watermark. */
+  requestBound?: boolean;
 }): boolean {
-  // DSH's thread identifies a session, not a run or a prompt turn. An older
-  // turn/end in that session cannot override the executor's running status.
-  if (input.sysoutId?.startsWith("dsh:")) return false;
+  if (input.requestBound) return false;
   return input.handleStatus === "running" && input.inboxEnded;
 }
 
@@ -321,37 +320,48 @@ export function handleFromInboxEnd(
 }
 
 /**
- * Close a prompt whose own turn ended with text that belongs to that turn.
- * An ended turn with no such text stays open for a later poll.
+ * Inbox text is not a proven result. The kernel does not seal a run from it.
+ * A matching window can still be described by `resolveBoundPrompt`; that
+ * description is not an observation.
  */
 export function answerFromBoundTurn(
-  run: Pick<WorkRun, "id" | "external_run_id" | "agent_thread_id">,
-  scan: InboxTurnScan,
+  _run: Pick<WorkRun, "id" | "external_run_id" | "agent_thread_id">,
+  _scan: InboxTurnScan,
 ): ExecutorRunHandle | undefined {
-  if (scan.boundEnded !== true) return undefined;
-  const summary = scan.boundSummary?.trim() ?? "";
-  const ok = scan.boundOk !== false;
+  return undefined;
+}
+
+/**
+ * A stored request id stays unresolved until the executor sets `output_proven`.
+ * An already terminal run keeps its stored status and result.
+ */
+export function holdUnprovenRequest(
+  run: Pick<WorkRun, "checkpoint" | "status" | "result" | "prompts" | "agent_thread_id" | "external_run_id">,
+  handle: ExecutorRunHandle,
+): ExecutorRunHandle {
+  if (!promptRequestIdOf(run.checkpoint) || handle.output_proven === true) return handle;
+  if (run.status === "completed" || run.status === "failed" || run.status === "cancelled") {
+    return {
+      external_run_id: handle.external_run_id,
+      agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
+      status: run.status,
+      ...(run.result ? { result: run.result } : {}),
+      ...(run.prompts ? { prompts: run.prompts } : {}),
+    };
+  }
+  if (handle.status !== "completed" && handle.status !== "failed") return handle;
   return {
-    external_run_id: run.external_run_id ?? run.id,
-    agent_thread_id: run.agent_thread_id,
-    status: ok ? "completed" : "failed",
-    result: { summary },
-    transcript: {
-      kind: "system",
-      text: summary || undefined,
-      turn: {
-        state: "ended",
-        ok,
-        ...(scan.boundReason ? { reason: scan.boundReason } : {}),
-      },
-    },
+    external_run_id: handle.external_run_id,
+    agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
+    status: "running",
+    ...(handle.prompts ? { prompts: handle.prompts } : {}),
+    ...(handle.prompt_updates ? { prompt_updates: handle.prompt_updates } : {}),
   };
 }
 
 /**
- * A stored request id completes only from its own ended turn.
- * Executor completed/failed without that proof stays running. Missing
- * identity is not evidence, and it does not replace the stored checkpoint.
+ * Inbox text does not complete a request. Executor completed/failed without
+ * `output_proven` stays running and does not replace the stored checkpoint.
  */
 export function observationForBoundPrompt(
   run: Pick<WorkRun, "id" | "external_run_id" | "agent_thread_id">,

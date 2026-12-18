@@ -1227,7 +1227,18 @@ export async function commitWorkObservation(
       run: run ? toWorkRun(run) : null,
       delivery: delivery ? toWorkDelivery(delivery) : null,
     });
-    if (prepared.outcome !== "applied") return prepared;
+    if (prepared.outcome !== "applied") {
+      if (prepared.outcome === "ignored" && input.run_items?.length) {
+        const saved = await appendRunItems(db, {
+          org_id: orgId,
+          run_id: input.expected_run.id,
+          items: input.run_items,
+          now: input.now,
+        }, client);
+        return saved.length > 0 ? { ...prepared, saved_run_items: saved } : prepared;
+      }
+      return prepared;
+    }
     await putWorkRun(db, prepared.transition.run, client, false);
     if (prepared.delivery) await putWorkDelivery(db, prepared.delivery, client, true);
     if (prepared.transition.item.status !== input.expected_item.status) {
@@ -1253,7 +1264,17 @@ export async function commitWorkObservation(
         input.now,
       ], client);
     }
-    return { outcome: "applied", transition: prepared.transition };
+    const saved = input.run_items?.length
+      ? await appendRunItems(db, {
+        org_id: orgId,
+        run_id: prepared.transition.run.id,
+        items: input.run_items,
+        now: input.now,
+      }, client)
+      : [];
+    return saved.length > 0
+      ? { outcome: "applied", transition: prepared.transition, saved_run_items: saved }
+      : { outcome: "applied", transition: prepared.transition };
   });
 }
 
@@ -3204,9 +3225,18 @@ export async function listRunItems(
 export async function appendRunItems(
   db: PgSql,
   input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+  client?: PoolClient,
 ): Promise<RunItem[]> {
   if (input.items.length === 0) return [];
-  return db.withTx(async (client) => {
+  if (client) return writeRunItems(db, input, client);
+  return db.withTx((tx) => writeRunItems(db, input, tx));
+}
+
+async function writeRunItems(
+  db: PgSql,
+  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+  client: PoolClient,
+): Promise<RunItem[]> {
     const run = await db.queryOne<{ id: string }>(
       `SELECT id FROM work_runs WHERE org_id = $1 AND id = $2 FOR UPDATE`,
       [input.org_id, input.run_id],
@@ -3251,7 +3281,6 @@ export async function appendRunItems(
       });
     }
     return saved;
-  });
 }
 
 function toRunItem(row: RunItemRow): RunItem {

@@ -727,6 +727,8 @@ describe("work observation transaction boundaries", () => {
     );
     assert.deepEqual(await f.authority.getWorkRun(ORG, run.id), run);
     assert.deepEqual(await f.authority.getWorkDeliveryByItem(ORG, item.id), delivery);
+    const items = await f.authority.listRunItems(ORG, run.id, 0, 20);
+    assert.equal(items.some((entry) => entry.body.summary === "Rewritten"), false);
     assert.deepEqual(f.updated, [item.id]);
     assert.equal(f.writes.length, 0);
   });
@@ -860,41 +862,35 @@ describe("work observation transaction boundaries", () => {
     assert.equal(stored.result, undefined);
     const items = await authority.listRunItems(ORG, initialRun.id, 0, 20);
     assert.equal(items.some((item) => item.body.summary === "旧回答"), false);
-    assert.equal(items.find((item) => item.kind === "source")?.body.thread_id, "dsh:sess");
+    const source = items.find((item) => item.kind === "source");
+    assert.equal(source.body.thread_id, "dsh:sess");
+    assert.equal(source.body.output, "unresolved");
 
     const itemNow = await authority.getWorkItem(ORG, initialItem.id);
-    const sealed = await authority.commitWorkObservation({
-      expected_item: itemNow,
-      expected_run: stored,
-      handle: {
-        status: "completed",
-        external_run_id: "dsh:sess",
-        agent_thread_id: "dsh:sess",
-        result: { summary: "" },
-      },
-      can_write_back: false,
-      trigger_kind: "push",
-      now: NOW,
+    const open = await authority.getWorkRun(ORG, initialRun.id);
+    await supervisor.applyHandle(itemNow, recipe, open, {
+      status: "completed",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      result: { summary: "结束后的回答" },
     });
-    assert.equal(sealed.outcome, "applied");
-    scanRows = [
-      { status: false, assistant: true, turnIndex: 1, text: "结束后的回答" },
-      { status: false, assistant: true, text: "没有回合号" },
-      ...rows,
-    ];
-    await supervisor.refreshRuns();
-    const after = await authority.getWorkRun(ORG, initialRun.id);
-    assert.equal(after.status, "completed");
-    assert.equal(after.result.summary, "");
-    const recovered = await authority.listRunItems(ORG, initialRun.id, 0, 20);
-    const results = recovered.filter((item) => item.kind === "result");
-    assert.equal(results.length, 1);
-    assert.equal(results[0].body.summary, "结束后的回答");
-    const reads = statusReads;
-    await supervisor.refreshRuns();
-    assert.equal(statusReads, reads);
-    const once = await authority.listRunItems(ORG, initialRun.id, 0, 20);
-    assert.equal(once.filter((item) => item.kind === "result").length, 1);
+    const still = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(still.status, "running");
+    assert.equal(still.result, undefined);
+    const after = await authority.listRunItems(ORG, initialRun.id, 0, 20);
+    assert.equal(after.some((item) => item.body.summary === "结束后的回答"), false);
+
+    await supervisor.applyHandle(await authority.getWorkItem(ORG, initialItem.id), recipe, still, {
+      status: "completed",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      result: { summary: "已证明的回答" },
+      output_proven: true,
+    });
+    const proven = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(proven.status, "completed");
+    assert.equal(proven.result.summary, "已证明的回答");
+    assert.equal(statusReads, 0);
   });
 });
 

@@ -110,9 +110,9 @@
 
 进一步检查连接器仓库主分支 `d94a2d6`：`session/prompt` 请求带客户端生成的 `requestId`，适配器忽略服务端返回值，并将客户端 ID 作为 `rpc_id` 返回；调用核心的 `writeStdin` 接口又丢弃了发送回执。现有测试中的原始 `turn/start`、`turn/end` 和部分 `assistant/message` 的 `data.turn` 带相同数字，但导入时没有保留这个数字；现有样例没有证明 `requestId` 和 `turn` 的映射或完成后输出水位。实时帧保留原始 `data`，但目前没有经验证的请求关联约定。因此不能从这些样例推断一个请求对应哪个轮次，也不能安全地自动补回历史结果。
 
-宿主类型已经给出可检查的绑定，不需要改 DSH 应用。`SessionPromptRequest.requestId` 会写进被接受输入的 `user-rpc` / `retry-rpc` 来源（`source.rpcId`）。`session/prompt` 的回执只有 `{ accepted: true }`，不带轮次号。`turn/start` 与 `turn/end` 的 `data.turn` 是同一轮的宿主轮次号，用户消息落在这对边界之间。一条运行只在「自己提交的 requestId 落在某个带号轮次内，且该号的 `turn/end` 已经出现」时结束。同一轮里出现第二个 requestId、日志里还没有这个 requestId，或 `turn/end` 之后才出现的正文，都保持未关联。合成的 “Still working” 心跳不是 `turn/start`。表面替换和结束后补写不在这条契约里，不能当成完成水位。
+宿主类型已经给出可检查的身份，不需要改 DSH 应用。`SessionPromptRequest.requestId` 会写进被接受输入的 `user-rpc` / `retry-rpc` 来源（`source.rpcId`）。`session/prompt` 的回执只有 `{ accepted: true }`，不带轮次号。`turn/start` 与 `turn/end` 的 `data.turn` 是同一轮的宿主轮次号。这些是身份线索，不是已经验证的完成水位。同一轮里的第二个 requestId、结束后才出现的正文、以及没有回合号的正文，都不能当成那次请求的结果。合成的 “Still working” 心跳不是 `turn/start`。
 
-按此实现：核心在调用 `session/prompt` 前把 `prompt_request_id` 写入运行检查点，并作为幂等键交给连接器；连接器原样提交该 id，导入时保留 `source.rpcId`、原生 `data.turn`，并把合成心跳标成 `synthetic`。已经记下请求 id 的运行，只有该 id 单独落在一个已结束的原生回合里，并且回答写在回合内、或带着同一个回合号出现在结束之后，才算完成。只有结束、还没有这样的回答时，运行保持未完成。没有回合号的结束后续文本不归属。原会话以 `source` 条目交给助手。分页还没看到这个回合前面的队列时，不投影答案。日志里没有这份身份、连接器还是旧版、或者执行器只报告会话结束，都保持运行。已经封存的空结果不改状态，后到的同源回答只追加一条结果。
+按此止损：核心在调用 `session/prompt` 前把 `prompt_request_id` 写入运行检查点，并交给连接器原样提交。连接器保留 `source.rpcId` 和原生 `data.turn`，把合成心跳标成 `synthetic`，并声明 `output_proven: false`。核心不按会话前缀、回合号或正文拼 `result.summary`。已经记下请求 id 的运行，只有执行器把这次观察标成 `output_proven` 才完成；否则保持运行，并在同一次提交里写入 `source` 条目（`thread_id` 与 `output: "unresolved"`）。冲突的观察不写入条目。
 
 当前止损：核心不再以 DSH 会话中任意旧结束状态强制覆盖执行器的 running 状态；这不修复执行器自身观察到错误结束的问题，也可能使不确定的运行继续显示为进行中。助手为此前已封存的空结果显示一次带原请求的提示，不自动重跑或按时间归属回答。这些措施不等于完成可靠关联或历史正文恢复。
 

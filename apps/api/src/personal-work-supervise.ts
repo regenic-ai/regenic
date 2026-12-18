@@ -1,8 +1,8 @@
-import { isDeepStrictEqual } from "node:util";
 import {
   recipeTriggerOf,
   recipeWantsWriteBack,
   runItemsFromHandle,
+  type PlannedRunItem,
   workRunHandleMatchesExecution,
   type ExecutorContext,
   type ExecutorRunHandle,
@@ -18,7 +18,7 @@ import type { PersonalWorkWait } from "./personal-work-wait";
 import { isWorkTickShutdown } from "./personal-work-support";
 import {
   answerFromInboxEnd,
-  observationForBoundPrompt,
+  holdUnprovenRequest,
   isStaleWork,
   promptRequestIdOf,
   shouldForceReap,
@@ -107,41 +107,7 @@ export class PersonalWorkSupervise {
         }, error);
       }
     }
-    await this.reconcileSealedEmpty(orgId);
     this.retainSupervision(new Set(active.map((item) => item.id)));
-  }
-
-  /**
-   * A completed DSH run with an empty result is no longer in the active list.
-   * Keep reading that session until its own turn number brings an answer.
-   * The sealed summary stays empty. A result item stops the extra poll.
-   */
-  private async reconcileSealedEmpty(orgId: string): Promise<void> {
-    const host = this.runtime.requireHost();
-    const authority = host.get("authority");
-    const done = await authority.listWorkItems(orgId, { statuses: ["done"] });
-    for (const item of done) {
-      if (!item.current_run_id) continue;
-      const run = await authority.getWorkRun(orgId, item.current_run_id);
-      const thread = run?.agent_thread_id ?? run?.external_run_id;
-      if (!run || run.status !== "completed" || run.result?.summary?.trim()) continue;
-      if (!thread?.startsWith("dsh:") || !promptRequestIdOf(run.checkpoint)) continue;
-      const items = await authority.listRunItems(orgId, run.id, 0, 100);
-      const recovered = items.some((entry) =>
-        entry.kind === "result" && typeof entry.body.summary === "string" && entry.body.summary.trim());
-      if (recovered) continue;
-      const recipe = item.recipe_id ? await authority.getRecipe(orgId, item.recipe_id) : null;
-      try {
-        await this.refreshOne(item, recipe, run);
-      } catch (error) {
-        if (isWorkTickShutdown(error)) throw error;
-        console.error("personal work sealed recovery failed", {
-          org_id: orgId,
-          work_item_id: item.id,
-          run_id: run.id,
-        }, error);
-      }
-    }
   }
 
   async refreshOne(
@@ -174,15 +140,10 @@ export class PersonalWorkSupervise {
     let handle = await executor.status(run, ctx);
     this.requireMatchingHandle(run, handle);
     const now = Date.now();
-    const sysoutId = run.agent_thread_id ?? run.external_run_id;
     const requestId = promptRequestIdOf(run.checkpoint);
     const stale = item.status !== "skipped" && isStaleWork(run.created_at, now, workReapStaleMs());
-    // A stored prompt id completes from its own turn. A stale running poll is
-    // the path that notices that turn ended while the executor still says running.
-    // Terminal handles are checked again in applyHandle, including resume.
-    if (requestId && sysoutId?.startsWith("dsh:") && stale && handle.status === "running") {
-      handle = await this.reconcileBoundPrompt(run, handle, requestId);
-    } else if (stale && handle.status === "running") {
+    // A stored request id is not a session watermark. Do not reap it from inbox text.
+    if (!requestId && stale && handle.status === "running") {
       // App chains reuse one work item for every question. Age the attempt, not the chain,
       // or a new question is reaped as soon as the first turn/end lands.
       handle = await this.reapIfInboxEnded(item, run, handle, executor, ctx, now);
@@ -238,43 +199,12 @@ export class PersonalWorkSupervise {
     return { item: freshItem, run: freshRun };
   }
 
-  /** Resume and every other commit share the stale-poll rule. */
+  /** A stored request id is not completed by session text or a session-level exit. */
   private async correlateCommittedHandle(
     run: WorkRun,
     handle: ExecutorRunHandle,
   ): Promise<ExecutorRunHandle> {
-    const requestId = promptRequestIdOf(run.checkpoint);
-    const sysoutId = run.agent_thread_id ?? run.external_run_id;
-    if (!requestId || !sysoutId?.startsWith("dsh:")) return handle;
-    if (handle.status !== "completed" && handle.status !== "failed") return handle;
-    return this.reconcileBoundPrompt(run, handle, requestId);
-  }
-
-  private async reconcileBoundPrompt(
-    run: WorkRun,
-    handle: ExecutorRunHandle,
-    requestId: string,
-  ): Promise<ExecutorRunHandle> {
-    const sysoutId = run.agent_thread_id ?? run.external_run_id;
-    if (!sysoutId) return handle;
-    try {
-      const inspected = await this.channel.inspectSysout(sysoutId, { promptRequestId: requestId });
-      return observationForBoundPrompt(run, handle, inspected.scan);
-    } catch (error) {
-      console.error("personal work prompt binding inspect failed", error);
-      if (handle.status === "completed" || handle.status === "failed") {
-        return this.unboundRunning(run, handle);
-      }
-      return handle;
-    }
-  }
-
-  private unboundRunning(run: WorkRun, handle: ExecutorRunHandle): ExecutorRunHandle {
-    return {
-      external_run_id: handle.external_run_id,
-      agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
-      status: "running",
-    };
+    return holdUnprovenRequest(run, handle);
   }
 
   private async reconcileUncertainStart(
@@ -367,7 +297,7 @@ export class PersonalWorkSupervise {
     const force = shouldForceReap({
       handleStatus: handle.status,
       inboxEnded: scan.inboxEnded,
-      sysoutId,
+      requestBound: promptRequestIdOf(run.checkpoint) !== undefined,
     });
     this.logReapProbe(item, run, handle, {
       waitAttached,
@@ -453,19 +383,17 @@ export class PersonalWorkSupervise {
     const now = new Date().toISOString();
     const triggerKind = run.trigger_kind ?? (recipe ? recipeTriggerOf(recipe).kind : undefined);
     if (!triggerKind) throw new Error("Historical execution requires recipe reconciliation");
-    // A completed result that already has text stays immutable. Skip the item
-    // write so a rejected rewrite does not leave the new text behind.
-    // An empty sealed result stays empty; a later answer is only an item.
-    const rewriting = this.rewritesCompletedResult(run, observed);
-    const savedItems = rewriting ? false : await this.recordRunItems(run, observed, now);
+    const runItems = this.plannedRunItems(run, observed);
     const result = await authority.commitWorkObservation({
       expected_item: item,
       expected_run: run,
-      handle: this.sealedEmptyHandle(run, observed),
+      handle: observed,
       can_write_back: run.write_back_required ?? (recipe ? this.wantsWriteBack(item.id, recipe) : false),
       trigger_kind: triggerKind,
       now,
+      ...(runItems.length > 0 ? { run_items: runItems } : {}),
     });
+    const savedItems = result.outcome !== "conflict" && (result.saved_run_items?.length ?? 0) > 0;
     if (result.outcome === "ignored") {
       if (savedItems) this.runUpdated?.(run.id);
       this.waits?.drop(run.id);
@@ -513,44 +441,14 @@ export class PersonalWorkSupervise {
     }
   }
 
-  /**
-   * A completed result that already has text cannot be replaced.
-   * The store reports the conflict; this method only decides whether the
-   * incoming text may be stored first.
-   */
-  private rewritesCompletedResult(run: WorkRun, observed: ExecutorRunHandle): boolean {
-    return run.status === "completed"
-      && Boolean(run.result?.summary?.trim())
-      && observed.result !== undefined
-      && !isDeepStrictEqual(run.result, observed.result);
-  }
-
-  /** An empty completed result stays empty. A later answer is an item, not a new result. */
-  private sealedEmptyHandle(run: WorkRun, observed: ExecutorRunHandle): ExecutorRunHandle {
-    if (run.status !== "completed" || run.result?.summary?.trim()) return observed;
-    return {
-      external_run_id: observed.external_run_id,
-      agent_thread_id: observed.agent_thread_id ?? run.agent_thread_id,
-      status: "completed",
-      ...(run.result ? { result: run.result } : {}),
-      ...(run.prompts ? { prompts: run.prompts } : {}),
-    };
-  }
-
-  private async recordRunItems(run: WorkRun, handle: ExecutorRunHandle, now: string): Promise<boolean> {
+  /** Source thread for an unproven request. Not a result, and not tied to one adapter. */
+  private plannedRunItems(run: WorkRun, handle: ExecutorRunHandle): PlannedRunItem[] {
     const items = runItemsFromHandle(handle);
     const thread = handle.agent_thread_id ?? run.agent_thread_id;
-    if (thread?.startsWith("dsh:") && promptRequestIdOf(run.checkpoint)) {
-      items.push({ kind: "source", body: { thread_id: thread } });
+    if (thread && promptRequestIdOf(run.checkpoint) && handle.output_proven !== true) {
+      items.push({ kind: "source", body: { thread_id: thread, output: "unresolved" } });
     }
-    if (items.length === 0) return false;
-    const saved = await this.runtime.requireHost().get("authority").appendRunItems({
-      org_id: run.org_id,
-      run_id: run.id,
-      items,
-      now,
-    });
-    return saved.length > 0;
+    return items;
   }
 
   private forgetWork(workItemId: string): void {
