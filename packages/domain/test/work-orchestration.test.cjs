@@ -1832,6 +1832,14 @@ describe("write-back prompt match", () => {
     assert.equal(matchWriteBackPrompt([orderPrompt], "重新审查后审核通过"), undefined);
     assert.equal(matchWriteBackPrompt([orderPrompt], "未通过"), undefined);
     assert.equal(matchWriteBackPrompt([orderPrompt], "不建议通过"), undefined);
+    assert.equal(matchWriteBackPrompt([{
+      ...orderPrompt,
+      questions: [{ ...orderPrompt.questions[0], read_only: true }],
+    }], "REJECTED"), undefined);
+    assert.equal(matchWriteBackPrompt([{
+      ...orderPrompt,
+      questions: [{ prompt: "review", options: orderPrompt.questions[0].options }],
+    }], "REJECTED"), undefined);
   });
 });
 

@@ -143,8 +143,9 @@ function promptBodyOf(prompt: ThreadPrompt): Record<string, unknown> {
     ...(prompt.title ? { title: prompt.title } : {}),
     ...(prompt.detail ? { detail: prompt.detail } : {}),
     questions: prompt.questions.map((question) => ({
-      id: question.id,
+      ...(question.id ? { id: question.id } : {}),
       prompt: question.prompt,
+      ...(question.read_only === true ? { read_only: true } : {}),
       ...(question.options ? {
         options: question.options.map((option) => ({
           label: option.label,

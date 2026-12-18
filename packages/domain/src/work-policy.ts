@@ -253,7 +253,7 @@ export function matchWriteBackPrompt(
       const matched = options.find((option) =>
         labelsFor(option.label).includes(candidate),
       );
-      if (matched && question) {
+      if (matched && question && question.id && question.read_only !== true) {
         const comment = writeBackComment(summary);
         return {
           prompt_id: prompt.prompt_id,
