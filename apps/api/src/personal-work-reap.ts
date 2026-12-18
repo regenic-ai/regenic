@@ -336,6 +336,8 @@ export function evidenceScanAfter(
   for (const item of items) {
     const scan = item.body.evidence_scan;
     if (!scan || typeof scan !== "object" || Array.isArray(scan)) continue;
+    // A legacy reverse scan cannot certify the earlier pages of a forward scan.
+    if (!("order" in scan) || scan.order !== "sequence") continue;
     const id = (scan as { after_id?: unknown }).after_id;
     if (typeof id !== "string") continue;
     const trimmed = id.trim();

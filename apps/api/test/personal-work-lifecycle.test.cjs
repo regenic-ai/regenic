@@ -1080,10 +1080,11 @@ describe("work observation transaction boundaries", () => {
     assert.deepEqual(nextEvidenceCursor(page, 100), { afterId: "evt-99", done: false });
     assert.deepEqual(nextEvidenceCursor(page.slice(0, 2), 100), { afterId: "evt-1", done: true });
     assert.deepEqual(nextEvidenceCursor([], 100), { done: true });
+    assert.equal(evidenceScanAfter([{ body: { evidence_scan: { after_id: "legacy" } } }]), undefined);
     assert.equal(evidenceScanAfter([
       { body: { evidence_event_ids: ["evt-1"] } },
       { body: { evidence_scan: { after_id: "evt-40" } } },
-      { body: { evidence_scan: { after_id: "evt-80" } } },
+      { body: { evidence_scan: { order: "sequence", after_id: "evt-80" } } },
     ]), "evt-80");
   });
 });

@@ -1599,7 +1599,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
   }
 
-  /** One older page per sealed run that has not finished its session. */
+  /** Scan forward by insertion sequence so restart includes offline arrivals. */
   private async continueSealedScans(
     authority: ReturnType<PersonalWorkService["authorityStore"]>,
     orgId: string,
@@ -1613,23 +1613,25 @@ export class PersonalWorkService implements OnModuleDestroy {
       }
       if (scan.done) continue;
       const events = await authority.listEvents(orgId, {
-        target: scope.threadId,
-        order: "recent",
+        thread_ids: [scope.threadId],
         limit: 100,
         ...(scan.afterId ? { after_id: scan.afterId } : {}),
       });
       if (events.length > 0) await this.linkEvidenceEvents(authority, orgId, events);
       const previous = scan.afterId;
       const step = nextEvidenceCursor(events, 100);
-      scan.done = step.done;
-      if (!step.afterId || step.afterId === previous) continue;
-      scan.afterId = step.afterId;
+      if (!step.afterId || step.afterId === previous) {
+        scan.done = step.done;
+        continue;
+      }
       await authority.appendRunItems({
         org_id: orgId,
         run_id: scope.id,
-        items: [{ kind: "result", body: { evidence_scan: { after_id: step.afterId } } }],
+        items: [{ kind: "result", body: { evidence_scan: { order: "sequence", after_id: step.afterId } } }],
         now: new Date().toISOString(),
       });
+      scan.afterId = step.afterId;
+      scan.done = step.done;
     }
   }
 

@@ -18,6 +18,57 @@ const {
 } = require("./personal-api-harness.cjs");
 
 describe("personal /v1/me", { concurrency: 1 }, () => {
+  it("resumes sealed evidence from the qualified SQLite thread, including offline arrivals", async () => {
+    const { PersonalWorkService } = require("../dist/personal-work.service");
+    const root = await createRoot();
+    const db = new SqliteAuthorityStore(join(root, "authority.db"));
+    const blobs = new FsBlobStore(join(root, "blobs"));
+    const ingest = new IngestionService(blobs, db);
+    const org = "local-owner";
+    const run = {
+      id: "sealed", status: "completed", agent_thread_id: "dsh:sess",
+      checkpoint: { prompt_request_id: "req" },
+    };
+    const saved = [];
+    // Exercise actual event queries, body decoding and matching; isolate run persistence.
+    const authority = Object.assign(Object.create(db), {
+      listWorkRuns: async () => [run],
+      listRunItems: async (_, __, after) => saved.slice(after, after + 100),
+      appendRunItems: async ({ items }) => {
+        for (const item of items) saved.push({ ...item, seq: saved.length + 1 });
+      },
+    });
+    const restart = () => Object.assign(Object.create(PersonalWorkService.prototype), {
+      runtime: { requireHost: () => ({ get: () => blobs }) },
+      evidenceScan: new Map(),
+    });
+    const put = (delivery, session, count) => ingest.ingest({
+      schema_version: INGEST_SCHEMA_VERSION, connector_id: "dsh-session", org_id: org,
+      delivery_id: delivery, received_at: NOW,
+      records: Array.from({ length: count }, (_, index) => channelRecord({
+        channel: "dsh", kind: "assistant", direction: "inbound", actor_id: "assistant",
+        scope_id: session, external_id: session + ":" + delivery + index, occurred_at: NOW,
+        purpose: "message", request_id: index === count - 1 ? "req" : "other", text: "reply",
+      })),
+    });
+    const NOW = "2026-08-21T00:00:00.000Z";
+    const citations = () => saved.flatMap((item) => item.body.evidence_event_ids ?? []);
+    try {
+      await put("first", "sess", 101);
+      await put("foreign", "other", 1);
+      await restart().continueSealedScans(authority, org);
+      await restart().continueSealedScans(authority, org);
+      assert.equal(citations().length, 1);
+      await put("offline", "sess", 1);
+      await restart().continueSealedScans(authority, org);
+      await restart().continueSealedScans(authority, org);
+      assert.equal(citations().length, 2);
+      assert.equal(new Set(citations()).size, 2);
+    } finally {
+      db.close();
+    }
+  });
+
   it("keeps a short DSH agent reply in the same conversation as the prompt", async () => {
     const root = await createRoot();
     const database = join(root, "authority.db");
