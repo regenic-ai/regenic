@@ -866,6 +866,7 @@ describe("work observation transaction boundaries", () => {
     assert.equal(source.body.thread_id, "dsh:sess");
     assert.equal(source.body.output, "unresolved");
     assert.equal(source.body.claimed_status, "completed");
+    assert.equal(source.body.request_id, "prompt-a");
 
     const itemNow = await authority.getWorkItem(ORG, initialItem.id);
     const open = await authority.getWorkRun(ORG, initialRun.id);

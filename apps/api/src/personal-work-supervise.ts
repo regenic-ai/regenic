@@ -466,11 +466,15 @@ export class PersonalWorkSupervise {
     if (thread && this.executorHoldsUnproven(run) && observed.output_proven !== true) {
       const held = (claimed.status === "completed" || claimed.status === "failed")
         && observed.status === "running";
+      const requestId = promptRequestIdOf(run.checkpoint);
       items.push({
         kind: "source",
-        body: held
-          ? heldSourceBody(thread, claimed.status as "completed" | "failed")
-          : { thread_id: thread, output: "unresolved" },
+        body: {
+          ...(held
+            ? heldSourceBody(thread, claimed.status as "completed" | "failed")
+            : { thread_id: thread, output: "unresolved" }),
+          ...(requestId ? { request_id: requestId } : {}),
+        },
       });
     }
     return items;

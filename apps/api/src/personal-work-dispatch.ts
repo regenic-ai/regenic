@@ -1326,23 +1326,27 @@ export class PersonalWorkDispatch {
         return thread;
       },
       writeStdin: async (thread, text) => {
-        if (executor.capabilities().output_proven !== false) {
-          await ctx.writeStdin(thread, text);
-          return;
-        }
         const expected = await current();
-        const requestId = promptRequestIdOf(expected.expected_run.checkpoint) ?? randomUUID();
         const sysoutId = `${thread.source}:${thread.target}`;
+        const requestId = executor.capabilities().output_proven === false
+          ? promptRequestIdOf(expected.expected_run.checkpoint) ?? randomUUID()
+          : undefined;
         const bound = await this.checkpointStart({
           expected_item: expected.expected_item,
           expected_run: expected.expected_run,
           kind: "bound",
           external_run_id: expected.expected_run.external_run_id ?? sysoutId,
           agent_thread_id: expected.expected_run.agent_thread_id ?? sysoutId,
-          checkpoint: withPromptRequestId(expected.expected_run.checkpoint, requestId),
+          ...(requestId
+            ? { checkpoint: withPromptRequestId(expected.expected_run.checkpoint, requestId) }
+            : {}),
           now: new Date().toISOString(),
         });
-        await ctx.writeStdin(thread, text, { idempotency_key: requestId });
+        await ctx.writeStdin(
+          thread,
+          text,
+          requestId ? { idempotency_key: requestId } : undefined,
+        );
         await this.checkpointStart({
           expected_item: bound.item,
           expected_run: bound.run,
