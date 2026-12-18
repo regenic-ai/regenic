@@ -7,6 +7,8 @@ import {
   recipeFieldsFromFlow,
   sameRunAnswerBody,
   sameRunInputBody,
+  dropCitedEvidence,
+  evidenceIdsOf,
   unseenRunItems,
 } from "@regenic/domain";
 import type {
@@ -3296,8 +3298,11 @@ async function writeRunItems(
       latest[row.kind] = asJson<Record<string, unknown>>(row.body_json);
     }
     const preserved = new Set(input.preserveKinds ?? []);
-    const fresh = unseenRunItems(latest, input.items).filter((item) =>
-      !(preserved.has(item.kind) && latest[item.kind]),
+    const fresh = dropCitedEvidence(
+      unseenRunItems(latest, input.items).filter((item) =>
+        !(preserved.has(item.kind) && latest[item.kind]),
+      ),
+      await citedEvidenceIds(db, input.org_id, input.run_id, input.items, client),
     );
     if (fresh.length === 0) return [];
     const max = await db.queryOne<{ seq: number }>(
@@ -3322,6 +3327,30 @@ async function writeRunItems(
       });
     }
     return saved;
+}
+
+async function citedEvidenceIds(
+  db: PgSql,
+  orgId: string,
+  runId: string,
+  planned: readonly { kind: string; body: Record<string, unknown> }[],
+  client: PoolClient,
+): Promise<Set<string>> {
+  const cited = new Set<string>();
+  if (!planned.some((item) => item.kind === "result" && evidenceIdsOf(item.body).length > 0)) {
+    return cited;
+  }
+  const rows = await db.query<{ body_json: unknown }>(
+    `SELECT body_json FROM run_items WHERE org_id = $1 AND run_id = $2 AND kind = 'result'`,
+    [orgId, runId],
+    client,
+  );
+  for (const row of rows) {
+    const body = asJson<Record<string, unknown> | null>(row.body_json);
+    if (!body || typeof body !== "object" || Array.isArray(body)) continue;
+    for (const id of evidenceIdsOf(body)) cited.add(id);
+  }
+  return cited;
 }
 
 function toRunItem(row: RunItemRow): RunItem {

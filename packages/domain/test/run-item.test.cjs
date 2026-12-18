@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
-const { heldSourceBody, readHeldSource, runItemsFromHandle, unseenRunItems } = require("../dist/run-item");
+const { dropCitedEvidence, heldSourceBody, readHeldSource, runItemsFromHandle, unseenRunItems } = require("../dist/run-item");
 const { applyHeldSource } = require("../dist/work-policy");
 
 describe("run items", () => {
@@ -17,6 +17,21 @@ describe("run items", () => {
       transcript: { kind: "assistant", text: "看完了", activity: "working" },
     });
     assert.equal(unseenRunItems({ transcript: first[0].body }, next).length, 1);
+  });
+
+  it("drops a result that cites an event this run already cited", () => {
+    const cited = new Set(["evt-1"]);
+    const planned = [
+      { kind: "result", body: { evidence_event_ids: ["evt-1"] } },
+      { kind: "result", body: { evidence_event_ids: ["evt-2"] } },
+      { kind: "result", body: { evidence_scan: { after_id: "evt-9" } } },
+      { kind: "transcript", body: { text: "进度" } },
+    ];
+    assert.deepEqual(dropCitedEvidence(planned, cited).map((item) => item.body), [
+      { evidence_event_ids: ["evt-2"] },
+      { evidence_scan: { after_id: "evt-9" } },
+      { text: "进度" },
+    ]);
   });
 
   it("stores a prompt snapshot, an incremental update, and a result summary", () => {

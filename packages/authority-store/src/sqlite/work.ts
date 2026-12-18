@@ -7,6 +7,8 @@ import {
   recipeFieldsFromFlow,
   sameRunAnswerBody,
   sameRunInputBody,
+  dropCitedEvidence,
+  evidenceIdsOf,
   unseenRunItems,
 } from "@regenic/domain";
 import type {
@@ -2806,8 +2808,11 @@ export function appendRunItems(
       latest[row.kind] = JSON.parse(row.body_json) as Record<string, unknown>;
     }
     const preserved = new Set(input.preserveKinds ?? []);
-    const fresh = unseenRunItems(latest, input.items).filter((item) =>
-      !(preserved.has(item.kind) && latest[item.kind]),
+    const fresh = dropCitedEvidence(
+      unseenRunItems(latest, input.items).filter((item) =>
+        !(preserved.has(item.kind) && latest[item.kind]),
+      ),
+      citedEvidenceIds(db, input.org_id, input.run_id, input.items),
     );
     if (fresh.length === 0) return [];
     const max = db.prepare(
@@ -2832,6 +2837,30 @@ export function appendRunItems(
     });
     return saved;
   })();
+}
+
+function citedEvidenceIds(
+  db: Database.Database,
+  orgId: string,
+  runId: string,
+  planned: readonly { kind: string; body: Record<string, unknown> }[],
+): Set<string> {
+  const cited = new Set<string>();
+  if (!planned.some((item) => item.kind === "result" && evidenceIdsOf(item.body).length > 0)) {
+    return cited;
+  }
+  const rows = db.prepare(
+    `SELECT body_json FROM run_items WHERE org_id = ? AND run_id = ? AND kind = 'result'`,
+  ).all(orgId, runId) as Array<{ body_json: string }>;
+  for (const row of rows) {
+    try {
+      const body = JSON.parse(row.body_json) as Record<string, unknown>;
+      for (const id of evidenceIdsOf(body)) cited.add(id);
+    } catch {
+      continue;
+    }
+  }
+  return cited;
 }
 
 function toRunItem(row: RunItemRow): RunItem {

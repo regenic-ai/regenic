@@ -266,22 +266,148 @@ export function sealedEmptySourceItem(
   };
 }
 
+const EVENT_ID = /^[\x21-\x7e]{1,128}$/;
+
+export interface SealedRunScope {
+  id: string;
+  status: string;
+  threadId: string;
+  requestId: string;
+  source?: string;
+}
+
 /**
- * A link from a sealed run to a message that already copied its request id.
- * The body cites the event and nothing else. Text is not copied, the sealed
- * status stays, and a user echo or a question is not a result.
+ * Session id carried by a stored event.
+ * DSH records `session:seq`. The inbox thread is `source:session`.
+ * Neither text nor time is a session.
+ */
+export function eventSessionId(event: {
+  external_id?: string;
+  thread_id?: string;
+  source?: string;
+}): string | undefined {
+  const external = event.external_id?.trim() ?? "";
+  const colon = external.lastIndexOf(":");
+  if (colon > 0) {
+    const session = external.slice(0, colon).trim();
+    if (session) return session;
+  }
+  const thread = event.thread_id?.trim() ?? "";
+  const source = event.source?.trim() ?? "";
+  if (source && thread.startsWith(`${source}:`)) {
+    const session = thread.slice(source.length + 1).trim();
+    if (session) return session;
+  }
+  return thread || undefined;
+}
+
+/**
+ * One sealed run owns this session and request.
+ * The same request in another session stays available for that session.
+ * Two runs in one session with the same request own nothing.
+ * A source on both sides must agree. A missing source does not invent one.
+ */
+export function matchScopedRun(
+  runs: readonly SealedRunScope[],
+  message: { requestId?: string; sessionId?: string; source?: string },
+): SealedRunScope | null {
+  const requestId = message.requestId?.trim();
+  const sessionId = message.sessionId?.trim();
+  if (!requestId || !sessionId) return null;
+  const source = message.source?.trim();
+  const hits = runs.filter((run) => {
+    if (run.status !== "completed" && run.status !== "failed") return false;
+    if (run.requestId !== requestId || run.threadId.trim() !== sessionId) return false;
+    if (run.source && source && run.source !== source) return false;
+    return true;
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * Where a sealed-run scan continues, and whether this page was the last.
+ * A short page is finished. The caller stores `afterId` and resumes there.
+ */
+export function nextEvidenceCursor(
+  page: readonly { id: string }[],
+  limit: number,
+): { afterId?: string; done: boolean } {
+  const last = page[page.length - 1]?.id.trim();
+  return {
+    ...(last ? { afterId: last } : {}),
+    done: page.length < limit,
+  };
+}
+
+/** Latest stored scan position. Citations are not a position. */
+export function evidenceScanAfter(
+  items: readonly { body: Record<string, unknown> }[],
+): string | undefined {
+  let after: string | undefined;
+  for (const item of items) {
+    const scan = item.body.evidence_scan;
+    if (!scan || typeof scan !== "object" || Array.isArray(scan)) continue;
+    const id = (scan as { after_id?: unknown }).after_id;
+    if (typeof id !== "string") continue;
+    const trimmed = id.trim();
+    if (EVENT_ID.test(trimmed)) after = trimmed;
+  }
+  return after;
+}
+
+/**
+ * A link from a sealed run to a message that already copied its request id
+ * inside that run's session. The body cites the event and records the scope.
+ * Text is not copied, the sealed status stays, and a user echo or a question
+ * is not a result. A different session is not a match.
  */
 export function sealedEvidenceLink(
-  run: { status: string; checkpoint?: WorkRun["checkpoint"] },
-  message: { eventId: string; requestId?: string; purpose?: string; kind?: string },
-): { kind: "result"; body: { evidence_event_ids: string[] } } | null {
+  run: {
+    status: string;
+    checkpoint?: WorkRun["checkpoint"];
+    agent_thread_id?: string;
+    source?: string;
+  },
+  message: {
+    eventId: string;
+    requestId?: string;
+    purpose?: string;
+    kind?: string;
+    sessionId?: string;
+    source?: string;
+  },
+): {
+  kind: "result";
+  body: {
+    evidence_event_ids: string[];
+    association: "bound";
+    request_id: string;
+    thread_id: string;
+    source?: string;
+  };
+} | null {
   if (run.status !== "completed" && run.status !== "failed") return null;
   const stored = promptRequestIdOf(run.checkpoint);
-  if (!stored || message.requestId !== stored) return null;
+  const session = run.agent_thread_id?.trim();
+  const messageSession = message.sessionId?.trim();
+  if (!stored || !session || !messageSession) return null;
+  if (message.requestId !== stored || messageSession !== session) return null;
+  const runSource = run.source?.trim();
+  const messageSource = message.source?.trim();
+  if (runSource && messageSource && runSource !== messageSource) return null;
   if (message.kind !== "assistant" || message.purpose !== "message") return null;
   const eventId = message.eventId.trim();
-  if (!/^[\x21-\x7e]{1,128}$/.test(eventId)) return null;
-  return { kind: "result", body: { evidence_event_ids: [eventId] } };
+  if (!EVENT_ID.test(eventId)) return null;
+  return {
+    kind: "result",
+    body: {
+      evidence_event_ids: [eventId],
+      association: "bound",
+      request_id: stored,
+      thread_id: session,
+      ...(runSource && messageSource ? { source: runSource } : {}),
+    },
+  };
 }
 
 export function withPromptRequestId(

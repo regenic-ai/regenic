@@ -62,6 +62,35 @@ export function readHeldSource(body: unknown): {
   return { threadId, claimedStatus: row.claimed_status };
 }
 
+/** Event ids already cited by a stored result. A scan cursor is not a citation. */
+export function evidenceIdsOf(body: Record<string, unknown>): string[] {
+  if (!Array.isArray(body.evidence_event_ids)) return [];
+  const ids: string[] = [];
+  for (const value of body.evidence_event_ids) {
+    if (typeof value !== "string") continue;
+    const id = value.trim();
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Drop a result that cites an event this run already cited.
+ * The check belongs inside the same write as the insert.
+ * Other kinds, and a result with no event id, are unchanged.
+ */
+export function dropCitedEvidence(
+  planned: readonly PlannedRunItem[],
+  cited: ReadonlySet<string>,
+): PlannedRunItem[] {
+  return planned.filter((item) => {
+    if (item.kind !== "result") return true;
+    const ids = evidenceIdsOf(item.body);
+    if (ids.length === 0) return true;
+    return ids.every((id) => !cited.has(id));
+  });
+}
+
 /** Drop a report that repeats the latest stored body of the same kind. */
 export function unseenRunItems(
   latest: Partial<Record<RunItemKind, Record<string, unknown>>>,

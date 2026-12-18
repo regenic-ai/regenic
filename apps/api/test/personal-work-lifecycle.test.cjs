@@ -1011,49 +1011,71 @@ describe("work observation transaction boundaries", () => {
   });
 
   it("cites a sealed run from an assistant message that copies its request id", () => {
-    const { sealedEvidenceLink } = require("../dist/personal-work-reap");
+    const {
+      eventSessionId,
+      evidenceScanAfter,
+      matchScopedRun,
+      nextEvidenceCursor,
+      sealedEvidenceLink,
+    } = require("../dist/personal-work-reap");
     const run = {
       status: "completed",
+      agent_thread_id: "sess-a",
       checkpoint: { prompt_request_id: "prompt-a" },
       result: { summary: "" },
     };
-    assert.deepEqual(sealedEvidenceLink(run, {
+    const message = {
       eventId: "evt-1",
       requestId: "prompt-a",
       purpose: "message",
       kind: "assistant",
-    }), { kind: "result", body: { evidence_event_ids: ["evt-1"] } });
-    assert.equal(sealedEvidenceLink(run, {
-      eventId: "evt-user",
-      requestId: "prompt-a",
-      purpose: "message",
-      kind: "user",
-    }), null);
-    assert.equal(sealedEvidenceLink(run, {
-      eventId: "evt-ask",
-      requestId: "prompt-a",
-      purpose: "question",
-      kind: "assistant",
-    }), null);
-    assert.equal(sealedEvidenceLink(run, {
-      eventId: "evt-2",
-      purpose: "message",
-      kind: "assistant",
-    }), null);
-    assert.equal(sealedEvidenceLink({ ...run, status: "running" }, {
-      eventId: "evt-1",
-      requestId: "prompt-a",
-      purpose: "message",
-      kind: "assistant",
-    }), null);
-    assert.equal(sealedEvidenceLink(run, {
-      eventId: "evt-1",
-      requestId: "other",
-      purpose: "message",
-      kind: "assistant",
-    }), null);
+      sessionId: "sess-a",
+    };
+    assert.deepEqual(sealedEvidenceLink(run, message), {
+      kind: "result",
+      body: {
+        evidence_event_ids: ["evt-1"],
+        association: "bound",
+        request_id: "prompt-a",
+        thread_id: "sess-a",
+      },
+    });
+    assert.equal(sealedEvidenceLink(run, { ...message, sessionId: "sess-b" }), null);
+    assert.equal(sealedEvidenceLink(run, { ...message, kind: "user", eventId: "evt-user" }), null);
+    assert.equal(sealedEvidenceLink(run, { ...message, purpose: "question", eventId: "evt-ask" }), null);
+    assert.equal(sealedEvidenceLink(run, { ...message, requestId: undefined, eventId: "evt-2" }), null);
+    assert.equal(sealedEvidenceLink({ ...run, status: "running" }, message), null);
+    assert.equal(sealedEvidenceLink(run, { ...message, requestId: "other" }), null);
+    assert.equal(sealedEvidenceLink(
+      { ...run, source: "dsh-a" },
+      { ...message, source: "dsh-b" },
+    ), null);
     assert.equal(run.status, "completed");
     assert.equal(run.result.summary, "");
+
+    const scopes = [
+      { id: "run-a", status: "completed", threadId: "sess-a", requestId: "prompt-shared" },
+      { id: "run-b", status: "completed", threadId: "sess-b", requestId: "prompt-shared" },
+    ];
+    assert.equal(matchScopedRun(scopes, { requestId: "prompt-shared", sessionId: "sess-b" }).id, "run-b");
+    assert.equal(matchScopedRun(scopes, { requestId: "prompt-shared", sessionId: "sess-c" }), null);
+    assert.equal(matchScopedRun([
+      scopes[0],
+      { ...scopes[0], id: "run-a2" },
+    ], { requestId: "prompt-shared", sessionId: "sess-a" }), null);
+    assert.equal(eventSessionId({ external_id: "sess-b:12", source: "dsh", thread_id: "dsh:sess-b" }), "sess-b");
+    assert.equal(eventSessionId({ source: "dsh", thread_id: "dsh:sess-b" }), "sess-b");
+    assert.equal(eventSessionId({}), undefined);
+
+    const page = Array.from({ length: 100 }, (_, index) => ({ id: `evt-${index}` }));
+    assert.deepEqual(nextEvidenceCursor(page, 100), { afterId: "evt-99", done: false });
+    assert.deepEqual(nextEvidenceCursor(page.slice(0, 2), 100), { afterId: "evt-1", done: true });
+    assert.deepEqual(nextEvidenceCursor([], 100), { done: true });
+    assert.equal(evidenceScanAfter([
+      { body: { evidence_event_ids: ["evt-1"] } },
+      { body: { evidence_scan: { after_id: "evt-40" } } },
+      { body: { evidence_scan: { after_id: "evt-80" } } },
+    ]), "evt-80");
   });
 });
 

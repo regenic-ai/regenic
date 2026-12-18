@@ -55,7 +55,7 @@ import type {
 } from "./run-input";
 import { sameRunInputBody } from "./run-input";
 import type { PlannedRunItem, RunItem, RunItemKind } from "./run-item";
-import { unseenRunItems } from "./run-item";
+import { dropCitedEvidence, evidenceIdsOf, unseenRunItems } from "./run-item";
 import {
   prepareWorkObservation,
   prepareCancellationJobObservation,
@@ -1365,9 +1365,14 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     const latest: Partial<Record<RunItemKind, Record<string, unknown>>> = {};
     for (const item of current) latest[item.kind] = item.body;
     const preserved = new Set(input.preserveKinds ?? []);
-    const fresh = unseenRunItems(latest, input.items).filter((item) =>
+    const cited = new Set<string>();
+    for (const item of current) {
+      if (item.kind !== "result") continue;
+      for (const id of evidenceIdsOf(item.body)) cited.add(id);
+    }
+    const fresh = dropCitedEvidence(unseenRunItems(latest, input.items).filter((item) =>
       !(preserved.has(item.kind) && latest[item.kind]),
-    );
+    ), cited);
     const saved = fresh.map((item, index) => ({
       org_id: input.org_id,
       run_id: input.run_id,
