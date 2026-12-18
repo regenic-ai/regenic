@@ -283,6 +283,7 @@ export class PersonalWorkSupervise {
     const force = shouldForceReap({
       handleStatus: handle.status,
       inboxEnded: scan.inboxEnded,
+      sysoutId,
     });
     this.logReapProbe(item, run, handle, {
       waitAttached,
