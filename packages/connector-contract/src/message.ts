@@ -129,6 +129,11 @@ export interface MessageSurface {
   /** Prompt id copied from the source event. Absent when that event had none. */
   request_id?: string;
   /**
+   * Question ids the host put on this interaction.
+   * Absent when the host did not give one. Position is not an id.
+   */
+  question_ids?: string[];
+  /**
    * Source event type. Kept when Regenic does not interpret that type.
    * Absent on records minted by the connector, such as a synthetic heartbeat.
    */
@@ -155,6 +160,7 @@ export function channelRecord(input: {
   activity?: ThreadActivity;
   turn?: MessageTurn;
   request_id?: string;
+  question_ids?: string[];
   native_type?: string;
   purpose?: MessagePurpose;
   attrs?: Record<string, JsonValue>;
@@ -178,6 +184,7 @@ export function channelRecord(input: {
     ? storedConversationAttributes(input.conversation_attributes)
     : undefined;
   const requestId = readRequestId(input.request_id);
+  const questionIds = readQuestionIds(input.question_ids);
   const nativeType = readNativeType(input.native_type);
   const purpose = readPurpose(input.purpose);
   const surface: MessageSurface = {
@@ -193,6 +200,7 @@ export function channelRecord(input: {
     ...(input.activity ? { activity: input.activity } : {}),
     ...(input.turn ? { turn: input.turn } : {}),
     ...(requestId ? { request_id: requestId } : {}),
+    ...(questionIds ? { question_ids: questionIds } : {}),
     ...(nativeType ? { native_type: nativeType } : {}),
     ...(purpose ? { purpose } : {}),
     ...(attributes !== undefined ? { conversation_attributes: attributes } : {}),
@@ -333,6 +341,7 @@ function readSurface(value: MessageSurface): MessageSurface {
   const activity = isActivity(value.activity) ? value.activity : undefined;
   const turn = readTurn(value.turn);
   const requestId = readRequestId(value.request_id);
+  const questionIds = readQuestionIds(value.question_ids);
   const nativeType = readNativeType(value.native_type);
   const purpose = readPurpose(value.purpose);
   const attributes = Object.prototype.hasOwnProperty.call(value, "conversation_attributes")
@@ -350,6 +359,7 @@ function readSurface(value: MessageSurface): MessageSurface {
     ...(actorLabel ? { actor_label: actorLabel } : {}),
     ...(activity ? { activity } : {}),
     ...(requestId ? { request_id: requestId } : {}),
+    ...(questionIds ? { question_ids: questionIds } : {}),
     ...(nativeType ? { native_type: nativeType } : {}),
     ...(purpose ? { purpose } : {}),
     ...(value.thread_facet ? { thread_facet: value.thread_facet } : {}),
@@ -395,6 +405,17 @@ const REQUEST_ID = /^[\x21-\x7e]{1,128}$/;
 
 function readRequestId(value: unknown): string | undefined {
   return typeof value === "string" && REQUEST_ID.test(value) ? value : undefined;
+}
+
+function readQuestionIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const ids: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !REQUEST_ID.test(item) || ids.includes(item)) continue;
+    ids.push(item);
+    if (ids.length >= 20) break;
+  }
+  return ids.length > 0 ? ids : undefined;
 }
 
 function readTurnIndex(value: unknown): number | undefined {

@@ -212,6 +212,7 @@ function readSurface(
   const activity = isActivity(value.activity) ? value.activity : undefined;
   const turn = readTurn(value.turn);
   const requestId = readRequestId(value.request_id);
+  const questionIds = readQuestionIds(value.question_ids);
   const nativeType = readNativeType(value.native_type);
   const purpose = readPurpose(value.purpose);
   const forwardedFrom = readForwardedFrom(value.forwarded_from);
@@ -226,6 +227,7 @@ function readSurface(
     ...(actorLabel ? { actor_label: actorLabel } : {}),
     ...(activity ? { activity } : {}),
     ...(requestId ? { request_id: requestId } : {}),
+    ...(questionIds ? { question_ids: questionIds } : {}),
     ...(nativeType ? { native_type: nativeType } : {}),
     ...(purpose ? { purpose } : {}),
     ...(value.thread_facet ? { thread_facet: value.thread_facet } : {}),
@@ -258,6 +260,17 @@ function isActivity(value: unknown): value is ThreadActivity {
 
 function readRequestId(value: unknown): string | undefined {
   return typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
+}
+
+function readQuestionIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const ids: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !/^[\x21-\x7e]{1,128}$/.test(item) || ids.includes(item)) continue;
+    ids.push(item);
+    if (ids.length >= 20) break;
+  }
+  return ids.length > 0 ? ids : undefined;
 }
 
 function readNativeType(value: unknown): string | undefined {

@@ -70,6 +70,7 @@ export interface InboxViewItem {
   native_type?: string;
   purpose?: MessageSurface["purpose"];
   request_id?: string;
+  question_ids?: string[];
   prompts: Array<ThreadPrompt & { prompt_run_id: string | null }>;
   unread: boolean;
   unread_count: number;
@@ -151,6 +152,7 @@ export function decorateInboxItem(
     ...(surface.native_type ? { native_type: surface.native_type } : {}),
     ...(surface.purpose ? { purpose: surface.purpose } : {}),
     ...(surface.request_id ? { request_id: surface.request_id } : {}),
+    ...(surface.question_ids ? { question_ids: surface.question_ids } : {}),
     prompts,
     unread: attention.unread,
     unread_count: attention.unread_count ?? (attention.unread ? 1 : 0),

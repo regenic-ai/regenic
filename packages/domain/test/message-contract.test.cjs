@@ -176,6 +176,23 @@ describe("message contract", () => {
     assert.deepEqual(surfaceFromParts(record.content).turn, { index: 2 });
   });
 
+  it("keeps only question ids the host provided", () => {
+    const record = channelRecord({
+      channel: "dsh",
+      kind: "assistant",
+      direction: "inbound",
+      external_id: "sess-1:12",
+      occurred_at: "2026-08-21T00:00:00.000Z",
+      actor_id: "assistant",
+      scope_id: "sess-1",
+      type: "message",
+      purpose: "question",
+      question_ids: ["channel", "nope id", "scope", "channel"],
+      text: "which channel",
+    });
+    assert.deepEqual(surfaceFromParts(record.content).question_ids, ["channel", "scope"]);
+  });
+
   it("keeps connector activity on the stored surface", () => {
     const record = channelRecord({
       channel: "dsh",
