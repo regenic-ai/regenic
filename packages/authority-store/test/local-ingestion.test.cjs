@@ -1862,6 +1862,7 @@ describe("local ingestion persistence", () => {
       external_id: "session-a:2",
     });
     assert.equal(stored?.external_id, "session-a:2");
+    assert.equal(stored?.record_class, "activity");
     authorityStore.close();
   });
 

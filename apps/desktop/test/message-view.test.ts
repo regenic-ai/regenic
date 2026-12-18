@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import type { InboxThread } from "../src/renderer/src/inbox.ts";
 import {
   readingMessages,
+  threadFace,
   receiptCopy,
   heldWhileWorkingCount,
   threadActivityCopy,
@@ -178,6 +179,27 @@ describe("reading messages", () => {
     });
     const reading = readingMessages(thread([outbound, working]));
     assert.deepEqual(reading.map((entry) => entry.event.id), ["out-1"]);
+  });
+
+  it("keeps a tool fact out of the reading list", () => {
+    const outbound = item({
+      id: "out-1",
+      external_id: "session-1:out:rpc",
+      text: "Continue",
+    });
+    const tool = {
+      ...item({
+        id: "tool-1",
+        external_id: "session-1:4",
+        text: "bash",
+        kind: "system",
+        direction: "inbound",
+      }),
+      record_class: "activity" as const,
+    };
+    const reading = readingMessages(thread([outbound, tool]));
+    assert.deepEqual(reading.map((entry) => entry.event.id), ["out-1"]);
+    assert.equal(threadFace(thread([outbound, tool]))?.event.id, "out-1");
   });
 
   it("does not treat a heads-only row with no body as readable", () => {

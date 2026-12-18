@@ -95,7 +95,7 @@ const INBOX_COLUMNS = `
   d.reason_codes_json, d.score, d.decided_at,
   e.id, e.source, e.external_id, e.operation, e.content_hash,
   e.parent_event_id, e.thread_id, e.actor_id, e.required_scope_ids_json,
-  e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+  e.direction_tags_json, e.weight_hints_json, e.attrs_json, e.record_class,
   e.occurred_at, e.ingested_at
 `;
 
@@ -1638,6 +1638,7 @@ function toInboxItem(db: Database.Database, row: InboxRow): InboxItem {
         direction_tags_json: row.direction_tags_json,
         weight_hints_json: row.weight_hints_json,
         attrs_json: row.attrs_json,
+        record_class: row.record_class,
         occurred_at: row.occurred_at,
         ingested_at: row.ingested_at,
       }),

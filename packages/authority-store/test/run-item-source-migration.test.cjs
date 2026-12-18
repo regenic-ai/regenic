@@ -113,7 +113,7 @@ describe("run item source migration", () => {
   });
 
   it("widens postgres run_items on upgrade and on a fresh baseline", () => {
-    assert.equal(PG_SCHEMA_VERSION, 108);
+    assert.equal(PG_SCHEMA_VERSION, 109);
     const created = PG_MIGRATIONS.find((step) => step.version === 106);
     const widened = PG_MIGRATIONS.find((step) => step.version === 108);
     assert.match(created.sql, /CHECK \(kind IN \('transcript', 'prompt', 'result'\)\)/);
@@ -127,5 +127,8 @@ describe("run item source migration", () => {
       PG_BASELINE_SQL,
       /CREATE TABLE run_items \([\s\S]*CHECK \(kind IN \('transcript', 'prompt', 'result', 'source'\)\)/,
     );
+    const eventClass = PG_MIGRATIONS.find((step) => step.version === 109);
+    assert.match(eventClass.sql, /ALTER TABLE events ADD COLUMN IF NOT EXISTS record_class TEXT/);
+    assert.match(PG_BASELINE_SQL, /CREATE TABLE events \([\s\S]*record_class TEXT/);
   });
 });

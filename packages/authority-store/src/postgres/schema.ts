@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 108;
+export const PG_SCHEMA_VERSION = 109;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1287,6 +1287,10 @@ ON CONFLICT DO NOTHING;
         CHECK (kind IN ('transcript', 'prompt', 'result', 'source'))
     `,
   },
+  {
+    version: 109,
+    sql: `ALTER TABLE events ADD COLUMN IF NOT EXISTS record_class TEXT`,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1343,6 +1347,7 @@ CREATE TABLE events (
   direction_tags JSONB,
   weight_hints JSONB,
   attrs JSONB,
+  record_class TEXT,
   PRIMARY KEY (sequence)
 );
 

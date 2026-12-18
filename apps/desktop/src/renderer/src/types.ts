@@ -169,7 +169,7 @@ export function normalizeListTitle(value: unknown): ListTitleMode {
   return "face";
 }
 
-export type RecordClass = "utterance" | "task" | "status" | "prompt";
+export type RecordClass = "utterance" | "task" | "status" | "activity" | "prompt";
 export type ThreadFacet = "chat" | "agent" | "ticket";
 export type AttentionClass =
   | "waiting_you"

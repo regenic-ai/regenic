@@ -653,7 +653,7 @@ function firstUserLine(thread: InboxThread): string {
 function lastVisibleMessage(thread: InboxThread): InboxViewItem | undefined {
   for (let index = thread.messages.length - 1; index >= 0; index -= 1) {
     const item = thread.messages[index];
-    if (item.activity !== "working") {
+    if (item.activity !== "working" && item.record_class !== "activity") {
       return item;
     }
   }
@@ -661,7 +661,9 @@ function lastVisibleMessage(thread: InboxThread): InboxViewItem | undefined {
 }
 
 export function threadFace(thread: InboxThread): InboxViewItem | undefined {
-  const visible = thread.messages.filter((item) => item.activity !== "working");
+  const visible = thread.messages.filter(
+    (item) => item.activity !== "working" && item.record_class !== "activity",
+  );
   const pool = visible.length > 0 ? visible : thread.messages;
   const user = pool.find((item) => messageRole(item) === "user");
   const human = user ?? pool.find((item) => messageRole(item) !== "system");
@@ -687,7 +689,7 @@ export function readingMessages(
 }
 
 function isReadable(item: InboxViewItem): boolean {
-  if (item.activity === "working") {
+  if (item.activity === "working" || item.record_class === "activity") {
     return false;
   }
   const text = item.body_text?.trim() ?? "";
