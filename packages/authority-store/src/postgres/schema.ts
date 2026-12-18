@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 107;
+export const PG_SCHEMA_VERSION = 108;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1277,6 +1277,14 @@ ON CONFLICT DO NOTHING;
     version: 107,
     sql: `ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS question_epochs_json JSONB`,
   },
+  {
+    version: 108,
+    sql: `
+      ALTER TABLE run_items DROP CONSTRAINT IF EXISTS run_items_kind_check;
+      ALTER TABLE run_items ADD CONSTRAINT run_items_kind_check
+        CHECK (kind IN ('transcript', 'prompt', 'result', 'source'))
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1628,7 +1636,7 @@ CREATE TABLE run_items (
   org_id TEXT NOT NULL,
   run_id TEXT NOT NULL,
   seq INTEGER NOT NULL CHECK (seq > 0),
-  kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result')),
+  kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result', 'source')),
   body_json JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (org_id, run_id, seq)

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   recipeTriggerOf,
   recipeWantsWriteBack,
@@ -106,7 +107,40 @@ export class PersonalWorkSupervise {
         }, error);
       }
     }
+    await this.reconcileSealedEmpty(orgId);
     this.retainSupervision(new Set(active.map((item) => item.id)));
+  }
+
+  /**
+   * A completed DSH run with an empty result stays observable. A later line
+   * that carries the same turn number is appended; the sealed summary is not rewritten.
+   */
+  private async reconcileSealedEmpty(orgId: string): Promise<void> {
+    const host = this.runtime.requireHost();
+    const authority = host.get("authority");
+    const done = await authority.listWorkItems(orgId, { statuses: ["done"] });
+    for (const item of done) {
+      if (!item.current_run_id) continue;
+      const run = await authority.getWorkRun(orgId, item.current_run_id);
+      const thread = run?.agent_thread_id ?? run?.external_run_id;
+      if (!run || run.status !== "completed" || run.result?.summary?.trim()) continue;
+      if (!thread?.startsWith("dsh:") || !promptRequestIdOf(run.checkpoint)) continue;
+      const items = await authority.listRunItems(orgId, run.id, 0, 100);
+      const recovered = items.some((entry) =>
+        entry.kind === "result" && typeof entry.body.summary === "string" && entry.body.summary.trim());
+      if (recovered) continue;
+      const recipe = item.recipe_id ? await authority.getRecipe(orgId, item.recipe_id) : null;
+      try {
+        await this.refreshOne(item, recipe, run);
+      } catch (error) {
+        if (isWorkTickShutdown(error)) throw error;
+        console.error("personal work sealed recovery failed", {
+          org_id: orgId,
+          work_item_id: item.id,
+          run_id: run.id,
+        }, error);
+      }
+    }
   }
 
   async refreshOne(
@@ -418,15 +452,21 @@ export class PersonalWorkSupervise {
     const now = new Date().toISOString();
     const triggerKind = run.trigger_kind ?? (recipe ? recipeTriggerOf(recipe).kind : undefined);
     if (!triggerKind) throw new Error("Historical execution requires recipe reconciliation");
+    // A completed result that already has text stays immutable. Skip the item
+    // write so a rejected rewrite does not leave the new text behind.
+    // An empty sealed result stays empty; a later answer is only an item.
+    const rewriting = this.rewritesCompletedResult(run, observed);
+    const savedItems = rewriting ? false : await this.recordRunItems(run, observed, now);
     const result = await authority.commitWorkObservation({
       expected_item: item,
       expected_run: run,
-      handle: observed,
+      handle: this.sealedEmptyHandle(run, observed),
       can_write_back: run.write_back_required ?? (recipe ? this.wantsWriteBack(item.id, recipe) : false),
       trigger_kind: triggerKind,
       now,
     });
     if (result.outcome === "ignored") {
+      if (savedItems) this.runUpdated?.(run.id);
       this.waits?.drop(run.id);
       this.forgetWork(item.id);
       return;
@@ -446,9 +486,7 @@ export class PersonalWorkSupervise {
         409,
       );
     }
-    if (await this.recordRunItems(run, observed, now)) {
-      this.runUpdated?.(run.id);
-    }
+    if (savedItems) this.runUpdated?.(run.id);
     const { transition } = result;
     const nextRun = transition.run;
     if (transition.item.status === "skipped" && item.status === "skipped") {
@@ -472,6 +510,30 @@ export class PersonalWorkSupervise {
     if (transition.changed) {
       this.workUpdated?.(item.id);
     }
+  }
+
+  /**
+   * A completed result that already has text cannot be replaced.
+   * The store reports the conflict; this method only decides whether the
+   * incoming text may be stored first.
+   */
+  private rewritesCompletedResult(run: WorkRun, observed: ExecutorRunHandle): boolean {
+    return run.status === "completed"
+      && Boolean(run.result?.summary?.trim())
+      && observed.result !== undefined
+      && !isDeepStrictEqual(run.result, observed.result);
+  }
+
+  /** An empty completed result stays empty. A later answer is an item, not a new result. */
+  private sealedEmptyHandle(run: WorkRun, observed: ExecutorRunHandle): ExecutorRunHandle {
+    if (run.status !== "completed" || run.result?.summary?.trim()) return observed;
+    return {
+      external_run_id: observed.external_run_id,
+      agent_thread_id: observed.agent_thread_id ?? run.agent_thread_id,
+      status: "completed",
+      ...(run.result ? { result: run.result } : {}),
+      ...(run.prompts ? { prompts: run.prompts } : {}),
+    };
   }
 
   private async recordRunItems(run: WorkRun, handle: ExecutorRunHandle, now: string): Promise<boolean> {

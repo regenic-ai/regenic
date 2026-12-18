@@ -165,9 +165,21 @@ describe("work reap helpers", () => {
       { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
     ];
     const lateBound = resolveBoundPrompt(late, "prompt-a");
-    assert.equal(lateBound.ended, false);
-    assert.equal(lateBound.unresolved, true);
-    assert.equal(lateBound.summary, undefined);
+    assert.equal(lateBound.ended, true);
+    assert.equal(lateBound.summary, "轮内回答");
+  });
+
+  it("attributes a later line only when it carries the ended turn number", () => {
+    const rows = [
+      { status: false, assistant: true, text: "SAY\n补回的回答", turnIndex: 1, turn: { state: "ended", index: 1 } },
+      { status: true, turnIndex: 1, turn: { state: "ended", index: 1, ok: true, reason: "completed" } },
+      { status: false, requestId: "prompt-a", text: "这个" },
+      { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
+    ];
+    const bound = resolveBoundPrompt(rows, "prompt-a");
+    assert.equal(bound.ended, true);
+    assert.equal(bound.unresolved, undefined);
+    assert.equal(bound.summary, "SAY\n补回的回答");
   });
 
   it("records an empty bound turn without borrowing another line", () => {
@@ -177,12 +189,10 @@ describe("work reap helpers", () => {
       { status: true, turnIndex: 3, turn: { state: "open", index: 3 } },
       { status: false, assistant: true, text: "更早的回答" },
     ];
-    const handle = answerFromBoundTurn(
-      { id: "run-1", external_run_id: "dsh:sess" },
-      scanInboxTurns(rows, { promptRequestId: "prompt-a" }),
-    );
-    assert.equal(handle.status, "completed");
-    assert.equal(handle.result.summary, "");
+    const scan = scanInboxTurns(rows, { promptRequestId: "prompt-a" });
+    assert.equal(scan.boundEnded, false);
+    assert.equal(scan.boundUnresolved, true);
+    assert.equal(answerFromBoundTurn({ id: "run-1", external_run_id: "dsh:sess" }, scan), undefined);
   });
 
   it("binds a queued prompt to the next turn, not the one that already ended", () => {
@@ -256,28 +266,36 @@ describe("work reap helpers", () => {
     assert.equal(resolveBoundPrompt(full, "prompt-a").ended, false);
   });
 
-  it("leaves a late answer unresolved instead of sealing the earlier text", () => {
-    const rows = [
-      { status: false, assistant: true, text: "结束后的回答" },
+  it("keeps an ended turn open until a later poll brings its own answer", () => {
+    const ended = [
       { status: true, turnIndex: 1, turn: { state: "ended", index: 1, ok: true, reason: "completed" } },
-      { status: false, assistant: true, text: "轮内回答" },
       { status: false, requestId: "prompt-a", text: "这个" },
       { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
     ];
-    const scan = scanInboxTurns(rows, { promptRequestId: "prompt-a" });
-    assert.equal(scan.boundEnded, false);
-    assert.equal(scan.boundUnresolved, true);
-    const next = observationForBoundPrompt(
-      { id: "run-1", external_run_id: "dsh:sess", agent_thread_id: "dsh:sess" },
-      {
-        external_run_id: "dsh:sess",
-        agent_thread_id: "dsh:sess",
-        status: "completed",
-        result: { summary: "旧回答" },
-      },
-      scan,
-    );
-    assert.equal(next.status, "running");
-    assert.equal(next.result, undefined);
+    const first = scanInboxTurns(ended, { promptRequestId: "prompt-a" });
+    assert.equal(first.boundEnded, false);
+    assert.equal(first.boundUnresolved, true);
+    const run = { id: "run-1", external_run_id: "dsh:sess", agent_thread_id: "dsh:sess" };
+    const waiting = observationForBoundPrompt(run, {
+      external_run_id: "dsh:sess",
+      status: "completed",
+      result: { summary: "旧回答" },
+    }, first);
+    assert.equal(waiting.status, "running");
+    assert.equal(waiting.result, undefined);
+    const arrived = [
+      { status: false, assistant: true, turnIndex: 1, text: "结束后的回答" },
+      { status: false, assistant: true, text: "没有回合号" },
+      ...ended,
+    ];
+    const second = scanInboxTurns(arrived, { promptRequestId: "prompt-a" });
+    assert.equal(second.boundEnded, true);
+    assert.equal(second.boundSummary, "结束后的回答");
+    const done = observationForBoundPrompt(run, {
+      external_run_id: "dsh:sess",
+      status: "running",
+    }, second);
+    assert.equal(done.status, "completed");
+    assert.equal(done.result.summary, "结束后的回答");
   });
 });

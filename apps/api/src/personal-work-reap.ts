@@ -104,7 +104,7 @@ export function scanInboxTurns(
 
 export interface BoundPrompt {
   ended: boolean;
-  /** Assistant text arrived after turn/end. It is not attributed. */
+  /** The turn ended, but no assistant line is enclosed by it or tagged with its number. */
   unresolved?: boolean;
   ok?: boolean;
   reason?: string;
@@ -146,19 +146,14 @@ export function resolveBoundPrompt(rows: readonly InboxTurnRow[], requestId: str
     else pending.push(row.requestId);
   });
   if (matches !== 1 || !match) return { ended: false };
-  if (assistantAfterTurn(chronological, match.endAt)) return { ended: false, unresolved: true };
-  const texts: string[] = [];
-  for (let index = match.startAt + 1; index < match.endAt; index += 1) {
-    const row = chronological[index];
-    if (!row || row.status || row.assistant !== true) continue;
-    const text = row.text?.trim();
-    if (text) texts.push(text);
-  }
+  const texts = attributedTurnText(chronological, match.startAt, match.endAt, match.row.turnIndex);
+  // No verified line yet. Stay open so a later poll can append one. Do not seal empty.
+  if (texts.length === 0) return { ended: false, unresolved: true };
   return {
     ended: true,
     ok: match.row.turn?.ok !== false,
     ...(match.row.turn?.reason ? { reason: match.row.turn.reason } : {}),
-    ...(texts.length > 0 ? { summary: texts.join("\n\n") } : {}),
+    summary: texts.join("\n\n"),
   };
 }
 
@@ -203,15 +198,37 @@ export function boundPromptLocated(rows: readonly InboxTurnRow[], requestId: str
   return (sawInside && queueClosed) || queuedAfterEnd;
 }
 
-/** Assistant text after turn/end, before the next native start, is not a watermark. */
-function assistantAfterTurn(rows: readonly InboxTurnRow[], endAt: number): boolean {
+/**
+ * Text inside the turn is enclosed by its start and end.
+ * Text after the end counts only when it carries that same turn number.
+ * A line with no turn number is left out. An ended turn with no verified
+ * line stays open for a later poll.
+ */
+function attributedTurnText(
+  rows: readonly InboxTurnRow[],
+  startAt: number,
+  endAt: number,
+  turnIndex: number | undefined,
+): string[] {
+  const texts: string[] = [];
+  for (let index = startAt + 1; index < endAt; index += 1) {
+    const text = assistantLine(rows[index]);
+    if (text) texts.push(text);
+  }
   for (let index = endAt + 1; index < rows.length; index += 1) {
     const row = rows[index];
     if (!row || row.synthetic) continue;
-    if (row.status && row.turn?.state === "open" && row.turnIndex !== undefined) return false;
-    if (!row.status && row.assistant === true && row.text?.trim()) return true;
+    if (row.status && row.turn?.state === "open" && row.turnIndex !== undefined) break;
+    if (turnIndex === undefined || row.turnIndex !== turnIndex) continue;
+    const text = assistantLine(row);
+    if (text) texts.push(text);
   }
-  return false;
+  return texts;
+}
+
+function assistantLine(row: InboxTurnRow | undefined): string | undefined {
+  if (!row || row.status || row.assistant !== true) return undefined;
+  return row.text?.trim() || undefined;
 }
 
 const PROMPT_REQUEST_ID = "prompt_request_id";
@@ -304,8 +321,8 @@ export function handleFromInboxEnd(
 }
 
 /**
- * Close a prompt whose own turn ended. An empty summary is that turn's result.
- * Text from another turn is not borrowed.
+ * Close a prompt whose own turn ended with text that belongs to that turn.
+ * An ended turn with no such text stays open for a later poll.
  */
 export function answerFromBoundTurn(
   run: Pick<WorkRun, "id" | "external_run_id" | "agent_thread_id">,
