@@ -27,6 +27,8 @@ describe("run items", () => {
       { kind: "result", body: { evidence_scan: { after_id: "evt-9" } } },
       { kind: "transcript", body: { text: "进度" } },
     ];
+    const final = { kind: "result", body: { summary: "answer", evidence_event_ids: ["evt-1"] } };
+    assert.deepEqual(dropCitedEvidence([final], cited), [final]);
     assert.deepEqual(dropCitedEvidence(planned, cited).map((item) => item.body), [
       { evidence_event_ids: ["evt-2"] },
       { evidence_scan: { after_id: "evt-9" } },

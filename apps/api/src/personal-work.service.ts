@@ -1703,7 +1703,9 @@ export class PersonalWorkService implements OnModuleDestroy {
       const requestId = promptRequestIdOf(run.checkpoint);
       const threadId = run.agent_thread_id?.trim();
       if (!requestId || !threadId) continue;
-      const source = run.write_back_target?.source?.trim() || undefined;
+      // The write-back destination may be a different channel from the executor.
+      const separator = threadId.indexOf(":");
+      const source = separator > 0 ? threadId.slice(0, separator) : undefined;
       scopes.push({ id: run.id, status: run.status, threadId, requestId, source });
       runs.set(run.id, run);
     }

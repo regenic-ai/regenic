@@ -1063,8 +1063,17 @@ describe("work observation transaction boundaries", () => {
       scopes[0],
       { ...scopes[0], id: "run-a2" },
     ], { requestId: "prompt-shared", sessionId: "sess-a" }), null);
-    assert.equal(eventSessionId({ external_id: "sess-b:12", source: "dsh", thread_id: "dsh:sess-b" }), "sess-b");
-    assert.equal(eventSessionId({ source: "dsh", thread_id: "dsh:sess-b" }), "sess-b");
+    assert.equal(eventSessionId({ external_id: "sess-b:12", source: "dsh", thread_id: "dsh:sess-b" }), "dsh:sess-b");
+    assert.equal(eventSessionId({ source: "dsh", thread_id: "dsh:sess-b" }), "dsh:sess-b");
+    const qualified = { ...run, agent_thread_id: "dsh:sess-a", source: "dsh" };
+    const scope = { ...scopes[0], threadId: qualified.agent_thread_id, source: "dsh", requestId: message.requestId };
+    const event = { source: "dsh", external_id: "sess-a:12" };
+    const incoming = { ...message, source: event.source, sessionId: eventSessionId(event) };
+    assert.equal(matchScopedRun([scope], incoming), scope);
+    assert.equal(sealedEvidenceLink(qualified, incoming).body.thread_id, "dsh:sess-a");
+    assert.equal(eventSessionId({ ...event, thread_id: "dsh:sess-b" }), "dsh:sess-b");
+    assert.equal(eventSessionId({ ...event, thread_id: "other:sess-a" }), undefined);
+    assert.equal(matchScopedRun([scope], { ...incoming, sessionId: "other:sess-a" }), null);
     assert.equal(eventSessionId({}), undefined);
 
     const page = Array.from({ length: 100 }, (_, index) => ({ id: `evt-${index}` }));

@@ -75,7 +75,7 @@ export function evidenceIdsOf(body: Record<string, unknown>): string[] {
 }
 
 /**
- * Drop a result that cites an event this run already cited.
+ * Deduplicate link-only citations. A later summary may cite an earlier message.
  * The check belongs inside the same write as the insert.
  * Other kinds, and a result with no event id, are unchanged.
  */
@@ -84,7 +84,7 @@ export function dropCitedEvidence(
   cited: ReadonlySet<string>,
 ): PlannedRunItem[] {
   return planned.filter((item) => {
-    if (item.kind !== "result") return true;
+    if (item.kind !== "result" || typeof item.body.summary === "string") return true;
     const ids = evidenceIdsOf(item.body);
     if (ids.length === 0) return true;
     return ids.every((id) => !cited.has(id));

@@ -1,3 +1,4 @@
+import { conversationId } from "@regenic/domain";
 import type { ExecutorRunHandle, Transcript, WorkRun, WorkRunStatus } from "@regenic/domain";
 
 export const DEFAULT_WORK_REAP_STALE_MS = 3 * 60 * 1000;
@@ -276,29 +277,17 @@ export interface SealedRunScope {
   source?: string;
 }
 
-/**
- * Session id carried by a stored event.
- * DSH records `session:seq`. The inbox thread is `source:session`.
- * Neither text nor time is a session.
- */
+/** Use the same qualified thread identity as the inbox and executor handle. */
 export function eventSessionId(event: {
   external_id?: string;
   thread_id?: string;
   source?: string;
 }): string | undefined {
-  const external = event.external_id?.trim() ?? "";
-  const colon = external.lastIndexOf(":");
-  if (colon > 0) {
-    const session = external.slice(0, colon).trim();
-    if (session) return session;
-  }
-  const thread = event.thread_id?.trim() ?? "";
-  const source = event.source?.trim() ?? "";
-  if (source && thread.startsWith(`${source}:`)) {
-    const session = thread.slice(source.length + 1).trim();
-    if (session) return session;
-  }
-  return thread || undefined;
+  const source = event.source?.trim();
+  const thread = event.thread_id?.trim();
+  if (thread) return !source || thread.startsWith(source + ":") ? thread : undefined;
+  const external = event.external_id?.trim();
+  return source && external ? conversationId(source, external) : undefined;
 }
 
 /**
