@@ -45,6 +45,7 @@ import { stampFromThreadSurfaces } from "./personal-reply-stamp";
 import { writeWorkContextFiles } from "./personal-work-context";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import {
+  boundPromptLocated,
   scanInboxTurns,
   type InboxTurnRow,
   type InboxTurnScan,
@@ -127,8 +128,12 @@ export class PersonalWorkChannel {
             ) => this.writeWorkFiles(files, options?.work_item_id),
           }
         : {}),
-      writeStdin: async (thread, text) => {
-        await this.sendText(thread, text);
+      writeStdin: async (thread, text, options) => {
+        await this.sendText(
+          thread,
+          text,
+          options?.idempotency_key ? { idempotency_key: options.idempotency_key } : undefined,
+        );
       },
       listPrompts: async (thread) => {
         const host = this.runtime.requireHost();
@@ -400,10 +405,15 @@ export class PersonalWorkChannel {
     );
   }
 
-  async inspectSysout(threadId: string): Promise<{
+  async inspectSysout(
+    threadId: string,
+    options?: { promptRequestId?: string },
+  ): Promise<{
     transcript: Transcript | null;
     scan: InboxTurnScan;
   }> {
+    const requestId = options?.promptRequestId?.trim();
+    if (requestId) return this.inspectBoundPrompt(threadId, requestId);
     let cursor: SysoutCursor | undefined;
     const scanRows: InboxTurnRow[] = [];
     let live: InboxItem | undefined;
@@ -791,6 +801,48 @@ export class PersonalWorkChannel {
     }
     return driverCanReply(found.driver, found.installation);
   }
+
+  /**
+   * Walk until the stored prompt sits inside a native turn, or the page cap ends.
+   * An older session end is not this prompt.
+   */
+  private async inspectBoundPrompt(
+    threadId: string,
+    requestId: string,
+  ): Promise<{ transcript: Transcript | null; scan: InboxTurnScan }> {
+    let cursor: SysoutCursor | undefined;
+    const rows: InboxTurnRow[] = [];
+    let live: InboxItem | undefined;
+    let visible: InboxItem | undefined;
+    for (let page = 0; page < SYSOUT_SCAN_PAGES; page += 1) {
+      const items = await this.listSysoutPage(threadId, cursor);
+      if (items.length === 0) break;
+      const newest = newestLiveRows(items);
+      const bodies = await this.bodiesFor(newest);
+      for (const row of newest) {
+        if (!live && isThreadStatus(row)) live = row;
+        if (!visible && !isThreadStatus(row)) visible = row;
+        rows.push(scanFromBody(isThreadStatus(row), bodyOf(row, bodies)));
+      }
+      if (
+        scanInboxTurns(rows, { promptRequestId: requestId }).boundEnded === true
+        || boundPromptLocated(rows, requestId)
+      ) {
+        break;
+      }
+      if (items.length < INBOX_PAGE_MAX) break;
+      cursor = olderThan(items);
+      if (!cursor) break;
+    }
+    const bodies = await this.bodiesFor([live, visible]);
+    const liveBody = live ? bodyOf(live, bodies) : undefined;
+    return {
+      transcript: live
+        ? transcriptFromBodies(liveBody ?? {}, visible ? bodyOf(visible, bodies) : undefined)
+        : null,
+      scan: scanInboxTurns(rows, { promptRequestId: requestId }),
+    };
+  }
 }
 
 interface SysoutCursor {
@@ -803,22 +855,23 @@ function isThreadStatus(row: InboxItem): boolean {
 }
 
 function statusScan(body: InboxBody): InboxTurnRow {
-  return {
-    status: true,
-    turn: body.surface?.turn,
-    activity: body.surface?.activity,
-    text: body.body_text,
-  };
+  return scanFromBody(true, body);
 }
 
 function speechScan(row: InboxItem, bodies: Map<string, InboxBody>): InboxTurnRow {
-  const body = bodyOf(row, bodies);
+  return scanFromBody(false, bodyOf(row, bodies));
+}
+
+function scanFromBody(status: boolean, body: InboxBody): InboxTurnRow {
   return {
-    status: false,
+    status,
     turn: body.surface?.turn,
     activity: body.surface?.activity,
     text: body.body_text,
-    assistant: body.surface?.kind === "assistant",
+    assistant: !status && body.surface?.kind === "assistant",
+    requestId: body.surface?.request_id,
+    turnIndex: body.surface?.turn?.index,
+    synthetic: body.surface?.turn?.synthetic === true,
   };
 }
 

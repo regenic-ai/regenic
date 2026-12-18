@@ -223,7 +223,11 @@ export interface ExecutorContext {
     /** First task for connectors that open a session only with text. */
     text?: string;
   }): Promise<ConversationThread>;
-  writeStdin(thread: ConversationThread, text: string): Promise<void>;
+  writeStdin(
+    thread: ConversationThread,
+    text: string,
+    options?: { idempotency_key?: string },
+  ): Promise<void>;
   listPrompts(thread: ConversationThread): Promise<ThreadPrompt[]>;
   promptSnapshot?(thread: ConversationThread): Promise<readonly ThreadPrompt[] | { questions_empty: true } | undefined>;
   /**
@@ -603,7 +607,7 @@ export function workOutboundReply(
     return parsed.message ? { kind: "send", text: parsed.message } : { kind: "silent" };
   }
   // A note with no chat text is evidence, not a message. An ordinary answer is unchanged.
-  if (parsed.note && !parsed.message) return { kind: "silent" };
+  if (!parsed.message) return { kind: "silent" };
   return { kind: "unmarked", text: parsed.message };
 }
 

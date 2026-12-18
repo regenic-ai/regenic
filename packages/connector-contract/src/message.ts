@@ -30,6 +30,10 @@ export interface MessageTurn {
   state: "open" | "ended";
   ok?: boolean;
   reason?: string;
+  /** Host turn number from the native boundary. Absent on a synthesized heartbeat. */
+  index?: number;
+  /** This open marker was synthesized. It is not a native turn/start. */
+  synthetic?: true;
 }
 
 /** Token counts an executor reports for one run. Absent fields were not reported. */
@@ -111,6 +115,8 @@ export interface MessageSurface {
   thread_facet?: ThreadFacet;
   type?: string;
   turn?: MessageTurn;
+  /** Prompt id copied from the source event. Absent when that event had none. */
+  request_id?: string;
   /** Present, including `{}`, when this record replaces the conversation's string bag. */
   conversation_attributes?: Record<string, string>;
   forwarded_from?: ForwardedFrom;
@@ -127,6 +133,7 @@ export function channelRecord(input: {
   actor_label?: string;
   activity?: ThreadActivity;
   turn?: MessageTurn;
+  request_id?: string;
   conversation_attributes?: Record<string, string>;
   scope_id: string;
   scope_name?: string;
@@ -146,6 +153,7 @@ export function channelRecord(input: {
   const attributes = input.conversation_attributes !== undefined
     ? storedConversationAttributes(input.conversation_attributes)
     : undefined;
+  const requestId = readRequestId(input.request_id);
   const surface: MessageSurface = {
     channel: input.channel,
     kind: input.kind,
@@ -158,6 +166,7 @@ export function channelRecord(input: {
     ...(input.actor_label ? { actor_label: input.actor_label } : {}),
     ...(input.activity ? { activity: input.activity } : {}),
     ...(input.turn ? { turn: input.turn } : {}),
+    ...(requestId ? { request_id: requestId } : {}),
     ...(attributes !== undefined ? { conversation_attributes: attributes } : {}),
     ...(input.thread_facet ? { thread_facet: input.thread_facet } : {}),
     ...(input.type ? { type: input.type } : {}),
@@ -294,6 +303,7 @@ function readSurface(value: MessageSurface): MessageSurface {
   const actorLabel = optionalLabel(value.actor_label);
   const activity = isActivity(value.activity) ? value.activity : undefined;
   const turn = readTurn(value.turn);
+  const requestId = readRequestId(value.request_id);
   const attributes = Object.prototype.hasOwnProperty.call(value, "conversation_attributes")
     ? storedConversationAttributes(value.conversation_attributes)
     : undefined;
@@ -308,6 +318,7 @@ function readSurface(value: MessageSurface): MessageSurface {
     ...(unitKind ? { unit_kind: unitKind } : {}),
     ...(actorLabel ? { actor_label: actorLabel } : {}),
     ...(activity ? { activity } : {}),
+    ...(requestId ? { request_id: requestId } : {}),
     ...(value.thread_facet ? { thread_facet: value.thread_facet } : {}),
     ...(typeof value.type === "string" && value.type.trim()
       ? { type: value.type.trim() }
@@ -337,13 +348,30 @@ function isActivity(value: unknown): value is ThreadActivity {
   return value === "awaiting_user" || value === "working";
 }
 
+const REQUEST_ID = /^[\x21-\x7e]{1,128}$/;
+
+function readRequestId(value: unknown): string | undefined {
+  return typeof value === "string" && REQUEST_ID.test(value) ? value : undefined;
+}
+
+function readTurnIndex(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 1_000_000_000
+    ? value
+    : undefined;
+}
+
 function readTurn(value: unknown): MessageTurn | undefined {
   if (!value || typeof value !== "object") {
     return undefined;
   }
   const turn = value as MessageTurn;
+  const index = readTurnIndex(turn.index);
   if (turn.state === "open") {
-    return { state: "open" };
+    return {
+      state: "open",
+      ...(index !== undefined ? { index } : {}),
+      ...(turn.synthetic === true ? { synthetic: true } : {}),
+    };
   }
   if (turn.state !== "ended") {
     return undefined;
@@ -354,5 +382,6 @@ function readTurn(value: unknown): MessageTurn | undefined {
     ...(typeof turn.reason === "string" && turn.reason.trim()
       ? { reason: turn.reason.trim() }
       : {}),
+    ...(index !== undefined ? { index } : {}),
   };
 }

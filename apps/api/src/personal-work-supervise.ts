@@ -16,8 +16,10 @@ import { PersonalRuntimeService } from "./personal-runtime.service";
 import type { PersonalWorkWait } from "./personal-work-wait";
 import { isWorkTickShutdown } from "./personal-work-support";
 import {
+  answerFromBoundTurn,
   answerFromInboxEnd,
   isStaleWork,
+  promptRequestIdOf,
   shouldForceReap,
   workAgeMs,
   workReapStaleMs,
@@ -137,9 +139,18 @@ export class PersonalWorkSupervise {
     let handle = await executor.status(run, ctx);
     this.requireMatchingHandle(run, handle);
     const now = Date.now();
-    // App chains reuse one work item for every question. Age the attempt, not the chain,
-    // or a new question is reaped as soon as the first turn/end lands.
-    if (item.status !== "skipped" && isStaleWork(run.created_at, now, workReapStaleMs()) && handle.status === "running") {
+    const sysoutId = run.agent_thread_id ?? run.external_run_id;
+    const requestId = promptRequestIdOf(run.checkpoint);
+    const stale = item.status !== "skipped" && isStaleWork(run.created_at, now, workReapStaleMs());
+    // A stored prompt id is the only DSH completion key. An older turn/end in the
+    // same session is not this run, even when the executor reports it as exited.
+    if (requestId && sysoutId?.startsWith("dsh:") && (
+      handle.status === "completed" || handle.status === "failed" || (stale && handle.status === "running")
+    )) {
+      handle = await this.reconcileBoundPrompt(run, handle, requestId);
+    } else if (stale && handle.status === "running") {
+      // App chains reuse one work item for every question. Age the attempt, not the chain,
+      // or a new question is reaped as soon as the first turn/end lands.
       handle = await this.reapIfInboxEnded(item, run, handle, executor, ctx, now);
     }
     await this.applyFreshHandle(item, recipe, run, handle);
@@ -191,6 +202,42 @@ export class PersonalWorkSupervise {
       );
     }
     return { item: freshItem, run: freshRun };
+  }
+
+  private async reconcileBoundPrompt(
+    run: WorkRun,
+    handle: ExecutorRunHandle,
+    requestId: string,
+  ): Promise<ExecutorRunHandle> {
+    const sysoutId = run.agent_thread_id ?? run.external_run_id;
+    if (!sysoutId) return handle;
+    let identitySeen = false;
+    let bound;
+    try {
+      const inspected = await this.channel.inspectSysout(sysoutId, { promptRequestId: requestId });
+      identitySeen = inspected.scan.identitySeen === true;
+      bound = answerFromBoundTurn(run, inspected.scan);
+    } catch (error) {
+      console.error("personal work prompt binding inspect failed", error);
+      if (handle.status === "completed" || handle.status === "failed") {
+        return this.unboundRunning(run, handle);
+      }
+      return handle;
+    }
+    if (bound) return bound;
+    if (!identitySeen) return handle;
+    if (handle.status === "completed" || handle.status === "failed") {
+      return this.unboundRunning(run, handle);
+    }
+    return handle;
+  }
+
+  private unboundRunning(run: WorkRun, handle: ExecutorRunHandle): ExecutorRunHandle {
+    return {
+      external_run_id: handle.external_run_id,
+      agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
+      status: "running",
+    };
   }
 
   private async reconcileUncertainStart(
@@ -283,6 +330,7 @@ export class PersonalWorkSupervise {
     const force = shouldForceReap({
       handleStatus: handle.status,
       inboxEnded: scan.inboxEnded,
+      sysoutId,
     });
     this.logReapProbe(item, run, handle, {
       waitAttached,
