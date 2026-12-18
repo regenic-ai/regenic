@@ -375,6 +375,7 @@ import {
   claimRunInput,
   settleRunInput,
   appendRunItems,
+  listLatestSourceItems,
   listRunItems,
   putAggregateFactCache,
   getWorkDelivery,
@@ -1850,6 +1851,13 @@ export class SqliteAuthorityStore
 
   async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
     return listRunItems(this.database, orgId, runId, after, limit);
+  }
+
+  async listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+    return listLatestSourceItems(this.database, orgId, runIds);
   }
 
   async putSearchAnswer(

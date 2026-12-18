@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
-const { runItemsFromHandle, unseenRunItems } = require("../dist/run-item");
+const { heldSourceBody, readHeldSource, runItemsFromHandle, unseenRunItems } = require("../dist/run-item");
+const { applyHeldSource } = require("../dist/work-policy");
 
 describe("run items", () => {
   it("keeps a changed transcript and skips a repeated one", () => {
@@ -39,5 +40,15 @@ describe("run items", () => {
       kind: "result",
       body: { summary: "合计 200", evidence_event_ids: ["e1"] },
     }]);
+  });
+
+  it("marks only a claimed finish as an unproven source", () => {
+    const held = heldSourceBody("dsh:sess", "completed");
+    assert.deepEqual(readHeldSource(held), { threadId: "dsh:sess", claimedStatus: "completed" });
+    assert.equal(readHeldSource({ thread_id: "dsh:sess", output: "unresolved" }), undefined);
+    const face = { id: "work", status: "running", version: 1 };
+    assert.equal(applyHeldSource(face, held, "done").output_state, undefined);
+    assert.equal(applyHeldSource(face, held, "running").output_state, "unresolved");
+    assert.equal(applyHeldSource(face, held, "running").source_thread_id, "dsh:sess");
   });
 });

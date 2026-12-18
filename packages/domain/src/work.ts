@@ -325,6 +325,12 @@ export interface WorkFace {
   head_event_id?: string;
   can_write_back?: boolean;
   has_result?: boolean;
+  /**
+   * The executor reported a finish that is not a proven result.
+   * The run stays active. This is not a completion and not a new attempt.
+   */
+  output_state?: "unresolved";
+  source_thread_id?: string;
   /** The agent finished but a person must choose. Nothing was sent. */
   needs_operator?: boolean;
   result_summary?: string;
@@ -619,6 +625,11 @@ export interface WorkStore {
     after: number,
     limit: number,
   ): Promise<RunItem[]>;
+  /** Newest `source` item for each run. Runs with none are omitted. */
+  listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>>;
   putSearchAnswer(record: SearchAnswerRecord): Promise<SearchAnswerRecord>;
   deleteSearchAnswer(orgId: string, id: string): Promise<boolean>;
   getAggregateFactCache(

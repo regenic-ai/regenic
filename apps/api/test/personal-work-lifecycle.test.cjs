@@ -865,6 +865,7 @@ describe("work observation transaction boundaries", () => {
     const source = items.find((item) => item.kind === "source");
     assert.equal(source.body.thread_id, "dsh:sess");
     assert.equal(source.body.output, "unresolved");
+    assert.equal(source.body.claimed_status, "completed");
 
     const itemNow = await authority.getWorkItem(ORG, initialItem.id);
     const open = await authority.getWorkRun(ORG, initialRun.id);

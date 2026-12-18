@@ -2734,6 +2734,31 @@ interface RunItemRow {
   created_at: string;
 }
 
+export function listLatestSourceItems(
+  db: Database.Database,
+  orgId: string,
+  runIds: readonly string[],
+): Array<{ run_id: string; body: Record<string, unknown> }> {
+  const rows: Array<{ run_id: string; body: Record<string, unknown> }> = [];
+  for (const chunk of lookupChunks(runIds)) {
+    const found = db.prepare(`
+      SELECT * FROM run_items
+      WHERE org_id = ? AND kind = 'source' AND run_id IN (${chunk.map(() => "?").join(", ")})
+        AND seq = (
+          SELECT MAX(seq) FROM run_items AS newer
+          WHERE newer.org_id = run_items.org_id
+            AND newer.run_id = run_items.run_id
+            AND newer.kind = run_items.kind
+        )
+    `).all(orgId, ...chunk) as RunItemRow[];
+    for (const row of found) {
+      const item = toRunItem(row);
+      rows.push({ run_id: item.run_id, body: item.body });
+    }
+  }
+  return rows;
+}
+
 export function listRunItems(
   db: Database.Database,
   orgId: string,

@@ -1,4 +1,5 @@
 import {
+  heldSourceBody,
   recipeTriggerOf,
   recipeWantsWriteBack,
   runItemsFromHandle,
@@ -383,7 +384,7 @@ export class PersonalWorkSupervise {
     const now = new Date().toISOString();
     const triggerKind = run.trigger_kind ?? (recipe ? recipeTriggerOf(recipe).kind : undefined);
     if (!triggerKind) throw new Error("Historical execution requires recipe reconciliation");
-    const runItems = this.plannedRunItems(run, observed);
+    const runItems = this.plannedRunItems(run, observed, handle);
     const result = await authority.commitWorkObservation({
       expected_item: item,
       expected_run: run,
@@ -442,11 +443,22 @@ export class PersonalWorkSupervise {
   }
 
   /** Source thread for an unproven request. Not a result, and not tied to one adapter. */
-  private plannedRunItems(run: WorkRun, handle: ExecutorRunHandle): PlannedRunItem[] {
-    const items = runItemsFromHandle(handle);
-    const thread = handle.agent_thread_id ?? run.agent_thread_id;
-    if (thread && promptRequestIdOf(run.checkpoint) && handle.output_proven !== true) {
-      items.push({ kind: "source", body: { thread_id: thread, output: "unresolved" } });
+  private plannedRunItems(
+    run: WorkRun,
+    observed: ExecutorRunHandle,
+    claimed: ExecutorRunHandle,
+  ): PlannedRunItem[] {
+    const items = runItemsFromHandle(observed);
+    const thread = observed.agent_thread_id ?? run.agent_thread_id;
+    if (thread && promptRequestIdOf(run.checkpoint) && observed.output_proven !== true) {
+      const held = (claimed.status === "completed" || claimed.status === "failed")
+        && observed.status === "running";
+      items.push({
+        kind: "source",
+        body: held
+          ? heldSourceBody(thread, claimed.status as "completed" | "failed")
+          : { thread_id: thread, output: "unresolved" },
+      });
     }
     return items;
   }

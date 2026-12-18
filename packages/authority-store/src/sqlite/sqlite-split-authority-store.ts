@@ -1281,6 +1281,13 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listRunItems", [orgId, runId, after, limit]);
   }
 
+  async listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+    return this.reader.call("listLatestSourceItems", [orgId, runIds]);
+  }
+
   async putSearchAnswer(
     record: SearchAnswerRecord,
   ): Promise<SearchAnswerRecord> {

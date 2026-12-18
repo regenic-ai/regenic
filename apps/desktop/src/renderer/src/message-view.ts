@@ -231,6 +231,7 @@ export function workNextStepCopy(thread: {
     head_event_id?: string;
     updated_at?: string;
     can_write_back?: boolean;
+    output_state?: "unresolved";
     delivery?: { status?: string; write_back?: string; last_error?: string };
   };
   record_class?: string;
@@ -267,6 +268,9 @@ export function workNextStepCopy(thread: {
   }
   if (delivery?.status === "queued") {
     return t("work.hint.queued");
+  }
+  if (status === "running" && thread.work.output_state === "unresolved") {
+    return t("work.hint.outputUnresolved");
   }
   switch (status) {
     case "open":

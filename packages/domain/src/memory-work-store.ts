@@ -1381,6 +1381,23 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     return rows.filter((item) => item.seq > after).slice(0, limit).map((item) => structuredClone(item));
   }
 
+  async listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+    const rows: Array<{ run_id: string; body: Record<string, unknown> }> = [];
+    for (const runId of new Set(runIds)) {
+      const items = this.runItems.get(`${orgId}\0${runId}`) ?? [];
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const item = items[index];
+        if (item?.kind !== "source") continue;
+        rows.push({ run_id: runId, body: structuredClone(item.body) });
+        break;
+      }
+    }
+    return rows;
+  }
+
   async settleRunInput(input: SettleRunInput): Promise<RunInputRequest | null> {
     const key = this.runAnswerKey(input.org_id, input.run_id, input.client_request_id);
     const current = this.runInputs.get(key);

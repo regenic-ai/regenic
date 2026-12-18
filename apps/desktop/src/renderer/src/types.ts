@@ -222,6 +222,8 @@ export interface WorkFace {
   head_event_id?: string;
   can_write_back?: boolean;
   has_result?: boolean;
+  output_state?: "unresolved";
+  source_thread_id?: string;
   needs_operator?: boolean;
   result_summary?: string;
   delivery?: WorkDeliveryFace;

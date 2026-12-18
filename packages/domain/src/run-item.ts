@@ -40,6 +40,28 @@ export function runItemsFromHandle(handle: {
   return items;
 }
 
+/** A finish the executor claimed, which this run does not treat as proven. */
+export function heldSourceBody(
+  threadId: string,
+  claimedStatus: "completed" | "failed",
+): Record<string, unknown> {
+  return { thread_id: threadId, output: "unresolved", claimed_status: claimedStatus };
+}
+
+export function readHeldSource(body: unknown): {
+  threadId: string;
+  claimedStatus: "completed" | "failed";
+} | undefined {
+  if (!body || typeof body !== "object") return undefined;
+  const row = body as Record<string, unknown>;
+  if (row.output !== "unresolved") return undefined;
+  if (row.claimed_status !== "completed" && row.claimed_status !== "failed") return undefined;
+  if (typeof row.thread_id !== "string") return undefined;
+  const threadId = row.thread_id.trim();
+  if (!threadId) return undefined;
+  return { threadId, claimedStatus: row.claimed_status };
+}
+
 /** Drop a report that repeats the latest stored body of the same kind. */
 export function unseenRunItems(
   latest: Partial<Record<RunItemKind, Record<string, unknown>>>,

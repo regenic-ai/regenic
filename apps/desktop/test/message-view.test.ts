@@ -733,6 +733,14 @@ describe("thread activity", () => {
       /chat reply is not the same as finishing/i,
     );
     assert.match(
+      workNextStepCopy({ work: { status: "running", output_state: "unresolved" } }) ?? "",
+      /no proven result/i,
+    );
+    assert.match(
+      workNextStepCopy({ work: { status: "running", output_state: "unresolved" } }) ?? "",
+      /not started again/i,
+    );
+    assert.match(
       workNextStepCopy({ work: { status: "skipped" } }) ?? "",
       /Removed from current work/i,
     );

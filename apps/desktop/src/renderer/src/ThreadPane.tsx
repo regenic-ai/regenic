@@ -100,6 +100,7 @@ export const ThreadPane = memo(function ThreadPane({
   onForwardCreated,
   onAskAbout,
   onRevealFind,
+  onOpenSource,
 }: {
   thread: InboxThread;
   locateEventId?: string;
@@ -137,6 +138,7 @@ export const ThreadPane = memo(function ThreadPane({
   onForwardCreated?: (result: ForwardView) => Promise<void>;
   onAskAbout?: () => void;
   onRevealFind?: (hit: FindHit) => Promise<boolean>;
+  onOpenSource?: (threadId: string) => void;
 }) {
   const { t } = useLocale();
   const [findOpen, setFindOpen] = useState(false);
@@ -795,7 +797,26 @@ export const ThreadPane = memo(function ThreadPane({
               </div>
             ) : null}
           </div>
-          {workHint ? <p className="work-hint">{workHint}</p> : null}
+          {workHint ? (
+            <p className="work-hint">
+              {workHint}
+              {thread.work?.output_state === "unresolved"
+                && thread.work.source_thread_id
+                && thread.work.source_thread_id !== thread.id
+                && onOpenSource ? (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="ghost thread-run"
+                      onClick={() => onOpenSource(thread.work?.source_thread_id ?? "")}
+                    >
+                      {t("work.openSource")}
+                    </button>
+                  </>
+                ) : null}
+            </p>
+          ) : null}
           {/* When a prompt is up, fold the result into the dock — avoid two dense cards. */}
           {!conversationClosed ? runCard(awaitingPrompt) : null}
         </div>

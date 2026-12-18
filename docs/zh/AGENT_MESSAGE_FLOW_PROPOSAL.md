@@ -112,7 +112,7 @@
 
 宿主类型已经给出可检查的身份，不需要改 DSH 应用。`SessionPromptRequest.requestId` 会写进被接受输入的 `user-rpc` / `retry-rpc` 来源（`source.rpcId`）。`session/prompt` 的回执只有 `{ accepted: true }`，不带轮次号。`turn/start` 与 `turn/end` 的 `data.turn` 是同一轮的宿主轮次号。这些是身份线索，不是已经验证的完成水位。同一轮里的第二个 requestId、结束后才出现的正文、以及没有回合号的正文，都不能当成那次请求的结果。合成的 “Still working” 心跳不是 `turn/start`。
 
-按此止损：核心在调用 `session/prompt` 前把 `prompt_request_id` 写入运行检查点，并交给连接器原样提交。连接器保留 `source.rpcId` 和原生 `data.turn`，把合成心跳标成 `synthetic`，并声明 `output_proven: false`。核心不按会话前缀、回合号或正文拼 `result.summary`。已经记下请求 id 的运行，只有执行器把这次观察标成 `output_proven` 才完成；否则保持运行，并在同一次提交里写入 `source` 条目（`thread_id` 与 `output: "unresolved"`）。冲突的观察不写入条目。连接器把工具调用、状态、问题、消息增量和未知类型一并摄入：聊天正文仍是 `message`，回合边界仍是 `thread_status`，其余是 `activity`，带原生类型和有限载荷。`activity` 不作为会话标题或完成；打开会话时收成可展开的一行。用途为 `question` 的正文单独成卡片，不当成已经完成的回答。
+按此止损：核心在调用 `session/prompt` 前把 `prompt_request_id` 写入运行检查点，并交给连接器原样提交。连接器保留 `source.rpcId` 和原生 `data.turn`，把合成心跳标成 `synthetic`，并声明 `output_proven: false`。核心不按会话前缀、回合号或正文拼 `result.summary`。已经记下请求 id 的运行，只有执行器把这次观察标成 `output_proven` 才完成；否则保持运行，并在同一次提交里写入 `source` 条目（`thread_id` 与 `output: "unresolved"`）。执行器报了结束却没有证明时，这条来源还记下它声称的状态；会话会说明结果尚未确认，并可以打开原会话，不会因此再开始一次。冲突的观察不写入条目。连接器把工具调用、状态、问题、消息增量和未知类型一并摄入：聊天正文仍是 `message`，回合边界仍是 `thread_status`，其余是 `activity`，带原生类型和有限载荷。`activity` 不作为会话标题或完成；打开会话时收成可展开的一行。用途为 `question` 的正文单独成卡片，不当成已经完成的回答。
 
 当前止损：核心不再以 DSH 会话中任意旧结束状态强制覆盖执行器的 running 状态；这不修复执行器自身观察到错误结束的问题，也可能使不确定的运行继续显示为进行中。助手为此前已封存的空结果显示一次带原请求的提示，不自动重跑或按时间归属回答。这些措施不等于完成可靠关联或历史正文恢复。
 

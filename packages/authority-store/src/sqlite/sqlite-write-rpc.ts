@@ -104,6 +104,7 @@ export const AUTHORITY_READ_METHODS = [
   "getRunAnswer",
   "getRunInput",
   "listRunItems",
+  "listLatestSourceItems",
   "getAggregateFactCache",
   "listWorkDeliveries",
   "listWorkDeliveriesForRuns",

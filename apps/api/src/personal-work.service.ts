@@ -2384,6 +2384,10 @@ export class PersonalWorkService implements OnModuleDestroy {
       authority.listWorkRunsByIds(orgId, runIds),
       authority.listWorkDeliveriesForItems(orgId, visibleItems.map((item) => item.id)),
     ]);
+    const sourceRows = await authority.listLatestSourceItems(
+      orgId,
+      runs.filter((run) => run.status === "running").map((run) => run.id),
+    );
     const threadSet = new Set(threads);
     return workInboxFaces({
       threadIds: threads,
@@ -2392,6 +2396,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       recipes: recipes.filter((recipe) => !isSystemRecipeId(recipe.id)),
       deliveries,
       extraPrompts,
+      sources: new Map(sourceRows.map((row) => [row.run_id, row.body])),
       stops: new Set(
         stops
           .filter((stop) => threadSet.has(stop.thread_id))

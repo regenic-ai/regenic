@@ -3205,6 +3205,32 @@ interface RunItemRow {
   created_at: unknown;
 }
 
+export async function listLatestSourceItems(
+  db: PgSql,
+  orgId: string,
+  runIds: readonly string[],
+): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+  const rows: Array<{ run_id: string; body: Record<string, unknown> }> = [];
+  for (const chunk of lookupChunks(runIds)) {
+    const marks = chunk.map((_, index) => `$${index + 2}`).join(", ");
+    const found = await db.query<RunItemRow>(`
+      SELECT * FROM run_items
+      WHERE org_id = $1 AND kind = 'source' AND run_id IN (${marks})
+        AND seq = (
+          SELECT MAX(seq) FROM run_items AS newer
+          WHERE newer.org_id = run_items.org_id
+            AND newer.run_id = run_items.run_id
+            AND newer.kind = run_items.kind
+        )
+    `, [orgId, ...chunk]);
+    for (const row of found) {
+      const item = toRunItem(row);
+      rows.push({ run_id: item.run_id, body: item.body });
+    }
+  }
+  return rows;
+}
+
 export async function listRunItems(
   db: PgSql,
   orgId: string,

@@ -425,6 +425,7 @@ import {
   claimRunInput,
   settleRunInput,
   appendRunItems,
+  listLatestSourceItems,
   listRunItems,
   putAggregateFactCache,
   getWorkDelivery,
@@ -1798,6 +1799,13 @@ export class PostgresAuthorityStore
 
   async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
     return listRunItems(this.sql, orgId, runId, after, limit);
+  }
+
+  async listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+    return listLatestSourceItems(this.sql, orgId, runIds);
   }
 
   async putSearchAnswer(
