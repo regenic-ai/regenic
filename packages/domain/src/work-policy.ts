@@ -8,6 +8,7 @@ import {
   recipeWantsWriteBack,
 } from "./recipe-trigger";
 import { recordClassFromType, type RecordClass } from "./record-class";
+import { readHeldSource } from "./run-item";
 import { recipeMatches, recipeSpecificity, type RecipeSubject } from "./recipe-match";
 import { normalizeUnitKind } from "./unit-kind";
 import type { PromptAnswer, ThreadPrompt } from "./thread-surface";
@@ -252,7 +253,7 @@ export function matchWriteBackPrompt(
       const matched = options.find((option) =>
         labelsFor(option.label).includes(candidate),
       );
-      if (matched && question) {
+      if (matched && question && question.id && question.read_only !== true) {
         const comment = writeBackComment(summary);
         return {
           prompt_id: prompt.prompt_id,
@@ -336,6 +337,21 @@ export function automaticWorkCompletionReady(
     delivery && delivery.org_id === item.org_id && delivery.work_item_id === item.id
     && delivery.run_id === run.id && delivery.status === "acked" && delivery.write_back === "sent",
   );
+}
+
+export function applyHeldSource(
+  face: WorkFace,
+  body: unknown,
+  status: string,
+): WorkFace {
+  if (status !== "running") return face;
+  const claim = readHeldSource(body);
+  if (!claim) return face;
+  return {
+    ...face,
+    output_state: "unresolved",
+    source_thread_id: claim.threadId,
+  };
 }
 
 export function workFaceOf(

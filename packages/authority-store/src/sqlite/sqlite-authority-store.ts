@@ -118,6 +118,7 @@ import type {
   SettleRunInput,
   PlannedRunItem,
   RunItem,
+  RunItemKind,
   ExecutorInstallation,
   BlobRecord,
   EventAttachmentReferenceBackfill,
@@ -375,6 +376,7 @@ import {
   claimRunInput,
   settleRunInput,
   appendRunItems,
+  listLatestSourceItems,
   listRunItems,
   putAggregateFactCache,
   getWorkDelivery,
@@ -1843,6 +1845,7 @@ export class SqliteAuthorityStore
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]> {
     this.assertWritable();
     return appendRunItems(this.database, input);
@@ -1850,6 +1853,13 @@ export class SqliteAuthorityStore
 
   async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
     return listRunItems(this.database, orgId, runId, after, limit);
+  }
+
+  async listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+    return listLatestSourceItems(this.database, orgId, runIds);
   }
 
   async putSearchAnswer(

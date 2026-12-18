@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { nextQuestionEpochs } from "./run-answer";
 import type { ExecutorRunHandle } from "./executor";
+import type { PlannedRunItem, RunItem } from "./run-item";
 import type { SearchAnswerRecord } from "./search-answer";
 import {
   isActiveWorkStatus,
@@ -1133,11 +1134,16 @@ export interface CommitWorkObservation {
   can_write_back: boolean;
   trigger_kind: RecipeTriggerKind;
   now: string;
+  /**
+   * Facts written in the same commit as this observation.
+   * A conflict writes none of them.
+   */
+  run_items?: PlannedRunItem[];
 }
 
 export type CommitWorkObservationResult =
-  | { outcome: "applied"; transition: WorkObservationTransition }
-  | { outcome: "ignored"; reason: "work_skipped" }
+  | { outcome: "applied"; transition: WorkObservationTransition; saved_run_items?: RunItem[] }
+  | { outcome: "ignored"; reason: "work_skipped"; saved_run_items?: RunItem[] }
   | {
       outcome: "conflict";
       reason: "missing_work" | "stale_observation" | "completed_result_changed" | "not_current_run" | "execution_identity_unknown" | "execution_identity_mismatch" | "execution_start_unconfirmed";

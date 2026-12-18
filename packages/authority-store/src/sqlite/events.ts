@@ -64,6 +64,7 @@ export interface EventRow {
   direction_tags_json?: string | null;
   weight_hints_json?: string | null;
   attrs_json?: string | null;
+  record_class?: string | null;
   occurred_at: string;
   ingested_at: string;
 }
@@ -338,7 +339,7 @@ export async function getEvent(db: Database.Database, orgId: string, eventId: st
         `
           SELECT id, org_id, source, external_id, operation, content_hash,
                parent_event_id, thread_id, actor_id, required_scope_ids_json,
-               direction_tags_json, weight_hints_json, attrs_json,
+               direction_tags_json, weight_hints_json, attrs_json, record_class,
                occurred_at, ingested_at
           FROM events WHERE org_id = ? AND id = ?
         `,
@@ -441,7 +442,7 @@ function listEventPage(
   return db.prepare(
     `SELECT sequence, id, org_id, source, external_id, operation, content_hash,
             parent_event_id, thread_id, actor_id, required_scope_ids_json,
-            direction_tags_json, weight_hints_json, attrs_json,
+            direction_tags_json, weight_hints_json, attrs_json, record_class,
             occurred_at, ingested_at
      FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
      LIMIT ?`,
@@ -482,7 +483,7 @@ export function readCurrentHeadsByIds(
   const rows = db.prepare(`
     SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
       e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-      e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+      e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json, e.record_class,
       e.occurred_at, e.ingested_at,
       b.media_type AS content_media_type
     FROM json_each(?) requested
@@ -516,7 +517,7 @@ export function readEventsByIds(
     const rows = db.prepare(`
       SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
         e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-        e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+        e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json, e.record_class,
         e.occurred_at, e.ingested_at,
         b.media_type AS content_media_type
       FROM events e
@@ -610,7 +611,7 @@ function assertEventPage(orgId: string, query: ContextEventPageQuery): void {
 const CONTEXT_EVENT_COLUMNS = `
   e.id, e.org_id, e.source, e.external_id, e.operation,
   e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-  e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+  e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json, e.record_class,
   e.occurred_at, e.ingested_at,
   b.media_type AS content_media_type
 `;
@@ -718,7 +719,7 @@ function readAuthorityBoundary(
       `${scope.sql}
            SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
              e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-             e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+             e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json, e.record_class,
              e.occurred_at, e.ingested_at,
              b.media_type AS content_media_type
            FROM events e
@@ -1336,7 +1337,7 @@ function findCurrent(db: Database.Database, identity: SourceIdentity): EventReco
           SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
                e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
                e.required_scope_ids_json, e.direction_tags_json, e.weight_hints_json, e.attrs_json,
-               e.occurred_at, e.ingested_at
+               e.record_class, e.occurred_at, e.ingested_at
           FROM source_heads h
           JOIN events e ON e.id = h.current_event_id
           WHERE h.org_id = ? AND h.source = ? AND h.external_id = ?
@@ -1375,6 +1376,7 @@ function insertWithinTransaction(
       direction_tags: input.direction_tags ? [...input.direction_tags] : undefined,
       weight_hints: input.weight_hints ? structuredClone(input.weight_hints) : undefined,
       attrs: input.attrs ? structuredClone(input.attrs) : undefined,
+      ...(input.record_class ? { record_class: input.record_class } : {}),
       occurred_at: input.occurred_at,
       ingested_at: new Date().toISOString(),
     };
@@ -1605,6 +1607,7 @@ export function toEvent(db: Database.Database, row: EventRow): EventRecord {
       attrs: row.attrs_json
         ? JSON.parse(row.attrs_json) as NewEvent["attrs"]
         : undefined,
+      ...(row.record_class ? { record_class: row.record_class } : {}),
       occurred_at: row.occurred_at,
       ingested_at: row.ingested_at,
     };

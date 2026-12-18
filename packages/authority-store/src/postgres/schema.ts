@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 107;
+export const PG_SCHEMA_VERSION = 109;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -74,6 +74,7 @@ FROM (
     AND e.thread_id != ''
     AND e.operation != 'tombstone'
     AND NOT (d.reason_codes ? 'thread_status')
+    AND NOT (d.reason_codes ? 'activity')
     AND EXISTS (
       SELECT 1 FROM source_heads h WHERE h.current_event_id = e.id
     )
@@ -153,6 +154,7 @@ FROM (
     AND e.thread_id != ''
     AND e.operation != 'tombstone'
     AND NOT (d.reason_codes ? 'thread_status')
+    AND NOT (d.reason_codes ? 'activity')
     AND EXISTS (
       SELECT 1 FROM source_heads h WHERE h.current_event_id = e.id
     )
@@ -1277,6 +1279,18 @@ ON CONFLICT DO NOTHING;
     version: 107,
     sql: `ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS question_epochs_json JSONB`,
   },
+  {
+    version: 108,
+    sql: `
+      ALTER TABLE run_items DROP CONSTRAINT IF EXISTS run_items_kind_check;
+      ALTER TABLE run_items ADD CONSTRAINT run_items_kind_check
+        CHECK (kind IN ('transcript', 'prompt', 'result', 'source'))
+    `,
+  },
+  {
+    version: 109,
+    sql: `ALTER TABLE events ADD COLUMN IF NOT EXISTS record_class TEXT`,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1333,6 +1347,7 @@ CREATE TABLE events (
   direction_tags JSONB,
   weight_hints JSONB,
   attrs JSONB,
+  record_class TEXT,
   PRIMARY KEY (sequence)
 );
 
@@ -1628,7 +1643,7 @@ CREATE TABLE run_items (
   org_id TEXT NOT NULL,
   run_id TEXT NOT NULL,
   seq INTEGER NOT NULL CHECK (seq > 0),
-  kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result')),
+  kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result', 'source')),
   body_json JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (org_id, run_id, seq)

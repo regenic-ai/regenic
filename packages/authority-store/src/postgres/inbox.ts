@@ -108,7 +108,7 @@ const INBOX_COLUMNS = `
   d.reason_codes, d.score, d.decided_at,
   e.id, e.source, e.external_id, e.operation, e.content_hash,
   e.parent_event_id, e.thread_id, e.actor_id, e.required_scope_ids,
-  e.direction_tags, e.weight_hints, e.attrs,
+  e.direction_tags, e.weight_hints, e.attrs, e.record_class,
   e.occurred_at, e.ingested_at
 `;
 
@@ -1134,6 +1134,7 @@ export async function refreshThreadHeadWithinTransaction(db: PgSql, orgId: strin
           AND e.thread_id = $2
           AND e.operation != 'tombstone'
           AND NOT (d.reason_codes ? 'thread_status')
+          AND NOT (d.reason_codes ? 'activity')
         ORDER BY
           CASE WHEN ${isCurrentHeadSql("e")} THEN 0 ELSE 1 END,
           e.occurred_at DESC,
@@ -1521,6 +1522,7 @@ function toInboxItem(db: PgSql, row: InboxRow): InboxItem {
         direction_tags: row.direction_tags,
         weight_hints: row.weight_hints,
         attrs: row.attrs,
+        record_class: row.record_class,
         occurred_at: row.occurred_at,
         ingested_at: row.ingested_at,
       }),

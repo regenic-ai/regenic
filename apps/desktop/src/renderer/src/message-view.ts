@@ -1,6 +1,6 @@
 import { t } from "../../shared/i18n.ts";
 import { plainMessageText } from "./copy-message.ts";
-import type { InboxViewItem, MessageDirection, MessageKind } from "./types";
+import type { InboxAttachment, InboxViewItem, MessageDirection, MessageKind } from "./types";
 import type { InboxThread } from "./inbox";
 
 export type MessageRole = MessageKind;
@@ -231,6 +231,7 @@ export function workNextStepCopy(thread: {
     head_event_id?: string;
     updated_at?: string;
     can_write_back?: boolean;
+    output_state?: "unresolved";
     delivery?: { status?: string; write_back?: string; last_error?: string };
   };
   record_class?: string;
@@ -267,6 +268,9 @@ export function workNextStepCopy(thread: {
   }
   if (delivery?.status === "queued") {
     return t("work.hint.queued");
+  }
+  if (status === "running" && thread.work.output_state === "unresolved") {
+    return t("work.hint.outputUnresolved");
   }
   switch (status) {
     case "open":
@@ -653,7 +657,7 @@ function firstUserLine(thread: InboxThread): string {
 function lastVisibleMessage(thread: InboxThread): InboxViewItem | undefined {
   for (let index = thread.messages.length - 1; index >= 0; index -= 1) {
     const item = thread.messages[index];
-    if (item.activity !== "working") {
+    if (item.activity !== "working" && item.record_class !== "activity") {
       return item;
     }
   }
@@ -661,7 +665,9 @@ function lastVisibleMessage(thread: InboxThread): InboxViewItem | undefined {
 }
 
 export function threadFace(thread: InboxThread): InboxViewItem | undefined {
-  const visible = thread.messages.filter((item) => item.activity !== "working");
+  const visible = thread.messages.filter(
+    (item) => item.activity !== "working" && item.record_class !== "activity",
+  );
   const pool = visible.length > 0 ? visible : thread.messages;
   const user = pool.find((item) => messageRole(item) === "user");
   const human = user ?? pool.find((item) => messageRole(item) !== "system");
@@ -686,9 +692,76 @@ export function readingMessages(
   return coalesceReading(source.filter(isReadable));
 }
 
+export function activityFactLabel(item: {
+  body_text?: string;
+  native_type?: string;
+}): string {
+  const text = item.body_text?.replace(/\s+/g, " ").trim();
+  const native = item.native_type?.trim();
+  if (native && text && native !== text) {
+    return `${native} · ${text}`;
+  }
+  if (text && text.length > 0) {
+    return text;
+  }
+  return native && native.length > 0 ? native : "activity";
+}
+
+export function isQuestionCard(item: { purpose?: string }): boolean {
+  return item.purpose === "question";
+}
+
+export function activityFactDetail(item: {
+  body_text?: string;
+  event?: { attrs?: { payload?: unknown } };
+}): string | undefined {
+  const payload = item.event?.attrs?.payload;
+  if (payload === undefined || payload === null) {
+    return undefined;
+  }
+  let encoded: string;
+  try {
+    encoded = typeof payload === "string" ? payload : JSON.stringify(payload);
+  } catch {
+    return undefined;
+  }
+  if (!encoded || encoded === "{}" || encoded === activityFactLabel(item)) {
+    return undefined;
+  }
+  return encoded.length > 400 ? `${encoded.slice(0, 400)}…` : encoded;
+}
+
+/**
+ * The attachment that holds the rest of a truncated source object.
+ * A payload that already fits does not point at a second copy.
+ */
+export function activitySourceFile(item: {
+  event?: { attrs?: { payload?: unknown } };
+  attachments?: InboxAttachment[];
+}): InboxAttachment | undefined {
+  const payload = item.event?.attrs?.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return undefined;
+  }
+  const marker = payload as { retained?: unknown; reason?: unknown; content_part?: unknown };
+  if (marker.retained !== false || marker.reason !== "truncated" || marker.content_part !== "source.json") {
+    return undefined;
+  }
+  return (item.attachments ?? []).find((file) =>
+    file.filename === "source.json"
+    && typeof file.part_index === "number"
+    && Number.isInteger(file.part_index)
+    && file.part_index >= 0
+    && (Boolean(file.content_hash) || Boolean(file.data_base64) || (file.byte_size !== undefined && file.byte_size > 0))
+  );
+}
+
 function isReadable(item: InboxViewItem): boolean {
   if (item.activity === "working") {
     return false;
+  }
+  if (item.record_class === "activity") {
+    return activityFactLabel(item) !== "activity" || Boolean(activityFactDetail(item));
   }
   const text = item.body_text?.trim() ?? "";
   return text.length > 0 || (item.attachments?.length ?? 0) > 0;
@@ -768,7 +841,13 @@ function appendReading(
   const merged = previous.length > 0 ? previous.slice() : [];
   for (const item of added) {
     const last = merged[merged.length - 1];
-    if (last && sameSpeaker(last, item) && sameUtterance(last, item)) {
+    if (
+      last &&
+      last.record_class !== "activity" &&
+      item.record_class !== "activity" &&
+      sameSpeaker(last, item) &&
+      sameUtterance(last, item)
+    ) {
       continue;
     }
     merged.push(item);

@@ -3,6 +3,7 @@ import {
   deliveryNeedsAttention,
   recipeSweepPolicy,
   recipeSweepWaits,
+  applyHeldSource,
   workFaceOf,
   type AttentionClass,
   type RecordClass,
@@ -41,6 +42,8 @@ export function workInboxFaces(input: {
   recipes: Recipe[];
   deliveries: WorkDelivery[];
   extraPrompts?: ReadonlyMap<string, ThreadPrompt[]>;
+  /** Newest source item body, keyed by run id. */
+  sources?: ReadonlyMap<string, Record<string, unknown>>;
   /** Keys are `recipeId` + NUL + `threadId`. */
   stops?: ReadonlySet<string>;
 }): Map<string, WorkInboxFace> {
@@ -72,7 +75,11 @@ export function workInboxFaces(input: {
     const deliveries = deliveriesByItem.get(item.id) ?? [];
     const delivery = deliveries.find((row) => row.run_id
       ? row.run_id === item.current_run_id : run?.write_back_required === undefined);
-    const work = workFaceOf(item, recipe, run, delivery);
+    const work = applyHeldSource(
+      workFaceOf(item, recipe, run, delivery),
+      run ? input.sources?.get(run.id) : undefined,
+      item.status,
+    );
     const persistedPrompts = run && (run.status === "running" || run.status === "waiting_human")
       ? run.prompts ?? []
       : [];
@@ -151,6 +158,7 @@ export function attentionForWork(
 ): AttentionClass {
   if (
     extraPrompts > 0 ||
+    work.output_state === "unresolved" ||
     work.status === "waiting_human" ||
     work.needs_operator === true ||
     work.status === "failed" ||

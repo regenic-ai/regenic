@@ -142,8 +142,9 @@ function canonicalPrompt(prompt: ThreadPrompt): unknown {
     title: prompt.title ?? null,
     detail: prompt.detail ?? null,
     questions: prompt.questions.map((question) => ({
-      id: question.id,
+      id: question.id ?? null,
       prompt: question.prompt,
+      read_only: question.read_only === true,
       options: question.options?.map((option) => ({
         label: option.label,
         description: option.description ?? null,

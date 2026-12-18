@@ -90,6 +90,17 @@ describe("arrangeMessage", () => {
     assert.deepEqual(decision.reason_codes, ["thread_status"]);
   });
 
+  it("keeps an activity fact out of current work and out of chat", () => {
+    const decision = arrangeMessage({
+      event: event({ source: "dsh" }),
+      type: "activity",
+      kind: "system",
+      text: "bash",
+    });
+    assert.equal(decision.disposition, "outside_current_work");
+    assert.deepEqual(decision.reason_codes, ["activity"]);
+  });
+
   it("keeps a short assistant reply out of current work", () => {
     const decision = arrangeMessage({
       event: event({ source: "dsh" }),

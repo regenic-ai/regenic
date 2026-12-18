@@ -67,6 +67,11 @@ import { PersonalWorkSupervise } from "./personal-work-supervise";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { shouldDeferWorkForThread } from "./personal-sync-phase";
 import { isSystemRecipeId } from "./personal-system-work";
+import {
+  mergeRunCheckpoint,
+  promptRequestIdOf,
+  withPromptRequestId,
+} from "./personal-work-reap";
 
 /** Failed retries are a second pass so open work is not stuck behind them. */
 const FAILED_RETRY_PAGE = 20;
@@ -1193,7 +1198,7 @@ export class PersonalWorkDispatch {
               }
             : undefined,
         },
-        this.startContext(run, this.channel.contextFor(executor)),
+        this.startContext(run, executor, this.channel.contextFor(executor)),
       );
     } catch (error) {
       const saved = await authority.getWorkRun(item.org_id, run.id);
@@ -1270,11 +1275,12 @@ export class PersonalWorkDispatch {
     }
     const latestStartItem = await authority.getWorkItem(item.org_id, item.id);
     if (!latestStartItem) throw new Error(`Claimed work item disappeared: ${item.id}`);
+    const checkpoint = mergeRunCheckpoint(saved.checkpoint, handle.checkpoint);
     const acknowledged = await this.checkpointStart({
       expected_item: latestStartItem, expected_run: saved, kind: "submitted",
       external_run_id: handle.external_run_id,
       agent_thread_id: handle.agent_thread_id, result: handle.result,
-      ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
+      ...(checkpoint ? { checkpoint } : {}),
       now: new Date().toISOString(),
     });
     await this.supervise.applyHandle(acknowledged.item, recipe, acknowledged.run, handle);
@@ -1289,7 +1295,7 @@ export class PersonalWorkDispatch {
     return finishedStart;
   }
 
-  private startContext(run: WorkRun, ctx: ExecutorContext): ExecutorContext {
+  private startContext(run: WorkRun, executor: TaskExecutor, ctx: ExecutorContext): ExecutorContext {
     const authority = this.runtime.requireHost().get("authority");
     const current = async (): Promise<{ expected_run: WorkRun; expected_item: WorkItem }> => {
       const [saved, item] = await Promise.all([
@@ -1321,12 +1327,33 @@ export class PersonalWorkDispatch {
       },
       writeStdin: async (thread, text) => {
         const expected = await current();
-        await ctx.writeStdin(thread, text);
         const sysoutId = `${thread.source}:${thread.target}`;
+        const requestId = executor.capabilities().output_proven === false
+          ? promptRequestIdOf(expected.expected_run.checkpoint) ?? randomUUID()
+          : undefined;
+        const bound = await this.checkpointStart({
+          expected_item: expected.expected_item,
+          expected_run: expected.expected_run,
+          kind: "bound",
+          external_run_id: expected.expected_run.external_run_id ?? sysoutId,
+          agent_thread_id: expected.expected_run.agent_thread_id ?? sysoutId,
+          ...(requestId
+            ? { checkpoint: withPromptRequestId(expected.expected_run.checkpoint, requestId) }
+            : {}),
+          now: new Date().toISOString(),
+        });
+        await ctx.writeStdin(
+          thread,
+          text,
+          requestId ? { idempotency_key: requestId } : undefined,
+        );
         await this.checkpointStart({
-          ...expected, kind: "submitted",
+          expected_item: bound.item,
+          expected_run: bound.run,
+          kind: "submitted",
           external_run_id: sysoutId,
-          agent_thread_id: sysoutId,
+          agent_thread_id: bound.run.agent_thread_id ?? sysoutId,
+          checkpoint: bound.run.checkpoint,
           now: new Date().toISOString(),
         });
       },

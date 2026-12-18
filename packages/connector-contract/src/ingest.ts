@@ -221,6 +221,7 @@ export const INGEST_RECORD_TYPES = [
   "thread_reply",
   "task",
   "thread_status",
+  "activity",
   "prompt",
 ] as const;
 
@@ -232,6 +233,7 @@ export function isIngestRecordType(value: unknown): value is IngestRecordType {
     value === "thread_reply" ||
     value === "task" ||
     value === "thread_status" ||
+    value === "activity" ||
     value === "prompt"
   );
 }

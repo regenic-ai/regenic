@@ -7,6 +7,8 @@ import {
   recipeFieldsFromFlow,
   sameRunAnswerBody,
   sameRunInputBody,
+  dropCitedEvidence,
+  evidenceIdsOf,
   unseenRunItems,
 } from "@regenic/domain";
 import type {
@@ -1227,7 +1229,18 @@ export async function commitWorkObservation(
       run: run ? toWorkRun(run) : null,
       delivery: delivery ? toWorkDelivery(delivery) : null,
     });
-    if (prepared.outcome !== "applied") return prepared;
+    if (prepared.outcome !== "applied") {
+      if (prepared.outcome === "ignored" && input.run_items?.length) {
+        const saved = await appendRunItems(db, {
+          org_id: orgId,
+          run_id: input.expected_run.id,
+          items: input.run_items,
+          now: input.now,
+        }, client);
+        return saved.length > 0 ? { ...prepared, saved_run_items: saved } : prepared;
+      }
+      return prepared;
+    }
     await putWorkRun(db, prepared.transition.run, client, false);
     if (prepared.delivery) await putWorkDelivery(db, prepared.delivery, client, true);
     if (prepared.transition.item.status !== input.expected_item.status) {
@@ -1253,7 +1266,17 @@ export async function commitWorkObservation(
         input.now,
       ], client);
     }
-    return { outcome: "applied", transition: prepared.transition };
+    const saved = input.run_items?.length
+      ? await appendRunItems(db, {
+        org_id: orgId,
+        run_id: prepared.transition.run.id,
+        items: input.run_items,
+        now: input.now,
+      }, client)
+      : [];
+    return saved.length > 0
+      ? { outcome: "applied", transition: prepared.transition, saved_run_items: saved }
+      : { outcome: "applied", transition: prepared.transition };
   });
 }
 
@@ -3184,6 +3207,32 @@ interface RunItemRow {
   created_at: unknown;
 }
 
+export async function listLatestSourceItems(
+  db: PgSql,
+  orgId: string,
+  runIds: readonly string[],
+): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+  const rows: Array<{ run_id: string; body: Record<string, unknown> }> = [];
+  for (const chunk of lookupChunks(runIds)) {
+    const marks = chunk.map((_, index) => `$${index + 2}`).join(", ");
+    const found = await db.query<RunItemRow>(`
+      SELECT * FROM run_items
+      WHERE org_id = $1 AND kind = 'source' AND run_id IN (${marks})
+        AND seq = (
+          SELECT MAX(seq) FROM run_items AS newer
+          WHERE newer.org_id = run_items.org_id
+            AND newer.run_id = run_items.run_id
+            AND newer.kind = run_items.kind
+        )
+    `, [orgId, ...chunk]);
+    for (const row of found) {
+      const item = toRunItem(row);
+      rows.push({ run_id: item.run_id, body: item.body });
+    }
+  }
+  return rows;
+}
+
 export async function listRunItems(
   db: PgSql,
   orgId: string,
@@ -3203,10 +3252,31 @@ export async function listRunItems(
 
 export async function appendRunItems(
   db: PgSql,
-  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+  input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+    preserveKinds?: readonly RunItemKind[];
+  },
+  client?: PoolClient,
 ): Promise<RunItem[]> {
   if (input.items.length === 0) return [];
-  return db.withTx(async (client) => {
+  if (client) return writeRunItems(db, input, client);
+  return db.withTx((tx) => writeRunItems(db, input, tx));
+}
+
+async function writeRunItems(
+  db: PgSql,
+  input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+    preserveKinds?: readonly RunItemKind[];
+  },
+  client: PoolClient,
+): Promise<RunItem[]> {
     const run = await db.queryOne<{ id: string }>(
       `SELECT id FROM work_runs WHERE org_id = $1 AND id = $2 FOR UPDATE`,
       [input.org_id, input.run_id],
@@ -3227,7 +3297,13 @@ export async function appendRunItems(
     for (const row of latestRows) {
       latest[row.kind] = asJson<Record<string, unknown>>(row.body_json);
     }
-    const fresh = unseenRunItems(latest, input.items);
+    const preserved = new Set(input.preserveKinds ?? []);
+    const fresh = dropCitedEvidence(
+      unseenRunItems(latest, input.items).filter((item) =>
+        !(preserved.has(item.kind) && latest[item.kind]),
+      ),
+      await citedEvidenceIds(db, input.org_id, input.run_id, input.items, client),
+    );
     if (fresh.length === 0) return [];
     const max = await db.queryOne<{ seq: number }>(
       `SELECT COALESCE(MAX(seq), 0) AS seq FROM run_items WHERE org_id = $1 AND run_id = $2`,
@@ -3251,7 +3327,30 @@ export async function appendRunItems(
       });
     }
     return saved;
-  });
+}
+
+async function citedEvidenceIds(
+  db: PgSql,
+  orgId: string,
+  runId: string,
+  planned: readonly { kind: string; body: Record<string, unknown> }[],
+  client: PoolClient,
+): Promise<Set<string>> {
+  const cited = new Set<string>();
+  if (!planned.some((item) => item.kind === "result" && evidenceIdsOf(item.body).length > 0)) {
+    return cited;
+  }
+  const rows = await db.query<{ body_json: unknown }>(
+    `SELECT body_json FROM run_items WHERE org_id = $1 AND run_id = $2 AND kind = 'result'`,
+    [orgId, runId],
+    client,
+  );
+  for (const row of rows) {
+    const body = asJson<Record<string, unknown> | null>(row.body_json);
+    if (!body || typeof body !== "object" || Array.isArray(body)) continue;
+    for (const id of evidenceIdsOf(body)) cited.add(id);
+  }
+  return cited;
 }
 
 function toRunItem(row: RunItemRow): RunItem {

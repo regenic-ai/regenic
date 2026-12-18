@@ -55,7 +55,7 @@ import type {
 } from "./run-input";
 import { sameRunInputBody } from "./run-input";
 import type { PlannedRunItem, RunItem, RunItemKind } from "./run-item";
-import { unseenRunItems } from "./run-item";
+import { dropCitedEvidence, evidenceIdsOf, unseenRunItems } from "./run-item";
 import {
   prepareWorkObservation,
   prepareCancellationJobObservation,
@@ -633,7 +633,18 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       run: run?.org_id === expectedItem.org_id ? run : null,
       delivery: delivery ?? null,
     });
-    if (prepared.outcome !== "applied") return prepared;
+    if (prepared.outcome !== "applied") {
+      if (prepared.outcome === "ignored" && input.run_items?.length) {
+        const saved = await this.appendRunItems({
+          org_id: expectedItem.org_id,
+          run_id: expectedRun.id,
+          items: input.run_items,
+          now: input.now,
+        });
+        return saved.length > 0 ? { ...prepared, saved_run_items: saved } : prepared;
+      }
+      return prepared;
+    }
     const nextRun = structuredClone(prepared.transition.run);
     const nextItem = { ...prepared.transition.item };
     const nextDelivery = prepared.delivery ? structuredClone(prepared.delivery) : undefined;
@@ -653,7 +664,17 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     this.items.set(nextItem.id, nextItem);
     if (nextDelivery) this.deliveries.set(nextDelivery.id, nextDelivery);
     this.observationEvents.push(...savedEvents);
-    return { outcome: "applied", transition: prepared.transition };
+    const saved = input.run_items?.length
+      ? await this.appendRunItems({
+        org_id: expectedItem.org_id,
+        run_id: nextRun.id,
+        items: input.run_items,
+        now: input.now,
+      })
+      : [];
+    return saved.length > 0
+      ? { outcome: "applied", transition: prepared.transition, saved_run_items: saved }
+      : { outcome: "applied", transition: prepared.transition };
   }
 
   async dismissWorkItem(input: WorkDismissal): Promise<WorkDismissalResult> {
@@ -1335,6 +1356,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]> {
     if (input.items.length === 0) return [];
     if (!this.runs.get(input.run_id) || this.runs.get(input.run_id)?.org_id !== input.org_id) return [];
@@ -1342,7 +1364,15 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     const current = this.runItems.get(key) ?? [];
     const latest: Partial<Record<RunItemKind, Record<string, unknown>>> = {};
     for (const item of current) latest[item.kind] = item.body;
-    const fresh = unseenRunItems(latest, input.items);
+    const preserved = new Set(input.preserveKinds ?? []);
+    const cited = new Set<string>();
+    for (const item of current) {
+      if (item.kind !== "result") continue;
+      for (const id of evidenceIdsOf(item.body)) cited.add(id);
+    }
+    const fresh = dropCitedEvidence(unseenRunItems(latest, input.items).filter((item) =>
+      !(preserved.has(item.kind) && latest[item.kind]),
+    ), cited);
     const saved = fresh.map((item, index) => ({
       org_id: input.org_id,
       run_id: input.run_id,
@@ -1358,6 +1388,23 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
   async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
     const rows = this.runItems.get(`${orgId}\0${runId}`) ?? [];
     return rows.filter((item) => item.seq > after).slice(0, limit).map((item) => structuredClone(item));
+  }
+
+  async listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+    const rows: Array<{ run_id: string; body: Record<string, unknown> }> = [];
+    for (const runId of new Set(runIds)) {
+      const items = this.runItems.get(`${orgId}\0${runId}`) ?? [];
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const item = items[index];
+        if (item?.kind !== "source") continue;
+        rows.push({ run_id: runId, body: structuredClone(item.body) });
+        break;
+      }
+    }
+    return rows;
   }
 
   async settleRunInput(input: SettleRunInput): Promise<RunInputRequest | null> {

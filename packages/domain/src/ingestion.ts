@@ -256,6 +256,8 @@ export interface EventRecord extends SourceIdentity {
   direction_tags?: string[];
   weight_hints?: WeightHints;
   attrs?: Record<string, JsonValue>;
+  /** Stored ingest class. `activity` is a fact, not a chat message. */
+  record_class?: string;
   occurred_at: string;
   ingested_at: string;
 }

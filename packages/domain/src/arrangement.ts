@@ -132,6 +132,12 @@ export function arrangeMessage(input: ArrangementInput): ArrangementDecision {
     return decision(input, "outside_current_work", ["thread_status"], 0.2, decidedAt);
   }
 
+  // Tool calls, plans, questions without a card, and unknown source types.
+  // Stored, but not a chat line and not a new task.
+  if (input.type === "activity") {
+    return decision(input, "outside_current_work", ["activity"], 0.2, decidedAt);
+  }
+
   if (input.type === "task") {
     return decision(input, "current_work", ["task"], 0.88, decidedAt);
   }

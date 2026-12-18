@@ -7,6 +7,8 @@ import {
   recipeFieldsFromFlow,
   sameRunAnswerBody,
   sameRunInputBody,
+  dropCitedEvidence,
+  evidenceIdsOf,
   unseenRunItems,
 } from "@regenic/domain";
 import type {
@@ -967,7 +969,18 @@ export async function commitWorkObservation(
       run: run ? toWorkRun(run) : null,
       delivery: delivery ? toWorkDelivery(delivery) : null,
     });
-    if (prepared.outcome !== "applied") return prepared;
+    if (prepared.outcome !== "applied") {
+      if (prepared.outcome === "ignored" && input.run_items?.length) {
+        const saved = appendRunItems(db, {
+          org_id: orgId,
+          run_id: input.expected_run.id,
+          items: input.run_items,
+          now: input.now,
+        });
+        return saved.length > 0 ? { ...prepared, saved_run_items: saved } : prepared;
+      }
+      return prepared;
+    }
     writeWorkRun(db, prepared.transition.run);
     if (prepared.delivery) writeWorkDelivery(db, prepared.delivery, true);
     if (prepared.transition.item.status !== input.expected_item.status) {
@@ -996,7 +1009,17 @@ export async function commitWorkObservation(
     if (input.expected_run.status !== "completed" && prepared.transition.run.status === "completed") {
       finishSuccessfulWorkWithinTransaction(db, orgId, input.expected_item.id, input.expected_run.id, input.now);
     }
-    return { outcome: "applied", transition: prepared.transition };
+    const saved = input.run_items?.length
+      ? appendRunItems(db, {
+        org_id: orgId,
+        run_id: prepared.transition.run.id,
+        items: input.run_items,
+        now: input.now,
+      })
+      : [];
+    return saved.length > 0
+      ? { outcome: "applied", transition: prepared.transition, saved_run_items: saved }
+      : { outcome: "applied", transition: prepared.transition };
   }).immediate();
 }
 
@@ -2713,6 +2736,31 @@ interface RunItemRow {
   created_at: string;
 }
 
+export function listLatestSourceItems(
+  db: Database.Database,
+  orgId: string,
+  runIds: readonly string[],
+): Array<{ run_id: string; body: Record<string, unknown> }> {
+  const rows: Array<{ run_id: string; body: Record<string, unknown> }> = [];
+  for (const chunk of lookupChunks(runIds)) {
+    const found = db.prepare(`
+      SELECT * FROM run_items
+      WHERE org_id = ? AND kind = 'source' AND run_id IN (${chunk.map(() => "?").join(", ")})
+        AND seq = (
+          SELECT MAX(seq) FROM run_items AS newer
+          WHERE newer.org_id = run_items.org_id
+            AND newer.run_id = run_items.run_id
+            AND newer.kind = run_items.kind
+        )
+    `).all(orgId, ...chunk) as RunItemRow[];
+    for (const row of found) {
+      const item = toRunItem(row);
+      rows.push({ run_id: item.run_id, body: item.body });
+    }
+  }
+  return rows;
+}
+
 export function listRunItems(
   db: Database.Database,
   orgId: string,
@@ -2731,7 +2779,13 @@ export function listRunItems(
 
 export function appendRunItems(
   db: Database.Database,
-  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+  input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+    preserveKinds?: readonly RunItemKind[];
+  },
 ): RunItem[] {
   if (input.items.length === 0) return [];
   return db.transaction(() => {
@@ -2753,7 +2807,13 @@ export function appendRunItems(
     for (const row of latestRows) {
       latest[row.kind] = JSON.parse(row.body_json) as Record<string, unknown>;
     }
-    const fresh = unseenRunItems(latest, input.items);
+    const preserved = new Set(input.preserveKinds ?? []);
+    const fresh = dropCitedEvidence(
+      unseenRunItems(latest, input.items).filter((item) =>
+        !(preserved.has(item.kind) && latest[item.kind]),
+      ),
+      citedEvidenceIds(db, input.org_id, input.run_id, input.items),
+    );
     if (fresh.length === 0) return [];
     const max = db.prepare(
       `SELECT COALESCE(MAX(seq), 0) AS seq FROM run_items WHERE org_id = ? AND run_id = ?`,
@@ -2777,6 +2837,30 @@ export function appendRunItems(
     });
     return saved;
   })();
+}
+
+function citedEvidenceIds(
+  db: Database.Database,
+  orgId: string,
+  runId: string,
+  planned: readonly { kind: string; body: Record<string, unknown> }[],
+): Set<string> {
+  const cited = new Set<string>();
+  if (!planned.some((item) => item.kind === "result" && evidenceIdsOf(item.body).length > 0)) {
+    return cited;
+  }
+  const rows = db.prepare(
+    `SELECT body_json FROM run_items WHERE org_id = ? AND run_id = ? AND kind = 'result'`,
+  ).all(orgId, runId) as Array<{ body_json: string }>;
+  for (const row of rows) {
+    try {
+      const body = JSON.parse(row.body_json) as Record<string, unknown>;
+      for (const id of evidenceIdsOf(body)) cited.add(id);
+    } catch {
+      continue;
+    }
+  }
+  return cited;
 }
 
 function toRunItem(row: RunItemRow): RunItem {

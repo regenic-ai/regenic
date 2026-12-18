@@ -8,11 +8,17 @@ export interface PromptOption {
 }
 
 export interface PromptQuestion {
-  id: string;
+  /**
+   * Reply id from the host. Absent when the host did not give a unique one.
+   * Position is not an id, and a repeated id is not a reply address.
+   */
+  id?: string;
   prompt: string;
   options?: PromptOption[];
   multi_select?: boolean;
   allow_custom?: boolean;
+  /** Shown, not submitted. A missing or repeated host id stays on the question. */
+  read_only?: boolean;
 }
 
 export interface ThreadPrompt {

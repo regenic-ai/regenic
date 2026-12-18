@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { InboxThread } from "../src/renderer/src/inbox.ts";
 import {
+  activityFactDetail,
+  activityFactLabel,
+  activitySourceFile,
+  isQuestionCard,
   readingMessages,
+  threadFace,
   receiptCopy,
   heldWhileWorkingCount,
   threadActivityCopy,
@@ -178,6 +183,87 @@ describe("reading messages", () => {
     });
     const reading = readingMessages(thread([outbound, working]));
     assert.deepEqual(reading.map((entry) => entry.event.id), ["out-1"]);
+  });
+
+  it("shows a tool fact without using it as the conversation face", () => {
+    const outbound = item({
+      id: "out-1",
+      external_id: "session-1:out:rpc",
+      text: "Continue",
+    });
+    const tool = {
+      ...item({
+        id: "tool-1",
+        external_id: "session-1:4",
+        text: "bash",
+        kind: "system",
+        direction: "inbound",
+      }),
+      record_class: "activity" as const,
+      event: {
+        id: "tool-1",
+        org_id: "org",
+        source: "dsh",
+        external_id: "session-1:4",
+        operation: "create",
+        occurred_at: "2026-08-23T12:00:00.000Z",
+        ingested_at: "2026-08-23T12:00:00.000Z",
+        attrs: { payload: { name: "bash", arguments: "ls" } },
+      },
+    };
+    const again = {
+      ...tool,
+      event: { ...tool.event, id: "tool-2", external_id: "session-1:5" },
+    };
+    const reading = readingMessages(thread([outbound, tool, again]));
+    assert.deepEqual(reading.map((entry) => entry.event.id), ["out-1", "tool-1", "tool-2"]);
+    assert.equal(threadFace(thread([outbound, tool]))?.event.id, "out-1");
+    assert.equal(activityFactLabel(tool), "bash");
+    assert.equal(activityFactLabel({ ...tool, native_type: "tool/call" }), "tool/call · bash");
+    assert.match(activityFactDetail(tool) ?? "", /"arguments":"ls"/);
+    assert.equal(activitySourceFile(tool), undefined);
+    const stored = {
+      ...tool,
+      attachments: [{
+        filename: "source.json",
+        media_type: "application/json",
+        part_index: 2,
+        byte_size: 9000,
+        content_hash: "abc",
+      }],
+      event: {
+        ...tool.event,
+        attrs: {
+          payload: {
+            retained: false,
+            reason: "truncated",
+            bytes: 9000,
+            preview: "{\"name\":\"bash\"",
+            content_part: "source.json",
+          },
+        },
+      },
+    };
+    assert.equal(activitySourceFile(stored)?.part_index, 2);
+    assert.equal(activitySourceFile({ ...stored, attachments: [] }), undefined);
+    assert.match(activityFactDetail(stored) ?? "", /truncated/);
+    const question = {
+      ...item({
+        id: "q-1",
+        external_id: "session-1:6",
+        text: "Which file?",
+        kind: "assistant",
+        direction: "inbound",
+      }),
+      purpose: "question" as const,
+    };
+    assert.deepEqual(
+      readingMessages(thread([question])).map((entry) => entry.event.id),
+      ["q-1"],
+    );
+    assert.equal(isQuestionCard(question), true);
+    assert.equal(isQuestionCard(outbound), false);
+    assert.equal(threadFace(thread([outbound, question]))?.event.id, "out-1");
   });
 
   it("does not treat a heads-only row with no body as readable", () => {
@@ -672,6 +758,14 @@ describe("thread activity", () => {
     assert.match(
       workNextStepCopy({ work: { status: "running" } }) ?? "",
       /chat reply is not the same as finishing/i,
+    );
+    assert.match(
+      workNextStepCopy({ work: { status: "running", output_state: "unresolved" } }) ?? "",
+      /no proven result/i,
+    );
+    assert.match(
+      workNextStepCopy({ work: { status: "running", output_state: "unresolved" } }) ?? "",
+      /not started again/i,
     );
     assert.match(
       workNextStepCopy({ work: { status: "skipped" } }) ?? "",
