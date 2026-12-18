@@ -52,6 +52,11 @@ export interface InboxTurnScan {
   identitySeen?: boolean;
   /** The stored prompt's own turn/end was in the rows. */
   boundEnded?: boolean;
+  /**
+   * The turn ended, but later assistant text is not a verified result.
+   * A partial page can also set this so an unfinished queue is not projected.
+   */
+  boundUnresolved?: boolean;
   boundOk?: boolean;
   boundReason?: string;
   boundSummary?: string;
@@ -88,6 +93,7 @@ export function scanInboxTurns(
     ...(bound
       ? {
           boundEnded: bound.ended,
+          ...(bound.unresolved ? { boundUnresolved: true } : {}),
           boundOk: bound.ok,
           boundReason: bound.reason,
           boundSummary: bound.summary,
@@ -98,6 +104,8 @@ export function scanInboxTurns(
 
 export interface BoundPrompt {
   ended: boolean;
+  /** Assistant text arrived after turn/end. It is not attributed. */
+  unresolved?: boolean;
   ok?: boolean;
   reason?: string;
   summary?: string;
@@ -138,6 +146,7 @@ export function resolveBoundPrompt(rows: readonly InboxTurnRow[], requestId: str
     else pending.push(row.requestId);
   });
   if (matches !== 1 || !match) return { ended: false };
+  if (assistantAfterTurn(chronological, match.endAt)) return { ended: false, unresolved: true };
   const texts: string[] = [];
   for (let index = match.startAt + 1; index < match.endAt; index += 1) {
     const row = chronological[index];
@@ -154,37 +163,55 @@ export function resolveBoundPrompt(rows: readonly InboxTurnRow[], requestId: str
 }
 
 /**
- * Older pages cannot change the binding once the candidate turn's start is in
- * this window. A request after a closed turn stays queued; its next start is
- * newer than this window.
+ * Older pages cannot change the binding only after the queue in front of the
+ * owning turn is closed by an earlier turn/end. A start that is the oldest
+ * row in this window may still have a queued request on the previous page.
  */
 export function boundPromptLocated(rows: readonly InboxTurnRow[], requestId: string): boolean {
   let openIndex: number | undefined;
-  let sawBoundary = false;
-  let queued = false;
+  let priorEnd = false;
+  let queueClosed = false;
+  let sawInside = false;
+  let queuedAfterEnd = false;
   for (const row of [...rows].reverse()) {
     if (row.synthetic) continue;
     if (row.status && row.turn?.state === "open" && row.turnIndex !== undefined) {
-      if (queued) return true;
+      queueClosed = priorEnd;
+      priorEnd = false;
+      if (queuedAfterEnd && queueClosed) return true;
       openIndex = row.turnIndex;
-      sawBoundary = true;
       continue;
     }
-    if (
-      row.status &&
-      row.turn?.state === "ended" &&
-      row.turnIndex !== undefined &&
-      row.turnIndex === openIndex
-    ) {
-      openIndex = undefined;
-      sawBoundary = true;
+    if (row.status && row.turn?.state === "ended" && row.turnIndex !== undefined) {
+      if (openIndex === row.turnIndex) {
+        if (sawInside && queueClosed) return true;
+        openIndex = undefined;
+        sawInside = false;
+        queueClosed = false;
+      }
+      if (openIndex === undefined) priorEnd = true;
       continue;
     }
     if (row.requestId !== requestId) continue;
-    if (openIndex !== undefined) return true;
-    queued = true;
+    if (openIndex !== undefined) {
+      sawInside = true;
+      if (queueClosed) return true;
+      continue;
+    }
+    if (priorEnd) queuedAfterEnd = true;
   }
-  return queued && sawBoundary;
+  return (sawInside && queueClosed) || queuedAfterEnd;
+}
+
+/** Assistant text after turn/end, before the next native start, is not a watermark. */
+function assistantAfterTurn(rows: readonly InboxTurnRow[], endAt: number): boolean {
+  for (let index = endAt + 1; index < rows.length; index += 1) {
+    const row = rows[index];
+    if (!row || row.synthetic) continue;
+    if (row.status && row.turn?.state === "open" && row.turnIndex !== undefined) return false;
+    if (!row.status && row.assistant === true && row.text?.trim()) return true;
+  }
+  return false;
 }
 
 const PROMPT_REQUEST_ID = "prompt_request_id";
@@ -314,6 +341,15 @@ export function observationForBoundPrompt(
   handle: ExecutorRunHandle,
   scan: InboxTurnScan,
 ): ExecutorRunHandle {
+  if (scan.boundUnresolved === true && handle.status !== "waiting_human") {
+    return {
+      external_run_id: handle.external_run_id,
+      agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
+      status: "running",
+      ...(handle.prompts ? { prompts: handle.prompts } : {}),
+      ...(handle.prompt_updates ? { prompt_updates: handle.prompt_updates } : {}),
+    };
+  }
   const bound = answerFromBoundTurn(run, scan);
   if (bound) return bound;
   if (handle.status !== "completed" && handle.status !== "failed") return handle;

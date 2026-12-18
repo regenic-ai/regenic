@@ -757,6 +757,96 @@ describe("work observation transaction boundaries", () => {
     assert.equal(f.writes.length, 0);
     assert.deepEqual(f.updated, []);
   });
+
+  it("stores the bound empty turn, not the old terminal result", async () => {
+    const { scanInboxTurns } = require("../dist/personal-work-reap");
+    const authority = new MemoryWorkStore();
+    const recipe = {
+      id: "recipe-bound",
+      org_id: ORG,
+      name: "Bound",
+      match: { record_class: "task" },
+      trigger: { kind: "push" },
+      executor_type: "dsh",
+      executor_config: {},
+      can_write_back: false,
+      include_context: false,
+      enabled: true,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialItem = {
+      id: "work-bound",
+      org_id: ORG,
+      thread_id: "source:bound",
+      unit_key: "bound-unit",
+      record_class: "task",
+      thread_facet: "ticket",
+      status: "open",
+      recipe_id: recipe.id,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialRun = {
+      id: "run-bound",
+      org_id: ORG,
+      work_item_id: initialItem.id,
+      recipe_id: recipe.id,
+      executor_type: "dsh",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      status: "running",
+      start_state: "pending",
+      write_back_required: false,
+      trigger_kind: "push",
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    await authority.putRecipe(recipe);
+    const created = await createTestWorkItem(authority, initialItem, recipe);
+    assert.equal(await authority.claimWorkRunStart({ run: initialRun, expected_item: created }), true);
+    const item = await authority.getWorkItem(ORG, initialItem.id);
+    const claimed = await authority.getWorkRun(ORG, initialRun.id);
+    const submitted = await authority.checkpointWorkRunStart({
+      expected_item: item,
+      expected_run: claimed,
+      kind: "submitted",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      checkpoint: { prompt_request_id: "prompt-a" },
+      now: NOW,
+    });
+    assert.equal(submitted.outcome, "applied");
+    const rows = [
+      { status: true, turnIndex: 1, turn: { state: "ended", index: 1, ok: true, reason: "completed" } },
+      { status: false, requestId: "prompt-a", text: "继续" },
+      { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
+    ];
+    const runtime = {
+      requireHost: () => ({ get: (name) => {
+        assert.equal(name, "authority");
+        return authority;
+      } }),
+    };
+    const supervisor = new PersonalWorkSupervise(runtime, {
+      inspectSysout: async () => ({
+        transcript: null,
+        scan: scanInboxTurns(rows, { promptRequestId: "prompt-a" }),
+      }),
+    });
+    await supervisor.applyHandle(submitted.item, recipe, submitted.run, {
+      status: "completed",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      result: { summary: "旧回答" },
+    });
+    const stored = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(stored.status, "completed");
+    assert.equal(stored.result.summary, "");
+    const items = await authority.listRunItems(ORG, initialRun.id, 0, 20);
+    assert.equal(items.some((item) => item.body.summary === "旧回答"), false);
+    assert.equal(items.find((item) => item.kind === "source")?.body.thread_id, "dsh:sess");
+  });
 });
 
 describe("finished agent thread selection", () => {

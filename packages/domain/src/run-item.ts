@@ -6,7 +6,7 @@ import type {
 } from "@regenic/connector-contract";
 
 /** What an executor reported. Not a channel message and not a chat bubble. */
-export const RUN_ITEM_KINDS = ["transcript", "prompt", "result"] as const;
+export const RUN_ITEM_KINDS = ["transcript", "prompt", "result", "source"] as const;
 
 export type RunItemKind = (typeof RUN_ITEM_KINDS)[number];
 

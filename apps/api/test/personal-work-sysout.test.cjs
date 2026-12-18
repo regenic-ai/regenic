@@ -17,7 +17,7 @@ function minute(index) {
   return new Date(Date.UTC(2026, 9, 20, 0, index)).toISOString();
 }
 
-function surface(turn, activity, kind = "system") {
+function surface(turn, activity, kind = "system", requestId) {
   return {
     role: "metadata",
     media_type: "application/vnd.regenic.surface+json",
@@ -27,6 +27,7 @@ function surface(turn, activity, kind = "system") {
       direction: "inbound",
       ...(activity ? { activity } : {}),
       ...(turn ? { turn } : {}),
+      ...(requestId ? { request_id: requestId } : {}),
     }),
   };
 }
@@ -191,5 +192,82 @@ describe("sysout reap reads", () => {
     assert.equal(inspected.scan.endedSummary, say);
     assert.equal(inspected.transcript?.activity, "working");
     assert.equal(inspected.transcript?.text, undefined);
+  });
+
+  it("does not give a shared answer to the prompt on the newest page", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-sysout-page-"));
+    const authority = new SqliteAuthorityStore(join(root, "authority.db"));
+    const blobs = new FsBlobStore(join(root, "blobs"));
+    t.after(async () => {
+      authority.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    const records = [
+      record(0, {
+        type: "thread_status",
+        content: [
+          { role: "body", media_type: "text/plain", text: "" },
+          surface({ state: "ended", index: 1, ok: true, reason: "completed" }),
+        ],
+      }),
+      record(1, {
+        content: [
+          { role: "body", media_type: "text/plain", text: "A" },
+          surface(undefined, undefined, "user", "prompt-a"),
+        ],
+      }),
+    ];
+    for (let index = 2; index < 198; index += 1) records.push(record(index));
+    records.push(record(198, {
+      type: "thread_status",
+      content: [
+        { role: "body", media_type: "text/plain", text: "" },
+        surface({ state: "open", index: 2 }),
+      ],
+    }));
+    records.push(record(199, {
+      content: [
+        { role: "body", media_type: "text/plain", text: "B" },
+        surface(undefined, undefined, "user", "prompt-b"),
+      ],
+    }));
+    records.push(record(200, {
+      actor: { id: "assistant" },
+      content: [
+        { role: "body", media_type: "text/plain", text: "共同回答" },
+        surface(undefined, undefined, "assistant"),
+      ],
+    }));
+    records.push(record(201, {
+      type: "thread_status",
+      content: [
+        { role: "body", media_type: "text/plain", text: "" },
+        surface({ state: "ended", index: 2, ok: true, reason: "completed" }),
+      ],
+    }));
+    await new IngestionService(blobs, authority).ingest({
+      schema_version: INGEST_SCHEMA_VERSION,
+      connector_id: "dsh-session",
+      org_id: ORG,
+      delivery_id: "delivery-page-split",
+      received_at: minute(201),
+      records,
+    });
+    const head = await authority.listInbox(ORG, {
+      thread_ids: ["dsh:session-a"],
+      siblings: true,
+      limit: 1,
+    });
+    const runtime = {
+      orgId: () => ORG,
+      requireHost: () => ({ get: (name) => ({ authority, blobs })[name] }),
+    };
+    const channel = new PersonalWorkChannel(runtime, {});
+    const threadId = head[0].event.thread_id;
+    const boundB = await channel.inspectSysout(threadId, { promptRequestId: "prompt-b" });
+    assert.equal(boundB.scan.boundEnded, false);
+    assert.equal(boundB.scan.boundSummary, undefined);
+    const boundA = await channel.inspectSysout(threadId, { promptRequestId: "prompt-a" });
+    assert.equal(boundA.scan.boundEnded, false);
   });
 });

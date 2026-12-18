@@ -803,8 +803,8 @@ export class PersonalWorkChannel {
   }
 
   /**
-   * Walk until the stored prompt sits inside a native turn, or the page cap ends.
-   * An older session end is not this prompt.
+   * Walk until the prompt's turn and the queue in front of it are both loaded,
+   * or the page cap ends. A partial window is not projected as an answer.
    */
   private async inspectBoundPrompt(
     threadId: string,
@@ -814,9 +814,13 @@ export class PersonalWorkChannel {
     const rows: InboxTurnRow[] = [];
     let live: InboxItem | undefined;
     let visible: InboxItem | undefined;
+    let stable = false;
     for (let page = 0; page < SYSOUT_SCAN_PAGES; page += 1) {
       const items = await this.listSysoutPage(threadId, cursor);
-      if (items.length === 0) break;
+      if (items.length === 0) {
+        stable = true;
+        break;
+      }
       const newest = newestLiveRows(items);
       const bodies = await this.bodiesFor(newest);
       for (const row of newest) {
@@ -824,23 +828,27 @@ export class PersonalWorkChannel {
         if (!visible && !isThreadStatus(row)) visible = row;
         rows.push(scanFromBody(isThreadStatus(row), bodyOf(row, bodies)));
       }
-      if (
-        scanInboxTurns(rows, { promptRequestId: requestId }).boundEnded === true
-        || boundPromptLocated(rows, requestId)
-      ) {
+      const exhausted = items.length < INBOX_PAGE_MAX;
+      if (boundPromptLocated(rows, requestId) || exhausted) {
+        stable = true;
         break;
       }
-      if (items.length < INBOX_PAGE_MAX) break;
       cursor = olderThan(items);
-      if (!cursor) break;
+      if (!cursor) {
+        stable = true;
+        break;
+      }
     }
     const bodies = await this.bodiesFor([live, visible]);
     const liveBody = live ? bodyOf(live, bodies) : undefined;
+    const scan = scanInboxTurns(rows, { promptRequestId: requestId });
     return {
       transcript: live
         ? transcriptFromBodies(liveBody ?? {}, visible ? bodyOf(visible, bodies) : undefined)
         : null,
-      scan: scanInboxTurns(rows, { promptRequestId: requestId }),
+      scan: stable
+        ? scan
+        : { ...scan, boundEnded: false, boundSummary: undefined, boundUnresolved: true },
     };
   }
 }

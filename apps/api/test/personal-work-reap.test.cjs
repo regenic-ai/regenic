@@ -5,6 +5,7 @@ const {
   answerFromInboxEnd,
   handleFromInboxEnd,
   isStaleWork,
+  boundPromptLocated,
   mergeRunCheckpoint,
   observationForBoundPrompt,
   promptRequestIdOf,
@@ -163,7 +164,10 @@ describe("work reap helpers", () => {
       { status: false, requestId: "prompt-a", text: "这个" },
       { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
     ];
-    assert.equal(resolveBoundPrompt(late, "prompt-a").summary, "轮内回答");
+    const lateBound = resolveBoundPrompt(late, "prompt-a");
+    assert.equal(lateBound.ended, false);
+    assert.equal(lateBound.unresolved, true);
+    assert.equal(lateBound.summary, undefined);
   });
 
   it("records an empty bound turn without borrowing another line", () => {
@@ -227,6 +231,50 @@ describe("work reap helpers", () => {
     const next = observationForBoundPrompt(
       { id: "run-1", external_run_id: "dsh:sess", agent_thread_id: "dsh:sess" },
       handle,
+      scan,
+    );
+    assert.equal(next.status, "running");
+    assert.equal(next.result, undefined);
+  });
+
+  it("does not treat a page that starts at turn/start as the whole queue", () => {
+    const partial = [
+      { status: true, turnIndex: 2, turn: { state: "ended", index: 2, ok: true, reason: "completed" } },
+      { status: false, assistant: true, text: "共同回答" },
+      { status: false, requestId: "prompt-b", text: "B" },
+      { status: true, turnIndex: 2, turn: { state: "open", index: 2 } },
+    ];
+    assert.equal(boundPromptLocated(partial, "prompt-b"), false);
+    assert.equal(resolveBoundPrompt(partial, "prompt-b").ended, true);
+    const full = [
+      ...partial,
+      { status: false, requestId: "prompt-a", text: "A" },
+      { status: true, turnIndex: 1, turn: { state: "ended", index: 1, ok: true, reason: "completed" } },
+    ];
+    assert.equal(boundPromptLocated(full, "prompt-b"), true);
+    assert.equal(resolveBoundPrompt(full, "prompt-b").ended, false);
+    assert.equal(resolveBoundPrompt(full, "prompt-a").ended, false);
+  });
+
+  it("leaves a late answer unresolved instead of sealing the earlier text", () => {
+    const rows = [
+      { status: false, assistant: true, text: "结束后的回答" },
+      { status: true, turnIndex: 1, turn: { state: "ended", index: 1, ok: true, reason: "completed" } },
+      { status: false, assistant: true, text: "轮内回答" },
+      { status: false, requestId: "prompt-a", text: "这个" },
+      { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
+    ];
+    const scan = scanInboxTurns(rows, { promptRequestId: "prompt-a" });
+    assert.equal(scan.boundEnded, false);
+    assert.equal(scan.boundUnresolved, true);
+    const next = observationForBoundPrompt(
+      { id: "run-1", external_run_id: "dsh:sess", agent_thread_id: "dsh:sess" },
+      {
+        external_run_id: "dsh:sess",
+        agent_thread_id: "dsh:sess",
+        status: "completed",
+        result: { summary: "旧回答" },
+      },
       scan,
     );
     assert.equal(next.status, "running");

@@ -446,7 +446,7 @@ export class PersonalWorkSupervise {
         409,
       );
     }
-    if (await this.recordRunItems(run, handle, now)) {
+    if (await this.recordRunItems(run, observed, now)) {
       this.runUpdated?.(run.id);
     }
     const { transition } = result;
@@ -476,6 +476,10 @@ export class PersonalWorkSupervise {
 
   private async recordRunItems(run: WorkRun, handle: ExecutorRunHandle, now: string): Promise<boolean> {
     const items = runItemsFromHandle(handle);
+    const thread = handle.agent_thread_id ?? run.agent_thread_id;
+    if (thread?.startsWith("dsh:") && promptRequestIdOf(run.checkpoint)) {
+      items.push({ kind: "source", body: { thread_id: thread } });
+    }
     if (items.length === 0) return false;
     const saved = await this.runtime.requireHost().get("authority").appendRunItems({
       org_id: run.org_id,
