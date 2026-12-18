@@ -822,16 +822,31 @@ describe("work observation transaction boundaries", () => {
       { status: false, requestId: "prompt-a", text: "继续" },
       { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
     ];
+    let scanRows = rows;
+    let statusReads = 0;
     const runtime = {
+      orgId: () => ORG,
       requireHost: () => ({ get: (name) => {
-        assert.equal(name, "authority");
-        return authority;
+        if (name === "authority") return authority;
+        if (name === "executors") {
+          return { get: () => ({ status: async () => {
+            statusReads += 1;
+            return {
+              status: "completed",
+              external_run_id: "dsh:sess",
+              agent_thread_id: "dsh:sess",
+              result: { summary: "别的会话结果" },
+            };
+          } }) };
+        }
+        throw new Error(name);
       } }),
     };
     const supervisor = new PersonalWorkSupervise(runtime, {
+      contextFor: () => ({}),
       inspectSysout: async () => ({
         transcript: null,
-        scan: scanInboxTurns(rows, { promptRequestId: "prompt-a" }),
+        scan: scanInboxTurns(scanRows, { promptRequestId: "prompt-a" }),
       }),
     });
     await supervisor.applyHandle(submitted.item, recipe, submitted.run, {
@@ -862,23 +877,12 @@ describe("work observation transaction boundaries", () => {
       now: NOW,
     });
     assert.equal(sealed.outcome, "applied");
-    const late = [
+    scanRows = [
       { status: false, assistant: true, turnIndex: 1, text: "结束后的回答" },
       { status: false, assistant: true, text: "没有回合号" },
       ...rows,
     ];
-    const later = new PersonalWorkSupervise(runtime, {
-      inspectSysout: async () => ({
-        transcript: null,
-        scan: scanInboxTurns(late, { promptRequestId: "prompt-a" }),
-      }),
-    });
-    await later.applyHandle(sealed.transition.item, recipe, sealed.transition.run, {
-      status: "completed",
-      external_run_id: "dsh:sess",
-      agent_thread_id: "dsh:sess",
-      result: { summary: "别的会话结果" },
-    });
+    await supervisor.refreshRuns();
     const after = await authority.getWorkRun(ORG, initialRun.id);
     assert.equal(after.status, "completed");
     assert.equal(after.result.summary, "");
@@ -886,12 +890,9 @@ describe("work observation transaction boundaries", () => {
     const results = recovered.filter((item) => item.kind === "result");
     assert.equal(results.length, 1);
     assert.equal(results[0].body.summary, "结束后的回答");
-    await later.applyHandle(await authority.getWorkItem(ORG, initialItem.id), recipe, after, {
-      status: "completed",
-      external_run_id: "dsh:sess",
-      agent_thread_id: "dsh:sess",
-      result: { summary: "别的会话结果" },
-    });
+    const reads = statusReads;
+    await supervisor.refreshRuns();
+    assert.equal(statusReads, reads);
     const once = await authority.listRunItems(ORG, initialRun.id, 0, 20);
     assert.equal(once.filter((item) => item.kind === "result").length, 1);
   });

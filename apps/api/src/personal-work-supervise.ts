@@ -112,8 +112,9 @@ export class PersonalWorkSupervise {
   }
 
   /**
-   * A completed DSH run with an empty result stays observable. A later line
-   * that carries the same turn number is appended; the sealed summary is not rewritten.
+   * A completed DSH run with an empty result is no longer in the active list.
+   * Keep reading that session until its own turn number brings an answer.
+   * The sealed summary stays empty. A result item stops the extra poll.
    */
   private async reconcileSealedEmpty(orgId: string): Promise<void> {
     const host = this.runtime.requireHost();
