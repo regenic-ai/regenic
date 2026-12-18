@@ -144,7 +144,8 @@ export interface ExecutorCapabilities {
   wait?: boolean;
   /**
    * The protocol proves which request a final output belongs to.
-   * Absent or false means a stored request id stays unresolved.
+   * Explicit false means a stored request id stays unresolved.
+   * Omitted means this executor still finishes the previous way.
    * Message text is not that proof.
    */
   output_proven?: boolean;

@@ -205,7 +205,20 @@ export class PersonalWorkSupervise {
     run: WorkRun,
     handle: ExecutorRunHandle,
   ): Promise<ExecutorRunHandle> {
+    if (!this.executorHoldsUnproven(run)) return handle;
     return holdUnprovenRequest(run, handle);
+  }
+
+  /**
+   * Only an executor that says its output is not proven keeps a request open.
+   * A mounted executor that omits the field still finishes the previous way.
+   * An unknown executor shape keeps the stored request unresolved.
+   */
+  private executorHoldsUnproven(run: WorkRun): boolean {
+    if (!promptRequestIdOf(run.checkpoint)) return false;
+    const found = this.runtime.requireHost().get("executors").get(run.executor_type);
+    if (!found || typeof found.capabilities !== "function") return true;
+    return found.capabilities().output_proven === false;
   }
 
   private async reconcileUncertainStart(
@@ -450,7 +463,7 @@ export class PersonalWorkSupervise {
   ): PlannedRunItem[] {
     const items = runItemsFromHandle(observed);
     const thread = observed.agent_thread_id ?? run.agent_thread_id;
-    if (thread && promptRequestIdOf(run.checkpoint) && observed.output_proven !== true) {
+    if (thread && this.executorHoldsUnproven(run) && observed.output_proven !== true) {
       const held = (claimed.status === "completed" || claimed.status === "failed")
         && observed.status === "running";
       items.push({

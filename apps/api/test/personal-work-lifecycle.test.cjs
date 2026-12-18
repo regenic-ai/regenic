@@ -893,6 +893,87 @@ describe("work observation transaction boundaries", () => {
     assert.equal(proven.result.summary, "已证明的回答");
     assert.equal(statusReads, 0);
   });
+
+  it("finishes an executor that does not declare unproven output", async () => {
+    const authority = new MemoryWorkStore();
+    const recipe = {
+      id: "recipe-legacy",
+      org_id: ORG,
+      name: "Legacy",
+      match: { record_class: "task" },
+      trigger: { kind: "push" },
+      executor_type: "session",
+      executor_config: {},
+      can_write_back: false,
+      include_context: false,
+      enabled: true,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialItem = {
+      id: "work-legacy",
+      org_id: ORG,
+      thread_id: "source:legacy",
+      unit_key: "legacy-unit",
+      record_class: "task",
+      thread_facet: "ticket",
+      status: "open",
+      recipe_id: recipe.id,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialRun = {
+      id: "run-legacy",
+      org_id: ORG,
+      work_item_id: initialItem.id,
+      recipe_id: recipe.id,
+      executor_type: "session",
+      external_run_id: "session:legacy",
+      agent_thread_id: "session:legacy",
+      status: "running",
+      start_state: "pending",
+      write_back_required: false,
+      trigger_kind: "push",
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    await authority.putRecipe(recipe);
+    const created = await createTestWorkItem(authority, initialItem, recipe);
+    assert.equal(await authority.claimWorkRunStart({ run: initialRun, expected_item: created }), true);
+    const item = await authority.getWorkItem(ORG, initialItem.id);
+    const claimed = await authority.getWorkRun(ORG, initialRun.id);
+    const submitted = await authority.checkpointWorkRunStart({
+      expected_item: item,
+      expected_run: claimed,
+      kind: "submitted",
+      external_run_id: "session:legacy",
+      agent_thread_id: "session:legacy",
+      checkpoint: { prompt_request_id: "left-over" },
+      now: NOW,
+    });
+    const runtime = {
+      orgId: () => ORG,
+      requireHost: () => ({ get: (name) => {
+        if (name === "authority") return authority;
+        if (name === "executors") {
+          return { get: () => ({ capabilities: () => ({ start: true, resume: true, status: true }) }) };
+        }
+        throw new Error(name);
+      } }),
+    };
+    const supervisor = new PersonalWorkSupervise(runtime, { contextFor: () => ({}) });
+    await supervisor.applyHandle(submitted.item, recipe, submitted.run, {
+      status: "completed",
+      external_run_id: "session:legacy",
+      agent_thread_id: "session:legacy",
+      result: { summary: "原来的回答" },
+    });
+    const stored = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(stored.status, "completed");
+    assert.equal(stored.result.summary, "原来的回答");
+    const items = await authority.listRunItems(ORG, initialRun.id, 0, 20);
+    assert.equal(items.some((row) => row.kind === "source"), false);
+  });
 });
 
 describe("finished agent thread selection", () => {

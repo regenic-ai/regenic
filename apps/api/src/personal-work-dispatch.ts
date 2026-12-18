@@ -1198,7 +1198,7 @@ export class PersonalWorkDispatch {
               }
             : undefined,
         },
-        this.startContext(run, this.channel.contextFor(executor)),
+        this.startContext(run, executor, this.channel.contextFor(executor)),
       );
     } catch (error) {
       const saved = await authority.getWorkRun(item.org_id, run.id);
@@ -1295,7 +1295,7 @@ export class PersonalWorkDispatch {
     return finishedStart;
   }
 
-  private startContext(run: WorkRun, ctx: ExecutorContext): ExecutorContext {
+  private startContext(run: WorkRun, executor: TaskExecutor, ctx: ExecutorContext): ExecutorContext {
     const authority = this.runtime.requireHost().get("authority");
     const current = async (): Promise<{ expected_run: WorkRun; expected_item: WorkItem }> => {
       const [saved, item] = await Promise.all([
@@ -1326,6 +1326,10 @@ export class PersonalWorkDispatch {
         return thread;
       },
       writeStdin: async (thread, text) => {
+        if (executor.capabilities().output_proven !== false) {
+          await ctx.writeStdin(thread, text);
+          return;
+        }
         const expected = await current();
         const requestId = promptRequestIdOf(expected.expected_run.checkpoint) ?? randomUUID();
         const sysoutId = `${thread.source}:${thread.target}`;
