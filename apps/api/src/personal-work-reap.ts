@@ -104,67 +104,87 @@ export interface BoundPrompt {
 }
 
 /**
- * Newest-first rows. A prompt is complete only when its request id sits inside
- * one native turn and that same turn number has ended. A second request id in
- * that turn, or a synthesized heartbeat, is not evidence.
+ * Newest-first rows. A prompt completes only when one native turn holds that
+ * request id and no other, and that turn has ended.
+ *
+ * A request seen while no turn is open is queued for the next native turn.
+ * A closed turn is not carried forward. Two request ids in one turn, including
+ * two ids queued ahead of it, attribute the answer to neither. A synthesized
+ * heartbeat is not a turn.
  */
 export function resolveBoundPrompt(rows: readonly InboxTurnRow[], requestId: string): BoundPrompt {
   const chronological = [...rows].reverse();
-  let openIndex: number | undefined;
-  let boundIndex: number | undefined;
-  let startAt = -1;
-  let endAt = -1;
-  let shared = false;
+  let open: { index: number; startAt: number; ids: Set<string> } | undefined;
+  let pending: string[] = [];
+  let match: { startAt: number; endAt: number; row: InboxTurnRow } | undefined;
+  let matches = 0;
   chronological.forEach((row, index) => {
     if (row.synthetic) return;
     if (row.status && row.turn?.state === "open" && row.turnIndex !== undefined) {
-      openIndex = row.turnIndex;
+      open = { index: row.turnIndex, startAt: index, ids: new Set(pending) };
+      pending = [];
+      return;
     }
-    if (row.requestId === requestId && boundIndex === undefined && openIndex !== undefined) {
-      boundIndex = openIndex;
-      startAt = index;
-    } else if (boundIndex !== undefined && endAt < 0 && row.requestId && row.requestId !== requestId) {
-      shared = true;
+    if (open && row.status && row.turn?.state === "ended" && row.turnIndex === open.index) {
+      if (open.ids.size === 1 && open.ids.has(requestId)) {
+        matches += 1;
+        match = { startAt: open.startAt, endAt: index, row };
+      }
+      open = undefined;
+      return;
     }
-    if (
-      !shared &&
-      boundIndex !== undefined &&
-      endAt < 0 &&
-      row.status &&
-      row.turn?.state === "ended" &&
-      row.turnIndex === boundIndex
-    ) {
-      endAt = index;
-    }
+    if (!row.requestId) return;
+    if (open) open.ids.add(row.requestId);
+    else pending.push(row.requestId);
   });
-  if (shared || boundIndex === undefined || endAt < 0) return { ended: false };
+  if (matches !== 1 || !match) return { ended: false };
   const texts: string[] = [];
-  for (let index = startAt + 1; index < endAt; index += 1) {
+  for (let index = match.startAt + 1; index < match.endAt; index += 1) {
     const row = chronological[index];
     if (!row || row.status || row.assistant !== true) continue;
     const text = row.text?.trim();
     if (text) texts.push(text);
   }
-  const end = chronological[endAt];
   return {
     ended: true,
-    ok: end?.turn?.ok !== false,
-    ...(end?.turn?.reason ? { reason: end.turn.reason } : {}),
+    ok: match.row.turn?.ok !== false,
+    ...(match.row.turn?.reason ? { reason: match.row.turn.reason } : {}),
     ...(texts.length > 0 ? { summary: texts.join("\n\n") } : {}),
   };
 }
 
-/** The request id is already inside a native turn. Older pages cannot change that. */
+/**
+ * Older pages cannot change the binding once the candidate turn's start is in
+ * this window. A request after a closed turn stays queued; its next start is
+ * newer than this window.
+ */
 export function boundPromptLocated(rows: readonly InboxTurnRow[], requestId: string): boolean {
   let openIndex: number | undefined;
+  let sawBoundary = false;
+  let queued = false;
   for (const row of [...rows].reverse()) {
     if (row.synthetic) continue;
     if (row.status && row.turn?.state === "open" && row.turnIndex !== undefined) {
+      if (queued) return true;
       openIndex = row.turnIndex;
+      sawBoundary = true;
+      continue;
     }
-    if (row.requestId === requestId) return openIndex !== undefined;
+    if (
+      row.status &&
+      row.turn?.state === "ended" &&
+      row.turnIndex !== undefined &&
+      row.turnIndex === openIndex
+    ) {
+      openIndex = undefined;
+      sawBoundary = true;
+      continue;
+    }
+    if (row.requestId !== requestId) continue;
+    if (openIndex !== undefined) return true;
+    queued = true;
   }
-  return false;
+  return queued && sawBoundary;
 }
 
 const PROMPT_REQUEST_ID = "prompt_request_id";
@@ -281,6 +301,26 @@ export function answerFromBoundTurn(
         ...(scan.boundReason ? { reason: scan.boundReason } : {}),
       },
     },
+  };
+}
+
+/**
+ * A stored request id completes only from its own ended turn.
+ * Executor completed/failed without that proof stays running. Missing
+ * identity is not evidence, and it does not replace the stored checkpoint.
+ */
+export function observationForBoundPrompt(
+  run: Pick<WorkRun, "id" | "external_run_id" | "agent_thread_id">,
+  handle: ExecutorRunHandle,
+  scan: InboxTurnScan,
+): ExecutorRunHandle {
+  const bound = answerFromBoundTurn(run, scan);
+  if (bound) return bound;
+  if (handle.status !== "completed" && handle.status !== "failed") return handle;
+  return {
+    external_run_id: handle.external_run_id,
+    agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
+    status: "running",
   };
 }
 

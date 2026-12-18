@@ -607,7 +607,7 @@ export function workOutboundReply(
     return parsed.message ? { kind: "send", text: parsed.message } : { kind: "silent" };
   }
   // A note with no chat text is evidence, not a message. An ordinary answer is unchanged.
-  if (!parsed.message) return { kind: "silent" };
+  if (parsed.note && !parsed.message) return { kind: "silent" };
   return { kind: "unmarked", text: parsed.message };
 }
 

@@ -16,8 +16,8 @@ import { PersonalRuntimeService } from "./personal-runtime.service";
 import type { PersonalWorkWait } from "./personal-work-wait";
 import { isWorkTickShutdown } from "./personal-work-support";
 import {
-  answerFromBoundTurn,
   answerFromInboxEnd,
+  observationForBoundPrompt,
   isStaleWork,
   promptRequestIdOf,
   shouldForceReap,
@@ -142,11 +142,10 @@ export class PersonalWorkSupervise {
     const sysoutId = run.agent_thread_id ?? run.external_run_id;
     const requestId = promptRequestIdOf(run.checkpoint);
     const stale = item.status !== "skipped" && isStaleWork(run.created_at, now, workReapStaleMs());
-    // A stored prompt id is the only DSH completion key. An older turn/end in the
-    // same session is not this run, even when the executor reports it as exited.
-    if (requestId && sysoutId?.startsWith("dsh:") && (
-      handle.status === "completed" || handle.status === "failed" || (stale && handle.status === "running")
-    )) {
+    // A stored prompt id completes from its own turn. A stale running poll is
+    // the path that notices that turn ended while the executor still says running.
+    // Terminal handles are checked again in applyHandle, including resume.
+    if (requestId && sysoutId?.startsWith("dsh:") && stale && handle.status === "running") {
       handle = await this.reconcileBoundPrompt(run, handle, requestId);
     } else if (stale && handle.status === "running") {
       // App chains reuse one work item for every question. Age the attempt, not the chain,
@@ -204,6 +203,18 @@ export class PersonalWorkSupervise {
     return { item: freshItem, run: freshRun };
   }
 
+  /** Resume and every other commit share the stale-poll rule. */
+  private async correlateCommittedHandle(
+    run: WorkRun,
+    handle: ExecutorRunHandle,
+  ): Promise<ExecutorRunHandle> {
+    const requestId = promptRequestIdOf(run.checkpoint);
+    const sysoutId = run.agent_thread_id ?? run.external_run_id;
+    if (!requestId || !sysoutId?.startsWith("dsh:")) return handle;
+    if (handle.status !== "completed" && handle.status !== "failed") return handle;
+    return this.reconcileBoundPrompt(run, handle, requestId);
+  }
+
   private async reconcileBoundPrompt(
     run: WorkRun,
     handle: ExecutorRunHandle,
@@ -211,12 +222,9 @@ export class PersonalWorkSupervise {
   ): Promise<ExecutorRunHandle> {
     const sysoutId = run.agent_thread_id ?? run.external_run_id;
     if (!sysoutId) return handle;
-    let identitySeen = false;
-    let bound;
     try {
       const inspected = await this.channel.inspectSysout(sysoutId, { promptRequestId: requestId });
-      identitySeen = inspected.scan.identitySeen === true;
-      bound = answerFromBoundTurn(run, inspected.scan);
+      return observationForBoundPrompt(run, handle, inspected.scan);
     } catch (error) {
       console.error("personal work prompt binding inspect failed", error);
       if (handle.status === "completed" || handle.status === "failed") {
@@ -224,12 +232,6 @@ export class PersonalWorkSupervise {
       }
       return handle;
     }
-    if (bound) return bound;
-    if (!identitySeen) return handle;
-    if (handle.status === "completed" || handle.status === "failed") {
-      return this.unboundRunning(run, handle);
-    }
-    return handle;
   }
 
   private unboundRunning(run: WorkRun, handle: ExecutorRunHandle): ExecutorRunHandle {
@@ -410,6 +412,7 @@ export class PersonalWorkSupervise {
     run: WorkRun,
     handle: ExecutorRunHandle,
   ): Promise<void> {
+    const observed = await this.correlateCommittedHandle(run, handle);
     const host = this.runtime.requireHost();
     const authority = host.get("authority");
     const now = new Date().toISOString();
@@ -418,7 +421,7 @@ export class PersonalWorkSupervise {
     const result = await authority.commitWorkObservation({
       expected_item: item,
       expected_run: run,
-      handle,
+      handle: observed,
       can_write_back: run.write_back_required ?? (recipe ? this.wantsWriteBack(item.id, recipe) : false),
       trigger_kind: triggerKind,
       now,

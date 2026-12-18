@@ -6,6 +6,7 @@ const {
   handleFromInboxEnd,
   isStaleWork,
   mergeRunCheckpoint,
+  observationForBoundPrompt,
   promptRequestIdOf,
   resolveBoundPrompt,
   scanInboxTurns,
@@ -154,6 +155,7 @@ describe("work reap helpers", () => {
       { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
     ];
     assert.equal(resolveBoundPrompt(shared, "prompt-a").ended, false);
+    assert.equal(resolveBoundPrompt(shared, "prompt-b").ended, false);
     const late = [
       { status: false, assistant: true, text: "结束后才到" },
       { status: true, turnIndex: 1, turn: { state: "ended", index: 1, ok: true, reason: "completed" } },
@@ -177,5 +179,57 @@ describe("work reap helpers", () => {
     );
     assert.equal(handle.status, "completed");
     assert.equal(handle.result.summary, "");
+  });
+
+  it("binds a queued prompt to the next turn, not the one that already ended", () => {
+    const rows = [
+      { status: true, turnIndex: 2, turn: { state: "ended", index: 2, ok: true, reason: "completed" } },
+      { status: false, assistant: true, text: "回答 B" },
+      { status: true, turnIndex: 2, turn: { state: "open", index: 2 } },
+      { status: false, requestId: "prompt-b", text: "排队的 B" },
+      { status: true, turnIndex: 1, turn: { state: "ended", index: 1, ok: true, reason: "completed" } },
+      { status: false, assistant: true, text: "回答 A" },
+      { status: false, requestId: "prompt-a", text: "A" },
+      { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
+    ];
+    const first = resolveBoundPrompt(rows, "prompt-a");
+    assert.equal(first.ended, true);
+    assert.equal(first.summary, "回答 A");
+    const queued = resolveBoundPrompt(rows, "prompt-b");
+    assert.equal(queued.ended, true);
+    assert.equal(queued.summary, "回答 B");
+  });
+
+  it("attributes neither prompt when two are queued ahead of one turn", () => {
+    const rows = [
+      { status: true, turnIndex: 2, turn: { state: "ended", index: 2, ok: true, reason: "completed" } },
+      { status: false, assistant: true, text: "一个回答" },
+      { status: true, turnIndex: 2, turn: { state: "open", index: 2 } },
+      { status: false, requestId: "prompt-c", text: "C" },
+      { status: false, requestId: "prompt-b", text: "B" },
+      { status: true, turnIndex: 1, turn: { state: "ended", index: 1, ok: true, reason: "completed" } },
+    ];
+    assert.equal(resolveBoundPrompt(rows, "prompt-b").ended, false);
+    assert.equal(resolveBoundPrompt(rows, "prompt-c").ended, false);
+  });
+
+  it("keeps a request-bound run running when the log has no prompt identity", () => {
+    const handle = {
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      status: "completed",
+      result: { summary: "旧会话结束" },
+    };
+    const scan = scanInboxTurns([
+      { status: true, turn: { state: "ended", ok: true, reason: "completed" }, text: "旧会话结束" },
+      { status: false, assistant: true, text: "旧会话结束" },
+    ], { promptRequestId: "prompt-a" });
+    const next = observationForBoundPrompt(
+      { id: "run-1", external_run_id: "dsh:sess", agent_thread_id: "dsh:sess" },
+      handle,
+      scan,
+    );
+    assert.equal(next.status, "running");
+    assert.equal(next.result, undefined);
   });
 });
