@@ -108,6 +108,7 @@ import {
   promptRequestIdOf,
   sealedEmptySourceItem,
   sealedEvidenceLink,
+  sealedThreadReads,
   type SealedRunScope,
 } from "./personal-work-reap";
 import { PersonalAgentContextAccessService } from "./personal-agent-context-access.service";
@@ -1604,34 +1605,39 @@ export class PersonalWorkService implements OnModuleDestroy {
     authority: ReturnType<PersonalWorkService["authorityStore"]>,
     orgId: string,
   ): Promise<void> {
-    const { scopes } = await this.sealedRunScopes(authority, orgId);
-    for (const scope of scopes) {
-      let scan = this.evidenceScan.get(scope.id);
-      if (!scan) {
-        scan = { afterId: await this.storedEvidenceCursor(authority, orgId, scope.id), done: false };
-        this.evidenceScan.set(scope.id, scan);
-      }
-      if (scan.done) continue;
+    const loaded = await this.sealedRunScopes(authority, orgId);
+    for (const scope of loaded.scopes) {
+      if (this.evidenceScan.has(scope.id)) continue;
+      this.evidenceScan.set(scope.id, {
+        afterId: await this.storedEvidenceCursor(authority, orgId, scope.id),
+        done: false,
+      });
+    }
+    for (const read of sealedThreadReads(loaded.scopes, this.evidenceScan)) {
       const events = await authority.listEvents(orgId, {
-        thread_ids: [scope.threadId],
+        thread_ids: [read.threadId],
         limit: 100,
-        ...(scan.afterId ? { after_id: scan.afterId } : {}),
+        ...(read.afterId ? { after_id: read.afterId } : {}),
       });
-      if (events.length > 0) await this.linkEvidenceEvents(authority, orgId, events);
-      const previous = scan.afterId;
+      if (events.length > 0) await this.linkEvidenceEvents(authority, orgId, events, loaded);
       const step = nextEvidenceCursor(events, 100);
-      if (!step.afterId || step.afterId === previous) {
+      for (const runId of read.runIds) {
+        const scan = this.evidenceScan.get(runId);
+        if (!scan) continue;
+        const previous = scan.afterId;
+        if (!step.afterId || step.afterId === previous) {
+          scan.done = step.done;
+          continue;
+        }
+        await authority.appendRunItems({
+          org_id: orgId,
+          run_id: runId,
+          items: [{ kind: "result", body: { evidence_scan: { order: "sequence", after_id: step.afterId } } }],
+          now: new Date().toISOString(),
+        });
+        scan.afterId = step.afterId;
         scan.done = step.done;
-        continue;
       }
-      await authority.appendRunItems({
-        org_id: orgId,
-        run_id: scope.id,
-        items: [{ kind: "result", body: { evidence_scan: { order: "sequence", after_id: step.afterId } } }],
-        now: new Date().toISOString(),
-      });
-      scan.afterId = step.afterId;
-      scan.done = step.done;
     }
   }
 
@@ -1645,8 +1651,9 @@ export class PersonalWorkService implements OnModuleDestroy {
       thread_id?: string;
       content_hash?: string;
     }[],
+    prepared?: { scopes: SealedRunScope[]; runs: Map<string, WorkRun> },
   ): Promise<void> {
-    const { scopes, runs } = await this.sealedRunScopes(authority, orgId);
+    const { scopes, runs } = prepared ?? await this.sealedRunScopes(authority, orgId);
     if (scopes.length === 0 || events.length === 0) return;
     const bodies = await resolveInboxBodies(
       authority,

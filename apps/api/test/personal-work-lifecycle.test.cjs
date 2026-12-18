@@ -1017,6 +1017,7 @@ describe("work observation transaction boundaries", () => {
       matchScopedRun,
       nextEvidenceCursor,
       sealedEvidenceLink,
+      sealedThreadReads,
     } = require("../dist/personal-work-reap");
     const run = {
       status: "completed",
@@ -1086,6 +1087,32 @@ describe("work observation transaction boundaries", () => {
       { body: { evidence_scan: { after_id: "evt-40" } } },
       { body: { evidence_scan: { order: "sequence", after_id: "evt-80" } } },
     ]), "evt-80");
+
+    const thread = { status: "completed", threadId: "dsh:sess", source: "dsh" };
+    const many = Array.from({ length: 100 }, (_, index) => ({
+      ...thread,
+      id: `run-${index}`,
+      requestId: `req-${index}`,
+    }));
+    const first = sealedThreadReads(many, new Map());
+    assert.equal(first.length, 1);
+    assert.equal(first[0].threadId, "dsh:sess");
+    assert.equal(first[0].afterId, undefined);
+    assert.equal(first[0].runIds.length, 100);
+    const resumed = sealedThreadReads(many, new Map(many.map((scope) => [scope.id, { afterId: "evt-80", done: false }])));
+    assert.equal(resumed.length, 1);
+    assert.equal(resumed[0].afterId, "evt-80");
+    const scans = new Map([
+      ["run-0", { afterId: "evt-80", done: true }],
+      ["run-1", { afterId: "evt-80", done: false }],
+    ]);
+    const mixed = sealedThreadReads(
+      [many[0], many[1], { ...thread, id: "run-new", requestId: "req-new" }],
+      scans,
+    );
+    assert.deepEqual(mixed.map((read) => read.runIds), [["run-1"], ["run-new"]]);
+    assert.equal(mixed[0].afterId, "evt-80");
+    assert.equal(mixed[1].afterId, undefined);
   });
 });
 

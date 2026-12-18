@@ -313,6 +313,42 @@ export function matchScopedRun(
   return hits.length === 1 ? hits[0] : null;
 }
 
+export interface SealedScanCursor {
+  afterId?: string;
+  done: boolean;
+}
+
+/**
+ * One history read per source thread and cursor.
+ * Runs that already share a position share the page. A run that seals later
+ * keeps its own start, so an advanced cursor does not skip its older messages.
+ * Finished runs are not read again.
+ */
+export function sealedThreadReads(
+  scopes: readonly SealedRunScope[],
+  scans: ReadonlyMap<string, SealedScanCursor>,
+): Array<{ threadId: string; source?: string; afterId?: string; runIds: string[] }> {
+  const groups = new Map<string, { threadId: string; source?: string; afterId?: string; runIds: string[] }>();
+  for (const scope of scopes) {
+    const scan = scans.get(scope.id);
+    if (scan?.done) continue;
+    const afterId = scan?.afterId;
+    const key = `${scope.source ?? ""}\n${scope.threadId}\n${afterId ?? ""}`;
+    const found = groups.get(key);
+    if (found) {
+      found.runIds.push(scope.id);
+      continue;
+    }
+    groups.set(key, {
+      threadId: scope.threadId,
+      ...(scope.source ? { source: scope.source } : {}),
+      ...(afterId ? { afterId } : {}),
+      runIds: [scope.id],
+    });
+  }
+  return [...groups.values()];
+}
+
 /**
  * Where a sealed-run scan continues, and whether this page was the last.
  * A short page is finished. The caller stores `afterId` and resumes there.

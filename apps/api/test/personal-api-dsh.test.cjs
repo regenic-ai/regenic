@@ -69,6 +69,87 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     }
   });
 
+  it("reads one sealed session once and cites only the matching request", async () => {
+    const { PersonalWorkService } = require("../dist/personal-work.service");
+    const root = await createRoot();
+    const db = new SqliteAuthorityStore(join(root, "authority.db"));
+    const blobs = new FsBlobStore(join(root, "blobs"));
+    const ingest = new IngestionService(blobs, db);
+    const org = "local-owner";
+    const NOW = "2026-08-21T00:00:00.000Z";
+    const runs = Array.from({ length: 100 }, (_, index) => ({
+      id: `run-${index}`,
+      status: "completed",
+      agent_thread_id: "dsh:sess",
+      checkpoint: { prompt_request_id: `req-${index}` },
+      result: { summary: "" },
+    }));
+    const saved = [];
+    const queries = [];
+    const authority = Object.assign(Object.create(db), {
+      listWorkRuns: async () => runs.slice(),
+      listRunItems: async (_org, runId, after) => saved.filter((item) => item.run_id === runId && item.seq > after),
+      appendRunItems: async ({ run_id, items }) => {
+        for (const item of items) saved.push({ ...item, run_id, seq: saved.length + 1 });
+      },
+    });
+    const listEvents = authority.listEvents.bind(authority);
+    authority.listEvents = async (orgId, query) => {
+      queries.push(query);
+      return listEvents(orgId, query);
+    };
+    const restart = () => Object.assign(Object.create(PersonalWorkService.prototype), {
+      runtime: { requireHost: () => ({ get: () => blobs }) },
+      evidenceScan: new Map(),
+    });
+    const citations = () => saved
+      .filter((item) => Array.isArray(item.body.evidence_event_ids))
+      .map((item) => ({ run: item.run_id, ids: item.body.evidence_event_ids }));
+    const put = (delivery, requestId) => ingest.ingest({
+      schema_version: INGEST_SCHEMA_VERSION, connector_id: "dsh-session", org_id: org,
+      delivery_id: delivery, received_at: NOW,
+      records: [channelRecord({
+        channel: "dsh", kind: "assistant", direction: "inbound", actor_id: "assistant",
+        scope_id: "sess", external_id: `sess:${delivery}`, occurred_at: NOW,
+        purpose: "message", request_id: requestId, text: delivery,
+      })],
+    });
+    try {
+      const service = restart();
+      await service.continueSealedScans(authority, org);
+      assert.equal(queries.length, 1);
+      assert.deepEqual(queries[0].thread_ids, ["dsh:sess"]);
+      assert.equal(queries[0].after_id, undefined);
+      await service.continueSealedScans(authority, org);
+      assert.equal(queries.length, 1);
+
+      await put("for-zero", "req-0");
+      await put("for-late", "req-late");
+      runs.push({
+        id: "run-late", status: "completed", agent_thread_id: "dsh:sess",
+        checkpoint: { prompt_request_id: "req-late" }, result: { summary: "" },
+      });
+      await restart().continueSealedScans(authority, org);
+      assert.equal(queries.length, 2);
+      assert.equal(queries[1].after_id, undefined);
+      const linked = citations();
+      assert.equal(linked.length, 2);
+      assert.equal(linked.find((item) => item.run === "run-0").ids.length, 1);
+      assert.equal(linked.find((item) => item.run === "run-late").ids.length, 1);
+      assert.equal(linked.some((item) => item.run === "run-1"), false);
+      assert.equal(new Set(linked.flatMap((item) => item.ids)).size, 2);
+
+      await restart().continueSealedScans(authority, org);
+      await restart().continueSealedScans(authority, org);
+      assert.equal(citations().length, 2);
+      assert.equal(queries.length, 4);
+      assert.equal(typeof queries[2].after_id, "string");
+      assert.equal(queries[3].after_id, queries[2].after_id);
+    } finally {
+      db.close();
+    }
+  });
+
   it("keeps a short DSH agent reply in the same conversation as the prompt", async () => {
     const root = await createRoot();
     const database = join(root, "authority.db");
