@@ -1080,6 +1080,7 @@ function selectThreadFace(
       AND e.thread_id = ?
       AND e.operation != 'tombstone'
       AND d.reason_codes_json NOT LIKE '%thread_status%'
+      AND d.reason_codes_json NOT LIKE '%activity%'
       AND ${current ? "" : "NOT "}${isCurrentHeadSql("e")}
     ORDER BY e.occurred_at DESC, e.id DESC
     LIMIT 1
@@ -1158,7 +1159,8 @@ function candidateCanBeFace(
   if (!row || row.operation === "tombstone" || !row.disposition || !row.current_head) {
     return { ok: false, currentWork: false };
   }
-  if (String(row.reason_codes_json ?? "").includes("thread_status")) {
+  const reasons = String(row.reason_codes_json ?? "");
+  if (reasons.includes("thread_status") || reasons.includes("activity")) {
     return { ok: false, currentWork: false };
   }
   return { ok: true, currentWork: row.disposition === "current_work" };

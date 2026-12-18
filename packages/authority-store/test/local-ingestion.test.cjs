@@ -1815,6 +1815,56 @@ describe("local ingestion persistence", () => {
     authorityStore.close();
   });
 
+  it("stores an activity fact without making it the list face", async () => {
+    const root = await createRoot();
+    const { authorityStore, service } = await createHarness(root);
+    await service.ingest({
+      schema_version: INGEST_SCHEMA_VERSION,
+      connector_id: "dsh-session",
+      org_id: "local-owner",
+      delivery_id: "activity-head-1",
+      received_at: "2026-08-22T10:45:00.000Z",
+      records: [
+        {
+          operation: "create",
+          source: "dsh",
+          external_id: "session-a:1",
+          occurred_at: "2026-08-22T10:44:00.000Z",
+          actor: { id: "user" },
+          scope: { id: "session-a" },
+          type: "message",
+          content: [
+            { role: "body", media_type: "text/plain", text: "Continue" },
+          ],
+        },
+        {
+          operation: "create",
+          source: "dsh",
+          external_id: "session-a:2",
+          occurred_at: "2026-08-22T10:45:00.000Z",
+          actor: { id: "assistant" },
+          scope: { id: "session-a" },
+          type: "activity",
+          content: [
+            { role: "body", media_type: "text/plain", text: "bash" },
+          ],
+        },
+      ],
+    });
+    const heads = await authorityStore.listInbox("local-owner", { heads: true });
+    assert.deepEqual(
+      heads.map((item) => item.event.external_id),
+      ["session-a:1"],
+    );
+    const stored = await authorityStore.findBySourceIdentity({
+      org_id: "local-owner",
+      source: "dsh",
+      external_id: "session-a:2",
+    });
+    assert.equal(stored?.external_id, "session-a:2");
+    authorityStore.close();
+  });
+
   it("does not list a conversation that is only a working marker", async () => {
     const root = await createRoot();
     const { authorityStore, service } = await createHarness(root);

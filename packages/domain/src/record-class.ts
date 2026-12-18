@@ -11,6 +11,7 @@ export const RECORD_CLASSES = [
   "utterance",
   "task",
   "status",
+  "activity",
   "prompt",
 ] as const;
 
@@ -21,6 +22,7 @@ const TYPE_TO_CLASS: Record<IngestRecordType, RecordClass> = {
   thread_reply: "utterance",
   task: "task",
   thread_status: "status",
+  activity: "activity",
   prompt: "prompt",
 };
 
@@ -29,6 +31,7 @@ export function isRecordClass(value: unknown): value is RecordClass {
     value === "utterance" ||
     value === "task" ||
     value === "status" ||
+    value === "activity" ||
     value === "prompt"
   );
 }

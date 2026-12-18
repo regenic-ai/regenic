@@ -74,6 +74,7 @@ FROM (
     AND e.thread_id != ''
     AND e.operation != 'tombstone'
     AND NOT (d.reason_codes ? 'thread_status')
+    AND NOT (d.reason_codes ? 'activity')
     AND EXISTS (
       SELECT 1 FROM source_heads h WHERE h.current_event_id = e.id
     )
@@ -153,6 +154,7 @@ FROM (
     AND e.thread_id != ''
     AND e.operation != 'tombstone'
     AND NOT (d.reason_codes ? 'thread_status')
+    AND NOT (d.reason_codes ? 'activity')
     AND EXISTS (
       SELECT 1 FROM source_heads h WHERE h.current_event_id = e.id
     )

@@ -68,4 +68,26 @@ describe("conversation attributes and run usage", () => {
     }).content);
     assert.equal("conversation_attributes" in surface, false);
   });
+
+  it("keeps a native type and purpose on an activity record", () => {
+    const record = channelRecord({
+      channel: "dsh",
+      kind: "system",
+      direction: "inbound",
+      external_id: "sess:4",
+      occurred_at: "2026-08-21T00:00:00.000Z",
+      actor_id: "assistant",
+      scope_id: "sess",
+      type: "activity",
+      native_type: "tool/call",
+      purpose: "tool",
+      text: "bash",
+      attrs: { payload: { name: "bash" } },
+    });
+    const surface = surfaceFromParts(record.content);
+    assert.equal(record.type, "activity");
+    assert.equal(surface.native_type, "tool/call");
+    assert.equal(surface.purpose, "tool");
+    assert.deepEqual(record.attrs, { payload: { name: "bash" } });
+  });
 });

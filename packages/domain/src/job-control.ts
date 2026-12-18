@@ -30,9 +30,11 @@ export function pickAbsenteeInboxRows<
     .filter((row) => row.event.operation !== "tombstone");
   const live =
     newest.find((row) => row.decision.reason_codes.includes("thread_status")) ??
-    newest[0];
+    newest.find((row) => !row.decision.reason_codes.includes("activity"));
   const visible = newest.find(
-    (row) => !row.decision.reason_codes.includes("thread_status"),
+    (row) =>
+      !row.decision.reason_codes.includes("thread_status") &&
+      !row.decision.reason_codes.includes("activity"),
   );
   return { live, visible };
 }

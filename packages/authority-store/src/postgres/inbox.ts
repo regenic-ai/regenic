@@ -1134,6 +1134,7 @@ export async function refreshThreadHeadWithinTransaction(db: PgSql, orgId: strin
           AND e.thread_id = $2
           AND e.operation != 'tombstone'
           AND NOT (d.reason_codes ? 'thread_status')
+          AND NOT (d.reason_codes ? 'activity')
         ORDER BY
           CASE WHEN ${isCurrentHeadSql("e")} THEN 0 ELSE 1 END,
           e.occurred_at DESC,

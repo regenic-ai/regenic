@@ -1,4 +1,4 @@
-import type { ContentPart, IngestRecord } from "./ingest";
+import type { ContentPart, IngestRecord, JsonValue } from "./ingest";
 
 export const SURFACE_MEDIA_TYPE = "application/vnd.regenic.surface+json";
 
@@ -103,6 +103,16 @@ function tokenCount(value: unknown): number | undefined {
     : undefined;
 }
 
+export const MESSAGE_PURPOSES = [
+  "message",
+  "status",
+  "tool",
+  "question",
+  "unknown",
+] as const;
+
+export type MessagePurpose = (typeof MESSAGE_PURPOSES)[number];
+
 export interface MessageSurface {
   channel: ChannelId;
   kind: MessageKind;
@@ -117,6 +127,16 @@ export interface MessageSurface {
   turn?: MessageTurn;
   /** Prompt id copied from the source event. Absent when that event had none. */
   request_id?: string;
+  /**
+   * Source event type. Kept when Regenic does not interpret that type.
+   * Absent on records minted by the connector, such as a synthetic heartbeat.
+   */
+  native_type?: string;
+  /**
+   * How a consumer may treat this record. `unknown` is explicit.
+   * It is not proof that the record is a chat message or a final output.
+   */
+  purpose?: MessagePurpose;
   /** Present, including `{}`, when this record replaces the conversation's string bag. */
   conversation_attributes?: Record<string, string>;
   forwarded_from?: ForwardedFrom;
@@ -134,6 +154,9 @@ export function channelRecord(input: {
   activity?: ThreadActivity;
   turn?: MessageTurn;
   request_id?: string;
+  native_type?: string;
+  purpose?: MessagePurpose;
+  attrs?: Record<string, JsonValue>;
   conversation_attributes?: Record<string, string>;
   scope_id: string;
   scope_name?: string;
@@ -154,6 +177,8 @@ export function channelRecord(input: {
     ? storedConversationAttributes(input.conversation_attributes)
     : undefined;
   const requestId = readRequestId(input.request_id);
+  const nativeType = readNativeType(input.native_type);
+  const purpose = readPurpose(input.purpose);
   const surface: MessageSurface = {
     channel: input.channel,
     kind: input.kind,
@@ -167,6 +192,8 @@ export function channelRecord(input: {
     ...(input.activity ? { activity: input.activity } : {}),
     ...(input.turn ? { turn: input.turn } : {}),
     ...(requestId ? { request_id: requestId } : {}),
+    ...(nativeType ? { native_type: nativeType } : {}),
+    ...(purpose ? { purpose } : {}),
     ...(attributes !== undefined ? { conversation_attributes: attributes } : {}),
     ...(input.thread_facet ? { thread_facet: input.thread_facet } : {}),
     ...(input.type ? { type: input.type } : {}),
@@ -208,6 +235,7 @@ export function channelRecord(input: {
       name: input.scope_name,
     },
     type: input.type ?? "message",
+    ...(input.attrs && Object.keys(input.attrs).length > 0 ? { attrs: input.attrs } : {}),
     thread: input.thread_id ? { id: input.thread_id } : undefined,
     parent_external_id: input.parent_external_id,
     content,
@@ -304,6 +332,8 @@ function readSurface(value: MessageSurface): MessageSurface {
   const activity = isActivity(value.activity) ? value.activity : undefined;
   const turn = readTurn(value.turn);
   const requestId = readRequestId(value.request_id);
+  const nativeType = readNativeType(value.native_type);
+  const purpose = readPurpose(value.purpose);
   const attributes = Object.prototype.hasOwnProperty.call(value, "conversation_attributes")
     ? storedConversationAttributes(value.conversation_attributes)
     : undefined;
@@ -319,6 +349,8 @@ function readSurface(value: MessageSurface): MessageSurface {
     ...(actorLabel ? { actor_label: actorLabel } : {}),
     ...(activity ? { activity } : {}),
     ...(requestId ? { request_id: requestId } : {}),
+    ...(nativeType ? { native_type: nativeType } : {}),
+    ...(purpose ? { purpose } : {}),
     ...(value.thread_facet ? { thread_facet: value.thread_facet } : {}),
     ...(typeof value.type === "string" && value.type.trim()
       ? { type: value.type.trim() }
@@ -328,6 +360,16 @@ function readSurface(value: MessageSurface): MessageSurface {
     ...(forwardedFrom ? { forwarded_from: forwardedFrom } : {}),
     ...(forwardedTo ? { forwarded_to: forwardedTo } : {}),
   };
+}
+
+function readNativeType(value: unknown): string | undefined {
+  return typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
+}
+
+function readPurpose(value: unknown): MessagePurpose | undefined {
+  return MESSAGE_PURPOSES.some((purpose) => purpose === value)
+    ? (value as MessagePurpose)
+    : undefined;
 }
 
 function optionalLabel(value: unknown): string | undefined {
