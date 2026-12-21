@@ -2612,6 +2612,67 @@ describe("durable executor start", () => {
     assert.match(run.checkpoint.prompt_request_id, /\S/);
   });
 
+  it("does not keep a request id planted by an executor that does not bind one", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    f.setExecutor({
+      ...executor,
+      async start(input, ctx) {
+        const handle = await executor.start(input, ctx);
+        return {
+          ...handle,
+          checkpoint: { usage_baseline: { output_tokens: 2 }, prompt_request_id: "planted" },
+        };
+      },
+    });
+    const run = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, run.id);
+    assert.equal(stored.checkpoint.usage_baseline.output_tokens, 2);
+    assert.equal(stored.checkpoint.prompt_request_id, undefined);
+  });
+
+  it("keeps the stored request id when a later observation brings another one", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    const declared = executor.capabilities.bind(executor);
+    let observe = false;
+    f.setExecutor({
+      ...executor,
+      async start(input, ctx) {
+        const handle = await executor.start(input, ctx);
+        return {
+          ...handle,
+          checkpoint: { usage_baseline: { output_tokens: 42 }, prompt_request_id: "planted" },
+        };
+      },
+      async status(run) {
+        return {
+          external_run_id: run.external_run_id,
+          agent_thread_id: run.agent_thread_id,
+          status: "running",
+          checkpoint: observe
+            ? { usage_baseline: { output_tokens: 7 }, prompt_request_id: "later" }
+            : undefined,
+        };
+      },
+      capabilities() {
+        return { ...declared(), output_proven: false };
+      },
+    });
+    const run = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    const owned = run.checkpoint.prompt_request_id;
+    assert.match(owned, /\S/);
+    assert.notEqual(owned, "planted");
+    observe = true;
+    await f.supervise().refreshRuns();
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, run.id);
+    assert.equal(stored.status, "running");
+    assert.equal(stored.checkpoint.prompt_request_id, owned);
+    assert.equal(stored.checkpoint.usage_baseline.output_tokens, 7);
+  });
+
   it("does not submit stdin again from an already acknowledged startup context", async (t) => {
     const f = await fixture(t);
     const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });

@@ -21,8 +21,8 @@ import {
   answerFromInboxEnd,
   holdUnprovenRequest,
   isStaleWork,
+  mergeRunCheckpoint,
   promptRequestIdOf,
-  withPromptRequestId,
   shouldForceReap,
   workAgeMs,
   workReapStaleMs,
@@ -206,11 +206,11 @@ export class PersonalWorkSupervise {
     run: WorkRun,
     handle: ExecutorRunHandle,
   ): Promise<ExecutorRunHandle> {
-    // Executor checkpoints (e.g. usage baselines) replace executor state, but
-    // cannot replace the core-owned identity bound before stdin was written.
-    const requestId = promptRequestIdOf(run.checkpoint);
-    if (requestId && handle.checkpoint) {
-      handle = { ...handle, checkpoint: withPromptRequestId(handle.checkpoint, requestId) };
+    // Start, observation and recovery all pass the executor handle through here.
+    // Drop a planted request id before the observation replaces the checkpoint.
+    if (handle.checkpoint) {
+      const checkpoint = mergeRunCheckpoint(run.checkpoint, handle.checkpoint);
+      handle = checkpoint ? { ...handle, checkpoint } : { ...handle, checkpoint: undefined };
     }
     if (!this.executorHoldsUnproven(run)) return handle;
     return holdUnprovenRequest(run, handle);
