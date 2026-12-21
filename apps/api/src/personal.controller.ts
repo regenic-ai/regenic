@@ -555,6 +555,11 @@ export class PersonalController {
     return this.guard(() => this.work.listFlows());
   }
 
+  @Get("schedule-deliveries")
+  listScheduleDeliveries(@Query("after") after?: string) {
+    return this.guard(() => this.work.listScheduleDeliveries(after));
+  }
+
   @Get("flows/:id/activity")
   recipeActivity(@Param("id") id: string) {
     return this.guard(() => this.work.recipeActivity(id));

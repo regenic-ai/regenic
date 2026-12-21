@@ -98,6 +98,11 @@ import {
 } from "./personal-work-support";
 import { PersonalWorkWait } from "./personal-work-wait";
 import { PersonalWorkSupervise } from "./personal-work-supervise";
+import {
+  parseScheduleCursor,
+  projectScheduleDeliveries,
+  type ScheduleDeliveryPage,
+} from "./schedule-deliveries";
 import { PersonalEventsService } from "./personal-events.service";
 import { releaseFinishedAgentThread } from "./personal-work-lifecycle";
 import {
@@ -947,6 +952,26 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   async listFlows(): Promise<FlowView[]> {
     return (await this.listRecipes()).map(flowViewFromRecipe);
+  }
+
+  /**
+   * Finished pull occurrences, one page at a time.
+   * The cursor is the last row on this page. An empty page means the feed is
+   * caught up. A cursor that is not one of these positions is rejected, so a
+   * bad request is not an empty page.
+   */
+  async listScheduleDeliveries(afterRaw?: unknown): Promise<ScheduleDeliveryPage> {
+    const after = parseScheduleCursor(afterRaw);
+    if (after === undefined) {
+      throw new PersonalConnectorError("invalid_config", "Schedule cursor is invalid", 400);
+    }
+    const authority = this.authorityStore();
+    const orgId = this.runtime.orgId();
+    const [runs, items] = await Promise.all([
+      authority.listWorkRuns(orgId),
+      authority.listWorkItems(orgId),
+    ]);
+    return projectScheduleDeliveries({ runs, items, after, limit: 20 });
   }
 
   async previewConversationAttributeMatch(input: {
