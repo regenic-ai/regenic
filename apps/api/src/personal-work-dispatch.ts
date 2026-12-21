@@ -82,6 +82,17 @@ function persistedRunTriggerKind(recipe: Recipe): "push" | "pull" | "manual" {
   return kind === "attribute_change" ? "push" : kind;
 }
 
+/** Pull attempts record a receipt. Other runs keep the instruction they were given. */
+function persistedExecutorConfig(
+  recipe: Recipe,
+  priorRuns: readonly { id: string; created_at?: string; updated_at?: string; executor_config?: { report_to?: unknown } }[],
+  override: Record<string, JsonValue> | undefined,
+): WorkRun["executor_config"] {
+  const base = override ?? recipe.executor_config;
+  if (persistedRunTriggerKind(recipe) !== "pull") return base;
+  return freezeReportConfig(base, receiptForAttempt(priorRuns, recipe.report_to)) as WorkRun["executor_config"];
+}
+
 interface RunStartOptions {
   write_back?: boolean;
   write_back_thread_id?: string;
@@ -1039,10 +1050,7 @@ export class PersonalWorkDispatch {
       work_item_id: item.id,
       recipe_id: recipe.id,
       executor_type: executor.executor_type,
-      executor_config: freezeReportConfig(
-        options?.executor_config ?? recipe.executor_config,
-        receiptForAttempt(priorRuns, recipe.report_to),
-      ) as WorkRun["executor_config"],
+      executor_config: persistedExecutorConfig(recipe, priorRuns, options?.executor_config),
       include_context: includeContext,
       status: "running",
       start_state: "pending",
@@ -1534,10 +1542,7 @@ export class PersonalWorkDispatch {
       expected_item: item,
       run: {
         ...failedWorkStart({ item, recipe, error, now }),
-        executor_config: freezeReportConfig(
-          recipe.executor_config,
-          receiptForAttempt(priorRuns, recipe.report_to),
-        ) as WorkRun["executor_config"],
+        executor_config: persistedExecutorConfig(recipe, priorRuns, undefined),
         include_context: recipeWantsContext(recipe),
         status: "failed", write_back_required: false,
         trigger_kind: persistedRunTriggerKind(recipe),

@@ -628,6 +628,75 @@ describe("schedule deliveries", () => {
     }
   });
 
+  it("keeps a terminal decision whether the history is read at once or in pages", async () => {
+    for (const kind of ["quiet", "cancelled"]) {
+      const terminal = kind === "quiet"
+        ? run(1, { result: { summary: "QUIET" }, updated_at: "2026-12-21T09:00:01.000Z" })
+        : run(1, { status: "cancelled", result: { summary: "SAY\n日报已完成" }, updated_at: "2026-12-21T09:00:01.000Z" });
+      const answer = run(1, {
+        id: "run-1b",
+        status: "completed",
+        result: { summary: "SAY\n日报已完成" },
+        updated_at: "2026-12-21T09:00:02.000Z",
+      });
+      const message = {
+        run_id: "run-1b",
+        kind: "assistant",
+        purpose: "message",
+        text: "SAY\n日报已完成",
+        message_id: "m1",
+        revision: 1,
+      };
+      const extra = { ...message, message_id: "m2", text: "SAY\n补充" };
+      const once = page({ runs: [terminal, answer], items: [item(1)], evidence: [message, extra] });
+      assert.deepEqual(once.deliveries.map((row) => row.disposition), [kind]);
+      assert.equal(once.deliveries.some((row) => row.body), false);
+      const again = page({
+        runs: [terminal, answer],
+        items: [item(1)],
+        evidence: [message, extra],
+        after: once.cursor,
+      }, once.log);
+      assert.deepEqual(again.deliveries, []);
+
+      const saved = page({ runs: [terminal], items: [item(1)] });
+      const later = page({
+        runs: [terminal, answer],
+        items: [item(1)],
+        evidence: [message, extra],
+        after: saved.cursor,
+      }, saved.log);
+      assert.deepEqual(later.deliveries, []);
+      const root = await createRoot();
+      const store = new SqliteAuthorityStore(join(root, "authority.db"));
+      await store.appendScheduleDeliveryLog("local-owner", saved.log, "2026-12-21T09:00:00.000Z");
+      store.close();
+      const reopened = new SqliteAuthorityStore(join(root, "authority.db"));
+      try {
+        const facts = await reopened.listScheduleDeliveryFacts("local-owner");
+        const resumed = page({
+          runs: [terminal, answer],
+          items: [item(1)],
+          evidence: [message, extra],
+          after: String(facts.at(-1).seq),
+        }, facts);
+        assert.deepEqual(resumed.deliveries, []);
+      } finally {
+        reopened.close();
+      }
+    }
+    const next = page({
+      runs: [run(2, {
+        result: { summary: "下一班" },
+        executor_config: { report_to: { app_id: "regenic.agent", session_id: "assistant-c", request_id: "req-c" } },
+      })],
+      items: [item(2)],
+    });
+    assert.equal(next.deliveries[0].disposition, "notify");
+    assert.equal(next.deliveries[0].destination_id, "assistant-c");
+    assert.equal(next.deliveries[0].body, "下一班");
+  });
+
   it("marks a trigger quiet or cancel as an occurrence decision", () => {
     const quiet = page({ runs: [run(1, { result: { summary: "QUIET" } })], items: [item(1)] });
     const cancelled = page({

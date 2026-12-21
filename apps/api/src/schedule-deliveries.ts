@@ -191,6 +191,11 @@ export function planScheduleDeliveries(input: {
       const previous = chosen.get(key);
       if (
         previous
+        && (previous.disposition === "quiet" || previous.disposition === "cancelled")
+        && decision.disposition === "notify"
+      ) continue;
+      if (
+        previous
         && previous.disposition === "notify"
         && decision.disposition === "notify"
         && (previous.revision ?? 0) > decision.revision
@@ -212,6 +217,13 @@ export function planScheduleDeliveries(input: {
       });
     }
   }
+  const terminated = new Set<string>();
+  for (const row of [...input.existing, ...chosen.values()]) {
+    if (row.scope !== "occurrence") continue;
+    if (row.disposition !== "quiet" && row.disposition !== "cancelled") continue;
+    const id = occurrenceTerminalId(row);
+    if (id) terminated.add(id);
+  }
   const pending: ScheduleDeliveryAppend[] = [];
   const ordered = [...chosen.values()].sort((left, right) => {
     if (left.updated_at < right.updated_at) return -1;
@@ -222,6 +234,8 @@ export function planScheduleDeliveries(input: {
   });
   for (const row of ordered) {
     const saved = latest.get(row.key);
+    const terminal = occurrenceTerminalId(row);
+    if (row.disposition === "notify" && terminal && terminated.has(terminal)) continue;
     if (saved && (saved.disposition === "quiet" || saved.disposition === "cancelled") && row.disposition === "notify") {
       continue;
     }
@@ -362,6 +376,16 @@ function linkedMessages(runId: string, evidence: readonly DeliveryEvidence[] | u
 
 function sameAnswer(left: string, right: string): boolean {
   return left.replace(/\r\n/g, "\n").trim() === right.replace(/\r\n/g, "\n").trim();
+}
+
+function occurrenceTerminalId(row: {
+  app_id: string;
+  destination_id: string;
+  schedule_id: string;
+  occurrence_id?: string | null;
+}): string | null {
+  if (!row.occurrence_id) return null;
+  return `${row.app_id}\0${row.destination_id}\0${row.schedule_id}\0${row.occurrence_id}`;
 }
 
 function rememberedKey(prior: readonly ScheduleDeliveryRecord[], messageId: string | null): string | undefined {
