@@ -879,6 +879,8 @@ interface ScheduleDeliveryRow {
   destination_id: string;
   app_id: string;
   request_id: string | null;
+  message_id: string | null;
+  revision: number | null;
   body: string | null;
   disposition: ScheduleDeliveryRecord["disposition"];
 }
@@ -892,12 +894,14 @@ function toScheduleDelivery(row: ScheduleDeliveryRow): ScheduleDeliveryRecord {
     destination_id: row.destination_id,
     app_id: row.app_id,
     request_id: row.request_id,
+    message_id: row.message_id,
+    revision: row.revision === null || row.revision === undefined ? null : Number(row.revision),
     body: row.body,
     disposition: row.disposition,
   };
 }
 
-const SCHEDULE_DELIVERY_COLUMNS = `seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition`;
+const SCHEDULE_DELIVERY_COLUMNS = `seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition`;
 
 export async function listScheduleDeliveryLog(
   db: PgSql,
@@ -976,8 +980,8 @@ export async function appendScheduleDeliveryLog(
       seq += 1;
       const saved = await db.execute(
         `INSERT INTO schedule_delivery_log (
-          org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition, created_at, decision_key
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition, created_at, decision_key
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         ON CONFLICT (org_id, decision_key) DO NOTHING`,
         [
           orgId,
@@ -988,6 +992,8 @@ export async function appendScheduleDeliveryLog(
           row.destination_id,
           row.app_id,
           row.request_id,
+          row.message_id ?? null,
+          row.revision ?? null,
           row.body,
           row.disposition,
           now,
@@ -1002,7 +1008,7 @@ export async function appendScheduleDeliveryLog(
 
 function decisionKey(row: ScheduleDeliveryAppend): string {
   return createHash("sha256")
-    .update(`${row.key}\0${row.run_id}\0${row.destination_id}\0${row.disposition}\0${row.body ?? ""}`)
+    .update(`${row.key}\0${row.run_id}\0${row.destination_id}\0${row.disposition}\0${row.body ?? ""}\0${row.message_id ?? ""}\0${row.revision ?? ""}`)
     .digest("hex");
 }
 
@@ -2943,11 +2949,13 @@ function toExecutorInstallation(row: ExecutorRow): ExecutorInstallation {
 function toRecipe(row: RecipeRow): Recipe {
   if (row.flow_json != null && row.flow_json !== "") {
     const fields = recipeFieldsFromFlow(parseFlowConfig(asJson(row.flow_json)));
+    const { report_to: receipt, ...rest } = fields;
     return {
       id: row.id,
       org_id: row.org_id,
       name: row.name,
-      ...fields,
+      ...rest,
+      ...(receipt ? { report_to: receipt } : {}),
       ...(row.next_run_at ? { next_run_at: toIso(row.next_run_at) } : {}),
       created_at: toIso(row.created_at),
       updated_at: toIso(row.updated_at),

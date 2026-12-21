@@ -680,6 +680,10 @@ export interface ScheduleDeliveryRecord {
   destination_id: string;
   app_id: string;
   request_id: string | null;
+  /** Source message. Absent on a trigger-level quiet, cancel, or summary. */
+  message_id: string | null;
+  /** Revision of that message. A lower revision does not replace a higher one. */
+  revision: number | null;
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled";
 }
@@ -691,6 +695,8 @@ export interface ScheduleDeliveryAppend {
   destination_id: string;
   app_id: string;
   request_id: string | null;
+  message_id?: string | null;
+  revision?: number | null;
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled";
 }

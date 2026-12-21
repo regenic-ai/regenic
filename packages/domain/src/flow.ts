@@ -46,8 +46,8 @@ export interface FlowConfig {
   standard?: FlowStandardRef;
   handler: FlowHandler;
   destination?: FlowDestination;
-  /** Assistant receipt. Independent of the channel reply destination. */
-  report_to?: ReportTarget;
+  /** Assistant receipt. Independent of the channel reply destination. `null` clears it. */
+  report_to?: ReportTarget | null;
   trigger: RecipeTrigger;
   hide_on_success: boolean;
   include_context: boolean;
@@ -64,7 +64,8 @@ export class FlowConfigError extends Error {
 }
 
 export function flowConfigFromRecipe(recipe: Recipe): FlowConfig {
-  const params = recipe.executor_config;
+  const params = { ...recipe.executor_config };
+  delete params.report_to;
   const task = stringParam(params.prompt) ?? stringParam(params.instruction);
   const thread = recipe.write_back_thread_id;
   const destination = recipe.can_write_back || thread
@@ -108,7 +109,8 @@ export interface FlowRecipeFields {
   unattended: boolean;
   max_concurrent?: number;
   enabled: boolean;
-  report_to?: ReportTarget;
+  /** `null` clears a stored receipt. Omitted leaves it unchanged. */
+  report_to?: ReportTarget | null;
 }
 
 export function recipeFieldsFromFlow(config: FlowConfig): FlowRecipeFields {
@@ -134,6 +136,7 @@ export function recipeFieldsFromFlow(config: FlowConfig): FlowRecipeFields {
     throw new FlowConfigError("Confirm before send is not available yet");
   }
   const params = { ...(config.handler.params ?? {}) };
+  delete params.report_to;
   if (
     config.handler.task !== undefined &&
     params.prompt === undefined &&
@@ -155,7 +158,7 @@ export function recipeFieldsFromFlow(config: FlowConfig): FlowRecipeFields {
     unattended: config.unattended !== false,
     ...(config.max_concurrent ? { max_concurrent: config.max_concurrent } : {}),
     enabled: config.enabled,
-    ...(config.report_to ? { report_to: config.report_to } : {}),
+    ...(config.report_to !== undefined ? { report_to: config.report_to } : {}),
   };
 }
 
@@ -199,16 +202,17 @@ export function parseFlowConfig(value: unknown): FlowConfig {
     unattended: value.unattended !== false,
     ...(typeof value.max_concurrent === "number" ? { max_concurrent: value.max_concurrent } : {}),
     enabled: value.enabled,
-    ...(report ? { report_to: report } : {}),
+    ...(report !== undefined ? { report_to: report } : {}),
   };
 }
 
-function reportTarget(value: ReportTarget | undefined): ReportTarget | undefined {
+function reportTarget(value: ReportTarget | null | undefined): ReportTarget | null | undefined {
   return parseReportTarget(value);
 }
 
-function parseReportTarget(value: unknown): ReportTarget | undefined {
+function parseReportTarget(value: unknown): ReportTarget | null | undefined {
   if (value === undefined) return undefined;
+  if (value === null) return null;
   if (!isRecord(value)) throw new FlowConfigError("report_to must be an object");
   const appId = typeof value.app_id === "string" ? value.app_id.trim() : "";
   const sessionId = typeof value.session_id === "string" ? value.session_id.trim() : "";

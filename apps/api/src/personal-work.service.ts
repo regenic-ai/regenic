@@ -986,6 +986,8 @@ export class PersonalWorkService implements OnModuleDestroy {
         destination_id: row.destination_id,
         app_id: row.app_id,
         request_id: row.request_id,
+        message_id: row.message_id,
+        revision: row.revision,
         body: row.body,
         disposition: row.disposition,
       })),
@@ -1736,7 +1738,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       if (!link) continue;
       if (await this.evidenceCited(authority, orgId, run.id, event.id, cited)) continue;
       const text = typeof body?.body_text === "string" ? body.body_text : "";
-      if (text.trim()) await this.publishLinkedReport(authority, orgId, run, text);
+      if (text.trim()) await this.publishLinkedReport(authority, orgId, run, text, event.id);
       await authority.appendRunItems({
         org_id: orgId,
         run_id: run.id,
@@ -1752,6 +1754,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     orgId: string,
     run: WorkRun,
     text: string,
+    messageId: string,
   ): Promise<void> {
     const item = await authority.getWorkItem(orgId, run.work_item_id);
     if (!item) return;
@@ -1762,7 +1765,14 @@ export class PersonalWorkService implements OnModuleDestroy {
       items: [item],
       recipes: recipe ? [recipe] : [],
       existing,
-      evidence: [{ run_id: run.id, kind: "assistant", purpose: "message", text }],
+      evidence: [{
+        run_id: run.id,
+        kind: "assistant",
+        purpose: "message",
+        text,
+        message_id: messageId,
+        revision: 1,
+      }],
     });
     if (pending.length === 0) return;
     await authority.appendScheduleDeliveryLog(orgId, pending, new Date().toISOString());

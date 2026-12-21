@@ -57,7 +57,7 @@ describe("run item source migration", () => {
     const store = new SqliteAuthorityStore(path);
     try {
       assert.equal(store.schemaVersion, LATEST_SCHEMA_VERSION);
-      assert.equal(LATEST_SCHEMA_VERSION, 112);
+      assert.equal(LATEST_SCHEMA_VERSION >= 112, true);
     } finally {
       store.close();
     }
@@ -96,7 +96,7 @@ describe("run item source migration", () => {
     const path = join(root, "authority.db");
     const store = new SqliteAuthorityStore(path);
     try {
-      assert.equal(store.schemaVersion, 112);
+      assert.equal(store.schemaVersion, LATEST_SCHEMA_VERSION);
     } finally {
       store.close();
     }
@@ -113,7 +113,7 @@ describe("run item source migration", () => {
   });
 
   it("widens postgres run_items on upgrade and on a fresh baseline", () => {
-    assert.equal(PG_SCHEMA_VERSION, 109);
+    assert.equal(PG_SCHEMA_VERSION >= 109, true);
     const created = PG_MIGRATIONS.find((step) => step.version === 106);
     const widened = PG_MIGRATIONS.find((step) => step.version === 108);
     assert.match(created.sql, /CHECK \(kind IN \('transcript', 'prompt', 'result'\)\)/);

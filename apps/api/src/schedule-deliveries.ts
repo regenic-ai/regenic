@@ -16,6 +16,8 @@ export interface ScheduleDeliveryFact {
   destination_id: string;
   app_id: string;
   request_id: string | null;
+  message_id: string | null;
+  revision: number | null;
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled";
 }
@@ -56,16 +58,13 @@ interface DeliveryRun {
   executor_config?: { report_to?: unknown };
 }
 
-interface DeliveryRecipe {
-  id: string;
-  report_to?: { app_id: string; session_id: string; request_id?: string };
-}
-
 interface DeliveryEvidence {
   run_id: string;
   kind?: string;
   purpose?: string;
   text?: string;
+  message_id?: string;
+  revision?: number;
 }
 
 export interface ReportReceipt {
@@ -75,15 +74,16 @@ export interface ReportReceipt {
 }
 
 /**
- * Copy the receipt onto this attempt. A later edit of the task does not
- * retarget an attempt that already started. `null` records that it had none.
+ * Copy the formal receipt onto this attempt. A field of the same name inside
+ * the executor parameters is not a receipt and is removed. `null` records
+ * that this attempt had none, so a later edit cannot retarget it.
  */
 export function freezeReportConfig(
   config: Record<string, unknown> | undefined,
   report: ReportReceipt | undefined,
 ): Record<string, unknown> {
   const base = { ...(config ?? {}) };
-  if (Object.prototype.hasOwnProperty.call(base, "report_to")) return base;
+  delete base.report_to;
   if (!report) return { ...base, report_to: null };
   return {
     ...base,
@@ -108,12 +108,11 @@ export function visibleExecutorConfig<T extends Record<string, unknown>>(
 export function planScheduleDeliveries(input: {
   runs: readonly DeliveryRun[];
   items: readonly { id: string }[];
-  recipes: readonly DeliveryRecipe[];
+  recipes?: readonly unknown[];
   existing: readonly ScheduleDeliveryRecord[];
   evidence?: readonly DeliveryEvidence[];
 }): ScheduleDeliveryAppend[] {
   const items = new Set(input.items.map((item) => item.id));
-  const recipes = new Map(input.recipes.map((recipe) => [recipe.id, recipe.report_to]));
   const first = new Map<string, ScheduleDeliveryRecord>();
   const latest = new Map<string, ScheduleDeliveryRecord>();
   for (const row of input.existing) {
@@ -123,26 +122,28 @@ export function planScheduleDeliveries(input: {
   const chosen = new Map<string, ScheduleDeliveryAppend & { updated_at: string }>();
   const runs = [...input.runs].sort(byObservation);
   for (const run of runs) {
-    const decision = deliveryDecision(
-      run,
-      items.has(run.work_item_id),
-      reportFor(run, recipes.get(run.recipe_id.trim())),
-      input.evidence,
-    );
-    if (!decision) continue;
-    const key = `${decision.scheduleId}/${run.work_item_id}`;
-    const binding = first.get(key);
-    chosen.set(key, {
-      key,
-      schedule_id: decision.scheduleId,
-      run_id: run.id,
-      destination_id: binding?.destination_id ?? decision.sessionId,
-      app_id: binding?.app_id ?? decision.appId,
-      request_id: binding?.request_id ?? decision.requestId,
-      body: decision.body,
-      disposition: decision.disposition,
-      updated_at: run.updated_at,
-    });
+    const report = reportFor(run);
+    for (const decision of deliveryDecisions(run, items.has(run.work_item_id), report, input.evidence)) {
+      const key = decision.messageId
+        ? `${decision.scheduleId}/${run.work_item_id}/${decision.messageId}`
+        : `${decision.scheduleId}/${run.work_item_id}`;
+      const binding = first.get(key);
+      const previous = chosen.get(key);
+      if (previous && (previous.revision ?? 0) > decision.revision) continue;
+      chosen.set(key, {
+        key,
+        schedule_id: decision.scheduleId,
+        run_id: run.id,
+        destination_id: binding?.destination_id ?? decision.sessionId,
+        app_id: binding?.app_id ?? decision.appId,
+        request_id: binding?.request_id ?? decision.requestId,
+        message_id: decision.messageId,
+        revision: decision.revision,
+        body: decision.body,
+        disposition: decision.disposition,
+        updated_at: run.updated_at,
+      });
+    }
   }
   const pending: ScheduleDeliveryAppend[] = [];
   const ordered = [...chosen.values()].sort((left, right) => {
@@ -157,12 +158,15 @@ export function planScheduleDeliveries(input: {
     if (saved && (saved.disposition === "quiet" || saved.disposition === "cancelled") && row.disposition === "notify") {
       continue;
     }
+    if (saved && (saved.revision ?? 0) > (row.revision ?? 0) && row.disposition === "notify") continue;
     if (
       saved
       && saved.run_id === row.run_id
       && saved.destination_id === row.destination_id
       && saved.body === row.body
       && saved.disposition === row.disposition
+      && (saved.message_id ?? null) === (row.message_id ?? null)
+      && (saved.revision ?? null) === (row.revision ?? null)
     ) continue;
     const { updated_at: _updated, ...fact } = row;
     pending.push(fact);
@@ -173,7 +177,7 @@ export function planScheduleDeliveries(input: {
 export function applyScheduleDeliveries(input: {
   runs: readonly DeliveryRun[];
   items: readonly { id: string }[];
-  recipes: readonly DeliveryRecipe[];
+  recipes?: readonly unknown[];
   evidence?: readonly DeliveryEvidence[];
   log?: readonly ScheduleDeliveryRecord[];
   after?: string | null;
@@ -184,7 +188,12 @@ export function applyScheduleDeliveries(input: {
   let seq = existing.reduce((max, row) => Math.max(max, row.seq), 0);
   for (const row of appended) {
     seq += 1;
-    existing.push({ ...row, seq });
+    existing.push({
+      ...row,
+      message_id: row.message_id ?? null,
+      revision: row.revision ?? null,
+      seq,
+    });
   }
   const after = parseScheduleCursor(input.after);
   const page = after === undefined
@@ -206,6 +215,8 @@ function publicFact(row: ScheduleDeliveryRecord): ScheduleDeliveryFact {
     destination_id: row.destination_id,
     app_id: row.app_id,
     request_id: row.request_id,
+    message_id: row.message_id,
+    revision: row.revision,
     body: row.body,
     disposition: row.disposition,
   };
@@ -219,16 +230,10 @@ function byObservation(left: DeliveryRun, right: DeliveryRun): number {
   return 0;
 }
 
-function reportFor(
-  run: DeliveryRun,
-  recipeReport: DeliveryRecipe["report_to"],
-): ReportReceipt | null {
+function reportFor(run: DeliveryRun): ReportReceipt | null {
   const config = run.executor_config;
-  if (config && Object.prototype.hasOwnProperty.call(config, "report_to")) {
-    return frozenReport(config.report_to);
-  }
-  if (!recipeReport) return null;
-  return frozenReport(recipeReport);
+  if (!config || !Object.prototype.hasOwnProperty.call(config, "report_to")) return null;
+  return frozenReport(config.report_to);
 }
 
 function frozenReport(value: unknown): ReportReceipt | null {
@@ -241,65 +246,84 @@ function frozenReport(value: unknown): ReportReceipt | null {
   return { app_id: appId, session_id: sessionId, ...(requestId ? { request_id: requestId } : {}) };
 }
 
-function linkedAnswer(runId: string, evidence: readonly DeliveryEvidence[] | undefined): string | null {
-  if (!evidence) return null;
-  let text: string | null = null;
+interface LinkedMessage {
+  id: string | null;
+  revision: number;
+  text: string;
+}
+
+function linkedMessages(runId: string, evidence: readonly DeliveryEvidence[] | undefined): LinkedMessage[] {
+  if (!evidence) return [];
+  const named = new Map<string, LinkedMessage>();
+  let anonymous: LinkedMessage | null = null;
   for (const item of evidence) {
     if (item.run_id !== runId) continue;
     if (item.kind === "activity" || item.purpose === "progress") continue;
     if (item.kind !== "assistant" || item.purpose !== "message") continue;
-    const body = item.text ?? "";
-    if (!body.trim()) continue;
-    text = body;
+    const text = item.text ?? "";
+    if (!text.trim()) continue;
+    const id = item.message_id?.trim() || "";
+    const revision = Number.isInteger(item.revision) && (item.revision ?? 0) >= 0 ? item.revision ?? 0 : 0;
+    if (!id) {
+      anonymous = { id: null, revision: 0, text };
+      continue;
+    }
+    const previous = named.get(id);
+    if (!previous || revision >= previous.revision) named.set(id, { id, revision, text });
   }
-  return text;
+  return [...named.values(), ...(anonymous ? [anonymous] : [])];
 }
 
-function deliveryDecision(
+function deliveryDecisions(
   run: DeliveryRun,
   knownItem: boolean,
   report: ReportReceipt | null,
   evidence: readonly DeliveryEvidence[] | undefined,
-): {
+): Array<{
   scheduleId: string;
   sessionId: string;
   appId: string;
   requestId: string | null;
+  messageId: string | null;
+  revision: number;
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled";
-} | null {
-  if (run.trigger_kind !== "pull" || !knownItem) return null;
+}> {
+  if (run.trigger_kind !== "pull" || !knownItem) return [];
   const scheduleId = run.recipe_id.trim();
   const sessionId = report?.session_id.trim() ?? "";
   const appId = report?.app_id.trim() ?? "";
-  if (!scheduleId || !sessionId || !appId || !run.id.trim()) return null;
-  if (run.status === "failed" || (run.status !== "completed" && run.status !== "cancelled")) return null;
+  if (!scheduleId || !sessionId || !appId || !run.id.trim()) return [];
+  const requestId = report?.request_id?.trim() || null;
+  if (run.status === "failed" || (run.status !== "completed" && run.status !== "cancelled")) return [];
   if (run.status === "cancelled") {
-    return { scheduleId, sessionId, appId, requestId: report?.request_id?.trim() || null, body: null, disposition: "cancelled" };
+    return [{ scheduleId, sessionId, appId, requestId, messageId: null, revision: 0, body: null, disposition: "cancelled" }];
   }
   const summary = run.result?.summary ?? "";
   const normalized = summary.replace(/\r\n/g, "\n").trim();
   if (!normalized) {
-    const linked = linkedAnswer(run.id, evidence);
-    if (!linked) return null;
-    return {
+    return linkedMessages(run.id, evidence).map((message) => ({
       scheduleId,
       sessionId,
       appId,
-      requestId: report?.request_id?.trim() || null,
-      body: linked,
-      disposition: "notify",
-    };
+      requestId,
+      messageId: message.id,
+      revision: message.revision,
+      body: message.text,
+      disposition: "notify" as const,
+    }));
   }
   if (normalized === "QUIET") {
-    return { scheduleId, sessionId, appId, requestId: report?.request_id?.trim() || null, body: null, disposition: "quiet" };
+    return [{ scheduleId, sessionId, appId, requestId, messageId: null, revision: 0, body: null, disposition: "quiet" }];
   }
-  return {
+  return [{
     scheduleId,
     sessionId,
     appId,
-    requestId: report?.request_id?.trim() || null,
+    requestId,
+    messageId: null,
+    revision: 0,
     body: summary,
     disposition: "notify",
-  };
+  }];
 }

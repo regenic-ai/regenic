@@ -727,6 +727,8 @@ interface ScheduleDeliveryRow {
   destination_id: string;
   app_id: string;
   request_id: string | null;
+  message_id: string | null;
+  revision: number | null;
   body: string | null;
   disposition: ScheduleDeliveryRecord["disposition"];
 }
@@ -740,6 +742,8 @@ function toScheduleDelivery(row: ScheduleDeliveryRow): ScheduleDeliveryRecord {
     destination_id: row.destination_id,
     app_id: row.app_id,
     request_id: row.request_id,
+    message_id: row.message_id,
+    revision: row.revision,
     body: row.body,
     disposition: row.disposition,
   };
@@ -752,7 +756,7 @@ export function listScheduleDeliveryLog(
   limit: number,
 ): ScheduleDeliveryRecord[] {
   const rows = db.prepare(
-    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition
+    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition
      FROM schedule_delivery_log
      WHERE org_id = ? AND seq > ?
      ORDER BY seq
@@ -766,7 +770,7 @@ export function listScheduleDeliveryFacts(
   orgId: string,
 ): ScheduleDeliveryRecord[] {
   const rows = db.prepare(
-    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition
+    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition
      FROM schedule_delivery_log
      WHERE org_id = ?
      ORDER BY seq`,
@@ -793,8 +797,8 @@ export function appendScheduleDeliveryLog(
   );
   const insert = db.prepare(
     `INSERT OR IGNORE INTO schedule_delivery_log (
-      org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition, created_at, decision_key
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition, created_at, decision_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   db.transaction(() => {
     let seq = (nextSeq.get(orgId) as { seq: number }).seq;
@@ -822,6 +826,8 @@ export function appendScheduleDeliveryLog(
         row.destination_id,
         row.app_id,
         row.request_id,
+        row.message_id ?? null,
+        row.revision ?? null,
         row.body,
         row.disposition,
         now,
@@ -834,7 +840,7 @@ export function appendScheduleDeliveryLog(
 
 function decisionKey(row: ScheduleDeliveryAppend): string {
   return createHash("sha256")
-    .update(`${row.key}\0${row.run_id}\0${row.destination_id}\0${row.disposition}\0${row.body ?? ""}`)
+    .update(`${row.key}\0${row.run_id}\0${row.destination_id}\0${row.disposition}\0${row.body ?? ""}\0${row.message_id ?? ""}\0${row.revision ?? ""}`)
     .digest("hex");
 }
 
@@ -2461,11 +2467,13 @@ function toExecutorInstallation(row: ExecutorRow): ExecutorInstallation {
 function toRecipe(row: RecipeRow): Recipe {
   if (row.flow_json) {
     const fields = recipeFieldsFromFlow(parseFlowConfig(JSON.parse(row.flow_json)));
+    const { report_to: receipt, ...rest } = fields;
     return {
       id: row.id,
       org_id: row.org_id,
       name: row.name,
-      ...fields,
+      ...rest,
+      ...(receipt ? { report_to: receipt } : {}),
       ...(row.next_run_at ? { next_run_at: row.next_run_at } : {}),
       created_at: row.created_at,
       updated_at: row.updated_at,
