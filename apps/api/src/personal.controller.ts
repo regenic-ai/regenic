@@ -605,7 +605,7 @@ export class PersonalController {
   @Post("flows/:id/try")
   tryRecipe(
     @Param("id") id: string,
-    @Body() body: { thread_id?: string; write_back?: boolean } | undefined,
+    @Body() body: { thread_id?: string; write_back?: boolean; command_id?: string } | undefined,
   ) {
     noteHumanActivity();
     return this.guard(() => this.work.tryRecipe(id, body ?? {}));

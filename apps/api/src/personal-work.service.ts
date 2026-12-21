@@ -2506,8 +2506,8 @@ export class PersonalWorkService implements OnModuleDestroy {
    */
   async tryRecipe(
     id: string,
-    input?: { thread_id?: string; write_back?: boolean },
-  ): Promise<WorkRunView & { thread_id: string }> {
+    input?: { thread_id?: string; write_back?: boolean; command_id?: string },
+  ): Promise<WorkRunView & { thread_id: string; report_to: { app_id: string; session_id: string; request_id?: string } | null }> {
     if (isSystemRecipeId(id)) {
       throw new PersonalConnectorError("not_found", "Recipe not found", 404);
     }
@@ -2542,6 +2542,19 @@ export class PersonalWorkService implements OnModuleDestroy {
       }
     }
     const authority = host.get("authority");
+    const commandId = tryCommandId(input?.command_id);
+    if (commandId) {
+      const replay = await authority.getWorkItemByUnitKey(orgId, threadId, tryUnitKey(recipe.id, commandId));
+      const replayRun = replay ? await latestWorkRun(authority, orgId, replay.id) : null;
+      if (replay && replayRun) {
+        return {
+          work_item: replay,
+          run: replayRun,
+          thread_id: threadId,
+          report_to: reportTargetOf(replayRun),
+        };
+      }
+    }
     const existing = await authority.getWorkItemByThread(orgId, threadId);
     if (existing) {
       const activeRun = await authority.getActiveWorkRun(orgId, existing.id);
@@ -2630,8 +2643,13 @@ export class PersonalWorkService implements OnModuleDestroy {
     const filtered = (recipe.trigger.kind === "push" &&
       Boolean(recipe.match.text_contains || recipe.match.text_excludes)) ||
       Boolean(recipe.match.title_contains || recipe.match.title_excludes);
+    const priorRuns = existing ? await authority.listWorkRuns(orgId, existing.id) : [];
+    const settled = priorRuns.some((run) => isTerminalRunStatus(run.status));
+    const commandKey = commandId ? tryUnitKey(recipe.id, commandId) : undefined;
     let item =
       existing &&
+      !settled &&
+      (!commandKey || existing.unit_key === commandKey) &&
       (!filtered || existing.head_event_id === head?.event.id) &&
       (existing.status === "open" ||
         existing.status === "failed" ||
@@ -2645,7 +2663,7 @@ export class PersonalWorkService implements OnModuleDestroy {
           id: `work-${randomUUID()}`,
           org_id: orgId,
           thread_id: threadId,
-          unit_key: `try:${recipe.id}:${now}`,
+          unit_key: commandKey ?? `try:${recipe.id}:${now}`,
           ...(filtered && head ? { head_event_id: head.event.id } : {}),
           record_class: subject.record_class,
           thread_facet: subject.thread_facet,
@@ -2680,7 +2698,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       if (!latest) throw new Error("Trial work item disappeared after delivery");
     }
     this.inbox.touchInboxDigest();
-    return { work_item: latest, run, thread_id: threadId };
+    return { work_item: latest, run, thread_id: threadId, report_to: reportTargetOf(run) };
   }
 
   async getPrefs(): Promise<UiPrefsView> {
@@ -3455,6 +3473,39 @@ async function callWithCancellationTimeout<T>(
 
 function isTerminalRunStatus(status: WorkRunStatus): boolean {
   return status === "cancelled" || status === "completed" || status === "failed";
+}
+
+function tryCommandId(value: string | undefined): string | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  const id = value.trim();
+  if (!/^[\x21-\x7e]{1,128}$/.test(id)) {
+    throw new PersonalConnectorError("invalid_config", "command_id is invalid", 400);
+  }
+  return id;
+}
+
+function tryUnitKey(recipeId: string, commandId: string): string {
+  return `try:${recipeId}:${commandId}`;
+}
+
+async function latestWorkRun(
+  authority: { listWorkRuns(orgId: string, itemId: string): Promise<WorkRun[]> },
+  orgId: string,
+  itemId: string,
+): Promise<WorkRun | null> {
+  const runs = await authority.listWorkRuns(orgId, itemId);
+  return runs.sort(newestRunsFirst)[0] ?? null;
+}
+
+function reportTargetOf(run: WorkRun): { app_id: string; session_id: string; request_id?: string } | null {
+  const report = run.executor_config?.report_to;
+  if (!report || typeof report !== "object") return null;
+  const record = report as Record<string, unknown>;
+  const appId = typeof record.app_id === "string" ? record.app_id.trim() : "";
+  const sessionId = typeof record.session_id === "string" ? record.session_id.trim() : "";
+  if (!appId || !sessionId) return null;
+  const requestId = typeof record.request_id === "string" ? record.request_id.trim() : "";
+  return { app_id: appId, session_id: sessionId, ...(requestId ? { request_id: requestId } : {}) };
 }
 
 function cancellationErrorCode(error: unknown): string {
