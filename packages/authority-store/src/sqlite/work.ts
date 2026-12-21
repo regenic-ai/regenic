@@ -729,6 +729,8 @@ interface ScheduleDeliveryRow {
   request_id: string | null;
   message_id: string | null;
   revision: number | null;
+  occurrence_id: string | null;
+  scope: "occurrence" | "message" | null;
   body: string | null;
   disposition: ScheduleDeliveryRecord["disposition"];
 }
@@ -744,6 +746,8 @@ function toScheduleDelivery(row: ScheduleDeliveryRow): ScheduleDeliveryRecord {
     request_id: row.request_id,
     message_id: row.message_id,
     revision: row.revision,
+    occurrence_id: row.occurrence_id,
+    scope: row.scope,
     body: row.body,
     disposition: row.disposition,
   };
@@ -756,7 +760,7 @@ export function listScheduleDeliveryLog(
   limit: number,
 ): ScheduleDeliveryRecord[] {
   const rows = db.prepare(
-    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition
+    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition
      FROM schedule_delivery_log
      WHERE org_id = ? AND seq > ?
      ORDER BY seq
@@ -770,7 +774,7 @@ export function listScheduleDeliveryFacts(
   orgId: string,
 ): ScheduleDeliveryRecord[] {
   const rows = db.prepare(
-    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition
+    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition
      FROM schedule_delivery_log
      WHERE org_id = ?
      ORDER BY seq`,
@@ -789,7 +793,7 @@ export function appendScheduleDeliveryLog(
     `SELECT COALESCE(MAX(seq), 0) AS seq FROM schedule_delivery_log WHERE org_id = ?`,
   );
   const latest = db.prepare(
-    `SELECT run_id, destination_id, body, disposition
+    `SELECT run_id, destination_id, body, disposition, revision
      FROM schedule_delivery_log
      WHERE org_id = ? AND key = ?
      ORDER BY seq DESC
@@ -797,8 +801,8 @@ export function appendScheduleDeliveryLog(
   );
   const insert = db.prepare(
     `INSERT OR IGNORE INTO schedule_delivery_log (
-      org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition, created_at, decision_key
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition, created_at, decision_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   db.transaction(() => {
     let seq = (nextSeq.get(orgId) as { seq: number }).seq;
@@ -808,9 +812,14 @@ export function appendScheduleDeliveryLog(
         destination_id: string;
         body: string | null;
         disposition: string;
+        revision: number | null;
       } | undefined;
+      const nextRevision = row.revision ?? 0;
+      const currentRevision = current?.revision ?? 0;
+      if (current && nextRevision < currentRevision) continue;
       if (
         current
+        && nextRevision === currentRevision
         && current.run_id === row.run_id
         && current.destination_id === row.destination_id
         && current.body === row.body
@@ -828,6 +837,8 @@ export function appendScheduleDeliveryLog(
         row.request_id,
         row.message_id ?? null,
         row.revision ?? null,
+        row.occurrence_id ?? null,
+        row.scope ?? null,
         row.body,
         row.disposition,
         now,

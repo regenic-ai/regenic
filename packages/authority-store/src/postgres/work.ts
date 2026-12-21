@@ -881,6 +881,8 @@ interface ScheduleDeliveryRow {
   request_id: string | null;
   message_id: string | null;
   revision: number | null;
+  occurrence_id: string | null;
+  scope: "occurrence" | "message" | null;
   body: string | null;
   disposition: ScheduleDeliveryRecord["disposition"];
 }
@@ -896,12 +898,14 @@ function toScheduleDelivery(row: ScheduleDeliveryRow): ScheduleDeliveryRecord {
     request_id: row.request_id,
     message_id: row.message_id,
     revision: row.revision === null || row.revision === undefined ? null : Number(row.revision),
+    occurrence_id: row.occurrence_id,
+    scope: row.scope,
     body: row.body,
     disposition: row.disposition,
   };
 }
 
-const SCHEDULE_DELIVERY_COLUMNS = `seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition`;
+const SCHEDULE_DELIVERY_COLUMNS = `seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition`;
 
 export async function listScheduleDeliveryLog(
   db: PgSql,
@@ -961,8 +965,9 @@ export async function appendScheduleDeliveryLog(
         destination_id: string;
         body: string | null;
         disposition: string;
+        revision: number | null;
       }>(
-        `SELECT run_id, destination_id, body, disposition
+        `SELECT run_id, destination_id, body, disposition, revision
          FROM schedule_delivery_log
          WHERE org_id = $1 AND key = $2
          ORDER BY seq DESC
@@ -970,8 +975,12 @@ export async function appendScheduleDeliveryLog(
         [orgId, row.key],
         client,
       );
+      const nextRevision = row.revision ?? 0;
+      const currentRevision = latest?.revision == null ? 0 : Number(latest.revision);
+      if (latest && nextRevision < currentRevision) continue;
       if (
         latest
+        && nextRevision === currentRevision
         && latest.run_id === row.run_id
         && latest.destination_id === row.destination_id
         && latest.body === row.body
@@ -980,8 +989,8 @@ export async function appendScheduleDeliveryLog(
       seq += 1;
       const saved = await db.execute(
         `INSERT INTO schedule_delivery_log (
-          org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, body, disposition, created_at, decision_key
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+          org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition, created_at, decision_key
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         ON CONFLICT (org_id, decision_key) DO NOTHING`,
         [
           orgId,
@@ -994,6 +1003,8 @@ export async function appendScheduleDeliveryLog(
           row.request_id,
           row.message_id ?? null,
           row.revision ?? null,
+          row.occurrence_id ?? null,
+          row.scope ?? null,
           row.body,
           row.disposition,
           now,

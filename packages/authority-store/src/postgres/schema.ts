@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 112;
+export const PG_SCHEMA_VERSION = 113;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1327,6 +1327,13 @@ ON CONFLICT DO NOTHING;
       ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS revision INTEGER;
     `,
   },
+  {
+    version: 113,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS occurrence_id TEXT;
+      ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS scope TEXT;
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1696,6 +1703,8 @@ CREATE TABLE schedule_delivery_log (
   request_id TEXT,
   message_id TEXT,
   revision INTEGER,
+  occurrence_id TEXT,
+  scope TEXT,
   body TEXT,
   disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled')),
   created_at TIMESTAMPTZ NOT NULL,

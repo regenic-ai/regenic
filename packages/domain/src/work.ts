@@ -684,6 +684,10 @@ export interface ScheduleDeliveryRecord {
   message_id: string | null;
   /** Revision of that message. A lower revision does not replace a higher one. */
   revision: number | null;
+  /** The trigger instance. A retry reuses it. The next trigger has its own. */
+  occurrence_id: string | null;
+  /** `occurrence` covers every unshown message of that trigger. `message` covers one message. */
+  scope: "occurrence" | "message" | null;
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled";
 }
@@ -697,6 +701,8 @@ export interface ScheduleDeliveryAppend {
   request_id: string | null;
   message_id?: string | null;
   revision?: number | null;
+  occurrence_id?: string | null;
+  scope?: "occurrence" | "message" | null;
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled";
 }

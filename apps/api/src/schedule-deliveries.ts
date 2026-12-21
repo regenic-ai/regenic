@@ -18,6 +18,8 @@ export interface ScheduleDeliveryFact {
   request_id: string | null;
   message_id: string | null;
   revision: number | null;
+  occurrence_id: string | null;
+  scope: "occurrence" | "message" | null;
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled";
 }
@@ -139,6 +141,8 @@ export function planScheduleDeliveries(input: {
         request_id: binding?.request_id ?? decision.requestId,
         message_id: decision.messageId,
         revision: decision.revision,
+        occurrence_id: run.work_item_id,
+        scope: decision.scope,
         body: decision.body,
         disposition: decision.disposition,
         updated_at: run.updated_at,
@@ -192,6 +196,8 @@ export function applyScheduleDeliveries(input: {
       ...row,
       message_id: row.message_id ?? null,
       revision: row.revision ?? null,
+      occurrence_id: row.occurrence_id ?? null,
+      scope: row.scope ?? null,
       seq,
     });
   }
@@ -217,6 +223,8 @@ function publicFact(row: ScheduleDeliveryRecord): ScheduleDeliveryFact {
     request_id: row.request_id,
     message_id: row.message_id,
     revision: row.revision,
+    occurrence_id: row.occurrence_id,
+    scope: row.scope,
     body: row.body,
     disposition: row.disposition,
   };
@@ -286,6 +294,7 @@ function deliveryDecisions(
   requestId: string | null;
   messageId: string | null;
   revision: number;
+  scope: "occurrence" | "message";
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled";
 }> {
@@ -295,35 +304,33 @@ function deliveryDecisions(
   const appId = report?.app_id.trim() ?? "";
   if (!scheduleId || !sessionId || !appId || !run.id.trim()) return [];
   const requestId = report?.request_id?.trim() || null;
+  const shared = { scheduleId, sessionId, appId, requestId };
   if (run.status === "failed" || (run.status !== "completed" && run.status !== "cancelled")) return [];
   if (run.status === "cancelled") {
-    return [{ scheduleId, sessionId, appId, requestId, messageId: null, revision: 0, body: null, disposition: "cancelled" }];
+    return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", body: null, disposition: "cancelled" }];
   }
   const summary = run.result?.summary ?? "";
   const normalized = summary.replace(/\r\n/g, "\n").trim();
-  if (!normalized) {
-    return linkedMessages(run.id, evidence).map((message) => ({
-      scheduleId,
-      sessionId,
-      appId,
-      requestId,
-      messageId: message.id,
-      revision: message.revision,
-      body: message.text,
-      disposition: "notify" as const,
-    }));
-  }
   if (normalized === "QUIET") {
-    return [{ scheduleId, sessionId, appId, requestId, messageId: null, revision: 0, body: null, disposition: "quiet" }];
+    return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", body: null, disposition: "quiet" }];
   }
+  const linked = linkedMessages(run.id, evidence).map((message) => ({
+    ...shared,
+    messageId: message.id,
+    revision: message.revision,
+    scope: "message" as const,
+    body: message.text,
+    disposition: "notify" as const,
+  }));
+  if (!normalized) return linked;
+  const covered = linked.some((row) => (row.body ?? "").replace(/\r\n/g, "\n").trim() === normalized);
+  if (covered) return linked;
   return [{
-    scheduleId,
-    sessionId,
-    appId,
-    requestId,
+    ...shared,
     messageId: null,
     revision: 0,
+    scope: "message",
     body: summary,
     disposition: "notify",
-  }];
+  }, ...linked];
 }

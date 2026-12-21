@@ -578,15 +578,28 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     for (const row of rows) {
       const latest = [...this.scheduleDeliveries].reverse().find((item) =>
         item.org_id === orgId && item.key === row.key);
+      const nextRevision = row.revision ?? 0;
+      const currentRevision = latest?.revision ?? 0;
+      if (latest && nextRevision < currentRevision) continue;
       if (
         latest
+        && nextRevision === currentRevision
         && latest.run_id === row.run_id
         && latest.destination_id === row.destination_id
         && latest.body === row.body
         && latest.disposition === row.disposition
       ) continue;
       seq += 1;
-      this.scheduleDeliveries.push({ ...row, org_id: orgId, seq, created_at: now } as ScheduleDeliveryRecord & { org_id: string });
+      this.scheduleDeliveries.push({
+        ...row,
+        message_id: row.message_id ?? null,
+        revision: row.revision ?? null,
+        occurrence_id: row.occurrence_id ?? null,
+        scope: row.scope ?? null,
+        org_id: orgId,
+        seq,
+        created_at: now,
+      } as ScheduleDeliveryRecord & { org_id: string });
     }
   }
 

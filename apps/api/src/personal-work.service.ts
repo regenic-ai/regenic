@@ -988,6 +988,8 @@ export class PersonalWorkService implements OnModuleDestroy {
         request_id: row.request_id,
         message_id: row.message_id,
         revision: row.revision,
+        occurrence_id: row.occurrence_id,
+        scope: row.scope,
         body: row.body,
         disposition: row.disposition,
       })),

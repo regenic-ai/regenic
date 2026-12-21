@@ -307,6 +307,74 @@ describe("schedule deliveries", () => {
     assert.deepEqual(stale.deliveries, []);
   });
 
+  it("publishes a linked answer after a note summary without repeating it", () => {
+    const noted = run(1, { result: { summary: "NOTE\n内部备注" } });
+    const first = page({ runs: [noted], items: [item(1)] });
+    assert.deepEqual(first.deliveries.map((row) => [row.body, row.scope, row.occurrence_id]), [
+      ["NOTE\n内部备注", "message", "item-1"],
+    ]);
+    const answer = {
+      run_id: "run-1",
+      kind: "assistant",
+      purpose: "message",
+      text: "SAY\n日报已完成",
+      message_id: "m2",
+      revision: 1,
+    };
+    const second = page({
+      runs: [noted],
+      items: [item(1)],
+      evidence: [answer],
+      after: first.cursor,
+    }, first.log);
+    assert.deepEqual(second.deliveries.map((row) => [row.message_id, row.body, row.scope]), [
+      ["m2", "SAY\n日报已完成", "message"],
+    ]);
+    const same = page({
+      runs: [run(2, { result: { summary: "SAY\n日报已完成" } })],
+      items: [item(2)],
+      evidence: [{ ...answer, run_id: "run-2" }],
+    });
+    assert.equal(same.deliveries.length, 1);
+    assert.equal(same.deliveries[0].message_id, "m2");
+    const visible = page({ runs: [run(3, { result: { summary: "今日调研" } })], items: [item(3)] });
+    const extra = page({
+      runs: [run(3, { result: { summary: "今日调研" } })],
+      items: [item(3)],
+      evidence: [{
+        run_id: "run-3",
+        kind: "assistant",
+        purpose: "message",
+        text: "SAY\n补充安排",
+        message_id: "m9",
+        revision: 1,
+      }],
+      after: visible.cursor,
+    }, visible.log);
+    assert.deepEqual(extra.deliveries.map((row) => row.body), ["SAY\n补充安排"]);
+    const replay = page({
+      runs: [noted],
+      items: [item(1)],
+      evidence: [answer],
+      after: second.cursor,
+    }, second.log);
+    assert.deepEqual(replay.deliveries, []);
+  });
+
+  it("marks a trigger quiet or cancel as an occurrence decision", () => {
+    const quiet = page({ runs: [run(1, { result: { summary: "QUIET" } })], items: [item(1)] });
+    const cancelled = page({
+      runs: [run(2, { status: "cancelled", result: { summary: "今日调研" } })],
+      items: [item(2)],
+    });
+    assert.equal(quiet.deliveries[0].scope, "occurrence");
+    assert.equal(quiet.deliveries[0].occurrence_id, "item-1");
+    assert.equal(quiet.deliveries[0].disposition, "quiet");
+    assert.equal(cancelled.deliveries[0].scope, "occurrence");
+    assert.equal(cancelled.deliveries[0].occurrence_id, "item-2");
+    assert.equal(cancelled.deliveries[0].disposition, "cancelled");
+  });
+
   it("keeps the formal receipt when executor params repeat the field", () => {
     const { parseFlowConfig, recipeFieldsFromFlow } = require("@regenic/domain");
     const { freezeReportConfig } = require("../dist/schedule-deliveries");

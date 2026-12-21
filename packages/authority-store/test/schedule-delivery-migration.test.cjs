@@ -80,4 +80,40 @@ describe("schedule delivery migration", () => {
       store.close();
     }
   });
+
+  it("keeps a higher revision when the body is unchanged and drops an older one", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-schedule-revision-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const version = (revision, body) => ({
+      key: "daily/item-1/m1",
+      schedule_id: "daily",
+      run_id: "run-1",
+      destination_id: "assistant-a",
+      app_id: "regenic.agent",
+      request_id: "req",
+      message_id: "m1",
+      occurrence_id: "item-1",
+      scope: "message",
+      revision,
+      body,
+      disposition: "notify",
+    });
+    const created = new SqliteAuthorityStore(path);
+    const now = "2026-12-21T09:00:00.000Z";
+    await created.appendScheduleDeliveryLog("local-owner", [version(1, "A")], now);
+    await created.appendScheduleDeliveryLog("local-owner", [version(3, "A")], now);
+    await created.appendScheduleDeliveryLog("local-owner", [version(2, "B")], now);
+    await created.appendScheduleDeliveryLog("local-owner", [version(3, "A")], now);
+    created.close();
+
+    const store = new SqliteAuthorityStore(path);
+    try {
+      const rows = (await store.listScheduleDeliveryFacts("local-owner"))
+        .filter((row) => row.key === "daily/item-1/m1");
+      assert.deepEqual(rows.map((row) => [row.revision, row.body]), [[1, "A"], [3, "A"]]);
+    } finally {
+      store.close();
+    }
+  });
 });
