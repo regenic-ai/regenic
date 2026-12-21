@@ -449,8 +449,14 @@ export function mergeRunCheckpoint(
   next: WorkRun["checkpoint"],
 ): WorkRun["checkpoint"] | undefined {
   if (!next) return undefined;
-  if (!saved) return next;
-  return { ...saved, ...next };
+  const owned = promptRequestIdOf(saved);
+  const { [PROMPT_REQUEST_ID]: _incoming, ...rest } = next;
+  const incoming = rest as WorkRun["checkpoint"];
+  if (!saved) return incoming && Object.keys(incoming).length > 0 ? incoming : undefined;
+  const merged = { ...saved, ...incoming };
+  if (owned) return { ...merged, [PROMPT_REQUEST_ID]: owned };
+  const { [PROMPT_REQUEST_ID]: _unclaimed, ...without } = merged;
+  return without;
 }
 
 function reapSummary(
