@@ -977,7 +977,9 @@ export async function appendScheduleDeliveryLog(
       );
       const nextRevision = row.revision ?? 0;
       const currentRevision = latest?.revision == null ? 0 : Number(latest.revision);
-      if (latest && nextRevision < currentRevision) continue;
+      const occurrenceDecision = row.scope === "occurrence"
+        && (row.disposition === "quiet" || row.disposition === "cancelled");
+      if (latest && !occurrenceDecision && nextRevision < currentRevision) continue;
       if (
         latest
         && nextRevision === currentRevision

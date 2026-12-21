@@ -580,7 +580,9 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
         item.org_id === orgId && item.key === row.key);
       const nextRevision = row.revision ?? 0;
       const currentRevision = latest?.revision ?? 0;
-      if (latest && nextRevision < currentRevision) continue;
+      const occurrenceDecision = row.scope === "occurrence"
+        && (row.disposition === "quiet" || row.disposition === "cancelled");
+      if (latest && !occurrenceDecision && nextRevision < currentRevision) continue;
       if (
         latest
         && nextRevision === currentRevision

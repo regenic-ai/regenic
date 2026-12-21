@@ -816,7 +816,9 @@ export function appendScheduleDeliveryLog(
       } | undefined;
       const nextRevision = row.revision ?? 0;
       const currentRevision = current?.revision ?? 0;
-      if (current && nextRevision < currentRevision) continue;
+      const occurrenceDecision = row.scope === "occurrence"
+        && (row.disposition === "quiet" || row.disposition === "cancelled");
+      if (current && !occurrenceDecision && nextRevision < currentRevision) continue;
       if (
         current
         && nextRevision === currentRevision

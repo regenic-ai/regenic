@@ -504,6 +504,130 @@ describe("schedule deliveries", () => {
     assert.equal(freezeReportConfig({}, receiptForAttempt([], null)).report_to, null);
   });
 
+  it("keeps later revisions of one answer on the key where it was first saved", () => {
+    const summary = "SAY\n旧内容";
+    const noted = run(1, { result: { summary } });
+    const v1 = {
+      run_id: "run-1",
+      kind: "assistant",
+      purpose: "message",
+      text: summary,
+      message_id: "m1",
+      revision: 1,
+    };
+    const first = page({ runs: [noted], items: [item(1)], evidence: [v1] });
+    assert.deepEqual(first.deliveries.map((row) => [row.key, row.message_id, row.body]), [
+      ["daily/item-1", "m1", summary],
+    ]);
+    const v2 = { ...v1, revision: 2, text: "SAY\n新内容" };
+    const second = page({
+      runs: [noted],
+      items: [item(1)],
+      evidence: [v2, v1],
+      after: first.cursor,
+    }, first.log);
+    assert.deepEqual(second.deliveries.map((row) => [row.key, row.revision, row.body]), [
+      ["daily/item-1", 2, "SAY\n新内容"],
+    ]);
+    assert.equal(second.log.some((row) => row.key === "daily/item-1/m1"), false);
+    const hidden = page({
+      runs: [noted],
+      items: [item(1)],
+      evidence: [{ ...v1, revision: 3, text: "NOTE\n已转内部" }, v1],
+      after: second.cursor,
+    }, second.log);
+    assert.deepEqual(hidden.deliveries.map((row) => [row.key, row.revision, row.body]), [
+      ["daily/item-1", 3, "NOTE\n已转内部"],
+    ]);
+    const stale = page({
+      runs: [noted],
+      items: [item(1)],
+      evidence: [v1, v2],
+      after: hidden.cursor,
+    }, hidden.log);
+    assert.deepEqual(stale.deliveries, []);
+    const batched = page({
+      runs: [run(2, { result: { summary } })],
+      items: [item(2)],
+      evidence: [
+        { ...v2, run_id: "run-2" },
+        { ...v1, run_id: "run-2" },
+      ],
+    });
+    assert.deepEqual(batched.deliveries.map((row) => [row.key, row.revision, row.body]), [
+      ["daily/item-2", 2, "SAY\n新内容"],
+    ]);
+  });
+
+  it("keeps a trigger cancel after the merged answer is already revision 1", async () => {
+    const summary = "SAY\n日报已完成";
+    const noted = run(1, { result: { summary } });
+    const answer = {
+      run_id: "run-1",
+      kind: "assistant",
+      purpose: "message",
+      text: summary,
+      message_id: "m1",
+      revision: 1,
+    };
+    const opened = page({ runs: [noted], items: [item(1)], evidence: [answer] });
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const store = new SqliteAuthorityStore(database);
+    await store.appendScheduleDeliveryLog("local-owner", opened.log, "2026-12-21T09:00:00.000Z");
+    const saved = await store.listScheduleDeliveryFacts("local-owner");
+    const cancel = run(1, {
+      id: "run-cancel",
+      status: "cancelled",
+      updated_at: "2026-12-21T09:00:02.000Z",
+      result: { summary },
+    });
+    const stopped = page({
+      runs: [noted, cancel],
+      items: [item(1)],
+      evidence: [answer],
+      after: String(saved.at(-1).seq),
+    }, saved);
+    assert.deepEqual(stopped.deliveries.map((row) => [row.key, row.disposition, row.scope]), [
+      ["daily/item-1", "cancelled", "occurrence"],
+    ]);
+    await store.appendScheduleDeliveryLog(
+      "local-owner",
+      stopped.log.slice(saved.length),
+      "2026-12-21T09:01:00.000Z",
+    );
+    const quietAnswer = { ...answer, run_id: "run-2" };
+    const quietOpened = page({
+      runs: [run(2, { result: { summary } })],
+      items: [item(2)],
+      evidence: [quietAnswer],
+    });
+    const quietStopped = page({
+      runs: [
+        run(2, { result: { summary } }),
+        run(2, { id: "run-2q", result: { summary: "QUIET" }, updated_at: "2026-12-21T09:00:04.000Z" }),
+      ],
+      items: [item(2)],
+      evidence: [quietAnswer],
+      after: quietOpened.cursor,
+    }, quietOpened.log);
+    assert.deepEqual(quietStopped.deliveries.map((row) => [row.disposition, row.scope]), [
+      ["quiet", "occurrence"],
+    ]);
+    const next = page({ runs: [run(3, { result: { summary: "下一班" } })], items: [item(3)] });
+    assert.equal(next.deliveries[0].disposition, "notify");
+    assert.equal(next.deliveries[0].key, "daily/item-3");
+    store.close();
+    const reopened = new SqliteAuthorityStore(database);
+    try {
+      const rows = await reopened.listScheduleDeliveryFacts("local-owner");
+      assert.equal(rows.some((row) => row.key === "daily/item-1" && row.disposition === "cancelled"), true);
+      assert.equal(rows.some((row) => row.key === "daily/item-1" && row.message_id === "m1"), true);
+    } finally {
+      reopened.close();
+    }
+  });
+
   it("marks a trigger quiet or cancel as an occurrence decision", () => {
     const quiet = page({ runs: [run(1, { result: { summary: "QUIET" } })], items: [item(1)] });
     const cancelled = page({

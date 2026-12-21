@@ -116,4 +116,49 @@ describe("schedule delivery migration", () => {
       store.close();
     }
   });
+
+  it("keeps an occurrence cancel that follows a higher message revision", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-schedule-cancel-"));
+    roots.push(root);
+    const path = join(root, "authority.db");
+    const now = "2026-12-21T09:00:00.000Z";
+    const answer = {
+      key: "daily/item-1",
+      schedule_id: "daily",
+      run_id: "run-1",
+      destination_id: "assistant-a",
+      app_id: "regenic.agent",
+      request_id: "req",
+      message_id: "m1",
+      occurrence_id: "item-1",
+      scope: "message",
+      revision: 1,
+      body: "SAY\n日报已完成",
+      disposition: "notify",
+    };
+    const cancel = {
+      ...answer,
+      run_id: "run-cancel",
+      message_id: null,
+      scope: "occurrence",
+      revision: 0,
+      body: null,
+      disposition: "cancelled",
+    };
+    const created = new SqliteAuthorityStore(path);
+    await created.appendScheduleDeliveryLog("local-owner", [answer], now);
+    await created.appendScheduleDeliveryLog("local-owner", [cancel], now);
+    await created.appendScheduleDeliveryLog("local-owner", [cancel], now);
+    created.close();
+    const store = new SqliteAuthorityStore(path);
+    try {
+      const rows = await store.listScheduleDeliveryFacts("local-owner");
+      assert.deepEqual(rows.map((row) => [row.revision, row.disposition]), [
+        [1, "notify"],
+        [0, "cancelled"],
+      ]);
+    } finally {
+      store.close();
+    }
+  });
 });

@@ -182,9 +182,11 @@ export function planScheduleDeliveries(input: {
       || row.key.startsWith(`${occurrenceKey}/`),
     );
     for (const decision of deliveryDecisions(run, items.has(run.work_item_id), report, input.evidence, prior)) {
-      const key = decision.slot === "message" && decision.messageId
-        ? `${decision.scheduleId}/${run.work_item_id}/${decision.messageId}`
-        : `${decision.scheduleId}/${run.work_item_id}`;
+      const summaryKey = `${decision.scheduleId}/${run.work_item_id}`;
+      const remembered = rememberedKey(prior, decision.messageId);
+      const key = decision.slot === "occurrence" || !decision.messageId
+        ? summaryKey
+        : remembered ?? (decision.slot === "summary" ? summaryKey : `${summaryKey}/${decision.messageId}`);
       const binding = first.get(key);
       const previous = chosen.get(key);
       if (
@@ -362,6 +364,26 @@ function sameAnswer(left: string, right: string): boolean {
   return left.replace(/\r\n/g, "\n").trim() === right.replace(/\r\n/g, "\n").trim();
 }
 
+function rememberedKey(prior: readonly ScheduleDeliveryRecord[], messageId: string | null): string | undefined {
+  if (!messageId) return undefined;
+  const saved = [...prior].reverse().find((row) => row.message_id === messageId && row.disposition === "notify");
+  return saved?.key;
+}
+
+function matchedMessageIds(
+  runId: string,
+  evidence: readonly DeliveryEvidence[] | undefined,
+  summary: string,
+): Set<string> {
+  const matched = new Set<string>();
+  for (const item of evidence ?? []) {
+    if (item.run_id !== runId || item.kind !== "assistant" || item.purpose !== "message") continue;
+    const id = item.message_id?.trim() || "";
+    if (id && sameAnswer(item.text ?? "", summary)) matched.add(id);
+  }
+  return matched;
+}
+
 function deliveryDecisions(
   run: DeliveryRun,
   knownItem: boolean,
@@ -409,11 +431,16 @@ function deliveryDecisions(
   if (!normalized) return linked;
   const summaryKey = `${scheduleId}/${run.work_item_id}`;
   const saved = [...prior].reverse().find((row) => row.key === summaryKey && row.disposition === "notify");
-  const matches = linked.filter((row) => sameAnswer(row.body ?? "", normalized));
-  const occupant = saved?.message_id
-    ? matches.find((row) => row.messageId === saved.message_id)
+  const matched = matchedMessageIds(run.id, evidence, normalized);
+  const bound = saved?.message_id
+    ? linked.find((row) => row.messageId === saved.message_id)
     : undefined;
-  const claimant = occupant ?? (saved?.message_id ? undefined : matches[0]);
+  const textMatch = linked.find((row) => {
+    if (!row.messageId || !matched.has(row.messageId)) return false;
+    const placed = rememberedKey(prior, row.messageId);
+    return !placed || placed === summaryKey;
+  });
+  const claimant = bound ?? (saved?.message_id ? undefined : textMatch);
   const rest = linked.filter((row) => row !== claimant);
   if (claimant) return [{ ...claimant, slot: "summary" }, ...rest];
   return [{
