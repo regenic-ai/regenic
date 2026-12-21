@@ -67,7 +67,7 @@ import { PersonalWorkSupervise } from "./personal-work-supervise";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { shouldDeferWorkForThread } from "./personal-sync-phase";
 import { isSystemRecipeId } from "./personal-system-work";
-import { freezeReportConfig, visibleExecutorConfig } from "./schedule-deliveries";
+import { freezeReportConfig, receiptForAttempt, visibleExecutorConfig } from "./schedule-deliveries";
 import {
   mergeRunCheckpoint,
   promptRequestIdOf,
@@ -993,12 +993,10 @@ export class PersonalWorkDispatch {
         })
       : { lines: [], overflow: false };
     const runId = `run-${randomUUID()}`;
+    const priorRuns = await host.get("authority").listWorkRuns(item.org_id, item.id);
     const history = options?.continue_thread_id
       ? undefined
-      : formatWorkRunHistory(
-        await host.get("authority").listWorkRuns(item.org_id, item.id),
-        runId,
-      );
+      : formatWorkRunHistory(priorRuns, runId);
     const composed = composeWorkConversation({
       include_context: includeContext,
       history,
@@ -1043,7 +1041,7 @@ export class PersonalWorkDispatch {
       executor_type: executor.executor_type,
       executor_config: freezeReportConfig(
         options?.executor_config ?? recipe.executor_config,
-        recipe.report_to,
+        receiptForAttempt(priorRuns, recipe.report_to),
       ) as WorkRun["executor_config"],
       include_context: includeContext,
       status: "running",
@@ -1531,11 +1529,15 @@ export class PersonalWorkDispatch {
   ): Promise<void> {
     const now = new Date().toISOString();
     const host = this.runtime.requireHost();
+    const priorRuns = await host.get("authority").listWorkRuns(item.org_id, item.id);
     const result = await host.get("authority").recordWorkRunStartFailure({
       expected_item: item,
       run: {
         ...failedWorkStart({ item, recipe, error, now }),
-        executor_config: recipe.executor_config,
+        executor_config: freezeReportConfig(
+          recipe.executor_config,
+          receiptForAttempt(priorRuns, recipe.report_to),
+        ) as WorkRun["executor_config"],
         include_context: recipeWantsContext(recipe),
         status: "failed", write_back_required: false,
         trigger_kind: persistedRunTriggerKind(recipe),

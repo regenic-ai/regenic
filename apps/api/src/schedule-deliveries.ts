@@ -55,6 +55,7 @@ interface DeliveryRun {
   status: string;
   trigger_kind?: string;
   result?: { summary?: string };
+  created_at?: string;
   updated_at: string;
   /** Present when this attempt froze its receipt. `null` means it had none. */
   executor_config?: { report_to?: unknown };
@@ -97,6 +98,45 @@ export function freezeReportConfig(
   };
 }
 
+/**
+ * The earliest receipt recorded for an occurrence.
+ * `undefined` means no attempt recorded one. `null` means that record had none.
+ * A later attempt does not supply a new address.
+ */
+export function inheritedReport(
+  runs: readonly {
+    id: string;
+    created_at?: string;
+    updated_at?: string;
+    executor_config?: { report_to?: unknown };
+  }[],
+): ReportReceipt | null | undefined {
+  for (const run of [...runs].sort(byStart)) {
+    const config = run.executor_config;
+    if (!config || !Object.prototype.hasOwnProperty.call(config, "report_to")) continue;
+    return frozenReport(config.report_to);
+  }
+  return undefined;
+}
+
+/**
+ * A new occurrence takes the recipe's current receipt.
+ * A retry copies the receipt recorded on the first attempt, including an
+ * explicit empty receipt. It does not read a recipe that was edited later.
+ */
+export function receiptForAttempt(
+  priorRuns: readonly {
+    id: string;
+    created_at?: string;
+    updated_at?: string;
+    executor_config?: { report_to?: unknown };
+  }[],
+  recipeReport: ReportReceipt | null | undefined,
+): ReportReceipt | undefined {
+  if (priorRuns.length === 0) return recipeReport ?? undefined;
+  return inheritedReport(priorRuns) ?? undefined;
+}
+
 /** The receipt is not part of the instruction sent to the executor. */
 export function visibleExecutorConfig<T extends Record<string, unknown>>(
   config: T | undefined,
@@ -123,15 +163,36 @@ export function planScheduleDeliveries(input: {
   }
   const chosen = new Map<string, ScheduleDeliveryAppend & { updated_at: string }>();
   const runs = [...input.runs].sort(byObservation);
+  const runsByItem = new Map<string, DeliveryRun[]>();
+  for (const run of input.runs) {
+    const group = runsByItem.get(run.work_item_id) ?? [];
+    group.push(run);
+    runsByItem.set(run.work_item_id, group);
+  }
   for (const run of runs) {
-    const report = reportFor(run);
-    for (const decision of deliveryDecisions(run, items.has(run.work_item_id), report, input.evidence)) {
-      const key = decision.messageId
+    const config = run.executor_config;
+    const ownReceipt = Boolean(config && Object.prototype.hasOwnProperty.call(config, "report_to"));
+    const report = ownReceipt
+      ? inheritedReport(runsByItem.get(run.work_item_id) ?? [run]) ?? null
+      : null;
+    const occurrenceKey = `${run.recipe_id.trim()}/${run.work_item_id}`;
+    const prior = input.existing.filter((row) =>
+      row.occurrence_id === run.work_item_id
+      || row.key === occurrenceKey
+      || row.key.startsWith(`${occurrenceKey}/`),
+    );
+    for (const decision of deliveryDecisions(run, items.has(run.work_item_id), report, input.evidence, prior)) {
+      const key = decision.slot === "message" && decision.messageId
         ? `${decision.scheduleId}/${run.work_item_id}/${decision.messageId}`
         : `${decision.scheduleId}/${run.work_item_id}`;
       const binding = first.get(key);
       const previous = chosen.get(key);
-      if (previous && (previous.revision ?? 0) > decision.revision) continue;
+      if (
+        previous
+        && previous.disposition === "notify"
+        && decision.disposition === "notify"
+        && (previous.revision ?? 0) > decision.revision
+      ) continue;
       chosen.set(key, {
         key,
         schedule_id: decision.scheduleId,
@@ -163,6 +224,14 @@ export function planScheduleDeliveries(input: {
       continue;
     }
     if (saved && (saved.revision ?? 0) > (row.revision ?? 0) && row.disposition === "notify") continue;
+    if (
+      saved
+      && saved.disposition === "notify"
+      && row.disposition === "notify"
+      && saved.body === row.body
+      && saved.message_id
+      && !row.message_id
+    ) continue;
     if (
       saved
       && saved.run_id === row.run_id
@@ -230,18 +299,25 @@ function publicFact(row: ScheduleDeliveryRecord): ScheduleDeliveryFact {
   };
 }
 
+function byStart(
+  left: { id: string; created_at?: string; updated_at?: string },
+  right: { id: string; created_at?: string; updated_at?: string },
+): number {
+  const leftAt = left.created_at ?? left.updated_at ?? "";
+  const rightAt = right.created_at ?? right.updated_at ?? "";
+  if (leftAt < rightAt) return -1;
+  if (leftAt > rightAt) return 1;
+  if (left.id < right.id) return -1;
+  if (left.id > right.id) return 1;
+  return 0;
+}
+
 function byObservation(left: DeliveryRun, right: DeliveryRun): number {
   if (left.updated_at < right.updated_at) return -1;
   if (left.updated_at > right.updated_at) return 1;
   if (left.id < right.id) return -1;
   if (left.id > right.id) return 1;
   return 0;
-}
-
-function reportFor(run: DeliveryRun): ReportReceipt | null {
-  const config = run.executor_config;
-  if (!config || !Object.prototype.hasOwnProperty.call(config, "report_to")) return null;
-  return frozenReport(config.report_to);
 }
 
 function frozenReport(value: unknown): ReportReceipt | null {
@@ -282,11 +358,16 @@ function linkedMessages(runId: string, evidence: readonly DeliveryEvidence[] | u
   return [...named.values(), ...(anonymous ? [anonymous] : [])];
 }
 
+function sameAnswer(left: string, right: string): boolean {
+  return left.replace(/\r\n/g, "\n").trim() === right.replace(/\r\n/g, "\n").trim();
+}
+
 function deliveryDecisions(
   run: DeliveryRun,
   knownItem: boolean,
   report: ReportReceipt | null,
   evidence: readonly DeliveryEvidence[] | undefined,
+  prior: readonly ScheduleDeliveryRecord[] = [],
 ): Array<{
   scheduleId: string;
   sessionId: string;
@@ -295,6 +376,8 @@ function deliveryDecisions(
   messageId: string | null;
   revision: number;
   scope: "occurrence" | "message";
+  /** Summary slot shares one delivery key with the message that is that summary. */
+  slot: "summary" | "message" | "occurrence";
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled";
 }> {
@@ -307,29 +390,38 @@ function deliveryDecisions(
   const shared = { scheduleId, sessionId, appId, requestId };
   if (run.status === "failed" || (run.status !== "completed" && run.status !== "cancelled")) return [];
   if (run.status === "cancelled") {
-    return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", body: null, disposition: "cancelled" }];
+    return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", slot: "occurrence", body: null, disposition: "cancelled" }];
   }
   const summary = run.result?.summary ?? "";
   const normalized = summary.replace(/\r\n/g, "\n").trim();
   if (normalized === "QUIET") {
-    return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", body: null, disposition: "quiet" }];
+    return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", slot: "occurrence", body: null, disposition: "quiet" }];
   }
   const linked = linkedMessages(run.id, evidence).map((message) => ({
     ...shared,
     messageId: message.id,
     revision: message.revision,
     scope: "message" as const,
+    slot: "message" as const,
     body: message.text,
     disposition: "notify" as const,
   }));
   if (!normalized) return linked;
-  const covered = linked.some((row) => (row.body ?? "").replace(/\r\n/g, "\n").trim() === normalized);
-  if (covered) return linked;
+  const summaryKey = `${scheduleId}/${run.work_item_id}`;
+  const saved = [...prior].reverse().find((row) => row.key === summaryKey && row.disposition === "notify");
+  const matches = linked.filter((row) => sameAnswer(row.body ?? "", normalized));
+  const occupant = saved?.message_id
+    ? matches.find((row) => row.messageId === saved.message_id)
+    : undefined;
+  const claimant = occupant ?? (saved?.message_id ? undefined : matches[0]);
+  const rest = linked.filter((row) => row !== claimant);
+  if (claimant) return [{ ...claimant, slot: "summary" }, ...rest];
   return [{
     ...shared,
     messageId: null,
     revision: 0,
     scope: "message",
+    slot: "summary",
     body: summary,
     disposition: "notify",
   }, ...linked];

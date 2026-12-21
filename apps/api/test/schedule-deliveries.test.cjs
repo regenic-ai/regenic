@@ -361,6 +361,149 @@ describe("schedule deliveries", () => {
     assert.deepEqual(replay.deliveries, []);
   });
 
+  it("uses one delivery when the summary and the linked answer arrive apart", async () => {
+    const summary = "SAY\n日报已完成";
+    const noted = run(1, { result: { summary } });
+    const answer = {
+      run_id: "run-1",
+      kind: "assistant",
+      purpose: "message",
+      text: summary,
+      message_id: "m1",
+      revision: 1,
+    };
+    const listed = page({ runs: [noted], items: [item(1)] });
+    assert.deepEqual(listed.deliveries.map((row) => [row.key, row.message_id, row.body]), [
+      ["daily/item-1", null, summary],
+    ]);
+    const linked = page({
+      runs: [noted],
+      items: [item(1)],
+      evidence: [answer],
+      after: listed.cursor,
+    }, listed.log);
+    assert.deepEqual(linked.deliveries.map((row) => [row.key, row.message_id]), [
+      ["daily/item-1", "m1"],
+    ]);
+    assert.equal(linked.deliveries.some((row) => row.key === "daily/item-1/m1"), false);
+    const again = page({
+      runs: [noted],
+      items: [item(1)],
+      evidence: [answer],
+      after: linked.cursor,
+    }, linked.log);
+    assert.deepEqual(again.deliveries, []);
+
+    const linkedFirst = page({ runs: [noted], items: [item(1)], evidence: [answer] });
+    assert.deepEqual(linkedFirst.deliveries.map((row) => [row.key, row.message_id, row.body]), [
+      ["daily/item-1", "m1", summary],
+    ]);
+    const listedLater = page({
+      runs: [noted],
+      items: [item(1)],
+      after: linkedFirst.cursor,
+    }, linkedFirst.log);
+    assert.deepEqual(listedLater.deliveries, []);
+
+    const root = await createRoot();
+    const store = new SqliteAuthorityStore(join(root, "authority.db"));
+    await store.appendScheduleDeliveryLog("local-owner", listed.log, "2026-12-21T09:00:00.000Z");
+    store.close();
+    const reopened = new SqliteAuthorityStore(join(root, "authority.db"));
+    try {
+      const saved = await reopened.listScheduleDeliveryFacts("local-owner");
+      const afterRestart = page({
+        runs: [noted],
+        items: [item(1)],
+        evidence: [answer],
+        after: String(saved.at(-1).seq),
+      }, saved);
+      assert.equal(afterRestart.deliveries.every((row) => row.key === "daily/item-1"), true);
+      assert.equal(afterRestart.log.some((row) => row.key === "daily/item-1/m1"), false);
+      const repeated = page({
+        runs: [noted],
+        items: [item(1)],
+        evidence: [answer],
+        after: String(afterRestart.log.at(-1).seq),
+      }, afterRestart.log);
+      assert.deepEqual(repeated.deliveries, []);
+    } finally {
+      reopened.close();
+    }
+
+    const twins = page({
+      runs: [run(2, { result: { summary: "" } })],
+      items: [item(2)],
+      evidence: [
+        { run_id: "run-2", kind: "assistant", purpose: "message", text: summary, message_id: "a", revision: 1 },
+        { run_id: "run-2", kind: "assistant", purpose: "message", text: summary, message_id: "b", revision: 1 },
+      ],
+    });
+    assert.deepEqual(twins.deliveries.map((row) => row.key).sort(), ["daily/item-2/a", "daily/item-2/b"]);
+  });
+
+  it("keeps a retry on the receipt recorded by the first attempt", () => {
+    const { receiptForAttempt, freezeReportConfig } = require("../dist/schedule-deliveries");
+    const addressA = { app_id: "regenic.agent", session_id: "assistant-a", request_id: "req-a" };
+    const addressB = { app_id: "regenic.agent", session_id: "assistant-b", request_id: "req-b" };
+    const first = run(1, {
+      id: "run-a",
+      work_item_id: "item-9",
+      created_at: "2026-12-21T09:00:01.000Z",
+      result: { summary: "SAY\n日报已完成" },
+      executor_config: { report_to: addressA },
+    });
+    const pending = page({ runs: [first], items: [{ id: "item-9" }] });
+    assert.equal(pending.deliveries[0].destination_id, "assistant-a");
+    const retry = run(1, {
+      id: "run-b",
+      work_item_id: "item-9",
+      created_at: "2026-12-21T09:00:02.000Z",
+      updated_at: "2026-12-21T09:00:02.000Z",
+      status: "cancelled",
+      executor_config: { report_to: addressB },
+      result: { summary: "SAY\n日报已完成" },
+    });
+    const stopped = page({
+      runs: [first, retry],
+      items: [{ id: "item-9" }],
+      after: pending.cursor,
+    }, pending.log);
+    assert.deepEqual(stopped.deliveries.map((row) => [row.destination_id, row.disposition, row.scope]), [
+      ["assistant-a", "cancelled", "occurrence"],
+    ]);
+    const next = page({
+      runs: [run(10, {
+        executor_config: { report_to: addressB },
+        result: { summary: "下一班" },
+      })],
+      items: [item(10)],
+    });
+    assert.equal(next.deliveries[0].destination_id, "assistant-b");
+    const cleared = run(11, {
+      id: "run-cleared",
+      work_item_id: "item-11",
+      created_at: "2026-12-21T09:00:01.000Z",
+      executor_config: { report_to: null },
+      result: { summary: "不该出现" },
+    });
+    const adopted = run(11, {
+      id: "run-adopted",
+      work_item_id: "item-11",
+      created_at: "2026-12-21T09:00:02.000Z",
+      updated_at: "2026-12-21T09:00:02.000Z",
+      executor_config: { report_to: addressB },
+      result: { summary: "不该出现" },
+    });
+    assert.deepEqual(page({ runs: [cleared, adopted], items: [{ id: "item-11" }] }).deliveries, []);
+    assert.deepEqual(receiptForAttempt([], addressA), addressA);
+    assert.deepEqual(receiptForAttempt([first], addressB), addressA);
+    assert.equal(receiptForAttempt([cleared], addressB), undefined);
+    assert.equal(freezeReportConfig({}, receiptForAttempt([first], addressB)).report_to.session_id, "assistant-a");
+    assert.equal(freezeReportConfig({}, receiptForAttempt([cleared], addressB)).report_to, null);
+    assert.equal(freezeReportConfig({}, receiptForAttempt([], null)).report_to, null);
+  });
+
   it("marks a trigger quiet or cancel as an occurrence decision", () => {
     const quiet = page({ runs: [run(1, { result: { summary: "QUIET" } })], items: [item(1)] });
     const cancelled = page({
