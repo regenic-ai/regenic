@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { existsSync } = require("node:fs");
 const { join } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { describe, it } = require("node:test");
@@ -7,7 +8,13 @@ const {
   parseScheduleCursor,
   projectScheduleDeliveries,
 } = require("../dist/schedule-deliveries");
-const { createRoot, seedLegacyWorkIdentity, startPersonalApi } = require("./personal-api-harness.cjs");
+const { PERSONAL_API_KEY, createRoot, seedLegacyWorkIdentity, startPersonalApi } = require("./personal-api-harness.cjs");
+
+function agentDist() {
+  const root = process.env.REGENIC_AGENT_REPO || join(__dirname, "../../../../regenic-agent");
+  const dist = join(root, "dist");
+  return existsSync(join(dist, "kernel.js")) ? dist : null;
+}
 
 function run(index, patch = {}) {
   const stamp = `2026-12-21T09:00:${String(index).padStart(2, "0")}.000Z`;
@@ -212,6 +219,136 @@ describe("schedule deliveries", () => {
       if (started.app) {
         await started.app.close().catch(() => {});
       }
+    }
+  });
+
+  it("lets the assistant client catch up, then show only the known session", { skip: !agentDist() }, async () => {
+    const dist = agentDist();
+    const { createHttpKernel } = require(join(dist, "kernel"));
+    const { deliveryFeedAction } = require(join(dist, "delivery-state"));
+    const { DeliverySync } = require(join(dist, "delivery-sync"));
+    const { AgentStore } = require(join(dist, "store"));
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const blobRoot = join(root, "blobs");
+    const now = "2026-12-21T00:00:00.000Z";
+    const authority = new SqliteAuthorityStore(database);
+    await authority.putRecipe({
+      id: "daily",
+      org_id: "local-owner",
+      name: "每日调研",
+      match: { record_class: "task" },
+      trigger: { kind: "pull" },
+      executor_type: "dsh",
+      executor_config: {},
+      include_context: false,
+      can_write_back: false,
+      enabled: true,
+      created_at: now,
+      updated_at: now,
+    });
+    authority.close();
+    seedOccurrence(database, 1, "dsh:sess-a", "completed", "pull", "今日调研");
+    seedOccurrence(database, 2, "dsh:sess-a", "completed", "pull", "明日安排");
+    seedOccurrence(database, 3, "dsh:sess-b", "completed", "pull", "另一会话");
+    seedOccurrence(database, 4, "dsh:sess-a", "running", "pull", "还在写");
+    seedOccurrence(database, 5, "dsh:sess-a", "completed", "manual", "不是定时");
+    seedRunOnly(database, {
+      id: "run-cancel",
+      work_item_id: "item-1",
+      status: "cancelled",
+      trigger_kind: "pull",
+      updated_at: "2026-12-21T09:00:40.000Z",
+      summary: "今日调研",
+    });
+    const store = new AgentStore(join(root, "agent.db"));
+    store.insertBubble({
+      id: "bubble-setup",
+      role: "user",
+      kind: "text",
+      body: "每天调研",
+      client_id: null,
+      task_id: null,
+      turn_state: "done",
+      note: null,
+      client_request_id: "setup",
+      steer_run_id: null,
+      start_request: null,
+      seq: 1,
+      created_at: now,
+    });
+    store.insertRun({
+      run_id: "setup-run",
+      chain_id: "front",
+      role: "front",
+      bubble_id: "bubble-setup",
+      task_id: null,
+      executor_id: "dsh",
+      status: "completed",
+      applied: 1,
+      apply_cursor: 1,
+      parser_version: 1,
+      activity_seen: 1,
+      activity_state: "ended",
+      summary: "已设置",
+      source_thread_id: "dsh:sess-a",
+      output_state: null,
+      more_messages: null,
+      last_item_at: null,
+      items_cursor: 0,
+    });
+    const shown = [];
+    const sync = new DeliverySync(store, () => "2026-12-21T09:01:00.000Z", (body) => shown.push(body));
+    const started = await startPersonalApi(database, blobRoot);
+    try {
+      const kernel = createHttpKernel({ origin: started.origin, personalKey: PERSONAL_API_KEY });
+      let after = null;
+      let caughtUp = false;
+      for (let step = 0; step < 8 && !caughtUp; step += 1) {
+        const page = await kernel.listScheduleDeliveries(after, { retain: Boolean(after) });
+        const pending = store.deliveries().some((row) => row.shown === 0);
+        const action = deliveryFeedAction({
+          status: page.status,
+          hasCursor: Boolean(after),
+          hasPending: pending,
+        });
+        assert.equal(action.retry, false, JSON.stringify(page));
+        if (action.advance) {
+          assert.equal(shown.length, 0);
+          for (const delivery of page.deliveries) sync.ingest(delivery);
+          assert.equal(typeof page.cursor, "string");
+          assert.notEqual(page.cursor, after);
+          after = page.cursor;
+          continue;
+        }
+        assert.equal(action.show, true);
+        caughtUp = true;
+      }
+      assert.equal(caughtUp, true);
+      sync.project();
+      assert.deepEqual(shown, ["明日安排\n\n关于「每天调研」"]);
+      assert.equal(store.delivery("daily/item-1").disposition, "cancelled");
+      assert.equal(store.delivery("daily/item-1").shown, 0);
+      assert.equal(store.delivery("daily/item-3").shown, 0);
+      assert.equal(store.deliveries().some((row) => row.body === "还在写" || row.body === "不是定时"), false);
+
+      const again = createHttpKernel({ origin: started.origin, personalKey: PERSONAL_API_KEY });
+      const replay = await again.listScheduleDeliveries(after);
+      assert.equal(replay.status, "caught_up");
+      sync.project();
+      assert.deepEqual(shown, ["明日安排\n\n关于「每天调研」"]);
+
+      const bad = await again.listScheduleDeliveries("1", { retain: true });
+      const badAction = deliveryFeedAction({
+        status: bad.status,
+        hasCursor: true,
+        hasPending: false,
+      });
+      assert.equal(bad.status, "unavailable");
+      assert.deepEqual(badAction, { show: false, advance: false, retry: true });
+    } finally {
+      store.close?.();
+      await started.app.close();
     }
   });
 });
