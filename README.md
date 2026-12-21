@@ -2,7 +2,7 @@
 
 **Bring work messages together. Search, organize, and process them your way.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/badge/node-22.14%2B%20%7C%2024%2B-blue.svg)](https://nodejs.org/)
 [![pnpm](https://img.shields.io/badge/pnpm-9-blue.svg)](https://pnpm.io)
 
@@ -98,4 +98,4 @@ Please follow the [Code of Conduct](https://github.com/regenic-ai/regenic-book/b
 
 ## License
 
-[MIT](LICENSE). Methodology in [regenic-book](https://github.com/regenic-ai/regenic-book) remains CC BY-NC 4.0 where applicable.
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE). Methodology in [regenic-book](https://github.com/regenic-ai/regenic-book) remains CC BY-NC 4.0 where applicable.

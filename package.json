@@ -1,5 +1,6 @@
 {
   "name": "regenic",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "packageManager": "pnpm@12.16.1",
   "engines": {

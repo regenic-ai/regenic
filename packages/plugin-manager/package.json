@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Kernel plugin directory, state, boot protection, and locks from the marketplace design.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

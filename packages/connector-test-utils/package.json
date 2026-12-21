@@ -2,7 +2,7 @@
   "name": "@regenic/connector-test-utils",
   "version": "0.1.0",
   "description": "In-memory connector host fakes and conformance checks.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/regenic-ai/regenic.git",

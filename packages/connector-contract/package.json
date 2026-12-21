@@ -2,7 +2,7 @@
   "name": "@regenic/connector-contract",
   "version": "0.3.1",
   "description": "Serializable types and pure helpers for Regenic connectors.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/regenic-ai/regenic.git",

@@ -2,7 +2,7 @@
 
 **连接不同渠道的工作消息，自由组织、检索和处理。**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/badge/node-22.14%2B%20%7C%2024%2B-blue.svg)](https://nodejs.org/)
 [![pnpm](https://img.shields.io/badge/pnpm-9-blue.svg)](https://pnpm.io)
 
@@ -98,4 +98,4 @@ Context Search MCP **只读**，不会批准或发送消息。第三方插件与
 
 ## 许可
 
-[MIT](LICENSE)。[regenic-book](https://github.com/regenic-ai/regenic-book) 中的方法论内容，在适用范围内仍采用 CC BY-NC 4.0。
+[MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。[regenic-book](https://github.com/regenic-ai/regenic-book) 中的方法论内容，在适用范围内仍采用 CC BY-NC 4.0。
