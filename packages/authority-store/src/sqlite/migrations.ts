@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 113;
+export const LATEST_SCHEMA_VERSION = 114;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2487,7 +2487,7 @@ export const MIGRATIONS = [
   {
     version: 113,
     sql: `
-      CREATE TABLE schedule_delivery_log (
+      CREATE TABLE IF NOT EXISTS schedule_delivery_log (
         org_id TEXT NOT NULL,
         seq INTEGER NOT NULL CHECK (seq > 0),
         key TEXT NOT NULL,
@@ -2501,8 +2501,16 @@ export const MIGRATIONS = [
         created_at TEXT NOT NULL,
         PRIMARY KEY (org_id, seq)
       );
-      CREATE INDEX schedule_delivery_log_org_key
+      CREATE INDEX IF NOT EXISTS schedule_delivery_log_org_key
         ON schedule_delivery_log (org_id, key, seq);
+    `,
+  },
+  {
+    version: 114,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN decision_key TEXT;
+      CREATE UNIQUE INDEX schedule_delivery_log_decision
+        ON schedule_delivery_log (org_id, decision_key);
     `,
   },
 ] as const;

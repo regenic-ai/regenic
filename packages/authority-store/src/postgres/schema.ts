@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 110;
+export const PG_SCHEMA_VERSION = 111;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1312,6 +1312,14 @@ ON CONFLICT DO NOTHING;
         ON schedule_delivery_log (org_id, key, seq);
     `,
   },
+  {
+    version: 111,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS decision_key TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS schedule_delivery_log_decision
+        ON schedule_delivery_log (org_id, decision_key);
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1682,10 +1690,13 @@ CREATE TABLE schedule_delivery_log (
   body TEXT,
   disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled')),
   created_at TIMESTAMPTZ NOT NULL,
+  decision_key TEXT,
   PRIMARY KEY (org_id, seq)
 );
 CREATE INDEX schedule_delivery_log_org_key
   ON schedule_delivery_log (org_id, key, seq);
+CREATE UNIQUE INDEX schedule_delivery_log_decision
+  ON schedule_delivery_log (org_id, decision_key);
 CREATE UNIQUE INDEX work_runs_org_id_idx ON work_runs (org_id, id);
 
 CREATE TABLE search_answers (

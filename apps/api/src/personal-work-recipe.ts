@@ -15,6 +15,7 @@ import {
   type Recipe,
   type RecipeMatch,
   type RecipeTrigger,
+  type ReportTarget,
 } from "@regenic/domain";
 import { PersonalConnectorError } from "./personal-errors";
 
@@ -32,6 +33,8 @@ export interface RecipeInput {
   unattended?: boolean;
   max_concurrent?: number | null;
   enabled?: boolean;
+  /** `null` clears a saved receipt. Omitted keeps the one already stored. */
+  report_to?: ReportTarget | null;
 }
 
 export function normalizeRecipe(
@@ -118,6 +121,7 @@ export function normalizeRecipe(
     input.write_back_thread_id === undefined
       ? existing?.write_back_thread_id
       : input.write_back_thread_id?.trim() || undefined;
+  const receipt = reportReceipt(input.report_to, existing?.report_to);
   return {
     id: existing?.id ?? input.id?.trim() ?? `recipe-${randomUUID()}`,
     org_id: orgId,
@@ -135,6 +139,7 @@ export function normalizeRecipe(
     include_context: input.include_context ?? existing?.include_context ?? pull,
     unattended: input.unattended ?? existing?.unattended ?? true,
     enabled,
+    ...(receipt ? { report_to: receipt } : {}),
     ...(max_concurrent ? { max_concurrent } : {}),
     ...(pull
       ? {
@@ -148,6 +153,21 @@ export function normalizeRecipe(
     created_at: existing?.created_at ?? now,
     updated_at: now,
   };
+}
+
+function reportReceipt(
+  input: RecipeInput["report_to"],
+  existing: Recipe["report_to"],
+): Recipe["report_to"] | undefined {
+  if (input === undefined) return existing;
+  if (input === null) return undefined;
+  const appId = input.app_id.trim();
+  const sessionId = input.session_id.trim();
+  if (!appId || !sessionId) {
+    throw new PersonalConnectorError("invalid_config", "report_to needs app_id and session_id", 400);
+  }
+  const requestId = input.request_id?.trim();
+  return { app_id: appId, session_id: sessionId, ...(requestId ? { request_id: requestId } : {}) };
 }
 
 export function normalizeMatch(match: RecipeMatch): RecipeMatch {

@@ -2554,6 +2554,10 @@ export class SqliteAuthorityStore
           if (!this.columnExists("work_runs", "question_epochs_json")) {
             this.database.exec(migration.sql);
           }
+        } else if (migration.version === 114) {
+          if (!this.columnExists("schedule_delivery_log", "decision_key")) {
+            this.database.exec(migration.sql);
+          }
         } else if (migration.version === 97) {
           // This database was already migrated, then its version was rewound
           // so an older checkout could open it. The column and triggers remain.

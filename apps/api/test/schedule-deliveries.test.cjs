@@ -8,7 +8,7 @@ const {
   parseScheduleCursor,
   applyScheduleDeliveries,
 } = require("../dist/schedule-deliveries");
-const { PERSONAL_API_KEY, createRoot, seedLegacyWorkIdentity, startPersonalApi } = require("./personal-api-harness.cjs");
+const { PERSONAL_API_KEY, createRoot, seedLegacyWorkIdentity, startDshWebStub, startPersonalApi } = require("./personal-api-harness.cjs");
 
 function agentDist() {
   const root = process.env.REGENIC_AGENT_REPO || join(__dirname, "../../../../regenic-agent");
@@ -143,6 +143,94 @@ describe("schedule deliveries", () => {
     assert.deepEqual(second.deliveries.map((row) => row.run_id), ["run-a"]);
   });
 
+  it("merges one decision per trigger and does not grow on the same history", () => {
+    const first = run(1, { result: { summary: "第一份" }, updated_at: "2026-12-21T09:00:01.000Z" });
+    const second = run(1, {
+      id: "run-1b",
+      result: { summary: "第二份" },
+      updated_at: "2026-12-21T09:00:02.000Z",
+    });
+    const quiet = run(2, { result: { summary: "QUIET" }, updated_at: "2026-12-21T09:00:03.000Z" });
+    const cancelled = run(2, {
+      id: "run-2b",
+      status: "cancelled",
+      updated_at: "2026-12-21T09:00:04.000Z",
+    });
+    let state = page({
+      runs: [first, second, quiet, cancelled],
+      items: [item(1), item(2)],
+    });
+    assert.deepEqual(state.deliveries.map((row) => [row.key, row.disposition, row.body]), [
+      ["daily/item-1", "notify", "第二份"],
+      ["daily/item-2", "cancelled", null],
+    ]);
+    const size = state.log.length;
+    const replay = page({
+      runs: [first, second, quiet, cancelled],
+      items: [item(1), item(2)],
+      after: state.cursor,
+    }, state.log);
+    const twice = page({
+      runs: [first, second, quiet, cancelled],
+      items: [item(1), item(2)],
+      after: state.cursor,
+    }, replay.log);
+    assert.equal(twice.log.length, size);
+    assert.deepEqual(twice.deliveries, []);
+  });
+
+  it("publishes a sealed empty summary from a linked message, not from progress", () => {
+    const sealed = run(1, { result: { summary: "" } });
+    const progress = { run_id: "run-1", kind: "activity", purpose: "progress", text: "正在检索" };
+    const hidden = page({ runs: [sealed], items: [item(1)], evidence: [progress] });
+    assert.deepEqual(hidden.deliveries, []);
+    const message = { run_id: "run-1", kind: "assistant", purpose: "message", text: "补上的报告" };
+    const opened = page({
+      runs: [sealed],
+      items: [item(1)],
+      evidence: [progress, message],
+    }, hidden.log);
+    assert.deepEqual(opened.deliveries.map((row) => [row.disposition, row.body]), [
+      ["notify", "补上的报告"],
+    ]);
+    assert.equal(sealed.result.summary, "");
+    const again = page({
+      runs: [sealed],
+      items: [item(1)],
+      evidence: [progress, message],
+      after: opened.cursor,
+    }, opened.log);
+    assert.equal(again.log.length, opened.log.length);
+    assert.deepEqual(again.deliveries, []);
+  });
+
+  it("keeps an attempt without a receipt unpublished after the task gains one", () => {
+    const early = run(1, { executor_config: { report_to: null }, result: { summary: "旧报告" } });
+    const hidden = page({ runs: [early], items: [item(1)] });
+    assert.deepEqual(hidden.deliveries, []);
+    const later = run(2, { result: { summary: "后来的报告" } });
+    const opened = page({ runs: [early, later], items: [item(1), item(2)] }, hidden.log);
+    assert.deepEqual(opened.deliveries.map((row) => [row.run_id, row.destination_id, row.body]), [
+      ["run-2", "assistant-a", "后来的报告"],
+    ]);
+  });
+
+  it("uses the receipt frozen on the attempt when the task target changes", () => {
+    const frozen = run(1, {
+      executor_config: {
+        report_to: { app_id: "regenic.agent", session_id: "assistant-a", request_id: "req" },
+      },
+    });
+    const opened = page({
+      runs: [frozen],
+      items: [item(1, "dsh:group-b")],
+      recipes: reports(["daily", "assistant-z"]),
+    });
+    assert.equal(opened.deliveries.length, 1);
+    assert.equal(opened.deliveries[0].destination_id, "assistant-a");
+    assert.equal(opened.deliveries[0].request_id, "req");
+  });
+
   it("omits a pull that has no assistant receipt", () => {
     const opened = page({ runs: [run(1)], items: [item(1)], recipes: [] });
     assert.deepEqual(opened.deliveries, []);
@@ -272,18 +360,17 @@ describe("schedule deliveries", () => {
         const second = await readFeed(restarted.origin, cursor);
         assert.equal(second.status, 200);
         assert.deepEqual(second.body.deliveries.map((row) => [row.run_id, row.destination_id, row.disposition]), [
-          ["run-20", "assistant-a", "notify"],
           ["run-21", "assistant-b", "notify"],
           ["run-cancel", "assistant-a", "cancelled"],
         ]);
-        assert.equal(second.body.deliveries[2].key, "daily/item-0");
-        assert.equal(second.body.deliveries[2].body, null);
+        assert.equal(second.body.deliveries[1].key, "daily/item-0");
+        assert.equal(second.body.deliveries[1].body, null);
         const done = await readFeed(restarted.origin, second.body.cursor);
         assert.equal(done.status, 200);
         assert.deepEqual(done.body, { deliveries: [], cursor: null });
         const legacy = await readFeed(restarted.origin, "2026-12-21T09:00:01.000Zrun-1");
         assert.equal(legacy.status, 200);
-        assert.equal(legacy.body.deliveries[0].run_id, "run-0");
+        assert.equal(legacy.body.deliveries[0].run_id, "run-1");
         const bad = await readFeed(restarted.origin, "not-a-cursor");
         assert.equal(bad.status, 400);
         assert.equal(bad.body.error.code, "invalid_config");
@@ -295,6 +382,80 @@ describe("schedule deliveries", () => {
       if (started.app) {
         await started.app.close().catch(() => {});
       }
+    }
+  });
+
+  it("keeps report_to through HTTP create, rename, and restart", async () => {
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const blobRoot = join(root, "blobs");
+    const report = { app_id: "regenic.agent", session_id: "assistant-a", request_id: "req" };
+    const dsh = await startDshWebStub();
+    const started = await startPersonalApi(database, blobRoot);
+    try {
+      const installed = await fetch(`${started.origin}/v1/me/connectors`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          connector_type: "dsh-session",
+          config: { transport: "web", base_url: dsh.origin },
+        }),
+      });
+      assert.equal(installed.status, 201, await installed.text());
+      const createdResponse = await fetch(`${started.origin}/v1/me/flows`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "每天调研",
+          config: {
+            source: { installations: "all" },
+            scope: { kind: "new_messages", match: { record_class: "task", thread_id: "dsh:group-b" } },
+            handler: { kind: "agent", executor_type: "dsh", task: "分析群里的安排" },
+            trigger: { kind: "pull", interval_ms: 86_400_000 },
+            hide_on_success: false,
+            include_context: false,
+            unattended: true,
+            enabled: true,
+            report_to: report,
+          },
+        }),
+      });
+      const created = await createdResponse.json();
+      assert.equal(createdResponse.status, 201, JSON.stringify(created));
+      assert.deepEqual(created.config.report_to, report);
+      const renamedResponse = await fetch(`${started.origin}/v1/me/flows/${created.id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "改名后的日报" }),
+      });
+      const renamed = await renamedResponse.json();
+      assert.equal(renamedResponse.status, 201, JSON.stringify(renamed));
+      assert.equal(renamed.name, "改名后的日报");
+      assert.deepEqual(renamed.config.report_to, report);
+      await started.app.close();
+      const restarted = await startPersonalApi(database, blobRoot);
+      try {
+        const listed = await (await fetch(`${restarted.origin}/v1/me/flows`)).json();
+        const saved = listed.find((flow) => flow.id === created.id);
+        assert.deepEqual(saved.config.report_to, report);
+        await restarted.app.close();
+        seedOccurrence(database, 1, "dsh:group-b", "completed", "pull", "群里的安排", created.id);
+        const reading = await startPersonalApi(database, blobRoot);
+        try {
+          const feed = await readFeed(reading.origin);
+          assert.equal(feed.status, 200, JSON.stringify(feed.body));
+          assert.equal(feed.body.deliveries.length, 1);
+          assert.equal(feed.body.deliveries[0].destination_id, "assistant-a");
+          assert.equal(feed.body.deliveries[0].body, "群里的安排");
+        } finally {
+          await reading.app.close();
+        }
+      } finally {
+        await restarted.app.close().catch(() => {});
+      }
+    } finally {
+      await started.app.close().catch(() => {});
+      await dsh.close();
     }
   });
 
@@ -320,7 +481,7 @@ describe("schedule deliveries", () => {
       include_context: false,
       can_write_back: false,
       enabled: true,
-      report_to: { app_id: "regenic.agent", session_id: "bubble-setup", request_id: "req-daily" },
+      report_to: { app_id: "regenic.agent", session_id: "bubble-setup", request_id: "setup" },
       created_at: now,
       updated_at: now,
     });
@@ -423,6 +584,8 @@ describe("schedule deliveries", () => {
       const indented = store.delivery("daily/item-6");
       assert.equal(indented.body.includes("内部备注"), true);
       assert.equal(indented.destination_id, "bubble-setup");
+      assert.equal(indented.app_id, "regenic.agent");
+      assert.equal(indented.request_id, "setup");
       sync.project();
       assert.deepEqual(shown, [
         "明日安排\n\n关于「每天调研」",

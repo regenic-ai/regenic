@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   flowConfigFromRecipe,
@@ -792,9 +792,9 @@ export function appendScheduleDeliveryLog(
      LIMIT 1`,
   );
   const insert = db.prepare(
-    `INSERT INTO schedule_delivery_log (
-      org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO schedule_delivery_log (
+      org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition, created_at, decision_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   db.transaction(() => {
     let seq = (nextSeq.get(orgId) as { seq: number }).seq;
@@ -813,7 +813,7 @@ export function appendScheduleDeliveryLog(
         && current.disposition === row.disposition
       ) continue;
       seq += 1;
-      insert.run(
+      const saved = insert.run(
         orgId,
         seq,
         row.key,
@@ -825,9 +825,17 @@ export function appendScheduleDeliveryLog(
         row.body,
         row.disposition,
         now,
+        decisionKey(row),
       );
+      if (saved.changes === 0) seq -= 1;
     }
   })();
+}
+
+function decisionKey(row: ScheduleDeliveryAppend): string {
+  return createHash("sha256")
+    .update(`${row.key}\0${row.run_id}\0${row.destination_id}\0${row.disposition}\0${row.body ?? ""}`)
+    .digest("hex");
 }
 
 export async function listWorkRuns(db: Database.Database, orgId: string, workItemId?: string): Promise<WorkRun[]> {

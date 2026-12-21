@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   flowConfigFromRecipe,
@@ -938,6 +938,13 @@ export async function appendScheduleDeliveryLog(
 ): Promise<void> {
   if (rows.length === 0) return;
   await db.withTx(async (client) => {
+    await db.execute(
+      `SELECT pg_advisory_xact_lock(hashtextextended(
+        jsonb_build_array('regenic-schedule-delivery', $1::text)::text, 0
+      ))`,
+      [orgId],
+      client,
+    );
     const current = await db.queryOne<{ seq: number }>(
       `SELECT COALESCE(MAX(seq), 0) AS seq FROM schedule_delivery_log WHERE org_id = $1`,
       [orgId],
@@ -967,10 +974,11 @@ export async function appendScheduleDeliveryLog(
         && latest.disposition === row.disposition
       ) continue;
       seq += 1;
-      await db.execute(
+      const saved = await db.execute(
         `INSERT INTO schedule_delivery_log (
-          org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition, created_at, decision_key
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (org_id, decision_key) DO NOTHING`,
         [
           orgId,
           seq,
@@ -983,11 +991,19 @@ export async function appendScheduleDeliveryLog(
           row.body,
           row.disposition,
           now,
+          decisionKey(row),
         ],
         client,
       );
+      if (saved === 0) seq -= 1;
     }
   });
+}
+
+function decisionKey(row: ScheduleDeliveryAppend): string {
+  return createHash("sha256")
+    .update(`${row.key}\0${row.run_id}\0${row.destination_id}\0${row.disposition}\0${row.body ?? ""}`)
+    .digest("hex");
 }
 
 export async function listWorkRuns(db: PgSql, orgId: string, workItemId?: string): Promise<WorkRun[]> {

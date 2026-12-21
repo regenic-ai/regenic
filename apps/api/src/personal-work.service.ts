@@ -1735,6 +1735,8 @@ export class PersonalWorkService implements OnModuleDestroy {
       );
       if (!link) continue;
       if (await this.evidenceCited(authority, orgId, run.id, event.id, cited)) continue;
+      const text = typeof body?.body_text === "string" ? body.body_text : "";
+      if (text.trim()) await this.publishLinkedReport(authority, orgId, run, text);
       await authority.appendRunItems({
         org_id: orgId,
         run_id: run.id,
@@ -1743,6 +1745,27 @@ export class PersonalWorkService implements OnModuleDestroy {
       });
       cited.get(run.id)?.add(event.id);
     }
+  }
+
+  private async publishLinkedReport(
+    authority: ReturnType<PersonalWorkService["authorityStore"]>,
+    orgId: string,
+    run: WorkRun,
+    text: string,
+  ): Promise<void> {
+    const item = await authority.getWorkItem(orgId, run.work_item_id);
+    if (!item) return;
+    const recipe = await authority.getRecipe(orgId, run.recipe_id);
+    const existing = await authority.listScheduleDeliveryFacts(orgId);
+    const pending = planScheduleDeliveries({
+      runs: [run],
+      items: [item],
+      recipes: recipe ? [recipe] : [],
+      existing,
+      evidence: [{ run_id: run.id, kind: "assistant", purpose: "message", text }],
+    });
+    if (pending.length === 0) return;
+    await authority.appendScheduleDeliveryLog(orgId, pending, new Date().toISOString());
   }
 
   private async sealedRunScopes(
@@ -2359,6 +2382,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         unattended: fields.unattended,
         max_concurrent: fields.max_concurrent ?? null,
         enabled: fields.enabled,
+        report_to: fields.report_to,
       }, id);
       return flowViewFromRecipe(saved);
     } catch (error) {

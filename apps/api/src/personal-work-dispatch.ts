@@ -67,6 +67,7 @@ import { PersonalWorkSupervise } from "./personal-work-supervise";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { shouldDeferWorkForThread } from "./personal-sync-phase";
 import { isSystemRecipeId } from "./personal-system-work";
+import { freezeReportConfig, visibleExecutorConfig } from "./schedule-deliveries";
 import {
   mergeRunCheckpoint,
   promptRequestIdOf,
@@ -1040,7 +1041,10 @@ export class PersonalWorkDispatch {
       work_item_id: item.id,
       recipe_id: recipe.id,
       executor_type: executor.executor_type,
-      executor_config: options?.executor_config ?? recipe.executor_config,
+      executor_config: freezeReportConfig(
+        options?.executor_config ?? recipe.executor_config,
+        recipe.report_to,
+      ) as WorkRun["executor_config"],
       include_context: includeContext,
       status: "running",
       start_state: "pending",
@@ -1141,7 +1145,7 @@ export class PersonalWorkDispatch {
     const authority = host.get("authority");
     const frozenRecipe = {
       ...recipe,
-      executor_config: run.executor_config ?? recipe.executor_config,
+      executor_config: visibleExecutorConfig(run.executor_config ?? recipe.executor_config) ?? {},
       include_context: run.include_context ?? recipeWantsContext(recipe),
     };
     const runningItem = await authority.getWorkItem(item.org_id, item.id);
