@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 109;
+export const PG_SCHEMA_VERSION = 110;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1291,6 +1291,27 @@ ON CONFLICT DO NOTHING;
     version: 109,
     sql: `ALTER TABLE events ADD COLUMN IF NOT EXISTS record_class TEXT`,
   },
+  {
+    version: 110,
+    sql: `
+      CREATE TABLE IF NOT EXISTS schedule_delivery_log (
+        org_id TEXT NOT NULL,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        key TEXT NOT NULL,
+        schedule_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        destination_id TEXT NOT NULL,
+        app_id TEXT NOT NULL,
+        request_id TEXT,
+        body TEXT,
+        disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled')),
+        created_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, seq)
+      );
+      CREATE INDEX IF NOT EXISTS schedule_delivery_log_org_key
+        ON schedule_delivery_log (org_id, key, seq);
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1648,6 +1669,23 @@ CREATE TABLE run_items (
   created_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (org_id, run_id, seq)
 );
+
+CREATE TABLE schedule_delivery_log (
+  org_id TEXT NOT NULL,
+  seq INTEGER NOT NULL CHECK (seq > 0),
+  key TEXT NOT NULL,
+  schedule_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  destination_id TEXT NOT NULL,
+  app_id TEXT NOT NULL,
+  request_id TEXT,
+  body TEXT,
+  disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled')),
+  created_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, seq)
+);
+CREATE INDEX schedule_delivery_log_org_key
+  ON schedule_delivery_log (org_id, key, seq);
 CREATE UNIQUE INDEX work_runs_org_id_idx ON work_runs (org_id, id);
 
 CREATE TABLE search_answers (

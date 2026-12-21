@@ -401,6 +401,9 @@ import {
   listRecipeRuns,
   listWorkRuns,
   listWorkRunsByIds,
+  listScheduleDeliveryLog,
+  listScheduleDeliveryFacts,
+  appendScheduleDeliveryLog,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1678,6 +1681,22 @@ export class SqliteAuthorityStore
 
   async listWorkRuns(orgId: string, workItemId?: string): Promise<WorkRun[]> {
     return listWorkRuns(this.database, orgId, workItemId);
+  }
+
+  async listScheduleDeliveryLog(orgId: string, afterSeq: number, limit: number) {
+    return listScheduleDeliveryLog(this.database, orgId, afterSeq, limit);
+  }
+
+  async listScheduleDeliveryFacts(orgId: string) {
+    return listScheduleDeliveryFacts(this.database, orgId);
+  }
+
+  async appendScheduleDeliveryLog(
+    orgId: string,
+    rows: readonly import("@regenic/domain").ScheduleDeliveryAppend[],
+    now: string,
+  ) {
+    appendScheduleDeliveryLog(this.database, orgId, rows, now);
   }
 
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {

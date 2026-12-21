@@ -17,6 +17,8 @@ import type {
   SettleCancellationJob,
   RecipeRunHead,
   WorkDelivery,
+  ScheduleDeliveryAppend,
+  ScheduleDeliveryRecord,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -120,6 +122,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
   private readonly recipeStops = new Map<string, RecipeThreadStop>();
   private readonly items = new Map<string, WorkItem>();
   private readonly runs = new Map<string, WorkRun>();
+  private readonly scheduleDeliveries: Array<ScheduleDeliveryRecord & { org_id: string }> = [];
   private readonly deliveries = new Map<string, WorkDelivery>();
   private readonly uiPrefs = new Map<string, string>();
   private readonly searchAnswers = new Map<string, SearchAnswerRecord>();
@@ -544,6 +547,47 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     this.items.delete(result.item.id);
     if (result.search_answer) this.searchAnswers.delete(result.search_answer.id);
     return structuredClone(result);
+  }
+
+  async listScheduleDeliveryLog(
+    orgId: string,
+    afterSeq: number,
+    limit: number,
+  ): Promise<ScheduleDeliveryRecord[]> {
+    return this.scheduleDeliveries
+      .filter((row) => row.org_id === orgId && row.seq > afterSeq)
+      .slice(0, limit)
+      .map((row) => ({ ...row }));
+  }
+
+  async listScheduleDeliveryFacts(orgId: string): Promise<ScheduleDeliveryRecord[]> {
+    return this.scheduleDeliveries
+      .filter((row) => row.org_id === orgId)
+      .map((row) => ({ ...row }));
+  }
+
+  async appendScheduleDeliveryLog(
+    orgId: string,
+    rows: readonly ScheduleDeliveryAppend[],
+    now: string,
+  ): Promise<void> {
+    let seq = this.scheduleDeliveries.reduce(
+      (max, row) => row.org_id === orgId ? Math.max(max, row.seq) : max,
+      0,
+    );
+    for (const row of rows) {
+      const latest = [...this.scheduleDeliveries].reverse().find((item) =>
+        item.org_id === orgId && item.key === row.key);
+      if (
+        latest
+        && latest.run_id === row.run_id
+        && latest.destination_id === row.destination_id
+        && latest.body === row.body
+        && latest.disposition === row.disposition
+      ) continue;
+      seq += 1;
+      this.scheduleDeliveries.push({ ...row, org_id: orgId, seq, created_at: now } as ScheduleDeliveryRecord & { org_id: string });
+    }
   }
 
   async listWorkRuns(orgId: string, workItemId?: string): Promise<WorkRun[]> {

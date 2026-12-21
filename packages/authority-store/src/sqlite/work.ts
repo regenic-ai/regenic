@@ -14,6 +14,8 @@ import {
 import type {
   Recipe,
   RecipeRunHead,
+  ScheduleDeliveryAppend,
+  ScheduleDeliveryRecord,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -716,6 +718,117 @@ function writeWorkItem(db: Database.Database, item: WorkItem, advanceVersion = f
     if (!saved) throw new Error("Work item disappeared inside its write");
     return toWorkItem(saved);
   }
+
+interface ScheduleDeliveryRow {
+  seq: number;
+  key: string;
+  schedule_id: string;
+  run_id: string;
+  destination_id: string;
+  app_id: string;
+  request_id: string | null;
+  body: string | null;
+  disposition: ScheduleDeliveryRecord["disposition"];
+}
+
+function toScheduleDelivery(row: ScheduleDeliveryRow): ScheduleDeliveryRecord {
+  return {
+    seq: row.seq,
+    key: row.key,
+    schedule_id: row.schedule_id,
+    run_id: row.run_id,
+    destination_id: row.destination_id,
+    app_id: row.app_id,
+    request_id: row.request_id,
+    body: row.body,
+    disposition: row.disposition,
+  };
+}
+
+export function listScheduleDeliveryLog(
+  db: Database.Database,
+  orgId: string,
+  afterSeq: number,
+  limit: number,
+): ScheduleDeliveryRecord[] {
+  const rows = db.prepare(
+    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition
+     FROM schedule_delivery_log
+     WHERE org_id = ? AND seq > ?
+     ORDER BY seq
+     LIMIT ?`,
+  ).all(orgId, afterSeq, limit) as ScheduleDeliveryRow[];
+  return rows.map(toScheduleDelivery);
+}
+
+export function listScheduleDeliveryFacts(
+  db: Database.Database,
+  orgId: string,
+): ScheduleDeliveryRecord[] {
+  const rows = db.prepare(
+    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition
+     FROM schedule_delivery_log
+     WHERE org_id = ?
+     ORDER BY seq`,
+  ).all(orgId) as ScheduleDeliveryRow[];
+  return rows.map(toScheduleDelivery);
+}
+
+export function appendScheduleDeliveryLog(
+  db: Database.Database,
+  orgId: string,
+  rows: readonly ScheduleDeliveryAppend[],
+  now: string,
+): void {
+  if (rows.length === 0) return;
+  const nextSeq = db.prepare(
+    `SELECT COALESCE(MAX(seq), 0) AS seq FROM schedule_delivery_log WHERE org_id = ?`,
+  );
+  const latest = db.prepare(
+    `SELECT run_id, destination_id, body, disposition
+     FROM schedule_delivery_log
+     WHERE org_id = ? AND key = ?
+     ORDER BY seq DESC
+     LIMIT 1`,
+  );
+  const insert = db.prepare(
+    `INSERT INTO schedule_delivery_log (
+      org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  db.transaction(() => {
+    let seq = (nextSeq.get(orgId) as { seq: number }).seq;
+    for (const row of rows) {
+      const current = latest.get(orgId, row.key) as {
+        run_id: string;
+        destination_id: string;
+        body: string | null;
+        disposition: string;
+      } | undefined;
+      if (
+        current
+        && current.run_id === row.run_id
+        && current.destination_id === row.destination_id
+        && current.body === row.body
+        && current.disposition === row.disposition
+      ) continue;
+      seq += 1;
+      insert.run(
+        orgId,
+        seq,
+        row.key,
+        row.schedule_id,
+        row.run_id,
+        row.destination_id,
+        row.app_id,
+        row.request_id,
+        row.body,
+        row.disposition,
+        now,
+      );
+    }
+  })();
+}
 
 export async function listWorkRuns(db: Database.Database, orgId: string, workItemId?: string): Promise<WorkRun[]> {
     const rows = workItemId

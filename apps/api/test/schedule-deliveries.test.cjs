@@ -6,7 +6,7 @@ const { describe, it } = require("node:test");
 const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
 const {
   parseScheduleCursor,
-  projectScheduleDeliveries,
+  applyScheduleDeliveries,
 } = require("../dist/schedule-deliveries");
 const { PERSONAL_API_KEY, createRoot, seedLegacyWorkIdentity, startPersonalApi } = require("./personal-api-harness.cjs");
 
@@ -30,92 +30,138 @@ function run(index, patch = {}) {
   };
 }
 
-function item(index, threadId = "dsh:sess") {
+function item(index, threadId = "dsh:group-b") {
   return { id: `item-${index}`, thread_id: threadId };
 }
 
+function reports(...bindings) {
+  return (bindings.length > 0 ? bindings : [["daily", "assistant-a"]]).map(([id, sessionId]) => ({
+    id,
+    report_to: { app_id: "regenic.agent", session_id: sessionId, request_id: `req-${id}` },
+  }));
+}
+
+function page(input, log = []) {
+  return applyScheduleDeliveries({ recipes: reports(), log, limit: 20, ...input });
+}
+
 describe("schedule deliveries", () => {
-  it("pages one thread's occurrences without repeating them", () => {
+  it("pages one task's occurrences without repeating them", () => {
     const runs = Array.from({ length: 25 }, (_, index) => run(index));
     const items = runs.map((_, index) => item(index));
-    const first = projectScheduleDeliveries({ runs, items, limit: 20 });
+    const first = page({ runs, items });
     assert.equal(first.deliveries.length, 20);
     assert.equal(first.deliveries[0].run_id, "run-0");
-    assert.equal(first.deliveries[0].destination_id, "dsh:sess");
+    assert.equal(first.deliveries[0].destination_id, "assistant-a");
     assert.equal(first.deliveries[0].key, "daily/item-0");
-    assert.equal(first.cursor.endsWith("run-19"), true);
-    const second = projectScheduleDeliveries({ runs, items, after: first.cursor, limit: 20 });
+    assert.equal(first.cursor, "20");
+    const second = page({ runs, items, after: first.cursor }, first.log);
     assert.deepEqual(second.deliveries.map((row) => row.run_id), ["run-20", "run-21", "run-22", "run-23", "run-24"]);
-    const again = projectScheduleDeliveries({ runs, items, after: second.cursor, limit: 20 });
-    assert.deepEqual(again, { deliveries: [], cursor: null });
+    const again = page({ runs, items, after: second.cursor }, second.log);
+    assert.deepEqual(again.deliveries, []);
+    assert.equal(again.cursor, null);
     const ids = [...first.deliveries, ...second.deliveries].map((row) => row.run_id);
     assert.equal(new Set(ids).size, 25);
   });
 
-  it("keeps two sessions and two triggers apart, and lets a later cancel share the key", () => {
+  it("returns both triggers to the assistant that created the task", () => {
     const morning = run(1, { result: { summary: "今日调研" } });
-    const evening = run(2, { result: { summary: "今日调研" } });
-    const other = run(3, { recipe_id: "daily", result: { summary: "今日调研" } });
-    const items = [
-      item(1, "dsh:sess-a"),
-      item(2, "dsh:sess-a"),
-      item(3, "dsh:sess-b"),
-    ];
-    const page = projectScheduleDeliveries({
+    const evening = run(2, { result: { summary: "明日安排" } });
+    const other = run(3, { recipe_id: "weekly", result: { summary: "另一份" } });
+    const items = [item(1), item(2), item(3)];
+    const recipes = reports(["daily", "assistant-a"], ["weekly", "assistant-c"]);
+    const opened = page({
       runs: [evening, morning, other, run(4, { status: "running", result: { summary: "还在写" } })],
       items,
-      limit: 20,
+      recipes,
     });
-    assert.deepEqual(page.deliveries.map((row) => row.destination_id), ["dsh:sess-a", "dsh:sess-a", "dsh:sess-b"]);
-    assert.equal(page.deliveries[0].key === page.deliveries[1].key, false);
-    assert.equal(page.deliveries.some((row) => row.body === "还在写"), false);
+    assert.deepEqual(opened.deliveries.map((row) => [row.destination_id, row.key]), [
+      ["assistant-a", "daily/item-1"],
+      ["assistant-a", "daily/item-2"],
+      ["assistant-c", "weekly/item-3"],
+    ]);
+    assert.equal(opened.deliveries.some((row) => row.destination_id === "dsh:group-b" || row.body === "还在写"), false);
 
-    const cancelled = run(2, { status: "cancelled", updated_at: "2026-12-21T09:00:30.000Z", result: { summary: "今日调研" } });
-    const next = projectScheduleDeliveries({
+    const moved = reports(["daily", "assistant-z"], ["weekly", "assistant-c"]);
+    const cancelled = run(2, { status: "cancelled", updated_at: "2026-12-21T09:00:30.000Z", result: { summary: "明日安排" } });
+    const next = page({
       runs: [morning, evening, cancelled],
       items,
-      after: page.cursor,
-      limit: 20,
-    });
+      recipes: moved,
+      after: opened.cursor,
+    }, opened.log);
     assert.equal(next.deliveries.length, 1);
     assert.equal(next.deliveries[0].key, "daily/item-2");
+    assert.equal(next.deliveries[0].destination_id, "assistant-a");
     assert.equal(next.deliveries[0].disposition, "cancelled");
     assert.equal(next.deliveries[0].body, null);
   });
 
-  it("publishes a visible answer once and stays quiet without one", () => {
-    const rows = projectScheduleDeliveries({
-      runs: [
-        run(1, { result: { summary: "SAY\n完整报告\nNOTE\n内部记录" } }),
-        run(2, { result: { summary: "QUIET" } }),
-        run(3, { result: { summary: "" } }),
-        run(4, { status: "failed", result: { summary: "执行器错误" } }),
-        run(5, { trigger_kind: "manual", result: { summary: "不是定时" } }),
-        run(6, { work_item_id: "missing" }),
-      ],
-      items: [item(1), item(2), item(3), item(4), item(5)],
-      limit: 20,
+  it("keeps a failed attempt unpublished until the retry has an answer", () => {
+    const failed = run(1, { status: "failed", result: { summary: "执行器错误" } });
+    const first = page({ runs: [failed], items: [item(1)] });
+    assert.deepEqual(first.deliveries, []);
+    const retried = run(1, {
+      id: "run-1b",
+      status: "completed",
+      result: { summary: "补上的报告" },
+      updated_at: "2026-12-21T09:00:05.000Z",
     });
-    assert.deepEqual(rows.deliveries.map((row) => [row.run_id, row.disposition, row.body]), [
-      ["run-1", "notify", "完整报告"],
-      ["run-2", "quiet", null],
-      ["run-3", "quiet", null],
-      ["run-4", "quiet", null],
+    const second = page({ runs: [failed, retried], items: [item(1)] }, first.log);
+    assert.deepEqual(second.deliveries.map((row) => [row.key, row.disposition, row.body]), [
+      ["daily/item-1", "notify", "补上的报告"],
     ]);
+  });
+
+  it("lets a later answer follow an empty summary, and keeps an explicit quiet", () => {
+    const empty = run(1, { result: { summary: "   " } });
+    const quiet = run(2, { result: { summary: "QUIET" } });
+    const raw = "SAY\n可见回答\n  NOTE\n内部备注";
+    const first = page({
+      runs: [empty, quiet, run(3, { result: { summary: raw } })],
+      items: [item(1), item(2), item(3)],
+    });
+    assert.deepEqual(first.deliveries.map((row) => [row.run_id, row.disposition, row.body]), [
+      ["run-2", "quiet", null],
+      ["run-3", "notify", raw],
+    ]);
+    const filled = run(1, { result: { summary: "补上的报告" }, updated_at: "2026-12-21T09:00:08.000Z" });
+    const replay = run(2, { result: { summary: "SAY\n迟到的报告" }, updated_at: "2026-12-21T09:00:09.000Z" });
+    const second = page({ runs: [filled, replay], items: [item(1), item(2)], after: first.cursor }, first.log);
+    assert.deepEqual(second.deliveries.map((row) => [row.run_id, row.body]), [
+      ["run-1", "补上的报告"],
+    ]);
+  });
+
+  it("reads a same-millisecond row that was committed after the cursor", () => {
+    const stamp = "2026-12-21T09:00:01.000Z";
+    const laterId = run(1, { id: "run-z", updated_at: stamp });
+    const first = page({ runs: [laterId], items: [item(1)] });
+    assert.equal(first.cursor, "1");
+    const earlierId = run(2, { id: "run-a", updated_at: stamp });
+    const second = page({ runs: [laterId, earlierId], items: [item(1), item(2)], after: first.cursor }, first.log);
+    assert.deepEqual(second.deliveries.map((row) => row.run_id), ["run-a"]);
+  });
+
+  it("omits a pull that has no assistant receipt", () => {
+    const opened = page({ runs: [run(1)], items: [item(1)], recipes: [] });
+    assert.deepEqual(opened.deliveries, []);
   });
 
   it("rejects a cursor that is not a saved position", () => {
     assert.equal(parseScheduleCursor(undefined), null);
     assert.equal(parseScheduleCursor(""), null);
-    assert.equal(parseScheduleCursor("1"), undefined);
-    assert.equal(parseScheduleCursor("2026-12-21T09:00:01.000Zrun-1"), "2026-12-21T09:00:01.000Zrun-1");
+    assert.equal(parseScheduleCursor("1"), 1);
+    assert.equal(parseScheduleCursor("2026-12-21T09:00:01.000Zrun-1"), null);
     assert.equal(parseScheduleCursor("2026-12-21T09:00:01.000Z"), undefined);
+    assert.equal(parseScheduleCursor("not-a-cursor"), undefined);
   });
 
   it("rejects a bad cursor before reading, and reads the org once per page", async () => {
     const { PersonalWorkService } = require("../dist/personal-work.service");
     const { PersonalConnectorError } = require("../dist/personal-errors");
     let reads = 0;
+    const log = [];
     const authority = {
       async listWorkRuns() {
         reads += 1;
@@ -124,6 +170,18 @@ describe("schedule deliveries", () => {
       async listWorkItems() {
         return [item(1)];
       },
+      async listRecipes() {
+        return reports();
+      },
+      async listScheduleDeliveryFacts() {
+        return log;
+      },
+      async appendScheduleDeliveryLog(_orgId, rows) {
+        for (const row of rows) log.push({ ...row, seq: log.length + 1 });
+      },
+      async listScheduleDeliveryLog(_orgId, afterSeq, limit) {
+        return log.filter((row) => row.seq > afterSeq).slice(0, limit);
+      },
     };
     const service = Object.assign(Object.create(PersonalWorkService.prototype), {
       runtime: {
@@ -131,7 +189,7 @@ describe("schedule deliveries", () => {
         requireHost: () => ({ get: () => authority }),
       },
     });
-    await assert.rejects(service.listScheduleDeliveries("1"), (error) => {
+    await assert.rejects(service.listScheduleDeliveries("not-a-cursor"), (error) => {
       assert.equal(error instanceof PersonalConnectorError, true);
       assert.equal(error.httpStatus, 400);
       return true;
@@ -162,14 +220,30 @@ describe("schedule deliveries", () => {
       include_context: false,
       can_write_back: false,
       enabled: true,
+      report_to: { app_id: "regenic.agent", session_id: "assistant-a", request_id: "req-daily" },
+      created_at: now,
+      updated_at: now,
+    });
+    await authority.putRecipe({
+      id: "other",
+      org_id: "local-owner",
+      name: "每日调研",
+      match: { record_class: "task" },
+      trigger: { kind: "pull" },
+      executor_type: "dsh",
+      executor_config: {},
+      include_context: false,
+      can_write_back: false,
+      enabled: true,
+      report_to: { app_id: "regenic.agent", session_id: "assistant-b", request_id: "req-other" },
       created_at: now,
       updated_at: now,
     });
     authority.close();
     for (let index = 0; index < 21; index += 1) {
-      seedOccurrence(database, index, "dsh:sess-a", "completed", "pull", `报告 ${index}`);
+      seedOccurrence(database, index, "dsh:group-b", "completed", "pull", `报告 ${index}`);
     }
-    seedOccurrence(database, 21, "dsh:sess-b", "completed", "pull", "另一会话");
+    seedOccurrence(database, 21, "dsh:group-b", "completed", "pull", "另一会话", "other");
     seedOccurrence(database, 30, "dsh:sess-a", "running", "pull", "还在写");
     seedOccurrence(database, 31, "dsh:sess-a", "completed", "manual", "不是定时");
     seedRunOnly(database, {
@@ -186,12 +260,11 @@ describe("schedule deliveries", () => {
       const first = await readFeed(started.origin);
       assert.equal(first.status, 200);
       assert.equal(first.body.deliveries.length, 20);
-      assert.equal(first.body.deliveries.every((row) => row.destination_id === "dsh:sess-a"), true);
+      assert.equal(first.body.deliveries.every((row) => row.destination_id === "assistant-a"), true);
       assert.equal(new Set(first.body.deliveries.map((row) => row.key)).size, 20);
       assert.equal(first.body.deliveries.some((row) => row.body === "还在写" || row.body === "不是定时"), false);
       const cursor = first.body.cursor;
-      assert.equal(typeof cursor, "string");
-      assert.equal(cursor.endsWith("run-19"), true);
+      assert.equal(cursor, "20");
 
       await started.app.close();
       const restarted = await startPersonalApi(database, blobRoot);
@@ -199,16 +272,19 @@ describe("schedule deliveries", () => {
         const second = await readFeed(restarted.origin, cursor);
         assert.equal(second.status, 200);
         assert.deepEqual(second.body.deliveries.map((row) => [row.run_id, row.destination_id, row.disposition]), [
-          ["run-20", "dsh:sess-a", "notify"],
-          ["run-21", "dsh:sess-b", "notify"],
-          ["run-cancel", "dsh:sess-a", "cancelled"],
+          ["run-20", "assistant-a", "notify"],
+          ["run-21", "assistant-b", "notify"],
+          ["run-cancel", "assistant-a", "cancelled"],
         ]);
         assert.equal(second.body.deliveries[2].key, "daily/item-0");
         assert.equal(second.body.deliveries[2].body, null);
         const done = await readFeed(restarted.origin, second.body.cursor);
         assert.equal(done.status, 200);
         assert.deepEqual(done.body, { deliveries: [], cursor: null });
-        const bad = await readFeed(restarted.origin, "1");
+        const legacy = await readFeed(restarted.origin, "2026-12-21T09:00:01.000Zrun-1");
+        assert.equal(legacy.status, 200);
+        assert.equal(legacy.body.deliveries[0].run_id, "run-0");
+        const bad = await readFeed(restarted.origin, "not-a-cursor");
         assert.equal(bad.status, 400);
         assert.equal(bad.body.error.code, "invalid_config");
         assert.equal(bad.body.deliveries, undefined);
@@ -244,15 +320,34 @@ describe("schedule deliveries", () => {
       include_context: false,
       can_write_back: false,
       enabled: true,
+      report_to: { app_id: "regenic.agent", session_id: "bubble-setup", request_id: "req-daily" },
+      created_at: now,
+      updated_at: now,
+    });
+    await authority.putRecipe({
+      id: "other",
+      org_id: "local-owner",
+      name: "每日调研",
+      match: { record_class: "task" },
+      trigger: { kind: "pull" },
+      executor_type: "dsh",
+      executor_config: {},
+      include_context: false,
+      can_write_back: false,
+      enabled: true,
+      report_to: { app_id: "regenic.agent", session_id: "bubble-other", request_id: "req-other" },
       created_at: now,
       updated_at: now,
     });
     authority.close();
-    seedOccurrence(database, 1, "dsh:sess-a", "completed", "pull", "今日调研");
-    seedOccurrence(database, 2, "dsh:sess-a", "completed", "pull", "明日安排");
-    seedOccurrence(database, 3, "dsh:sess-b", "completed", "pull", "另一会话");
-    seedOccurrence(database, 4, "dsh:sess-a", "running", "pull", "还在写");
-    seedOccurrence(database, 5, "dsh:sess-a", "completed", "manual", "不是定时");
+    seedOccurrence(database, 1, "dsh:group-b", "completed", "pull", "今日调研");
+    seedOccurrence(database, 2, "dsh:group-b", "completed", "pull", "明日安排");
+    seedOccurrence(database, 3, "dsh:group-b", "completed", "pull", "另一会话", "other");
+    seedOccurrence(database, 4, "dsh:group-b", "running", "pull", "还在写");
+    seedOccurrence(database, 5, "dsh:group-b", "completed", "manual", "不是定时");
+    seedOccurrence(database, 6, "dsh:group-b", "completed", "pull", "SAY\n可见回答\n  NOTE\n内部备注");
+    seedOccurrence(database, 7, "dsh:group-b", "completed", "pull", "SAY\r\n可见回答\r\nNOTE\r\n内部备注");
+    seedOccurrence(database, 8, "dsh:group-b", "completed", "pull", "SAY\n可见回答\n```\nNOTE\n示例\n```\n后面的正文");
     seedRunOnly(database, {
       id: "run-cancel",
       work_item_id: "item-1",
@@ -291,7 +386,7 @@ describe("schedule deliveries", () => {
       activity_seen: 1,
       activity_state: "ended",
       summary: "已设置",
-      source_thread_id: "dsh:sess-a",
+      source_thread_id: "dsh:unrelated",
       output_state: null,
       more_messages: null,
       last_item_at: null,
@@ -325,20 +420,29 @@ describe("schedule deliveries", () => {
         caughtUp = true;
       }
       assert.equal(caughtUp, true);
+      const indented = store.delivery("daily/item-6");
+      assert.equal(indented.body.includes("内部备注"), true);
+      assert.equal(indented.destination_id, "bubble-setup");
       sync.project();
-      assert.deepEqual(shown, ["明日安排\n\n关于「每天调研」"]);
+      assert.deepEqual(shown, [
+        "明日安排\n\n关于「每天调研」",
+        "可见回答\n\n关于「每天调研」",
+        "可见回答\n\n关于「每天调研」",
+        "可见回答\n```\nNOTE\n示例\n```\n后面的正文\n\n关于「每天调研」",
+      ]);
       assert.equal(store.delivery("daily/item-1").disposition, "cancelled");
       assert.equal(store.delivery("daily/item-1").shown, 0);
-      assert.equal(store.delivery("daily/item-3").shown, 0);
+      assert.equal(store.delivery("other/item-3").shown, 0);
+      assert.equal(shown.some((body) => body.includes("内部备注") || body.includes("另一会话")), false);
       assert.equal(store.deliveries().some((row) => row.body === "还在写" || row.body === "不是定时"), false);
 
       const again = createHttpKernel({ origin: started.origin, personalKey: PERSONAL_API_KEY });
       const replay = await again.listScheduleDeliveries(after);
       assert.equal(replay.status, "caught_up");
       sync.project();
-      assert.deepEqual(shown, ["明日安排\n\n关于「每天调研」"]);
+      assert.equal(shown.length, 4);
 
-      const bad = await again.listScheduleDeliveries("1", { retain: true });
+      const bad = await again.listScheduleDeliveries("not-a-cursor", { retain: true });
       const badAction = deliveryFeedAction({
         status: bad.status,
         hasCursor: true,
@@ -353,7 +457,7 @@ describe("schedule deliveries", () => {
   });
 });
 
-function seedOccurrence(database, index, threadId, status, triggerKind, summary) {
+function seedOccurrence(database, index, threadId, status, triggerKind, summary, recipeId = "daily") {
   const second = String(index).padStart(2, "0");
   const at = `2026-12-21T09:00:${second}.000Z`;
   seedLegacyWorkIdentity(database, {
@@ -361,11 +465,11 @@ function seedOccurrence(database, index, threadId, status, triggerKind, summary)
       id: `item-${index}`,
       org_id: "local-owner",
       thread_id: threadId,
-      unit_key: `pull:daily:${at}`,
+      unit_key: `pull:${recipeId}:${at}`,
       record_class: "task",
       thread_facet: "ticket",
       status: "open",
-      recipe_id: "daily",
+      recipe_id: recipeId,
       created_at: at,
       updated_at: at,
     },
@@ -373,7 +477,7 @@ function seedOccurrence(database, index, threadId, status, triggerKind, summary)
       id: `run-${index}`,
       org_id: "local-owner",
       work_item_id: `item-${index}`,
-      recipe_id: "daily",
+      recipe_id: recipeId,
       executor_type: "dsh",
       status,
       trigger_kind: triggerKind,

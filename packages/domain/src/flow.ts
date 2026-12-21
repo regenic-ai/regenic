@@ -1,5 +1,5 @@
 import type { JsonValue } from "./ingestion";
-import type { Recipe, RecipeMatch, RecipeTrigger } from "./work";
+import type { Recipe, RecipeMatch, RecipeTrigger, ReportTarget } from "./work";
 
 /**
  * One flow is the five stages plus the policy the current executor already
@@ -46,6 +46,8 @@ export interface FlowConfig {
   standard?: FlowStandardRef;
   handler: FlowHandler;
   destination?: FlowDestination;
+  /** Assistant receipt. Independent of the channel reply destination. */
+  report_to?: ReportTarget;
   trigger: RecipeTrigger;
   hide_on_success: boolean;
   include_context: boolean;
@@ -73,6 +75,7 @@ export function flowConfigFromRecipe(recipe: Recipe): FlowConfig {
         send: recipe.can_write_back,
       }
     : undefined;
+  const report = reportTarget(recipe.report_to);
   return {
     source: { installations: "all" },
     scope: { kind: "new_messages", match: recipe.match },
@@ -83,6 +86,7 @@ export function flowConfigFromRecipe(recipe: Recipe): FlowConfig {
       ...(Object.keys(params).length > 0 ? { params } : {}),
     },
     ...(destination ? { destination } : {}),
+    ...(report ? { report_to: report } : {}),
     trigger: recipe.trigger,
     hide_on_success: recipe.hide_on_success === true,
     include_context: recipe.include_context === true,
@@ -104,6 +108,7 @@ export interface FlowRecipeFields {
   unattended: boolean;
   max_concurrent?: number;
   enabled: boolean;
+  report_to?: ReportTarget;
 }
 
 export function recipeFieldsFromFlow(config: FlowConfig): FlowRecipeFields {
@@ -150,6 +155,7 @@ export function recipeFieldsFromFlow(config: FlowConfig): FlowRecipeFields {
     unattended: config.unattended !== false,
     ...(config.max_concurrent ? { max_concurrent: config.max_concurrent } : {}),
     enabled: config.enabled,
+    ...(config.report_to ? { report_to: config.report_to } : {}),
   };
 }
 
@@ -178,6 +184,7 @@ export function parseFlowConfig(value: unknown): FlowConfig {
     throw new FlowConfigError("max_concurrent must be a positive integer");
   }
   const standard = value.standard === undefined ? undefined : parseStandard(value.standard);
+  const report = parseReportTarget(value.report_to);
   return {
     source: source.installations === "all"
       ? { installations: "all" }
@@ -192,6 +199,25 @@ export function parseFlowConfig(value: unknown): FlowConfig {
     unattended: value.unattended !== false,
     ...(typeof value.max_concurrent === "number" ? { max_concurrent: value.max_concurrent } : {}),
     enabled: value.enabled,
+    ...(report ? { report_to: report } : {}),
+  };
+}
+
+function reportTarget(value: ReportTarget | undefined): ReportTarget | undefined {
+  return parseReportTarget(value);
+}
+
+function parseReportTarget(value: unknown): ReportTarget | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new FlowConfigError("report_to must be an object");
+  const appId = typeof value.app_id === "string" ? value.app_id.trim() : "";
+  const sessionId = typeof value.session_id === "string" ? value.session_id.trim() : "";
+  if (!appId || !sessionId) throw new FlowConfigError("report_to needs app_id and session_id");
+  const requestId = typeof value.request_id === "string" ? value.request_id.trim() : "";
+  return {
+    app_id: appId,
+    session_id: sessionId,
+    ...(requestId ? { request_id: requestId } : {}),
   };
 }
 

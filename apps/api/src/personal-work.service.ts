@@ -100,7 +100,7 @@ import { PersonalWorkWait } from "./personal-work-wait";
 import { PersonalWorkSupervise } from "./personal-work-supervise";
 import {
   parseScheduleCursor,
-  projectScheduleDeliveries,
+  planScheduleDeliveries,
   type ScheduleDeliveryPage,
 } from "./schedule-deliveries";
 import { PersonalEventsService } from "./personal-events.service";
@@ -955,10 +955,9 @@ export class PersonalWorkService implements OnModuleDestroy {
   }
 
   /**
-   * Finished pull occurrences, one page at a time.
-   * The cursor is the last row on this page. An empty page means the feed is
-   * caught up. A cursor that is not one of these positions is rejected, so a
-   * bad request is not an empty page.
+   * Finished pull reports for a saved assistant receipt, one page at a time.
+   * The cursor is the last committed position on this page. An empty page means
+   * the feed is caught up. A cursor this feed cannot replay is rejected.
    */
   async listScheduleDeliveries(afterRaw?: unknown): Promise<ScheduleDeliveryPage> {
     const after = parseScheduleCursor(afterRaw);
@@ -967,11 +966,31 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const authority = this.authorityStore();
     const orgId = this.runtime.orgId();
-    const [runs, items] = await Promise.all([
+    const [runs, items, recipes, existing] = await Promise.all([
       authority.listWorkRuns(orgId),
       authority.listWorkItems(orgId),
+      authority.listRecipes(orgId),
+      authority.listScheduleDeliveryFacts(orgId),
     ]);
-    return projectScheduleDeliveries({ runs, items, after, limit: 20 });
+    const pending = planScheduleDeliveries({ runs, items, recipes, existing });
+    if (pending.length > 0) {
+      await authority.appendScheduleDeliveryLog(orgId, pending, new Date().toISOString());
+    }
+    const page = await authority.listScheduleDeliveryLog(orgId, after ?? 0, 20);
+    const last = page[page.length - 1];
+    return {
+      deliveries: page.map((row) => ({
+        key: row.key,
+        schedule_id: row.schedule_id,
+        run_id: row.run_id,
+        destination_id: row.destination_id,
+        app_id: row.app_id,
+        request_id: row.request_id,
+        body: row.body,
+        disposition: row.disposition,
+      })),
+      cursor: last ? String(last.seq) : null,
+    };
   }
 
   async previewConversationAttributeMatch(input: {

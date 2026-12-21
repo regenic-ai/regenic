@@ -451,6 +451,9 @@ import {
   listRecipeRuns,
   listWorkRuns,
   listWorkRunsByIds,
+  listScheduleDeliveryLog,
+  listScheduleDeliveryFacts,
+  appendScheduleDeliveryLog,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1645,6 +1648,22 @@ export class PostgresAuthorityStore
 
   async listWorkRuns(orgId: string, workItemId?: string): Promise<WorkRun[]> {
     return listWorkRuns(this.sql, orgId, workItemId);
+  }
+
+  async listScheduleDeliveryLog(orgId: string, afterSeq: number, limit: number) {
+    return listScheduleDeliveryLog(this.sql, orgId, afterSeq, limit);
+  }
+
+  async listScheduleDeliveryFacts(orgId: string) {
+    return listScheduleDeliveryFacts(this.sql, orgId);
+  }
+
+  async appendScheduleDeliveryLog(
+    orgId: string,
+    rows: readonly import("@regenic/domain").ScheduleDeliveryAppend[],
+    now: string,
+  ) {
+    await appendScheduleDeliveryLog(this.sql, orgId, rows, now);
   }
 
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {

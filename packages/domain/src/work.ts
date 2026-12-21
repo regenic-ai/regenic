@@ -140,6 +140,14 @@ export interface AttributeChangeTriggerContext {
   after: Record<string, string> | null;
 }
 
+/** Assistant that asked for a scheduled report, saved with the task itself. */
+export interface ReportTarget {
+  app_id: string;
+  /** Session that receives the report. This is not the conversation being analyzed. */
+  session_id: string;
+  request_id?: string;
+}
+
 export interface Recipe {
   id: string;
   org_id: string;
@@ -151,6 +159,11 @@ export interface Recipe {
   can_write_back: boolean;
   /** Optional fixed destination; omitted means the conversation that triggered the work. */
   write_back_thread_id?: string;
+  /**
+   * Where a finished pull report returns. Absent means this task has no
+   * assistant receipt, so a later trigger is not published as one.
+   */
+  report_to?: ReportTarget;
   /** Hide source and executor conversations after a successful run. */
   hide_on_success: boolean;
   /** Kernel evidence: send visible thread history, not just the head. */
@@ -643,6 +656,43 @@ export interface WorkStore {
   putAggregateFactCache(
     records: readonly import("./search-answer").AggregateFactCacheRecord[],
   ): Promise<void>;
+  /** Delivery facts in commit order. `afterSeq` 0 reads from the first fact. */
+  listScheduleDeliveryLog(
+    orgId: string,
+    afterSeq: number,
+    limit: number,
+  ): Promise<ScheduleDeliveryRecord[]>;
+  /** Every delivery fact for one org, oldest first. */
+  listScheduleDeliveryFacts(orgId: string): Promise<ScheduleDeliveryRecord[]>;
+  /** Assign the next positions in this call's order. An identical latest fact is not repeated. */
+  appendScheduleDeliveryLog(
+    orgId: string,
+    rows: readonly ScheduleDeliveryAppend[],
+    now: string,
+  ): Promise<void>;
+}
+
+export interface ScheduleDeliveryRecord {
+  seq: number;
+  key: string;
+  schedule_id: string;
+  run_id: string;
+  destination_id: string;
+  app_id: string;
+  request_id: string | null;
+  body: string | null;
+  disposition: "notify" | "quiet" | "cancelled";
+}
+
+export interface ScheduleDeliveryAppend {
+  key: string;
+  schedule_id: string;
+  run_id: string;
+  destination_id: string;
+  app_id: string;
+  request_id: string | null;
+  body: string | null;
+  disposition: "notify" | "quiet" | "cancelled";
 }
 
 export type WorkDeliveryCommand = {
