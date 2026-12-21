@@ -2592,18 +2592,23 @@ describe("durable executor start", () => {
     assert.equal(run.checkpoint?.prompt_request_id, undefined);
   });
 
-  it("binds a prompt request when the executor says output is not proven", async (t) => {
+  it("keeps the bound prompt when the executor returns a usage checkpoint", async (t) => {
     const f = await fixture(t);
     const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
     const declared = executor.capabilities.bind(executor);
     f.setExecutor({
       ...executor,
+      async start(input, ctx) {
+        const handle = await executor.start(input, ctx);
+        return { ...handle, checkpoint: { usage_baseline: { output_tokens: 42 } } };
+      },
       capabilities() {
         return { ...declared(), output_proven: false };
       },
     });
     const run = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
     assert.equal(f.calls.stdin, 1);
+    assert.equal(run.checkpoint.usage_baseline.output_tokens, 42);
     assert.match(run.checkpoint.prompt_request_id, /\S/);
   });
 
