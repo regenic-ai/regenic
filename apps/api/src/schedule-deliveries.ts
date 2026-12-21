@@ -26,8 +26,7 @@ const TOKEN = /^[\x21-\x7e]{1,200}$/;
 export function parseScheduleCursor(value: unknown): string | null | undefined {
   if (value == null || value === "") return null;
   if (typeof value !== "string") return undefined;
-  const split = value.split("\u0000");
-  if (split.length !== 2 || !STAMP.test(split[0] ?? "") || !TOKEN.test(split[1] ?? "")) {
+  if (value.length < 25 || !STAMP.test(value.slice(0, 24)) || !TOKEN.test(value.slice(24))) {
     return undefined;
   }
   return value;
@@ -87,7 +86,7 @@ function deliveryFact(
     ? "cancelled"
     : body ? "notify" : "quiet";
   return {
-    cursor: `${run.updated_at}\u0000${run.id}`,
+    cursor: `${run.updated_at}${run.id}`,
     fact: {
       key: `${scheduleId}/${run.work_item_id}`,
       schedule_id: scheduleId,

@@ -1,9 +1,13 @@
 const assert = require("node:assert/strict");
+const { join } = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
 const { describe, it } = require("node:test");
+const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
 const {
   parseScheduleCursor,
   projectScheduleDeliveries,
 } = require("../dist/schedule-deliveries");
+const { createRoot, seedLegacyWorkIdentity, startPersonalApi } = require("./personal-api-harness.cjs");
 
 function run(index, patch = {}) {
   const stamp = `2026-12-21T09:00:${String(index).padStart(2, "0")}.000Z`;
@@ -97,7 +101,8 @@ describe("schedule deliveries", () => {
     assert.equal(parseScheduleCursor(undefined), null);
     assert.equal(parseScheduleCursor(""), null);
     assert.equal(parseScheduleCursor("1"), undefined);
-    assert.equal(parseScheduleCursor("2026-12-21T09:00:01.000Z\u0000run-1").endsWith("run-1"), true);
+    assert.equal(parseScheduleCursor("2026-12-21T09:00:01.000Zrun-1"), "2026-12-21T09:00:01.000Zrun-1");
+    assert.equal(parseScheduleCursor("2026-12-21T09:00:01.000Z"), undefined);
   });
 
   it("rejects a bad cursor before reading, and reads the org once per page", async () => {
@@ -132,4 +137,135 @@ describe("schedule deliveries", () => {
     assert.deepEqual(rest.deliveries, []);
     assert.equal(reads, 2);
   });
+
+  it("serves the feed over HTTP, then continues after a restart", async () => {
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const blobRoot = join(root, "blobs");
+    const now = "2026-12-21T00:00:00.000Z";
+    const authority = new SqliteAuthorityStore(database);
+    await authority.putRecipe({
+      id: "daily",
+      org_id: "local-owner",
+      name: "每日调研",
+      match: { record_class: "task" },
+      trigger: { kind: "pull" },
+      executor_type: "dsh",
+      executor_config: {},
+      include_context: false,
+      can_write_back: false,
+      enabled: true,
+      created_at: now,
+      updated_at: now,
+    });
+    authority.close();
+    for (let index = 0; index < 21; index += 1) {
+      seedOccurrence(database, index, "dsh:sess-a", "completed", "pull", `报告 ${index}`);
+    }
+    seedOccurrence(database, 21, "dsh:sess-b", "completed", "pull", "另一会话");
+    seedOccurrence(database, 30, "dsh:sess-a", "running", "pull", "还在写");
+    seedOccurrence(database, 31, "dsh:sess-a", "completed", "manual", "不是定时");
+    seedRunOnly(database, {
+      id: "run-cancel",
+      work_item_id: "item-0",
+      status: "cancelled",
+      trigger_kind: "pull",
+      updated_at: "2026-12-21T09:00:40.000Z",
+      summary: "报告 0",
+    });
+
+    const started = await startPersonalApi(database, blobRoot);
+    try {
+      const first = await readFeed(started.origin);
+      assert.equal(first.status, 200);
+      assert.equal(first.body.deliveries.length, 20);
+      assert.equal(first.body.deliveries.every((row) => row.destination_id === "dsh:sess-a"), true);
+      assert.equal(new Set(first.body.deliveries.map((row) => row.key)).size, 20);
+      assert.equal(first.body.deliveries.some((row) => row.body === "还在写" || row.body === "不是定时"), false);
+      const cursor = first.body.cursor;
+      assert.equal(typeof cursor, "string");
+      assert.equal(cursor.endsWith("run-19"), true);
+
+      await started.app.close();
+      const restarted = await startPersonalApi(database, blobRoot);
+      try {
+        const second = await readFeed(restarted.origin, cursor);
+        assert.equal(second.status, 200);
+        assert.deepEqual(second.body.deliveries.map((row) => [row.run_id, row.destination_id, row.disposition]), [
+          ["run-20", "dsh:sess-a", "notify"],
+          ["run-21", "dsh:sess-b", "notify"],
+          ["run-cancel", "dsh:sess-a", "cancelled"],
+        ]);
+        assert.equal(second.body.deliveries[2].key, "daily/item-0");
+        assert.equal(second.body.deliveries[2].body, null);
+        const done = await readFeed(restarted.origin, second.body.cursor);
+        assert.equal(done.status, 200);
+        assert.deepEqual(done.body, { deliveries: [], cursor: null });
+        const bad = await readFeed(restarted.origin, "1");
+        assert.equal(bad.status, 400);
+        assert.equal(bad.body.error.code, "invalid_config");
+        assert.equal(bad.body.deliveries, undefined);
+      } finally {
+        await restarted.app.close();
+      }
+    } finally {
+      if (started.app) {
+        await started.app.close().catch(() => {});
+      }
+    }
+  });
 });
+
+function seedOccurrence(database, index, threadId, status, triggerKind, summary) {
+  const second = String(index).padStart(2, "0");
+  const at = `2026-12-21T09:00:${second}.000Z`;
+  seedLegacyWorkIdentity(database, {
+    item: {
+      id: `item-${index}`,
+      org_id: "local-owner",
+      thread_id: threadId,
+      unit_key: `pull:daily:${at}`,
+      record_class: "task",
+      thread_facet: "ticket",
+      status: "open",
+      recipe_id: "daily",
+      created_at: at,
+      updated_at: at,
+    },
+    run: {
+      id: `run-${index}`,
+      org_id: "local-owner",
+      work_item_id: `item-${index}`,
+      recipe_id: "daily",
+      executor_type: "dsh",
+      status,
+      trigger_kind: triggerKind,
+      result: { summary },
+      created_at: at,
+      updated_at: at,
+    },
+  });
+}
+
+function seedRunOnly(database, input) {
+  const db = new DatabaseSync(database);
+  db.prepare(`INSERT INTO work_runs (
+    id, org_id, work_item_id, recipe_id, executor_type, status, result_json,
+    created_at, updated_at, version, trigger_kind
+  ) VALUES (?, 'local-owner', ?, 'daily', 'dsh', ?, ?, ?, ?, 0, ?)`).run(
+    input.id,
+    input.work_item_id,
+    input.status,
+    JSON.stringify({ summary: input.summary }),
+    input.updated_at,
+    input.updated_at,
+    input.trigger_kind,
+  );
+  db.close();
+}
+
+async function readFeed(origin, after) {
+  const query = after ? `?after=${encodeURIComponent(after)}` : "";
+  const response = await fetch(`${origin}/v1/me/schedule-deliveries${query}`);
+  return { status: response.status, body: await response.json() };
+}
