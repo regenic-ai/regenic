@@ -142,6 +142,13 @@ export interface ExecutorCapabilities {
    * After start, the kernel subscribes via ChannelDriver.waitThread.
    */
   wait?: boolean;
+  /**
+   * The protocol proves which request a final output belongs to.
+   * Explicit false means a stored request id stays unresolved.
+   * Omitted means this executor still finishes the previous way.
+   * Message text is not that proof.
+   */
+  output_proven?: boolean;
 }
 
 /** Capabilities an application can branch on. Read from the mounted executor. */
@@ -223,7 +230,11 @@ export interface ExecutorContext {
     /** First task for connectors that open a session only with text. */
     text?: string;
   }): Promise<ConversationThread>;
-  writeStdin(thread: ConversationThread, text: string): Promise<void>;
+  writeStdin(
+    thread: ConversationThread,
+    text: string,
+    options?: { idempotency_key?: string },
+  ): Promise<void>;
   listPrompts(thread: ConversationThread): Promise<ThreadPrompt[]>;
   promptSnapshot?(thread: ConversationThread): Promise<readonly ThreadPrompt[] | { questions_empty: true } | undefined>;
   /**
@@ -389,6 +400,12 @@ export interface ExecutorRunHandle {
   /** Observed questions that do not replace other pending questions. */
   prompt_updates?: ThreadPrompt[];
   transcript?: Transcript;
+  /**
+   * This observation is the proven final output of the stored request.
+   * Absent means the kernel must not treat session text or a session-level
+   * exit as that request's result.
+   */
+  output_proven?: true;
 }
 
 export function handleFromWait(

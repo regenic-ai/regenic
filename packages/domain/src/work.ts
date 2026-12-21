@@ -22,7 +22,7 @@ import type {
   RunInputRequest,
   SettleRunInput,
 } from "./run-input";
-import type { PlannedRunItem, RunItem } from "./run-item";
+import type { PlannedRunItem, RunItem, RunItemKind } from "./run-item";
 import type {
   CommitWorkObservation, CommitWorkObservationResult,
   WorkRunStartCheckpoint, WorkRunStartCheckpointResult,
@@ -140,6 +140,14 @@ export interface AttributeChangeTriggerContext {
   after: Record<string, string> | null;
 }
 
+/** Assistant that asked for a scheduled report, saved with the task itself. */
+export interface ReportTarget {
+  app_id: string;
+  /** Session that receives the report. This is not the conversation being analyzed. */
+  session_id: string;
+  request_id?: string;
+}
+
 export interface Recipe {
   id: string;
   org_id: string;
@@ -151,6 +159,11 @@ export interface Recipe {
   can_write_back: boolean;
   /** Optional fixed destination; omitted means the conversation that triggered the work. */
   write_back_thread_id?: string;
+  /**
+   * Where a finished pull report returns. Absent means this task has no
+   * assistant receipt, so a later trigger is not published as one.
+   */
+  report_to?: ReportTarget;
   /** Hide source and executor conversations after a successful run. */
   hide_on_success: boolean;
   /** Kernel evidence: send visible thread history, not just the head. */
@@ -325,6 +338,12 @@ export interface WorkFace {
   head_event_id?: string;
   can_write_back?: boolean;
   has_result?: boolean;
+  /**
+   * The executor reported a finish that is not a proven result.
+   * The run stays active. This is not a completion and not a new attempt.
+   */
+  output_state?: "unresolved";
+  source_thread_id?: string;
   /** The agent finished but a person must choose. Nothing was sent. */
   needs_operator?: boolean;
   result_summary?: string;
@@ -611,6 +630,8 @@ export interface WorkStore {
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    /** A kind already stored on the run is left untouched, even when the body differs. */
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]>;
   /** Items with seq greater than `after`, in order, at most `limit`. */
   listRunItems(
@@ -619,6 +640,11 @@ export interface WorkStore {
     after: number,
     limit: number,
   ): Promise<RunItem[]>;
+  /** Newest `source` item for each run. Runs with none are omitted. */
+  listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>>;
   putSearchAnswer(record: SearchAnswerRecord): Promise<SearchAnswerRecord>;
   deleteSearchAnswer(orgId: string, id: string): Promise<boolean>;
   getAggregateFactCache(
@@ -630,6 +656,55 @@ export interface WorkStore {
   putAggregateFactCache(
     records: readonly import("./search-answer").AggregateFactCacheRecord[],
   ): Promise<void>;
+  /** Delivery facts in commit order. `afterSeq` 0 reads from the first fact. */
+  listScheduleDeliveryLog(
+    orgId: string,
+    afterSeq: number,
+    limit: number,
+  ): Promise<ScheduleDeliveryRecord[]>;
+  /** Every delivery fact for one org, oldest first. */
+  listScheduleDeliveryFacts(orgId: string): Promise<ScheduleDeliveryRecord[]>;
+  /** Assign the next positions in this call's order. An identical latest fact is not repeated. */
+  appendScheduleDeliveryLog(
+    orgId: string,
+    rows: readonly ScheduleDeliveryAppend[],
+    now: string,
+  ): Promise<void>;
+}
+
+export interface ScheduleDeliveryRecord {
+  seq: number;
+  key: string;
+  schedule_id: string;
+  run_id: string;
+  destination_id: string;
+  app_id: string;
+  request_id: string | null;
+  /** Source message. Absent on a trigger-level quiet, cancel, or summary. */
+  message_id: string | null;
+  /** Revision of that message. A lower revision does not replace a higher one. */
+  revision: number | null;
+  /** The trigger instance. A retry reuses it. The next trigger has its own. */
+  occurrence_id: string | null;
+  /** `occurrence` covers every unshown message of that trigger. `message` covers one message. */
+  scope: "occurrence" | "message" | null;
+  body: string | null;
+  disposition: "notify" | "quiet" | "cancelled";
+}
+
+export interface ScheduleDeliveryAppend {
+  key: string;
+  schedule_id: string;
+  run_id: string;
+  destination_id: string;
+  app_id: string;
+  request_id: string | null;
+  message_id?: string | null;
+  revision?: number | null;
+  occurrence_id?: string | null;
+  scope?: "occurrence" | "message" | null;
+  body: string | null;
+  disposition: "notify" | "quiet" | "cancelled";
 }
 
 export type WorkDeliveryCommand = {

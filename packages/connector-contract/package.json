@@ -1,6 +1,6 @@
 {
   "name": "@regenic/connector-contract",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Serializable types and pure helpers for Regenic connectors.",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

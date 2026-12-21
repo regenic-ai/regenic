@@ -67,6 +67,12 @@ import { PersonalWorkSupervise } from "./personal-work-supervise";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { shouldDeferWorkForThread } from "./personal-sync-phase";
 import { isSystemRecipeId } from "./personal-system-work";
+import { freezeReportConfig, receiptForAttempt, visibleExecutorConfig } from "./schedule-deliveries";
+import {
+  mergeRunCheckpoint,
+  promptRequestIdOf,
+  withPromptRequestId,
+} from "./personal-work-reap";
 
 /** Failed retries are a second pass so open work is not stuck behind them. */
 const FAILED_RETRY_PAGE = 20;
@@ -74,6 +80,17 @@ const FAILED_RETRY_PAGE = 20;
 function persistedRunTriggerKind(recipe: Recipe): "push" | "pull" | "manual" {
   const kind = recipeTriggerOf(recipe).kind;
   return kind === "attribute_change" ? "push" : kind;
+}
+
+/** Pull attempts record a receipt. Other runs keep the instruction they were given. */
+function persistedExecutorConfig(
+  recipe: Recipe,
+  priorRuns: readonly { id: string; created_at?: string; updated_at?: string; executor_config?: { report_to?: unknown } }[],
+  override: Record<string, JsonValue> | undefined,
+): WorkRun["executor_config"] {
+  const base = override ?? recipe.executor_config;
+  if (persistedRunTriggerKind(recipe) !== "pull") return base;
+  return freezeReportConfig(base, receiptForAttempt(priorRuns, recipe.report_to)) as WorkRun["executor_config"];
 }
 
 interface RunStartOptions {
@@ -987,12 +1004,10 @@ export class PersonalWorkDispatch {
         })
       : { lines: [], overflow: false };
     const runId = `run-${randomUUID()}`;
+    const priorRuns = await host.get("authority").listWorkRuns(item.org_id, item.id);
     const history = options?.continue_thread_id
       ? undefined
-      : formatWorkRunHistory(
-        await host.get("authority").listWorkRuns(item.org_id, item.id),
-        runId,
-      );
+      : formatWorkRunHistory(priorRuns, runId);
     const composed = composeWorkConversation({
       include_context: includeContext,
       history,
@@ -1035,7 +1050,7 @@ export class PersonalWorkDispatch {
       work_item_id: item.id,
       recipe_id: recipe.id,
       executor_type: executor.executor_type,
-      executor_config: options?.executor_config ?? recipe.executor_config,
+      executor_config: persistedExecutorConfig(recipe, priorRuns, options?.executor_config),
       include_context: includeContext,
       status: "running",
       start_state: "pending",
@@ -1136,7 +1151,7 @@ export class PersonalWorkDispatch {
     const authority = host.get("authority");
     const frozenRecipe = {
       ...recipe,
-      executor_config: run.executor_config ?? recipe.executor_config,
+      executor_config: visibleExecutorConfig(run.executor_config ?? recipe.executor_config) ?? {},
       include_context: run.include_context ?? recipeWantsContext(recipe),
     };
     const runningItem = await authority.getWorkItem(item.org_id, item.id);
@@ -1193,7 +1208,7 @@ export class PersonalWorkDispatch {
               }
             : undefined,
         },
-        this.startContext(run, this.channel.contextFor(executor)),
+        this.startContext(run, executor, this.channel.contextFor(executor)),
       );
     } catch (error) {
       const saved = await authority.getWorkRun(item.org_id, run.id);
@@ -1270,11 +1285,12 @@ export class PersonalWorkDispatch {
     }
     const latestStartItem = await authority.getWorkItem(item.org_id, item.id);
     if (!latestStartItem) throw new Error(`Claimed work item disappeared: ${item.id}`);
+    const checkpoint = mergeRunCheckpoint(saved.checkpoint, handle.checkpoint);
     const acknowledged = await this.checkpointStart({
       expected_item: latestStartItem, expected_run: saved, kind: "submitted",
       external_run_id: handle.external_run_id,
       agent_thread_id: handle.agent_thread_id, result: handle.result,
-      ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
+      ...(checkpoint ? { checkpoint } : {}),
       now: new Date().toISOString(),
     });
     await this.supervise.applyHandle(acknowledged.item, recipe, acknowledged.run, handle);
@@ -1289,7 +1305,7 @@ export class PersonalWorkDispatch {
     return finishedStart;
   }
 
-  private startContext(run: WorkRun, ctx: ExecutorContext): ExecutorContext {
+  private startContext(run: WorkRun, executor: TaskExecutor, ctx: ExecutorContext): ExecutorContext {
     const authority = this.runtime.requireHost().get("authority");
     const current = async (): Promise<{ expected_run: WorkRun; expected_item: WorkItem }> => {
       const [saved, item] = await Promise.all([
@@ -1321,12 +1337,33 @@ export class PersonalWorkDispatch {
       },
       writeStdin: async (thread, text) => {
         const expected = await current();
-        await ctx.writeStdin(thread, text);
         const sysoutId = `${thread.source}:${thread.target}`;
+        const requestId = executor.capabilities().output_proven === false
+          ? promptRequestIdOf(expected.expected_run.checkpoint) ?? randomUUID()
+          : undefined;
+        const bound = await this.checkpointStart({
+          expected_item: expected.expected_item,
+          expected_run: expected.expected_run,
+          kind: "bound",
+          external_run_id: expected.expected_run.external_run_id ?? sysoutId,
+          agent_thread_id: expected.expected_run.agent_thread_id ?? sysoutId,
+          ...(requestId
+            ? { checkpoint: withPromptRequestId(expected.expected_run.checkpoint, requestId) }
+            : {}),
+          now: new Date().toISOString(),
+        });
+        await ctx.writeStdin(
+          thread,
+          text,
+          requestId ? { idempotency_key: requestId } : undefined,
+        );
         await this.checkpointStart({
-          ...expected, kind: "submitted",
+          expected_item: bound.item,
+          expected_run: bound.run,
+          kind: "submitted",
           external_run_id: sysoutId,
-          agent_thread_id: sysoutId,
+          agent_thread_id: bound.run.agent_thread_id ?? sysoutId,
+          checkpoint: bound.run.checkpoint,
           now: new Date().toISOString(),
         });
       },
@@ -1500,11 +1537,12 @@ export class PersonalWorkDispatch {
   ): Promise<void> {
     const now = new Date().toISOString();
     const host = this.runtime.requireHost();
+    const priorRuns = await host.get("authority").listWorkRuns(item.org_id, item.id);
     const result = await host.get("authority").recordWorkRunStartFailure({
       expected_item: item,
       run: {
         ...failedWorkStart({ item, recipe, error, now }),
-        executor_config: recipe.executor_config,
+        executor_config: persistedExecutorConfig(recipe, priorRuns, undefined),
         include_context: recipeWantsContext(recipe),
         status: "failed", write_back_required: false,
         trigger_kind: persistedRunTriggerKind(recipe),

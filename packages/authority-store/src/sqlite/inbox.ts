@@ -95,7 +95,7 @@ const INBOX_COLUMNS = `
   d.reason_codes_json, d.score, d.decided_at,
   e.id, e.source, e.external_id, e.operation, e.content_hash,
   e.parent_event_id, e.thread_id, e.actor_id, e.required_scope_ids_json,
-  e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+  e.direction_tags_json, e.weight_hints_json, e.attrs_json, e.record_class,
   e.occurred_at, e.ingested_at
 `;
 
@@ -1080,6 +1080,7 @@ function selectThreadFace(
       AND e.thread_id = ?
       AND e.operation != 'tombstone'
       AND d.reason_codes_json NOT LIKE '%thread_status%'
+      AND d.reason_codes_json NOT LIKE '%activity%'
       AND ${current ? "" : "NOT "}${isCurrentHeadSql("e")}
     ORDER BY e.occurred_at DESC, e.id DESC
     LIMIT 1
@@ -1158,7 +1159,8 @@ function candidateCanBeFace(
   if (!row || row.operation === "tombstone" || !row.disposition || !row.current_head) {
     return { ok: false, currentWork: false };
   }
-  if (String(row.reason_codes_json ?? "").includes("thread_status")) {
+  const reasons = String(row.reason_codes_json ?? "");
+  if (reasons.includes("thread_status") || reasons.includes("activity")) {
     return { ok: false, currentWork: false };
   }
   return { ok: true, currentWork: row.disposition === "current_work" };
@@ -1636,6 +1638,7 @@ function toInboxItem(db: Database.Database, row: InboxRow): InboxItem {
         direction_tags_json: row.direction_tags_json,
         weight_hints_json: row.weight_hints_json,
         attrs_json: row.attrs_json,
+        record_class: row.record_class,
         occurred_at: row.occurred_at,
         ingested_at: row.ingested_at,
       }),

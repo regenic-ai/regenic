@@ -22,6 +22,10 @@ import { useLocale } from "./LocaleContext";
 import { MessageBody } from "./MessageBody";
 import type { InboxViewItem } from "./types";
 import {
+  activityFactDetail,
+  activityFactLabel,
+  activitySourceFile,
+  isQuestionCard,
   messageRole,
   messageSpeakerLabel,
   messageSpeakerMark,
@@ -92,6 +96,7 @@ export const ThreadMessageList = memo(
     findEventId = null,
     focusEventId = null,
   }, ref) {
+  const { t } = useLocale();
   const scrollRef = useRef<HTMLDivElement>(null);
   const sizesRef = useRef(new Map<string, number>());
   const offsetsRef = useRef<number[]>([0]);
@@ -435,6 +440,8 @@ export const ThreadMessageList = memo(
             sameSpeaker(previous, item) &&
             role !== "system";
           const findCurrent = Boolean(findQuery.trim()) && item.event.id === findEventId;
+          const activityDetail = item.record_class === "activity" ? activityFactDetail(item) : undefined;
+          const sourceFile = item.record_class === "activity" ? activitySourceFile(item) : undefined;
           return (
             <WindowItem
               key={item.event.id}
@@ -447,7 +454,61 @@ export const ThreadMessageList = memo(
               size={items.length}
               onMeasure={onMeasure}
             >
-              {role === "system" && item.thread_facet !== "ticket" ? (
+              {item.record_class === "activity" ? (
+                <div className="chat-activity">
+                  {activityDetail || sourceFile ? (
+                    <details>
+                      <summary>
+                        {activityFactLabel(item)} · {formatChatTime(item.event.occurred_at)}
+                      </summary>
+                      {activityDetail ? (
+                        <pre className="chat-activity-detail">{activityDetail}</pre>
+                      ) : null}
+                      {sourceFile ? (
+                        <button
+                          type="button"
+                          className="chat-activity-file"
+                          onClick={() => {
+                            void openAttachmentFile(item.event.id, sourceFile);
+                          }}
+                        >
+                          {t("thread.openSourceFile")}
+                        </button>
+                      ) : null}
+                    </details>
+                  ) : (
+                    <span>
+                      {activityFactLabel(item)} · {formatChatTime(item.event.occurred_at)}
+                    </span>
+                  )}
+                </div>
+              ) : isQuestionCard(item) ? (
+                <div
+                  className="chat-question"
+                  onContextMenu={(event) =>
+                    openMessageMenu(event, item, setMenu)
+                  }
+                >
+                  <div className="chat-meta">
+                    <strong>{t("thread.question")}</strong>
+                    <span>{formatChatTime(item.event.occurred_at)}</span>
+                    <span className="chat-actions">
+                      <ChatCopyButton item={item} />
+                    </span>
+                  </div>
+                  <MessageBody
+                    text={item.body_text ?? ""}
+                    attachments={item.attachments}
+                    findQuery={findQuery}
+                    findCurrent={findCurrent}
+                    eventId={item.event.id}
+                    onOpenFile={(file) => openAttachmentFile(item.event.id, file)}
+                    onPreviewImage={(fileIndex) =>
+                      openPreview(previewImageId(item.event.id, fileIndex))
+                    }
+                  />
+                </div>
+              ) : role === "system" && item.thread_facet !== "ticket" ? (
                 <div
                   className="chat-system"
                   onContextMenu={(event) =>

@@ -18,7 +18,7 @@ interface WindowRow extends EventRow {
 const COLUMNS = `
   e.id, e.org_id, e.source, e.external_id, e.operation, e.content_hash,
   e.parent_event_id, e.thread_id, e.actor_id, e.required_scope_ids_json,
-  e.direction_tags_json, e.weight_hints_json, e.attrs_json,
+  e.direction_tags_json, e.weight_hints_json, e.attrs_json, e.record_class,
   e.occurred_at, e.ingested_at, b.media_type AS content_media_type
 `;
 

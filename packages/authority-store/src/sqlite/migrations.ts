@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 111;
+export const LATEST_SCHEMA_VERSION = 116;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2464,6 +2464,67 @@ export const MIGRATIONS = [
     sql: `
       ALTER TABLE work_runs ADD COLUMN question_epochs_json TEXT
         CHECK (question_epochs_json IS NULL OR json_valid(question_epochs_json));
+    `,
+  },
+  {
+    version: 112,
+    sql: `
+      ALTER TABLE run_items RENAME TO run_items_v111;
+      CREATE TABLE run_items (
+        org_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result', 'source')),
+        body_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, run_id, seq)
+      );
+      INSERT INTO run_items (org_id, run_id, seq, kind, body_json, created_at)
+        SELECT org_id, run_id, seq, kind, body_json, created_at FROM run_items_v111;
+      DROP TABLE run_items_v111;
+    `,
+  },
+  {
+    version: 113,
+    sql: `
+      CREATE TABLE IF NOT EXISTS schedule_delivery_log (
+        org_id TEXT NOT NULL,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        key TEXT NOT NULL,
+        schedule_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        destination_id TEXT NOT NULL,
+        app_id TEXT NOT NULL,
+        request_id TEXT,
+        body TEXT,
+        disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled')),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, seq)
+      );
+      CREATE INDEX IF NOT EXISTS schedule_delivery_log_org_key
+        ON schedule_delivery_log (org_id, key, seq);
+    `,
+  },
+  {
+    version: 114,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN decision_key TEXT;
+      CREATE UNIQUE INDEX schedule_delivery_log_decision
+        ON schedule_delivery_log (org_id, decision_key);
+    `,
+  },
+  {
+    version: 115,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN message_id TEXT;
+      ALTER TABLE schedule_delivery_log ADD COLUMN revision INTEGER;
+    `,
+  },
+  {
+    version: 116,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN occurrence_id TEXT;
+      ALTER TABLE schedule_delivery_log ADD COLUMN scope TEXT;
     `,
   },
 ] as const;

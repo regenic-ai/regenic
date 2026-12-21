@@ -118,6 +118,7 @@ import type {
   SettleRunInput,
   PlannedRunItem,
   RunItem,
+  RunItemKind,
   ExecutorInstallation,
   BlobRecord,
   EventAttachmentReferenceBackfill,
@@ -375,6 +376,7 @@ import {
   claimRunInput,
   settleRunInput,
   appendRunItems,
+  listLatestSourceItems,
   listRunItems,
   putAggregateFactCache,
   getWorkDelivery,
@@ -399,6 +401,9 @@ import {
   listRecipeRuns,
   listWorkRuns,
   listWorkRunsByIds,
+  listScheduleDeliveryLog,
+  listScheduleDeliveryFacts,
+  appendScheduleDeliveryLog,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1678,6 +1683,22 @@ export class SqliteAuthorityStore
     return listWorkRuns(this.database, orgId, workItemId);
   }
 
+  async listScheduleDeliveryLog(orgId: string, afterSeq: number, limit: number) {
+    return listScheduleDeliveryLog(this.database, orgId, afterSeq, limit);
+  }
+
+  async listScheduleDeliveryFacts(orgId: string) {
+    return listScheduleDeliveryFacts(this.database, orgId);
+  }
+
+  async appendScheduleDeliveryLog(
+    orgId: string,
+    rows: readonly import("@regenic/domain").ScheduleDeliveryAppend[],
+    now: string,
+  ) {
+    appendScheduleDeliveryLog(this.database, orgId, rows, now);
+  }
+
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
     return listWorkRunsByIds(this.database, orgId, runIds);
   }
@@ -1843,6 +1864,7 @@ export class SqliteAuthorityStore
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]> {
     this.assertWritable();
     return appendRunItems(this.database, input);
@@ -1850,6 +1872,13 @@ export class SqliteAuthorityStore
 
   async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
     return listRunItems(this.database, orgId, runId, after, limit);
+  }
+
+  async listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+    return listLatestSourceItems(this.database, orgId, runIds);
   }
 
   async putSearchAnswer(
@@ -2523,6 +2552,18 @@ export class SqliteAuthorityStore
           }
         } else if (migration.version === 111) {
           if (!this.columnExists("work_runs", "question_epochs_json")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 114) {
+          if (!this.columnExists("schedule_delivery_log", "decision_key")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 115) {
+          if (!this.columnExists("schedule_delivery_log", "message_id")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 116) {
+          if (!this.columnExists("schedule_delivery_log", "occurrence_id")) {
             this.database.exec(migration.sql);
           }
         } else if (migration.version === 97) {

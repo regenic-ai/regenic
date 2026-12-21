@@ -1,7 +1,9 @@
 import {
+  heldSourceBody,
   recipeTriggerOf,
   recipeWantsWriteBack,
   runItemsFromHandle,
+  type PlannedRunItem,
   workRunHandleMatchesExecution,
   type ExecutorContext,
   type ExecutorRunHandle,
@@ -17,7 +19,9 @@ import type { PersonalWorkWait } from "./personal-work-wait";
 import { isWorkTickShutdown } from "./personal-work-support";
 import {
   answerFromInboxEnd,
+  holdUnprovenRequest,
   isStaleWork,
+  promptRequestIdOf,
   shouldForceReap,
   workAgeMs,
   workReapStaleMs,
@@ -137,9 +141,12 @@ export class PersonalWorkSupervise {
     let handle = await executor.status(run, ctx);
     this.requireMatchingHandle(run, handle);
     const now = Date.now();
-    // App chains reuse one work item for every question. Age the attempt, not the chain,
-    // or a new question is reaped as soon as the first turn/end lands.
-    if (item.status !== "skipped" && isStaleWork(run.created_at, now, workReapStaleMs()) && handle.status === "running") {
+    const requestId = promptRequestIdOf(run.checkpoint);
+    const stale = item.status !== "skipped" && isStaleWork(run.created_at, now, workReapStaleMs());
+    // A stored request id is not a session watermark. Do not reap it from inbox text.
+    if (!requestId && stale && handle.status === "running") {
+      // App chains reuse one work item for every question. Age the attempt, not the chain,
+      // or a new question is reaped as soon as the first turn/end lands.
       handle = await this.reapIfInboxEnded(item, run, handle, executor, ctx, now);
     }
     await this.applyFreshHandle(item, recipe, run, handle);
@@ -191,6 +198,27 @@ export class PersonalWorkSupervise {
       );
     }
     return { item: freshItem, run: freshRun };
+  }
+
+  /** A stored request id is not completed by session text or a session-level exit. */
+  private async correlateCommittedHandle(
+    run: WorkRun,
+    handle: ExecutorRunHandle,
+  ): Promise<ExecutorRunHandle> {
+    if (!this.executorHoldsUnproven(run)) return handle;
+    return holdUnprovenRequest(run, handle);
+  }
+
+  /**
+   * Only an executor that says its output is not proven keeps a request open.
+   * A mounted executor that omits the field still finishes the previous way.
+   * An unknown executor shape keeps the stored request unresolved.
+   */
+  private executorHoldsUnproven(run: WorkRun): boolean {
+    if (!promptRequestIdOf(run.checkpoint)) return false;
+    const found = this.runtime.requireHost().get("executors").get(run.executor_type);
+    if (!found || typeof found.capabilities !== "function") return true;
+    return found.capabilities().output_proven === false;
   }
 
   private async reconcileUncertainStart(
@@ -283,6 +311,7 @@ export class PersonalWorkSupervise {
     const force = shouldForceReap({
       handleStatus: handle.status,
       inboxEnded: scan.inboxEnded,
+      requestBound: promptRequestIdOf(run.checkpoint) !== undefined,
     });
     this.logReapProbe(item, run, handle, {
       waitAttached,
@@ -362,20 +391,25 @@ export class PersonalWorkSupervise {
     run: WorkRun,
     handle: ExecutorRunHandle,
   ): Promise<void> {
+    const observed = await this.correlateCommittedHandle(run, handle);
     const host = this.runtime.requireHost();
     const authority = host.get("authority");
     const now = new Date().toISOString();
     const triggerKind = run.trigger_kind ?? (recipe ? recipeTriggerOf(recipe).kind : undefined);
     if (!triggerKind) throw new Error("Historical execution requires recipe reconciliation");
+    const runItems = this.plannedRunItems(run, observed, handle);
     const result = await authority.commitWorkObservation({
       expected_item: item,
       expected_run: run,
-      handle,
+      handle: observed,
       can_write_back: run.write_back_required ?? (recipe ? this.wantsWriteBack(item.id, recipe) : false),
       trigger_kind: triggerKind,
       now,
+      ...(runItems.length > 0 ? { run_items: runItems } : {}),
     });
+    const savedItems = result.outcome !== "conflict" && (result.saved_run_items?.length ?? 0) > 0;
     if (result.outcome === "ignored") {
+      if (savedItems) this.runUpdated?.(run.id);
       this.waits?.drop(run.id);
       this.forgetWork(item.id);
       return;
@@ -395,9 +429,7 @@ export class PersonalWorkSupervise {
         409,
       );
     }
-    if (await this.recordRunItems(run, handle, now)) {
-      this.runUpdated?.(run.id);
-    }
+    if (savedItems) this.runUpdated?.(run.id);
     const { transition } = result;
     const nextRun = transition.run;
     if (transition.item.status === "skipped" && item.status === "skipped") {
@@ -423,16 +455,29 @@ export class PersonalWorkSupervise {
     }
   }
 
-  private async recordRunItems(run: WorkRun, handle: ExecutorRunHandle, now: string): Promise<boolean> {
-    const items = runItemsFromHandle(handle);
-    if (items.length === 0) return false;
-    const saved = await this.runtime.requireHost().get("authority").appendRunItems({
-      org_id: run.org_id,
-      run_id: run.id,
-      items,
-      now,
-    });
-    return saved.length > 0;
+  /** Source thread for an unproven request. Not a result, and not tied to one adapter. */
+  private plannedRunItems(
+    run: WorkRun,
+    observed: ExecutorRunHandle,
+    claimed: ExecutorRunHandle,
+  ): PlannedRunItem[] {
+    const items = runItemsFromHandle(observed);
+    const thread = observed.agent_thread_id ?? run.agent_thread_id;
+    if (thread && this.executorHoldsUnproven(run) && observed.output_proven !== true) {
+      const held = (claimed.status === "completed" || claimed.status === "failed")
+        && observed.status === "running";
+      const requestId = promptRequestIdOf(run.checkpoint);
+      items.push({
+        kind: "source",
+        body: {
+          ...(held
+            ? heldSourceBody(thread, claimed.status as "completed" | "failed")
+            : { thread_id: thread, output: "unresolved" }),
+          ...(requestId ? { request_id: requestId } : {}),
+        },
+      });
+    }
+    return items;
   }
 
   private forgetWork(workItemId: string): void {

@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   flowConfigFromRecipe,
@@ -7,11 +7,15 @@ import {
   recipeFieldsFromFlow,
   sameRunAnswerBody,
   sameRunInputBody,
+  dropCitedEvidence,
+  evidenceIdsOf,
   unseenRunItems,
 } from "@regenic/domain";
 import type {
   Recipe,
   RecipeRunHead,
+  ScheduleDeliveryAppend,
+  ScheduleDeliveryRecord,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -715,6 +719,144 @@ function writeWorkItem(db: Database.Database, item: WorkItem, advanceVersion = f
     return toWorkItem(saved);
   }
 
+interface ScheduleDeliveryRow {
+  seq: number;
+  key: string;
+  schedule_id: string;
+  run_id: string;
+  destination_id: string;
+  app_id: string;
+  request_id: string | null;
+  message_id: string | null;
+  revision: number | null;
+  occurrence_id: string | null;
+  scope: "occurrence" | "message" | null;
+  body: string | null;
+  disposition: ScheduleDeliveryRecord["disposition"];
+}
+
+function toScheduleDelivery(row: ScheduleDeliveryRow): ScheduleDeliveryRecord {
+  return {
+    seq: row.seq,
+    key: row.key,
+    schedule_id: row.schedule_id,
+    run_id: row.run_id,
+    destination_id: row.destination_id,
+    app_id: row.app_id,
+    request_id: row.request_id,
+    message_id: row.message_id,
+    revision: row.revision,
+    occurrence_id: row.occurrence_id,
+    scope: row.scope,
+    body: row.body,
+    disposition: row.disposition,
+  };
+}
+
+export function listScheduleDeliveryLog(
+  db: Database.Database,
+  orgId: string,
+  afterSeq: number,
+  limit: number,
+): ScheduleDeliveryRecord[] {
+  const rows = db.prepare(
+    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition
+     FROM schedule_delivery_log
+     WHERE org_id = ? AND seq > ?
+     ORDER BY seq
+     LIMIT ?`,
+  ).all(orgId, afterSeq, limit) as ScheduleDeliveryRow[];
+  return rows.map(toScheduleDelivery);
+}
+
+export function listScheduleDeliveryFacts(
+  db: Database.Database,
+  orgId: string,
+): ScheduleDeliveryRecord[] {
+  const rows = db.prepare(
+    `SELECT seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition
+     FROM schedule_delivery_log
+     WHERE org_id = ?
+     ORDER BY seq`,
+  ).all(orgId) as ScheduleDeliveryRow[];
+  return rows.map(toScheduleDelivery);
+}
+
+export function appendScheduleDeliveryLog(
+  db: Database.Database,
+  orgId: string,
+  rows: readonly ScheduleDeliveryAppend[],
+  now: string,
+): void {
+  if (rows.length === 0) return;
+  const nextSeq = db.prepare(
+    `SELECT COALESCE(MAX(seq), 0) AS seq FROM schedule_delivery_log WHERE org_id = ?`,
+  );
+  const latest = db.prepare(
+    `SELECT run_id, destination_id, body, disposition, revision
+     FROM schedule_delivery_log
+     WHERE org_id = ? AND key = ?
+     ORDER BY seq DESC
+     LIMIT 1`,
+  );
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO schedule_delivery_log (
+      org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition, created_at, decision_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  db.transaction(() => {
+    let seq = (nextSeq.get(orgId) as { seq: number }).seq;
+    for (const row of rows) {
+      const current = latest.get(orgId, row.key) as {
+        run_id: string;
+        destination_id: string;
+        body: string | null;
+        disposition: string;
+        revision: number | null;
+      } | undefined;
+      const nextRevision = row.revision ?? 0;
+      const currentRevision = current?.revision ?? 0;
+      const occurrenceDecision = row.scope === "occurrence"
+        && (row.disposition === "quiet" || row.disposition === "cancelled");
+      if (current && !occurrenceDecision && nextRevision < currentRevision) continue;
+      if (
+        current
+        && nextRevision === currentRevision
+        && current.run_id === row.run_id
+        && current.destination_id === row.destination_id
+        && current.body === row.body
+        && current.disposition === row.disposition
+      ) continue;
+      seq += 1;
+      const saved = insert.run(
+        orgId,
+        seq,
+        row.key,
+        row.schedule_id,
+        row.run_id,
+        row.destination_id,
+        row.app_id,
+        row.request_id,
+        row.message_id ?? null,
+        row.revision ?? null,
+        row.occurrence_id ?? null,
+        row.scope ?? null,
+        row.body,
+        row.disposition,
+        now,
+        decisionKey(row),
+      );
+      if (saved.changes === 0) seq -= 1;
+    }
+  })();
+}
+
+function decisionKey(row: ScheduleDeliveryAppend): string {
+  return createHash("sha256")
+    .update(`${row.key}\0${row.run_id}\0${row.destination_id}\0${row.disposition}\0${row.body ?? ""}\0${row.message_id ?? ""}\0${row.revision ?? ""}`)
+    .digest("hex");
+}
+
 export async function listWorkRuns(db: Database.Database, orgId: string, workItemId?: string): Promise<WorkRun[]> {
     const rows = workItemId
       ? (db
@@ -967,7 +1109,18 @@ export async function commitWorkObservation(
       run: run ? toWorkRun(run) : null,
       delivery: delivery ? toWorkDelivery(delivery) : null,
     });
-    if (prepared.outcome !== "applied") return prepared;
+    if (prepared.outcome !== "applied") {
+      if (prepared.outcome === "ignored" && input.run_items?.length) {
+        const saved = appendRunItems(db, {
+          org_id: orgId,
+          run_id: input.expected_run.id,
+          items: input.run_items,
+          now: input.now,
+        });
+        return saved.length > 0 ? { ...prepared, saved_run_items: saved } : prepared;
+      }
+      return prepared;
+    }
     writeWorkRun(db, prepared.transition.run);
     if (prepared.delivery) writeWorkDelivery(db, prepared.delivery, true);
     if (prepared.transition.item.status !== input.expected_item.status) {
@@ -996,7 +1149,17 @@ export async function commitWorkObservation(
     if (input.expected_run.status !== "completed" && prepared.transition.run.status === "completed") {
       finishSuccessfulWorkWithinTransaction(db, orgId, input.expected_item.id, input.expected_run.id, input.now);
     }
-    return { outcome: "applied", transition: prepared.transition };
+    const saved = input.run_items?.length
+      ? appendRunItems(db, {
+        org_id: orgId,
+        run_id: prepared.transition.run.id,
+        items: input.run_items,
+        now: input.now,
+      })
+      : [];
+    return saved.length > 0
+      ? { outcome: "applied", transition: prepared.transition, saved_run_items: saved }
+      : { outcome: "applied", transition: prepared.transition };
   }).immediate();
 }
 
@@ -2317,11 +2480,13 @@ function toExecutorInstallation(row: ExecutorRow): ExecutorInstallation {
 function toRecipe(row: RecipeRow): Recipe {
   if (row.flow_json) {
     const fields = recipeFieldsFromFlow(parseFlowConfig(JSON.parse(row.flow_json)));
+    const { report_to: receipt, ...rest } = fields;
     return {
       id: row.id,
       org_id: row.org_id,
       name: row.name,
-      ...fields,
+      ...rest,
+      ...(receipt ? { report_to: receipt } : {}),
       ...(row.next_run_at ? { next_run_at: row.next_run_at } : {}),
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -2713,6 +2878,31 @@ interface RunItemRow {
   created_at: string;
 }
 
+export function listLatestSourceItems(
+  db: Database.Database,
+  orgId: string,
+  runIds: readonly string[],
+): Array<{ run_id: string; body: Record<string, unknown> }> {
+  const rows: Array<{ run_id: string; body: Record<string, unknown> }> = [];
+  for (const chunk of lookupChunks(runIds)) {
+    const found = db.prepare(`
+      SELECT * FROM run_items
+      WHERE org_id = ? AND kind = 'source' AND run_id IN (${chunk.map(() => "?").join(", ")})
+        AND seq = (
+          SELECT MAX(seq) FROM run_items AS newer
+          WHERE newer.org_id = run_items.org_id
+            AND newer.run_id = run_items.run_id
+            AND newer.kind = run_items.kind
+        )
+    `).all(orgId, ...chunk) as RunItemRow[];
+    for (const row of found) {
+      const item = toRunItem(row);
+      rows.push({ run_id: item.run_id, body: item.body });
+    }
+  }
+  return rows;
+}
+
 export function listRunItems(
   db: Database.Database,
   orgId: string,
@@ -2731,7 +2921,13 @@ export function listRunItems(
 
 export function appendRunItems(
   db: Database.Database,
-  input: { org_id: string; run_id: string; items: PlannedRunItem[]; now: string },
+  input: {
+    org_id: string;
+    run_id: string;
+    items: PlannedRunItem[];
+    now: string;
+    preserveKinds?: readonly RunItemKind[];
+  },
 ): RunItem[] {
   if (input.items.length === 0) return [];
   return db.transaction(() => {
@@ -2753,7 +2949,13 @@ export function appendRunItems(
     for (const row of latestRows) {
       latest[row.kind] = JSON.parse(row.body_json) as Record<string, unknown>;
     }
-    const fresh = unseenRunItems(latest, input.items);
+    const preserved = new Set(input.preserveKinds ?? []);
+    const fresh = dropCitedEvidence(
+      unseenRunItems(latest, input.items).filter((item) =>
+        !(preserved.has(item.kind) && latest[item.kind]),
+      ),
+      citedEvidenceIds(db, input.org_id, input.run_id, input.items),
+    );
     if (fresh.length === 0) return [];
     const max = db.prepare(
       `SELECT COALESCE(MAX(seq), 0) AS seq FROM run_items WHERE org_id = ? AND run_id = ?`,
@@ -2777,6 +2979,30 @@ export function appendRunItems(
     });
     return saved;
   })();
+}
+
+function citedEvidenceIds(
+  db: Database.Database,
+  orgId: string,
+  runId: string,
+  planned: readonly { kind: string; body: Record<string, unknown> }[],
+): Set<string> {
+  const cited = new Set<string>();
+  if (!planned.some((item) => item.kind === "result" && evidenceIdsOf(item.body).length > 0)) {
+    return cited;
+  }
+  const rows = db.prepare(
+    `SELECT body_json FROM run_items WHERE org_id = ? AND run_id = ? AND kind = 'result'`,
+  ).all(orgId, runId) as Array<{ body_json: string }>;
+  for (const row of rows) {
+    try {
+      const body = JSON.parse(row.body_json) as Record<string, unknown>;
+      for (const id of evidenceIdsOf(body)) cited.add(id);
+    } catch {
+      continue;
+    }
+  }
+  return cited;
 }
 
 function toRunItem(row: RunItemRow): RunItem {

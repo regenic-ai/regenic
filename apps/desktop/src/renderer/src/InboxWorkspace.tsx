@@ -698,6 +698,7 @@ export function InboxWorkspace({
             createTargets={createTargets}
             onForwardCreated={onForwardCreated}
             onAskAbout={onAskAbout ? () => onAskAbout(selected) : undefined}
+            onOpenSource={(threadId) => onSelect(threadId)}
             onRevealFind={onRevealFind}
           />
         ) : (

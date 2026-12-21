@@ -129,6 +129,7 @@ import type {
   SettleRunInput,
   PlannedRunItem,
   RunItem,
+  RunItemKind,
   WorkDelivery,
   ExecutorInstallation,
   BlobRecord,
@@ -425,6 +426,7 @@ import {
   claimRunInput,
   settleRunInput,
   appendRunItems,
+  listLatestSourceItems,
   listRunItems,
   putAggregateFactCache,
   getWorkDelivery,
@@ -449,6 +451,9 @@ import {
   listRecipeRuns,
   listWorkRuns,
   listWorkRunsByIds,
+  listScheduleDeliveryLog,
+  listScheduleDeliveryFacts,
+  appendScheduleDeliveryLog,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1645,6 +1650,22 @@ export class PostgresAuthorityStore
     return listWorkRuns(this.sql, orgId, workItemId);
   }
 
+  async listScheduleDeliveryLog(orgId: string, afterSeq: number, limit: number) {
+    return listScheduleDeliveryLog(this.sql, orgId, afterSeq, limit);
+  }
+
+  async listScheduleDeliveryFacts(orgId: string) {
+    return listScheduleDeliveryFacts(this.sql, orgId);
+  }
+
+  async appendScheduleDeliveryLog(
+    orgId: string,
+    rows: readonly import("@regenic/domain").ScheduleDeliveryAppend[],
+    now: string,
+  ) {
+    await appendScheduleDeliveryLog(this.sql, orgId, rows, now);
+  }
+
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
     return listWorkRunsByIds(this.sql, orgId, runIds);
   }
@@ -1792,12 +1813,20 @@ export class PostgresAuthorityStore
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]> {
     return appendRunItems(this.sql, input);
   }
 
   async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
     return listRunItems(this.sql, orgId, runId, after, limit);
+  }
+
+  async listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+    return listLatestSourceItems(this.sql, orgId, runIds);
   }
 
   async putSearchAnswer(

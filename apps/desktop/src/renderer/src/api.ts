@@ -528,6 +528,8 @@ function normalizeInboxItem(item: InboxViewItem): InboxViewItem {
     actor_label: item.actor_label ?? null,
     pref_updated_at: item.pref_updated_at ?? null,
     activity: item.activity,
+    native_type: item.native_type,
+    purpose: item.purpose,
     prompts: normalizePrompts(item.prompts),
     unread: item.unread === true,
     unread_count:

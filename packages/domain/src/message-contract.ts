@@ -11,12 +11,14 @@ import {
   readForwardedTo,
 } from "./forward-packet";
 import {
+  MESSAGE_PURPOSES,
   surfaceFromParts,
   type ChannelId,
   type ForwardedFrom,
   type ForwardedTo,
   type MessageDirection,
   type MessageKind,
+  type MessagePurpose,
   type MessageSurface,
   type MessageTurn,
   type ThreadActivity,
@@ -209,6 +211,10 @@ function readSurface(
   const actorLabel = optionalLabel(value.actor_label);
   const activity = isActivity(value.activity) ? value.activity : undefined;
   const turn = readTurn(value.turn);
+  const requestId = readRequestId(value.request_id);
+  const questionIds = readQuestionIds(value.question_ids);
+  const nativeType = readNativeType(value.native_type);
+  const purpose = readPurpose(value.purpose);
   const forwardedFrom = readForwardedFrom(value.forwarded_from);
   const forwardedTo = readForwardedTo(value.forwarded_to);
   return {
@@ -220,6 +226,10 @@ function readSurface(
     ...(unitKind ? { unit_kind: unitKind } : {}),
     ...(actorLabel ? { actor_label: actorLabel } : {}),
     ...(activity ? { activity } : {}),
+    ...(requestId ? { request_id: requestId } : {}),
+    ...(questionIds ? { question_ids: questionIds } : {}),
+    ...(nativeType ? { native_type: nativeType } : {}),
+    ...(purpose ? { purpose } : {}),
     ...(value.thread_facet ? { thread_facet: value.thread_facet } : {}),
     ...(typeof value.type === "string" && value.type.trim()
       ? { type: value.type.trim() }
@@ -248,22 +258,61 @@ function isActivity(value: unknown): value is ThreadActivity {
   return value === "awaiting_user" || value === "working";
 }
 
+function readRequestId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
+}
+
+function readQuestionIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const ids: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !/^[\x21-\x7e]{1,128}$/.test(item) || ids.includes(item)) continue;
+    ids.push(item);
+    if (ids.length >= 20) break;
+  }
+  return ids.length > 0 ? ids : undefined;
+}
+
+function readNativeType(value: unknown): string | undefined {
+  return typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
+}
+
+function readPurpose(value: unknown): MessagePurpose | undefined {
+  return MESSAGE_PURPOSES.some((purpose) => purpose === value)
+    ? (value as MessagePurpose)
+    : undefined;
+}
+
 function readTurn(value: unknown): MessageTurn | undefined {
   if (!value || typeof value !== "object") {
     return undefined;
   }
   const turn = value as MessageTurn;
+  const index = typeof turn.index === "number"
+    && Number.isInteger(turn.index)
+    && turn.index >= 0
+    && turn.index <= 1_000_000_000
+    ? turn.index
+    : undefined;
   if (turn.state === "open") {
-    return { state: "open" };
+    return {
+      state: "open",
+      ...(index !== undefined ? { index } : {}),
+      ...(turn.synthetic === true ? { synthetic: true } : {}),
+    };
   }
-  if (turn.state !== "ended") {
-    return undefined;
+  if (turn.state === "ended") {
+    return {
+      state: "ended",
+      ok: turn.ok !== false,
+      ...(typeof turn.reason === "string" && turn.reason.trim()
+        ? { reason: turn.reason.trim() }
+        : {}),
+      ...(index !== undefined ? { index } : {}),
+    };
   }
-  return {
-    state: "ended",
-    ok: turn.ok !== false,
-    ...(typeof turn.reason === "string" && turn.reason.trim()
-      ? { reason: turn.reason.trim() }
-      : {}),
-  };
+  if (index !== undefined) {
+    return { index };
+  }
+  return undefined;
 }

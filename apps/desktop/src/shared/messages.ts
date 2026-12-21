@@ -580,6 +580,8 @@ export const en = {
     "An automation matches this chat. New messages start on their own. Handle now if you want it immediately.",
   "work.hint.failed": "The last run failed. Handle now, or change the automation.",
   "work.hint.running": "Working in the background. A chat reply is not the same as finishing.",
+  "work.hint.outputUnresolved": "The executor reported a finish, but this run has no proven result. Open the original session. This attempt is not started again.",
+  "work.openSource": "Open original session",
   "work.hint.startPending": "Executor start is pending. If interrupted, check the executor before starting another attempt.",
   "work.hint.startUncertain": "Executor start could not be confirmed. Check its session or remote runtime before dismissing this attempt and starting another.",
   "work.hint.held":
@@ -711,6 +713,8 @@ export const en = {
   "label.read": "Read",
   "label.sent": "Sent",
 
+  "thread.question": "Question",
+  "thread.openSourceFile": "Open full record",
   "activity.awaiting": "Waiting for your reply in the original channel.",
   "activity.working": "The other side is still working.",
   "activity.sent": "Sent. Waiting for a reply from the original channel.",
@@ -2639,6 +2643,8 @@ export const zh: Record<MessageKey, string> = {
   "work.hint.open": "已有自动化会处理这条会话。有新消息会自己开始。要现在处理，点「立即处理」。",
   "work.hint.failed": "上次没做成。可以再处理一次，或修改自动化。",
   "work.hint.running": "正在处理。聊天里回一句，不等于这件事做完。",
+  "work.hint.outputUnresolved": "执行器报了结束，但这条运行没有可证明的结果。可以打开原会话。这次不会再自动开始。",
+  "work.openSource": "打开原会话",
   "work.hint.startPending": "正在启动执行器。如果启动中断，请先核对执行器，再开始新的一次。",
   "work.hint.startUncertain": "执行器是否已启动尚不确定。请先核对外部会话或远程运行记录，再移除本次尝试并重新开始。",
   "work.hint.held": "还有 {count} 条新消息，这轮结束后会接着处理。",
@@ -2769,6 +2775,8 @@ export const zh: Record<MessageKey, string> = {
   "label.read": "已读",
   "label.sent": "已发送",
 
+  "thread.question": "提问",
+  "thread.openSourceFile": "打开完整记录",
   "activity.awaiting": "原来的渠道在等你回复。",
   "activity.working": "对方还在处理。",
   "activity.sent": "已发送，正在等原来的渠道回复。",

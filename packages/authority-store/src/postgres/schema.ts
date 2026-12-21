@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 107;
+export const PG_SCHEMA_VERSION = 113;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -74,6 +74,7 @@ FROM (
     AND e.thread_id != ''
     AND e.operation != 'tombstone'
     AND NOT (d.reason_codes ? 'thread_status')
+    AND NOT (d.reason_codes ? 'activity')
     AND EXISTS (
       SELECT 1 FROM source_heads h WHERE h.current_event_id = e.id
     )
@@ -153,6 +154,7 @@ FROM (
     AND e.thread_id != ''
     AND e.operation != 'tombstone'
     AND NOT (d.reason_codes ? 'thread_status')
+    AND NOT (d.reason_codes ? 'activity')
     AND EXISTS (
       SELECT 1 FROM source_heads h WHERE h.current_event_id = e.id
     )
@@ -1277,6 +1279,61 @@ ON CONFLICT DO NOTHING;
     version: 107,
     sql: `ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS question_epochs_json JSONB`,
   },
+  {
+    version: 108,
+    sql: `
+      ALTER TABLE run_items DROP CONSTRAINT IF EXISTS run_items_kind_check;
+      ALTER TABLE run_items ADD CONSTRAINT run_items_kind_check
+        CHECK (kind IN ('transcript', 'prompt', 'result', 'source'))
+    `,
+  },
+  {
+    version: 109,
+    sql: `ALTER TABLE events ADD COLUMN IF NOT EXISTS record_class TEXT`,
+  },
+  {
+    version: 110,
+    sql: `
+      CREATE TABLE IF NOT EXISTS schedule_delivery_log (
+        org_id TEXT NOT NULL,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        key TEXT NOT NULL,
+        schedule_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        destination_id TEXT NOT NULL,
+        app_id TEXT NOT NULL,
+        request_id TEXT,
+        body TEXT,
+        disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled')),
+        created_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, seq)
+      );
+      CREATE INDEX IF NOT EXISTS schedule_delivery_log_org_key
+        ON schedule_delivery_log (org_id, key, seq);
+    `,
+  },
+  {
+    version: 111,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS decision_key TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS schedule_delivery_log_decision
+        ON schedule_delivery_log (org_id, decision_key);
+    `,
+  },
+  {
+    version: 112,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS message_id TEXT;
+      ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS revision INTEGER;
+    `,
+  },
+  {
+    version: 113,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS occurrence_id TEXT;
+      ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS scope TEXT;
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1333,6 +1390,7 @@ CREATE TABLE events (
   direction_tags JSONB,
   weight_hints JSONB,
   attrs JSONB,
+  record_class TEXT,
   PRIMARY KEY (sequence)
 );
 
@@ -1628,11 +1686,35 @@ CREATE TABLE run_items (
   org_id TEXT NOT NULL,
   run_id TEXT NOT NULL,
   seq INTEGER NOT NULL CHECK (seq > 0),
-  kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result')),
+  kind TEXT NOT NULL CHECK (kind IN ('transcript', 'prompt', 'result', 'source')),
   body_json JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (org_id, run_id, seq)
 );
+
+CREATE TABLE schedule_delivery_log (
+  org_id TEXT NOT NULL,
+  seq INTEGER NOT NULL CHECK (seq > 0),
+  key TEXT NOT NULL,
+  schedule_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  destination_id TEXT NOT NULL,
+  app_id TEXT NOT NULL,
+  request_id TEXT,
+  message_id TEXT,
+  revision INTEGER,
+  occurrence_id TEXT,
+  scope TEXT,
+  body TEXT,
+  disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled')),
+  created_at TIMESTAMPTZ NOT NULL,
+  decision_key TEXT,
+  PRIMARY KEY (org_id, seq)
+);
+CREATE INDEX schedule_delivery_log_org_key
+  ON schedule_delivery_log (org_id, key, seq);
+CREATE UNIQUE INDEX schedule_delivery_log_decision
+  ON schedule_delivery_log (org_id, decision_key);
 CREATE UNIQUE INDEX work_runs_org_id_idx ON work_runs (org_id, id);
 
 CREATE TABLE search_answers (

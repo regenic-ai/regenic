@@ -2263,6 +2263,7 @@ export class MemoryAuthorityStore
           | "direction_tags"
           | "weight_hints"
           | "attrs"
+          | "record_class"
         >
       >,
   ): EventRecord {
@@ -2291,6 +2292,7 @@ export class MemoryAuthorityStore
       direction_tags: input.direction_tags ? [...input.direction_tags] : undefined,
       weight_hints: input.weight_hints ? structuredClone(input.weight_hints) : undefined,
       attrs: input.attrs ? structuredClone(input.attrs) : undefined,
+      ...(input.record_class ? { record_class: input.record_class } : {}),
       occurred_at: input.occurred_at,
       ingested_at: new Date().toISOString(),
     };

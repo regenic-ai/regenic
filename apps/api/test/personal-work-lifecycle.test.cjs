@@ -727,6 +727,8 @@ describe("work observation transaction boundaries", () => {
     );
     assert.deepEqual(await f.authority.getWorkRun(ORG, run.id), run);
     assert.deepEqual(await f.authority.getWorkDeliveryByItem(ORG, item.id), delivery);
+    const items = await f.authority.listRunItems(ORG, run.id, 0, 20);
+    assert.equal(items.some((entry) => entry.body.summary === "Rewritten"), false);
     assert.deepEqual(f.updated, [item.id]);
     assert.equal(f.writes.length, 0);
   });
@@ -756,6 +758,361 @@ describe("work observation transaction boundaries", () => {
     assert.equal((await f.authority.getWorkItem(ORG, f.item.id)).status, "running");
     assert.equal(f.writes.length, 0);
     assert.deepEqual(f.updated, []);
+  });
+
+  it("stores the bound empty turn, not the old terminal result", async () => {
+    const { scanInboxTurns } = require("../dist/personal-work-reap");
+    const authority = new MemoryWorkStore();
+    const recipe = {
+      id: "recipe-bound",
+      org_id: ORG,
+      name: "Bound",
+      match: { record_class: "task" },
+      trigger: { kind: "push" },
+      executor_type: "dsh",
+      executor_config: {},
+      can_write_back: false,
+      include_context: false,
+      enabled: true,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialItem = {
+      id: "work-bound",
+      org_id: ORG,
+      thread_id: "source:bound",
+      unit_key: "bound-unit",
+      record_class: "task",
+      thread_facet: "ticket",
+      status: "open",
+      recipe_id: recipe.id,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialRun = {
+      id: "run-bound",
+      org_id: ORG,
+      work_item_id: initialItem.id,
+      recipe_id: recipe.id,
+      executor_type: "dsh",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      status: "running",
+      start_state: "pending",
+      write_back_required: false,
+      trigger_kind: "push",
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    await authority.putRecipe(recipe);
+    const created = await createTestWorkItem(authority, initialItem, recipe);
+    assert.equal(await authority.claimWorkRunStart({ run: initialRun, expected_item: created }), true);
+    const item = await authority.getWorkItem(ORG, initialItem.id);
+    const claimed = await authority.getWorkRun(ORG, initialRun.id);
+    const submitted = await authority.checkpointWorkRunStart({
+      expected_item: item,
+      expected_run: claimed,
+      kind: "submitted",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      checkpoint: { prompt_request_id: "prompt-a" },
+      now: NOW,
+    });
+    assert.equal(submitted.outcome, "applied");
+    const rows = [
+      { status: true, turnIndex: 1, turn: { state: "ended", index: 1, ok: true, reason: "completed" } },
+      { status: false, requestId: "prompt-a", text: "继续" },
+      { status: true, turnIndex: 1, turn: { state: "open", index: 1 } },
+    ];
+    let scanRows = rows;
+    let statusReads = 0;
+    const runtime = {
+      orgId: () => ORG,
+      requireHost: () => ({ get: (name) => {
+        if (name === "authority") return authority;
+        if (name === "executors") {
+          return { get: () => ({ status: async () => {
+            statusReads += 1;
+            return {
+              status: "completed",
+              external_run_id: "dsh:sess",
+              agent_thread_id: "dsh:sess",
+              result: { summary: "别的会话结果" },
+            };
+          } }) };
+        }
+        throw new Error(name);
+      } }),
+    };
+    const supervisor = new PersonalWorkSupervise(runtime, {
+      contextFor: () => ({}),
+      inspectSysout: async () => ({
+        transcript: null,
+        scan: scanInboxTurns(scanRows, { promptRequestId: "prompt-a" }),
+      }),
+    });
+    await supervisor.applyHandle(submitted.item, recipe, submitted.run, {
+      status: "completed",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      result: { summary: "旧回答" },
+    });
+    const stored = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(stored.status, "running");
+    assert.equal(stored.result, undefined);
+    const items = await authority.listRunItems(ORG, initialRun.id, 0, 20);
+    assert.equal(items.some((item) => item.body.summary === "旧回答"), false);
+    const source = items.find((item) => item.kind === "source");
+    assert.equal(source.body.thread_id, "dsh:sess");
+    assert.equal(source.body.output, "unresolved");
+    assert.equal(source.body.claimed_status, "completed");
+    assert.equal(source.body.request_id, "prompt-a");
+
+    const itemNow = await authority.getWorkItem(ORG, initialItem.id);
+    const open = await authority.getWorkRun(ORG, initialRun.id);
+    await supervisor.applyHandle(itemNow, recipe, open, {
+      status: "completed",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      result: { summary: "结束后的回答" },
+    });
+    const still = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(still.status, "running");
+    assert.equal(still.result, undefined);
+    const after = await authority.listRunItems(ORG, initialRun.id, 0, 20);
+    assert.equal(after.some((item) => item.body.summary === "结束后的回答"), false);
+
+    await supervisor.applyHandle(await authority.getWorkItem(ORG, initialItem.id), recipe, still, {
+      status: "completed",
+      external_run_id: "dsh:sess",
+      agent_thread_id: "dsh:sess",
+      result: { summary: "已证明的回答" },
+      output_proven: true,
+    });
+    const proven = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(proven.status, "completed");
+    assert.equal(proven.result.summary, "已证明的回答");
+    assert.equal(statusReads, 0);
+  });
+
+  it("finishes an executor that does not declare unproven output", async () => {
+    const authority = new MemoryWorkStore();
+    const recipe = {
+      id: "recipe-legacy",
+      org_id: ORG,
+      name: "Legacy",
+      match: { record_class: "task" },
+      trigger: { kind: "push" },
+      executor_type: "session",
+      executor_config: {},
+      can_write_back: false,
+      include_context: false,
+      enabled: true,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialItem = {
+      id: "work-legacy",
+      org_id: ORG,
+      thread_id: "source:legacy",
+      unit_key: "legacy-unit",
+      record_class: "task",
+      thread_facet: "ticket",
+      status: "open",
+      recipe_id: recipe.id,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialRun = {
+      id: "run-legacy",
+      org_id: ORG,
+      work_item_id: initialItem.id,
+      recipe_id: recipe.id,
+      executor_type: "session",
+      external_run_id: "session:legacy",
+      agent_thread_id: "session:legacy",
+      status: "running",
+      start_state: "pending",
+      write_back_required: false,
+      trigger_kind: "push",
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    await authority.putRecipe(recipe);
+    const created = await createTestWorkItem(authority, initialItem, recipe);
+    assert.equal(await authority.claimWorkRunStart({ run: initialRun, expected_item: created }), true);
+    const item = await authority.getWorkItem(ORG, initialItem.id);
+    const claimed = await authority.getWorkRun(ORG, initialRun.id);
+    const submitted = await authority.checkpointWorkRunStart({
+      expected_item: item,
+      expected_run: claimed,
+      kind: "submitted",
+      external_run_id: "session:legacy",
+      agent_thread_id: "session:legacy",
+      checkpoint: { prompt_request_id: "left-over" },
+      now: NOW,
+    });
+    const runtime = {
+      orgId: () => ORG,
+      requireHost: () => ({ get: (name) => {
+        if (name === "authority") return authority;
+        if (name === "executors") {
+          return { get: () => ({ capabilities: () => ({ start: true, resume: true, status: true }) }) };
+        }
+        throw new Error(name);
+      } }),
+    };
+    const supervisor = new PersonalWorkSupervise(runtime, { contextFor: () => ({}) });
+    await supervisor.applyHandle(submitted.item, recipe, submitted.run, {
+      status: "completed",
+      external_run_id: "session:legacy",
+      agent_thread_id: "session:legacy",
+      result: { summary: "原来的回答" },
+    });
+    const stored = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(stored.status, "completed");
+    assert.equal(stored.result.summary, "原来的回答");
+    const items = await authority.listRunItems(ORG, initialRun.id, 0, 20);
+    assert.equal(items.some((row) => row.kind === "source"), false);
+  });
+
+  it("names a source for a sealed empty run without rewriting the result", () => {
+    const { sealedEmptySourceItem } = require("../dist/personal-work-reap");
+    const sealed = {
+      status: "completed",
+      agent_thread_id: "sess-old",
+      result: { summary: "" },
+    };
+    const superseded = {
+      id: "run-old",
+      current_owner: "run-new",
+      ...sealed,
+    };
+    assert.deepEqual(sealedEmptySourceItem(superseded, true), {
+      kind: "source",
+      body: { thread_id: "sess-old", output: "unresolved" },
+    });
+    assert.equal(sealedEmptySourceItem({ ...sealed, status: "failed" }, true).body.thread_id, "sess-old");
+    assert.equal(sealedEmptySourceItem(sealed, false), null);
+    const legacy = sealedEmptySourceItem({
+      ...sealed,
+      checkpoint: { prompt_request_id: "prompt-a" },
+    }, false);
+    assert.equal(legacy.body.request_id, "prompt-a");
+    assert.equal(legacy.body.output, "unresolved");
+    assert.equal(sealedEmptySourceItem({
+      ...sealed,
+      result: { summary: "已经写下的回答" },
+    }, true), null);
+    assert.equal(sealedEmptySourceItem({ ...sealed, status: "running" }, true), null);
+    assert.equal(sealedEmptySourceItem({ ...sealed, agent_thread_id: "  " }, true), null);
+    assert.equal(superseded.result.summary, "");
+    assert.equal(superseded.status, "completed");
+  });
+
+  it("cites a sealed run from an assistant message that copies its request id", () => {
+    const {
+      eventSessionId,
+      evidenceScanAfter,
+      matchScopedRun,
+      nextEvidenceCursor,
+      sealedEvidenceLink,
+      sealedThreadReads,
+    } = require("../dist/personal-work-reap");
+    const run = {
+      status: "completed",
+      agent_thread_id: "sess-a",
+      checkpoint: { prompt_request_id: "prompt-a" },
+      result: { summary: "" },
+    };
+    const message = {
+      eventId: "evt-1",
+      requestId: "prompt-a",
+      purpose: "message",
+      kind: "assistant",
+      sessionId: "sess-a",
+    };
+    assert.deepEqual(sealedEvidenceLink(run, message), {
+      kind: "result",
+      body: {
+        evidence_event_ids: ["evt-1"],
+        association: "bound",
+        request_id: "prompt-a",
+        thread_id: "sess-a",
+      },
+    });
+    assert.equal(sealedEvidenceLink(run, { ...message, sessionId: "sess-b" }), null);
+    assert.equal(sealedEvidenceLink(run, { ...message, kind: "user", eventId: "evt-user" }), null);
+    assert.equal(sealedEvidenceLink(run, { ...message, purpose: "question", eventId: "evt-ask" }), null);
+    assert.equal(sealedEvidenceLink(run, { ...message, requestId: undefined, eventId: "evt-2" }), null);
+    assert.equal(sealedEvidenceLink({ ...run, status: "running" }, message), null);
+    assert.equal(sealedEvidenceLink(run, { ...message, requestId: "other" }), null);
+    assert.equal(sealedEvidenceLink(
+      { ...run, source: "dsh-a" },
+      { ...message, source: "dsh-b" },
+    ), null);
+    assert.equal(run.status, "completed");
+    assert.equal(run.result.summary, "");
+
+    const scopes = [
+      { id: "run-a", status: "completed", threadId: "sess-a", requestId: "prompt-shared" },
+      { id: "run-b", status: "completed", threadId: "sess-b", requestId: "prompt-shared" },
+    ];
+    assert.equal(matchScopedRun(scopes, { requestId: "prompt-shared", sessionId: "sess-b" }).id, "run-b");
+    assert.equal(matchScopedRun(scopes, { requestId: "prompt-shared", sessionId: "sess-c" }), null);
+    assert.equal(matchScopedRun([
+      scopes[0],
+      { ...scopes[0], id: "run-a2" },
+    ], { requestId: "prompt-shared", sessionId: "sess-a" }), null);
+    assert.equal(eventSessionId({ external_id: "sess-b:12", source: "dsh", thread_id: "dsh:sess-b" }), "dsh:sess-b");
+    assert.equal(eventSessionId({ source: "dsh", thread_id: "dsh:sess-b" }), "dsh:sess-b");
+    const qualified = { ...run, agent_thread_id: "dsh:sess-a", source: "dsh" };
+    const scope = { ...scopes[0], threadId: qualified.agent_thread_id, source: "dsh", requestId: message.requestId };
+    const event = { source: "dsh", external_id: "sess-a:12" };
+    const incoming = { ...message, source: event.source, sessionId: eventSessionId(event) };
+    assert.equal(matchScopedRun([scope], incoming), scope);
+    assert.equal(sealedEvidenceLink(qualified, incoming).body.thread_id, "dsh:sess-a");
+    assert.equal(eventSessionId({ ...event, thread_id: "dsh:sess-b" }), "dsh:sess-b");
+    assert.equal(eventSessionId({ ...event, thread_id: "other:sess-a" }), undefined);
+    assert.equal(matchScopedRun([scope], { ...incoming, sessionId: "other:sess-a" }), null);
+    assert.equal(eventSessionId({}), undefined);
+
+    const page = Array.from({ length: 100 }, (_, index) => ({ id: `evt-${index}` }));
+    assert.deepEqual(nextEvidenceCursor(page, 100), { afterId: "evt-99", done: false });
+    assert.deepEqual(nextEvidenceCursor(page.slice(0, 2), 100), { afterId: "evt-1", done: true });
+    assert.deepEqual(nextEvidenceCursor([], 100), { done: true });
+    assert.equal(evidenceScanAfter([{ body: { evidence_scan: { after_id: "legacy" } } }]), undefined);
+    assert.equal(evidenceScanAfter([
+      { body: { evidence_event_ids: ["evt-1"] } },
+      { body: { evidence_scan: { after_id: "evt-40" } } },
+      { body: { evidence_scan: { order: "sequence", after_id: "evt-80" } } },
+    ]), "evt-80");
+
+    const thread = { status: "completed", threadId: "dsh:sess", source: "dsh" };
+    const many = Array.from({ length: 100 }, (_, index) => ({
+      ...thread,
+      id: `run-${index}`,
+      requestId: `req-${index}`,
+    }));
+    const first = sealedThreadReads(many, new Map());
+    assert.equal(first.length, 1);
+    assert.equal(first[0].threadId, "dsh:sess");
+    assert.equal(first[0].afterId, undefined);
+    assert.equal(first[0].runIds.length, 100);
+    const resumed = sealedThreadReads(many, new Map(many.map((scope) => [scope.id, { afterId: "evt-80", done: false }])));
+    assert.equal(resumed.length, 1);
+    assert.equal(resumed[0].afterId, "evt-80");
+    const scans = new Map([
+      ["run-0", { afterId: "evt-80", done: true }],
+      ["run-1", { afterId: "evt-80", done: false }],
+    ]);
+    const mixed = sealedThreadReads(
+      [many[0], many[1], { ...thread, id: "run-new", requestId: "req-new" }],
+      scans,
+    );
+    assert.deepEqual(mixed.map((read) => read.runIds), [["run-1"], ["run-new"]]);
+    assert.equal(mixed[0].afterId, "evt-80");
+    assert.equal(mixed[1].afterId, undefined);
   });
 });
 

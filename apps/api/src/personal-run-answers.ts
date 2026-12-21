@@ -91,6 +91,9 @@ function parseAnswerItem(value: unknown, seen: Set<string>): PromptAnswerItem {
 }
 
 export function assertAnswerFitsPrompt(prompt: ThreadPrompt, answers: PromptAnswerItem[]): void {
+  if (prompt.questions.some((question) => question.read_only === true || !question.id)) {
+    throw invalid("This question cannot be answered because a required item has no reply id");
+  }
   for (const answer of answers) {
     const question = prompt.questions.find((item) => item.id === answer.id);
     if (!question) {

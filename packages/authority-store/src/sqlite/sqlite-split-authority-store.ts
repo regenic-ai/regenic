@@ -149,6 +149,7 @@ import type {
   SettleRunInput,
   PlannedRunItem,
   RunItem,
+  RunItemKind,
   WorkStore,
   ExecutorInstallation,
   ExecutorStore,
@@ -1126,6 +1127,26 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listWorkRuns", [orgId, workItemId]);
   }
 
+  async listScheduleDeliveryLog(
+    orgId: string,
+    afterSeq: number,
+    limit: number,
+  ): Promise<import("@regenic/domain").ScheduleDeliveryRecord[]> {
+    return this.reader.call("listScheduleDeliveryLog", [orgId, afterSeq, limit]);
+  }
+
+  async listScheduleDeliveryFacts(orgId: string): Promise<import("@regenic/domain").ScheduleDeliveryRecord[]> {
+    return this.reader.call("listScheduleDeliveryFacts", [orgId]);
+  }
+
+  async appendScheduleDeliveryLog(
+    orgId: string,
+    rows: readonly import("@regenic/domain").ScheduleDeliveryAppend[],
+    now: string,
+  ): Promise<void> {
+    await this.writer.call("appendScheduleDeliveryLog", [orgId, rows, now]);
+  }
+
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
     return this.reader.call("listWorkRunsByIds", [orgId, runIds]);
   }
@@ -1273,12 +1294,20 @@ export class SqliteSplitAuthorityStore
     run_id: string;
     items: PlannedRunItem[];
     now: string;
+    preserveKinds?: readonly RunItemKind[];
   }): Promise<RunItem[]> {
     return this.writer.call("appendRunItems", [input]);
   }
 
   async listRunItems(orgId: string, runId: string, after: number, limit: number): Promise<RunItem[]> {
     return this.reader.call("listRunItems", [orgId, runId, after, limit]);
+  }
+
+  async listLatestSourceItems(
+    orgId: string,
+    runIds: readonly string[],
+  ): Promise<Array<{ run_id: string; body: Record<string, unknown> }>> {
+    return this.reader.call("listLatestSourceItems", [orgId, runIds]);
   }
 
   async putSearchAnswer(

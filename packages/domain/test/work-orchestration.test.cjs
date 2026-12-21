@@ -98,6 +98,7 @@ describe("recordClassFromType", () => {
     assert.equal(recordClassFromType("thread_reply"), "utterance");
     assert.equal(recordClassFromType("task"), "task");
     assert.equal(recordClassFromType("thread_status"), "status");
+    assert.equal(recordClassFromType("activity"), "activity");
     assert.equal(recordClassFromType("prompt"), "prompt");
     assert.equal(recordClassFromType("unknown-native"), undefined);
     assert.equal(recordClassFromType(undefined), "utterance");
@@ -999,6 +1000,23 @@ describe("session job face and wait status", () => {
     assert.equal(picked.visible, spoken);
   });
 
+  it("does not treat an activity fact as speech or as the live status", () => {
+    const tool = {
+      event: { id: "tool", operation: "create" },
+      decision: { reason_codes: ["activity"] },
+    };
+    const spoken = {
+      event: { id: "say", operation: "create" },
+      decision: { reason_codes: ["assistant_not_current_work"] },
+    };
+    const picked = pickAbsenteeInboxRows([spoken, tool]);
+    assert.equal(picked.live, spoken);
+    assert.equal(picked.visible, spoken);
+    const onlyTool = pickAbsenteeInboxRows([tool]);
+    assert.equal(onlyTool.live, undefined);
+    assert.equal(onlyTool.visible, undefined);
+  });
+
   it("maps DSH turn/end to absentee exit, not an assistant face", () => {
     const working = waitFromAbsentee({
       prompts: [],
@@ -1814,6 +1832,14 @@ describe("write-back prompt match", () => {
     assert.equal(matchWriteBackPrompt([orderPrompt], "重新审查后审核通过"), undefined);
     assert.equal(matchWriteBackPrompt([orderPrompt], "未通过"), undefined);
     assert.equal(matchWriteBackPrompt([orderPrompt], "不建议通过"), undefined);
+    assert.equal(matchWriteBackPrompt([{
+      ...orderPrompt,
+      questions: [{ ...orderPrompt.questions[0], read_only: true }],
+    }], "REJECTED"), undefined);
+    assert.equal(matchWriteBackPrompt([{
+      ...orderPrompt,
+      questions: [{ prompt: "review", options: orderPrompt.questions[0].options }],
+    }], "REJECTED"), undefined);
   });
 });
 

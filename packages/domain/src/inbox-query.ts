@@ -220,12 +220,13 @@ export function isThreadStatusItem(item: unknown): boolean {
   if (record.activity === "working") {
     return true;
   }
-  return record.decision?.reason_codes?.includes("thread_status") === true;
+  const reasons = record.decision?.reason_codes;
+  return reasons?.includes("thread_status") === true || reasons?.includes("activity") === true;
 }
 
 /**
- * List heads are the last visible message. Status markers stay off the list
- * payload; the desktop titles the row from this face only.
+ * List heads are the last visible message. Status markers and non-chat
+ * activity stay off the list payload; the desktop titles the row from this face only.
  */
 export function headsByThread<T extends { event: EventRecord }>(
   items: T[],

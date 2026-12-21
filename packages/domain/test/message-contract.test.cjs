@@ -160,6 +160,39 @@ describe("message contract", () => {
     });
   });
 
+  it("keeps a turn number that does not close the turn", () => {
+    const record = channelRecord({
+      channel: "dsh",
+      kind: "assistant",
+      direction: "inbound",
+      external_id: "sess-1:10",
+      occurred_at: "2026-08-21T00:00:00.000Z",
+      actor_id: "assistant",
+      scope_id: "sess-1",
+      type: "message",
+      turn: { index: 2 },
+      text: "still going",
+    });
+    assert.deepEqual(surfaceFromParts(record.content).turn, { index: 2 });
+  });
+
+  it("keeps only question ids the host provided", () => {
+    const record = channelRecord({
+      channel: "dsh",
+      kind: "assistant",
+      direction: "inbound",
+      external_id: "sess-1:12",
+      occurred_at: "2026-08-21T00:00:00.000Z",
+      actor_id: "assistant",
+      scope_id: "sess-1",
+      type: "message",
+      purpose: "question",
+      question_ids: ["channel", "nope id", "scope", "channel"],
+      text: "which channel",
+    });
+    assert.deepEqual(surfaceFromParts(record.content).question_ids, ["channel", "scope"]);
+  });
+
   it("keeps connector activity on the stored surface", () => {
     const record = channelRecord({
       channel: "dsh",
@@ -263,6 +296,39 @@ describe("message contract", () => {
       ])),
       false,
     );
+  });
+
+  it("keeps source purpose, native type, and request id on the resolved surface", () => {
+    const record = channelRecord({
+      channel: "dsh",
+      kind: "system",
+      direction: "inbound",
+      external_id: "sess:4",
+      occurred_at: "2026-08-23T00:00:00.000Z",
+      actor_id: "dsh",
+      scope_id: "sess",
+      type: "activity",
+      native_type: "tool/call",
+      purpose: "tool",
+      request_id: "rpc-1",
+      text: "bash",
+    });
+    const surface = resolveMessageSurface({
+      source: "dsh",
+      external_id: "sess:4",
+      stored: surfaceFromParts(record.content),
+    });
+    assert.equal(surface.type, "activity");
+    assert.equal(surface.native_type, "tool/call");
+    assert.equal(surface.purpose, "tool");
+    assert.equal(surface.request_id, "rpc-1");
+    const dropped = resolveMessageSurface({
+      source: "dsh",
+      external_id: "sess:4",
+      stored: { ...surface, purpose: "not-a-purpose", native_type: "has space" },
+    });
+    assert.equal(dropped.purpose, undefined);
+    assert.equal(dropped.native_type, undefined);
   });
 
   it("prefers stored surface and only infers for legacy events", () => {

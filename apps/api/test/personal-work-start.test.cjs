@@ -2585,6 +2585,28 @@ describe("durable executor start", () => {
     assert.deepEqual(await f.ports.authority.getWorkRun(ORG, before.id), before);
   });
 
+  it("does not bind a prompt request when the executor still finishes the old way", async (t) => {
+    const f = await fixture(t);
+    const run = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    assert.equal(f.calls.stdin, 1);
+    assert.equal(run.checkpoint?.prompt_request_id, undefined);
+  });
+
+  it("binds a prompt request when the executor says output is not proven", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    const declared = executor.capabilities.bind(executor);
+    f.setExecutor({
+      ...executor,
+      capabilities() {
+        return { ...declared(), output_proven: false };
+      },
+    });
+    const run = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    assert.equal(f.calls.stdin, 1);
+    assert.match(run.checkpoint.prompt_request_id, /\S/);
+  });
+
   it("does not submit stdin again from an already acknowledged startup context", async (t) => {
     const f = await fixture(t);
     const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });

@@ -77,6 +77,7 @@ export interface EventRow {
   direction_tags: unknown;
   weight_hints: unknown;
   attrs: unknown;
+  record_class?: string | null;
   occurred_at: unknown;
   ingested_at: unknown;
 }
@@ -115,6 +116,7 @@ interface InsertEventInput extends SourceIdentity {
   direction_tags?: string[];
   weight_hints?: NewEvent["weight_hints"];
   attrs?: NewEvent["attrs"];
+  record_class?: string;
   occurred_at: string;
   expected_head_id: string | null;
 }
@@ -377,7 +379,7 @@ export async function getEvent(db: PgSql, orgId: string, eventId: string, client
       `
         SELECT id, org_id, source, external_id, operation, content_hash,
                parent_event_id, thread_id, actor_id, required_scope_ids,
-               direction_tags, weight_hints, attrs,
+               direction_tags, weight_hints, attrs, record_class,
                occurred_at, ingested_at
         FROM events WHERE org_id = $1 AND id = $2
       `,
@@ -485,7 +487,7 @@ async function listEventPage(
   return db.query<EventRow & { sequence: string | number }>(
     `SELECT sequence, id, org_id, source, external_id, operation, content_hash,
             parent_event_id, thread_id, actor_id, required_scope_ids,
-            direction_tags, weight_hints, attrs,
+            direction_tags, weight_hints, attrs, record_class,
             occurred_at, ingested_at
      FROM events WHERE ${clauses.join(" AND ")} ORDER BY ${orderBy}
      LIMIT ${p(take)}`,
@@ -531,7 +533,7 @@ export async function openContextEventPage(
   const columns = `
     e.id, e.org_id, e.source, e.external_id, e.operation,
     e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-    e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs,
+    e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs, e.record_class,
     e.occurred_at, e.ingested_at,
     b.media_type AS content_media_type
   `;
@@ -591,7 +593,7 @@ export async function readEventsByIds(
       `
         SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
                e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-               e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs,
+               e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs, e.record_class,
                e.occurred_at, e.ingested_at,
                b.media_type AS content_media_type
         FROM events e
@@ -680,7 +682,7 @@ async function openContextReadInternal(db: PgSql, orgId: string, query?: Context
             `${scope.sql}
               SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
                      e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-                     e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs,
+                     e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs, e.record_class,
                      e.occurred_at, e.ingested_at,
                      b.media_type AS content_media_type
               FROM events e
@@ -1407,7 +1409,7 @@ async function findCurrent(db: PgSql, identity: SourceIdentity, client?: PoolCli
       `
         SELECT e.id, e.org_id, e.source, e.external_id, e.operation,
                e.content_hash, e.parent_event_id, e.thread_id, e.actor_id,
-               e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs,
+               e.required_scope_ids, e.direction_tags, e.weight_hints, e.attrs, e.record_class,
                e.occurred_at, e.ingested_at
         FROM source_heads h
         JOIN events e ON e.id = h.current_event_id
@@ -1471,6 +1473,7 @@ async function insertWithinTransaction(
       direction_tags: input.direction_tags ? [...input.direction_tags] : undefined,
       weight_hints: input.weight_hints ? structuredClone(input.weight_hints) : undefined,
       attrs: input.attrs ? structuredClone(input.attrs) : undefined,
+      ...(input.record_class ? { record_class: input.record_class } : {}),
       occurred_at: input.occurred_at,
       ingested_at: new Date().toISOString(),
     };
@@ -1499,8 +1502,8 @@ async function insertWithinTransaction(
         INSERT INTO events (
           id, org_id, source, external_id, operation, content_hash,
           parent_event_id, revision_id, occurred_at, ingested_at, thread_id,
-          actor_id, required_scope_ids, direction_tags, weight_hints, attrs
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          actor_id, required_scope_ids, direction_tags, weight_hints, attrs, record_class
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
       `,
       [
         event.id,
@@ -1519,6 +1522,7 @@ async function insertWithinTransaction(
         jsonb(event.direction_tags),
         jsonb(event.weight_hints),
         jsonb(event.attrs),
+        event.record_class ?? null,
       ],
       client,
     );
@@ -1685,6 +1689,7 @@ export function toEvent(db: PgSql, row: EventRow): EventRecord {
         ? asJson<NewEvent["weight_hints"]>(row.weight_hints)
         : undefined,
       attrs: row.attrs ? asJson<NewEvent["attrs"]>(row.attrs) : undefined,
+      ...(row.record_class ? { record_class: row.record_class } : {}),
       occurred_at: toIso(row.occurred_at),
       ingested_at: toIso(row.ingested_at),
     };
