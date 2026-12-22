@@ -3,6 +3,7 @@
 - [Setup and CLI reference](SETUP_AND_CLI.md)
 - [Product overview](PRODUCT.md)
 - [Message orchestration](MESSAGE_ORCHESTRATION.md)
+- [Assistant message delivery implementation plan](ASSISTANT_DELIVERY_PLAN.md)
 - [Connector catalog](CONNECTOR_CATALOG.md)
 - [Build a connector](CONNECTOR.md)
 - [Automated testing](TESTING.md)
