@@ -1117,6 +1117,122 @@ describe("work observation transaction boundaries", () => {
 });
 
 describe("finished agent thread selection", () => {
+  it("ends a verified failed request and keeps a session-level failure running", async () => {
+    const { holdUnprovenRequest } = require("../dist/personal-work-reap");
+    const authority = new MemoryWorkStore();
+    const recipe = {
+      id: "recipe-fail",
+      org_id: ORG,
+      name: "Fail",
+      match: { record_class: "task" },
+      trigger: { kind: "push" },
+      executor_type: "dsh",
+      executor_config: {},
+      can_write_back: false,
+      include_context: false,
+      enabled: true,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialItem = {
+      id: "work-fail",
+      org_id: ORG,
+      thread_id: "source:fail",
+      unit_key: "fail-unit",
+      record_class: "task",
+      thread_facet: "ticket",
+      status: "open",
+      recipe_id: recipe.id,
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    const initialRun = {
+      id: "run-fail",
+      org_id: ORG,
+      work_item_id: initialItem.id,
+      recipe_id: recipe.id,
+      executor_type: "dsh",
+      external_run_id: "dsh:fail",
+      agent_thread_id: "dsh:fail",
+      status: "running",
+      start_state: "pending",
+      write_back_required: false,
+      trigger_kind: "push",
+      created_at: NOW,
+      updated_at: NOW,
+    };
+    await authority.putRecipe(recipe);
+    const created = await createTestWorkItem(authority, initialItem, recipe);
+    assert.equal(await authority.claimWorkRunStart({ run: initialRun, expected_item: created }), true);
+    const item = await authority.getWorkItem(ORG, initialItem.id);
+    const claimed = await authority.getWorkRun(ORG, initialRun.id);
+    const submitted = await authority.checkpointWorkRunStart({
+      expected_item: item,
+      expected_run: claimed,
+      kind: "submitted",
+      external_run_id: "dsh:fail",
+      agent_thread_id: "dsh:fail",
+      checkpoint: { prompt_request_id: "prompt-a" },
+      now: NOW,
+    });
+    assert.equal(submitted.outcome, "applied");
+    const runtime = {
+      orgId: () => ORG,
+      requireHost: () => ({ get: (name) => {
+        if (name === "authority") return authority;
+        if (name === "executors") return { get: () => ({ capabilities: () => ({ output_proven: false }) }) };
+        throw new Error(name);
+      } }),
+    };
+    const supervisor = new PersonalWorkSupervise(runtime, { contextFor: () => ({}) });
+    const sessionExit = {
+      status: "failed",
+      external_run_id: "dsh:fail",
+      agent_thread_id: "dsh:fail",
+    };
+    assert.equal(holdUnprovenRequest(submitted.run, sessionExit).status, "running");
+    await supervisor.applyHandle(submitted.item, recipe, submitted.run, sessionExit);
+    assert.equal((await authority.getWorkRun(ORG, initialRun.id)).status, "running");
+
+    const closed = {
+      status: "failed",
+      external_run_id: "dsh:fail",
+      agent_thread_id: "dsh:fail",
+      request_closed: true,
+      result: { summary: "这一轮失败：failed" },
+    };
+    const open = await authority.getWorkRun(ORG, initialRun.id);
+    await supervisor.applyHandle(await authority.getWorkItem(ORG, initialItem.id), recipe, open, closed);
+    const failed = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.result.summary, "这一轮失败：failed");
+    assert.equal((await authority.getWorkItem(ORG, initialItem.id)).status, "failed");
+
+    await supervisor.applyHandle(
+      await authority.getWorkItem(ORG, initialItem.id),
+      recipe,
+      failed,
+      closed,
+    );
+    assert.equal((await authority.getWorkRun(ORG, initialRun.id)).status, "failed");
+
+    await supervisor.applyHandle(
+      await authority.getWorkItem(ORG, initialItem.id),
+      recipe,
+      await authority.getWorkRun(ORG, initialRun.id),
+      {
+        status: "completed",
+        external_run_id: "dsh:fail",
+        agent_thread_id: "dsh:fail",
+        output_proven: true,
+        result: { summary: "迟到的回答" },
+      },
+    );
+    const kept = await authority.getWorkRun(ORG, initialRun.id);
+    assert.equal(kept.status, "failed");
+    assert.equal(kept.result.summary, "这一轮失败：failed");
+  });
+
   it("clears only the preferred executor conversation", async (t) => {
     t.after(() => preferThread(null));
     const f = await fixture();

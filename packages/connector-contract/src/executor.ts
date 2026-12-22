@@ -406,6 +406,13 @@ export interface ExecutorRunHandle {
    * exit as that request's result.
    */
   output_proven?: true;
+  /**
+   * This observation closed the stored request.
+   * The body may be delivered only when `output_proven` is also set.
+   * A verified failure, cancel, or quiet end sets this without `output_proven`.
+   * A session-level exit leaves this absent.
+   */
+  request_closed?: true;
 }
 
 export function handleFromWait(

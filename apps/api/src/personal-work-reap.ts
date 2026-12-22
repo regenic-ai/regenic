@@ -545,7 +545,7 @@ export function holdUnprovenRequest(
   run: Pick<WorkRun, "checkpoint" | "status" | "result" | "prompts" | "agent_thread_id" | "external_run_id">,
   handle: ExecutorRunHandle,
 ): ExecutorRunHandle {
-  if (!promptRequestIdOf(run.checkpoint) || handle.output_proven === true) return handle;
+  if (!promptRequestIdOf(run.checkpoint)) return handle;
   if (run.status === "completed" || run.status === "failed" || run.status === "cancelled") {
     return {
       external_run_id: handle.external_run_id,
@@ -554,6 +554,11 @@ export function holdUnprovenRequest(
       ...(run.result ? { result: run.result } : {}),
       ...(run.prompts ? { prompts: run.prompts } : {}),
     };
+  }
+  if (handle.output_proven === true) return handle;
+  if (handle.request_closed === true
+    && (handle.status === "completed" || handle.status === "failed" || handle.status === "cancelled")) {
+    return handle;
   }
   if (handle.status !== "completed" && handle.status !== "failed") return handle;
   return {
