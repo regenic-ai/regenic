@@ -24,6 +24,8 @@ export interface ScheduleDeliveryFact {
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled" | "failed";
   result_kind?: "message" | "quiet" | "empty" | "error" | "truncated";
+  /** Commit position of this fact. The page cursor is the last position returned. */
+  seq: number;
 }
 
 export interface ScheduleDeliveryPage {
@@ -295,13 +297,14 @@ export function applyScheduleDeliveries(input: {
     : existing.filter((row) => row.seq > (after ?? 0)).slice(0, input.limit);
   const last = page[page.length - 1];
   return {
-    deliveries: page.map(publicFact),
+    deliveries: page.map(publicScheduleDelivery),
     cursor: last ? String(last.seq) : null,
     log: existing,
   };
 }
 
-function publicFact(row: ScheduleDeliveryRecord): ScheduleDeliveryFact {
+/** Public feed row. Production HTTP and tests share this mapping. */
+export function publicScheduleDelivery(row: ScheduleDeliveryRecord): ScheduleDeliveryFact {
   return {
     key: row.key,
     schedule_id: row.schedule_id,
@@ -315,6 +318,7 @@ function publicFact(row: ScheduleDeliveryRecord): ScheduleDeliveryFact {
     scope: row.scope,
     body: row.body,
     disposition: row.disposition,
+    seq: row.seq,
     ...(row.result_kind ? { result_kind: row.result_kind } : {}),
   };
 }

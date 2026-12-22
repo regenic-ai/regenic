@@ -101,6 +101,7 @@ import { PersonalWorkSupervise } from "./personal-work-supervise";
 import {
   parseScheduleCursor,
   planScheduleDeliveries,
+  publicScheduleDelivery,
   type ScheduleDeliveryPage,
 } from "./schedule-deliveries";
 import { PersonalEventsService } from "./personal-events.service";
@@ -979,20 +980,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     const page = await authority.listScheduleDeliveryLog(orgId, after ?? 0, 20);
     const last = page[page.length - 1];
     return {
-      deliveries: page.map((row) => ({
-        key: row.key,
-        schedule_id: row.schedule_id,
-        run_id: row.run_id,
-        destination_id: row.destination_id,
-        app_id: row.app_id,
-        request_id: row.request_id,
-        message_id: row.message_id,
-        revision: row.revision,
-        occurrence_id: row.occurrence_id,
-        scope: row.scope,
-        body: row.body,
-        disposition: row.disposition,
-      })),
+      deliveries: page.map(publicScheduleDelivery),
       cursor: last ? String(last.seq) : null,
     };
   }
