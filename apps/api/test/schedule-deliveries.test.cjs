@@ -57,6 +57,8 @@ describe("schedule deliveries", () => {
     assert.equal(first.deliveries[0].run_id, "run-0");
     assert.equal(first.deliveries[0].destination_id, "assistant-a");
     assert.equal(first.deliveries[0].key, "daily/item-0");
+    assert.equal(first.deliveries[0].seq, 1);
+    assert.deepEqual(first.deliveries.map((row) => row.seq), Array.from({ length: 20 }, (_, index) => index + 1));
     assert.equal(first.cursor, "20");
     const second = page({ runs, items, after: first.cursor }, first.log);
     assert.deepEqual(second.deliveries.map((row) => row.run_id), ["run-20", "run-21", "run-22", "run-23", "run-24"]);
@@ -106,19 +108,34 @@ describe("schedule deliveries", () => {
     assert.equal(next.deliveries[0].body, null);
   });
 
-  it("keeps a failed attempt unpublished until the retry has an answer", () => {
-    const failed = run(1, { status: "failed", result: { summary: "执行器错误" } });
+  it("publishes a failed attempt once and still delivers the later answer", () => {
+    const failed = run(1, { status: "failed", result: { summary: "执行器错误", kind: "error", reason: "failed" } });
     const first = page({ runs: [failed], items: [item(1)] });
-    assert.deepEqual(first.deliveries, []);
+    assert.deepEqual(first.deliveries.map((row) => [row.key, row.disposition, row.body, row.result_kind]), [
+      ["daily/item-1/run-1", "failed", "failed", "error"],
+    ]);
+    const replay = page({ runs: [failed], items: [item(1)], after: first.cursor }, first.log);
+    assert.deepEqual(replay.deliveries, []);
     const retried = run(1, {
       id: "run-1b",
       status: "completed",
       result: { summary: "补上的报告" },
       updated_at: "2026-12-21T09:00:05.000Z",
     });
-    const second = page({ runs: [failed, retried], items: [item(1)] }, first.log);
+    const second = page({ runs: [failed, retried], items: [item(1)], after: first.cursor }, first.log);
     assert.deepEqual(second.deliveries.map((row) => [row.key, row.disposition, row.body]), [
       ["daily/item-1", "notify", "补上的报告"],
+    ]);
+  });
+
+  it("keeps an empty result off the feed and marks a truncated answer", () => {
+    const empty = run(1, { result: { summary: "这一轮没有新的回答", kind: "empty" } });
+    const quiet = run(2, { result: { summary: "QUIET", kind: "quiet" } });
+    const cut = run(3, { result: { summary: "半句", kind: "truncated", reason: "max-tokens" } });
+    const first = page({ runs: [empty, quiet, cut], items: [item(1), item(2), item(3)] });
+    assert.deepEqual(first.deliveries.map((row) => [row.run_id, row.disposition, row.body, row.result_kind]), [
+      ["run-2", "quiet", null, "quiet"],
+      ["run-3", "notify", "半句", "truncated"],
     ]);
   });
 
@@ -858,6 +875,7 @@ describe("schedule deliveries", () => {
       const first = await readFeed(started.origin);
       assert.equal(first.status, 200);
       assert.equal(first.body.deliveries.length, 20);
+      assert.deepEqual(first.body.deliveries.map((row) => row.seq), Array.from({ length: 20 }, (_, index) => index + 1));
       assert.equal(first.body.deliveries.every((row) => row.destination_id === "assistant-a"), true);
       assert.equal(new Set(first.body.deliveries.map((row) => row.key)).size, 20);
       assert.equal(first.body.deliveries.some((row) => row.body === "还在写" || row.body === "不是定时"), false);
@@ -869,9 +887,9 @@ describe("schedule deliveries", () => {
       try {
         const second = await readFeed(restarted.origin, cursor);
         assert.equal(second.status, 200);
-        assert.deepEqual(second.body.deliveries.map((row) => [row.run_id, row.destination_id, row.disposition]), [
-          ["run-21", "assistant-b", "notify"],
-          ["run-cancel", "assistant-a", "cancelled"],
+        assert.deepEqual(second.body.deliveries.map((row) => [row.run_id, row.destination_id, row.disposition, row.seq]), [
+          ["run-21", "assistant-b", "notify", 21],
+          ["run-cancel", "assistant-a", "cancelled", 22],
         ]);
         assert.equal(second.body.deliveries[1].key, "daily/item-0");
         assert.equal(second.body.deliveries[1].body, null);
@@ -1166,9 +1184,117 @@ describe("schedule deliveries", () => {
       await started.app.close();
     }
   });
+
+  it("keeps truncated, quiet, and failure facts on the HTTP feed for the assistant", { skip: !agentDist() }, async () => {
+    const dist = agentDist();
+    const { createHttpKernel } = require(join(dist, "kernel"));
+    const { DeliverySync } = require(join(dist, "delivery-sync"));
+    const { AgentStore } = require(join(dist, "store"));
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const blobRoot = join(root, "blobs");
+    const now = "2026-12-21T00:00:00.000Z";
+    const receipt = { app_id: "regenic.agent", session_id: "bubble-setup", request_id: "setup" };
+    const authority = new SqliteAuthorityStore(database);
+    await authority.putRecipe({
+      id: "daily",
+      org_id: "local-owner",
+      name: "每日调研",
+      match: { record_class: "task" },
+      trigger: { kind: "pull" },
+      executor_type: "dsh",
+      executor_config: {},
+      include_context: false,
+      can_write_back: false,
+      enabled: true,
+      report_to: receipt,
+      created_at: now,
+      updated_at: now,
+    });
+    authority.close();
+    seedOccurrence(database, 1, "dsh:group-b", "failed", "pull", "执行器错误", "daily", receipt, { kind: "error", reason: "failed" });
+    seedOccurrence(database, 2, "dsh:group-b", "completed", "pull", "QUIET", "daily", receipt, { kind: "quiet" });
+    seedOccurrence(database, 3, "dsh:group-b", "failed", "pull", "执行器错误", "daily", receipt, { kind: "error", reason: "failed" });
+    seedOccurrence(
+      database,
+      4,
+      "dsh:group-b",
+      "completed",
+      "pull",
+      "SAY\n半句\nREMEMBER rule\n不该保存",
+      "daily",
+      receipt,
+      { kind: "truncated", reason: "max-tokens" },
+    );
+    const store = new AgentStore(join(root, "agent.db"));
+    store.insertBubble({
+      id: "bubble-setup",
+      role: "user",
+      kind: "text",
+      body: "每天调研",
+      client_id: null,
+      task_id: null,
+      turn_state: "done",
+      note: null,
+      client_request_id: "setup",
+      steer_run_id: null,
+      start_request: null,
+      seq: 1,
+      created_at: now,
+    });
+    const shown = [];
+    const sync = new DeliverySync(store, () => "2026-12-21T09:01:00.000Z", (body) => shown.push(body));
+    const started = await startPersonalApi(database, blobRoot);
+    try {
+      const raw = await readFeed(started.origin);
+      assert.equal(raw.status, 200);
+      assert.deepEqual(raw.body.deliveries.map((row) => [row.seq, row.disposition, row.result_kind]), [
+        [1, "failed", "error"],
+        [2, "quiet", "quiet"],
+        [3, "failed", "error"],
+        [4, "notify", "truncated"],
+      ]);
+      assert.equal(raw.body.cursor, "4");
+      const kernel = createHttpKernel({ origin: started.origin, personalKey: PERSONAL_API_KEY });
+      const page = await kernel.listScheduleDeliveries(null);
+      assert.equal(page.status, "page");
+      assert.deepEqual(page.deliveries.map((row) => [row.seq, row.result_kind]), [
+        [1, "error"],
+        [2, "quiet"],
+        [3, "error"],
+        [4, "truncated"],
+      ]);
+      for (const delivery of page.deliveries) sync.ingest(delivery);
+      const caught = await kernel.listScheduleDeliveries(page.cursor);
+      assert.equal(caught.status, "caught_up");
+      sync.project();
+      assert.equal(shown.some((body) => body.includes("连续失败：")), false);
+      assert.equal(shown.filter((body) => body.includes("半句") && body.includes("回答已截断")).length, 1);
+      assert.equal(shown.some((body) => body.includes("不该保存")), false);
+      assert.match(store.bubble("bubble-setup").note, /定时任务 失败：failed/);
+
+      await started.app.close();
+      const restarted = await startPersonalApi(database, blobRoot);
+      try {
+        const again = createHttpKernel({ origin: restarted.origin, personalKey: PERSONAL_API_KEY });
+        const replay = await again.listScheduleDeliveries(page.cursor);
+        assert.equal(replay.status, "caught_up");
+        assert.deepEqual(replay.deliveries, []);
+        for (const delivery of replay.deliveries) sync.ingest(delivery);
+        sync.project();
+        assert.equal(shown.filter((body) => body.includes("半句") && body.includes("回答已截断")).length, 1);
+        assert.equal(shown.some((body) => body.includes("连续失败：")), false);
+      } finally {
+        await restarted.app.close();
+      }
+    } finally {
+      store.close?.();
+      if (started.app) await started.app.close().catch(() => {});
+    }
+  });
 });
 
-function seedOccurrence(database, index, threadId, status, triggerKind, summary, recipeId = "daily", receipt) {
+function seedOccurrence(database, index, threadId, status, triggerKind, summary, recipeId = "daily", receipt, resultPatch = {}) {
   const report = receipt === undefined
     ? (recipeId === "other"
       ? { app_id: "regenic.agent", session_id: "assistant-b", request_id: "req-other" }
@@ -1197,7 +1323,7 @@ function seedOccurrence(database, index, threadId, status, triggerKind, summary,
       executor_type: "dsh",
       status,
       trigger_kind: triggerKind,
-      result: { summary },
+      result: { summary, ...resultPatch },
       executor_config: { report_to: report },
       created_at: at,
       updated_at: at,

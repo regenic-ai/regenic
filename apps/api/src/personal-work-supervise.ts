@@ -470,7 +470,7 @@ export class PersonalWorkSupervise {
   ): PlannedRunItem[] {
     const items = runItemsFromHandle(observed);
     const thread = observed.agent_thread_id ?? run.agent_thread_id;
-    if (thread && this.executorHoldsUnproven(run) && observed.output_proven !== true) {
+    if (thread && this.executorHoldsUnproven(run) && observed.output_proven !== true && observed.request_closed !== true) {
       const held = (claimed.status === "completed" || claimed.status === "failed")
         && observed.status === "running";
       const requestId = promptRequestIdOf(run.checkpoint);

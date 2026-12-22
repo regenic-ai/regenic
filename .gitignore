@@ -38,6 +38,8 @@ packages/*/src/**/*.d.ts
 packages/*/src/**/*.d.ts.map
 
 # Local CLI / connector runtime
+.test-personal-api-*/
+apps/api/.test-personal-api-*/
 *.db
 *.db-shm
 *.db-wal

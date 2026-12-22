@@ -689,7 +689,8 @@ export interface ScheduleDeliveryRecord {
   /** `occurrence` covers every unshown message of that trigger. `message` covers one message. */
   scope: "occurrence" | "message" | null;
   body: string | null;
-  disposition: "notify" | "quiet" | "cancelled";
+  disposition: "notify" | "quiet" | "cancelled" | "failed";
+  result_kind?: "message" | "quiet" | "empty" | "error" | "truncated" | null;
 }
 
 export interface ScheduleDeliveryAppend {
@@ -704,7 +705,8 @@ export interface ScheduleDeliveryAppend {
   occurrence_id?: string | null;
   scope?: "occurrence" | "message" | null;
   body: string | null;
-  disposition: "notify" | "quiet" | "cancelled";
+  disposition: "notify" | "quiet" | "cancelled" | "failed";
+  result_kind?: "message" | "quiet" | "empty" | "error" | "truncated" | null;
 }
 
 export type WorkDeliveryCommand = {

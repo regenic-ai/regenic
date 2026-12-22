@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 113;
+export const PG_SCHEMA_VERSION = 114;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1304,8 +1304,9 @@ ON CONFLICT DO NOTHING;
         app_id TEXT NOT NULL,
         request_id TEXT,
         body TEXT,
-        disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled')),
+        disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled', 'failed')),
         created_at TIMESTAMPTZ NOT NULL,
+        result_kind TEXT,
         PRIMARY KEY (org_id, seq)
       );
       CREATE INDEX IF NOT EXISTS schedule_delivery_log_org_key
@@ -1332,6 +1333,15 @@ ON CONFLICT DO NOTHING;
     sql: `
       ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS occurrence_id TEXT;
       ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS scope TEXT;
+    `,
+  },
+  {
+    version: 114,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN IF NOT EXISTS result_kind TEXT;
+      ALTER TABLE schedule_delivery_log DROP CONSTRAINT IF EXISTS schedule_delivery_log_disposition_check;
+      ALTER TABLE schedule_delivery_log ADD CONSTRAINT schedule_delivery_log_disposition_check
+        CHECK (disposition IN ('notify', 'quiet', 'cancelled', 'failed'));
     `,
   },
 ] as const;
@@ -1706,9 +1716,10 @@ CREATE TABLE schedule_delivery_log (
   occurrence_id TEXT,
   scope TEXT,
   body TEXT,
-  disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled')),
+  disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled', 'failed')),
   created_at TIMESTAMPTZ NOT NULL,
   decision_key TEXT,
+  result_kind TEXT,
   PRIMARY KEY (org_id, seq)
 );
 CREATE INDEX schedule_delivery_log_org_key

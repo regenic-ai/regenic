@@ -2,10 +2,11 @@
  * Schedule reports for one assistant.
  * The receiving session is saved with the task. The conversation being analyzed
  * is not that session. A pull without this receipt is not published.
- * Each change gets the next commit position. A failure is not a quiet decision,
- * and an empty summary stays unpublished until a visible answer or an explicit
- * QUIET arrives. The body is the executor summary; the assistant protocol
- * module decides which lines are visible.
+ * Each change gets the next commit position. A confirmed failure is its own
+ * replayable status event. An explicit quiet, an empty result, and a truncated
+ * answer stay distinct from that event and from an ordinary report. The body
+ * is the executor summary; the assistant protocol module decides which lines
+ * are visible.
  */
 import type { ScheduleDeliveryAppend, ScheduleDeliveryRecord } from "@regenic/domain";
 
@@ -21,7 +22,10 @@ export interface ScheduleDeliveryFact {
   occurrence_id: string | null;
   scope: "occurrence" | "message" | null;
   body: string | null;
-  disposition: "notify" | "quiet" | "cancelled";
+  disposition: "notify" | "quiet" | "cancelled" | "failed";
+  result_kind?: "message" | "quiet" | "empty" | "error" | "truncated";
+  /** Commit position of this fact. The page cursor is the last position returned. */
+  seq: number;
 }
 
 export interface ScheduleDeliveryPage {
@@ -54,7 +58,7 @@ interface DeliveryRun {
   recipe_id: string;
   status: string;
   trigger_kind?: string;
-  result?: { summary?: string };
+  result?: { summary?: string; kind?: string; reason?: string };
   created_at?: string;
   updated_at: string;
   /** Present when this attempt froze its receipt. `null` means it had none. */
@@ -213,6 +217,7 @@ export function planScheduleDeliveries(input: {
         scope: decision.scope,
         body: decision.body,
         disposition: decision.disposition,
+        ...(decision.resultKind ? { result_kind: decision.resultKind } : {}),
         updated_at: run.updated_at,
       });
     }
@@ -292,13 +297,14 @@ export function applyScheduleDeliveries(input: {
     : existing.filter((row) => row.seq > (after ?? 0)).slice(0, input.limit);
   const last = page[page.length - 1];
   return {
-    deliveries: page.map(publicFact),
+    deliveries: page.map(publicScheduleDelivery),
     cursor: last ? String(last.seq) : null,
     log: existing,
   };
 }
 
-function publicFact(row: ScheduleDeliveryRecord): ScheduleDeliveryFact {
+/** Public feed row. Production HTTP and tests share this mapping. */
+export function publicScheduleDelivery(row: ScheduleDeliveryRecord): ScheduleDeliveryFact {
   return {
     key: row.key,
     schedule_id: row.schedule_id,
@@ -312,6 +318,8 @@ function publicFact(row: ScheduleDeliveryRecord): ScheduleDeliveryFact {
     scope: row.scope,
     body: row.body,
     disposition: row.disposition,
+    seq: row.seq,
+    ...(row.result_kind ? { result_kind: row.result_kind } : {}),
   };
 }
 
@@ -425,7 +433,8 @@ function deliveryDecisions(
   /** Summary slot shares one delivery key with the message that is that summary. */
   slot: "summary" | "message" | "occurrence";
   body: string | null;
-  disposition: "notify" | "quiet" | "cancelled";
+  disposition: "notify" | "quiet" | "cancelled" | "failed";
+  resultKind?: "message" | "quiet" | "empty" | "error" | "truncated";
 }> {
   if (run.trigger_kind !== "pull" || !knownItem) return [];
   const scheduleId = run.recipe_id.trim();
@@ -434,14 +443,23 @@ function deliveryDecisions(
   if (!scheduleId || !sessionId || !appId || !run.id.trim()) return [];
   const requestId = report?.request_id?.trim() || null;
   const shared = { scheduleId, sessionId, appId, requestId };
-  if (run.status === "failed" || (run.status !== "completed" && run.status !== "cancelled")) return [];
+  if (run.status !== "completed" && run.status !== "cancelled" && run.status !== "failed") return [];
   if (run.status === "cancelled") {
     return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", slot: "occurrence", body: null, disposition: "cancelled" }];
   }
+  const kind = run.result?.kind;
+  if (run.status === "failed" || kind === "error") {
+    const reason = run.result?.reason?.trim() || run.result?.summary?.trim() || "failed";
+    return [{ ...shared, messageId: run.id, revision: 0, scope: "message", slot: "message", body: reason, disposition: "failed", resultKind: "error" }];
+  }
   const summary = run.result?.summary ?? "";
   const normalized = summary.replace(/\r\n/g, "\n").trim();
-  if (normalized === "QUIET") {
-    return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", slot: "occurrence", body: null, disposition: "quiet" }];
+  if (kind === "quiet" || (!kind && normalized === "QUIET")) {
+    return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", slot: "occurrence", body: null, disposition: "quiet", resultKind: "quiet" }];
+  }
+  if (kind === "empty" || kind === "truncated" && !normalized) return [];
+  if (kind === "truncated") {
+    return [{ ...shared, messageId: null, revision: 0, scope: "message", slot: "summary", body: summary, disposition: "notify", resultKind: "truncated" }];
   }
   const linked = linkedMessages(run.id, evidence).map((message) => ({
     ...shared,
