@@ -124,6 +124,24 @@ describe("work reap helpers", () => {
     const merged = mergeRunCheckpoint(saved, { usage_baseline: { output_tokens: 4 } });
     assert.equal(promptRequestIdOf(merged), "prompt-a");
     assert.equal(merged.usage_baseline.output_tokens, 4);
+    const overwritten = mergeRunCheckpoint(saved, {
+      usage_baseline: { output_tokens: 4 },
+      prompt_request_id: "executor-b",
+    });
+    assert.equal(promptRequestIdOf(overwritten), "prompt-a");
+    const planted = mergeRunCheckpoint(undefined, {
+      usage_baseline: { output_tokens: 2 },
+      prompt_request_id: "executor-b",
+    });
+    assert.equal(promptRequestIdOf(planted), undefined);
+    assert.equal(planted.usage_baseline.output_tokens, 2);
+    const kept = withPromptRequestId({ usage_baseline: { output_tokens: 1 }, note: "old" }, "prompt-a");
+    const replaced = mergeRunCheckpoint(kept, { usage_baseline: { output_tokens: 4 } });
+    assert.equal(promptRequestIdOf(replaced), "prompt-a");
+    assert.equal(replaced.usage_baseline.output_tokens, 4);
+    assert.equal(replaced.note, undefined);
+    assert.equal(mergeRunCheckpoint(kept, { prompt_request_id: "executor-b" }), undefined);
+    assert.equal(mergeRunCheckpoint(undefined, { prompt_request_id: "executor-b" }), undefined);
   });
 
   it("binds only the turn that contains the prompt and ignores a heartbeat", () => {

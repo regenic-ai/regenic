@@ -21,6 +21,7 @@ import {
   answerFromInboxEnd,
   holdUnprovenRequest,
   isStaleWork,
+  mergeRunCheckpoint,
   promptRequestIdOf,
   shouldForceReap,
   workAgeMs,
@@ -205,6 +206,12 @@ export class PersonalWorkSupervise {
     run: WorkRun,
     handle: ExecutorRunHandle,
   ): Promise<ExecutorRunHandle> {
+    // Start, observation and recovery all pass the executor handle through here.
+    // Drop a planted request id before the observation replaces the checkpoint.
+    if (handle.checkpoint) {
+      const checkpoint = mergeRunCheckpoint(run.checkpoint, handle.checkpoint);
+      handle = checkpoint ? { ...handle, checkpoint } : { ...handle, checkpoint: undefined };
+    }
     if (!this.executorHoldsUnproven(run)) return handle;
     return holdUnprovenRequest(run, handle);
   }

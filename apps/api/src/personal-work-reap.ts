@@ -444,13 +444,20 @@ export function withPromptRequestId(
   return { ...checkpoint, [PROMPT_REQUEST_ID]: requestId };
 }
 
+/**
+ * The request id is core-owned. An executor checkpoint may replace executor
+ * state, and then the stored id is put back. An executor id is never adopted.
+ * A checkpoint that carries no other state does not update the stored one.
+ */
 export function mergeRunCheckpoint(
   saved: WorkRun["checkpoint"],
   next: WorkRun["checkpoint"],
 ): WorkRun["checkpoint"] | undefined {
   if (!next) return undefined;
-  if (!saved) return next;
-  return { ...saved, ...next };
+  const { [PROMPT_REQUEST_ID]: _incoming, ...rest } = next;
+  if (Object.keys(rest).length === 0) return undefined;
+  const owned = promptRequestIdOf(saved);
+  return owned ? { ...rest, [PROMPT_REQUEST_ID]: owned } : rest;
 }
 
 function reapSummary(

@@ -1815,6 +1815,39 @@ describe("durable executor start", () => {
     assert.equal((await f.ports.authority.getWorkRun(ORG, run.id)).version, 0);
   });
 
+  it("starts the next trial on the current address and replays the same request", async (t) => {
+    const f = await fixture(t);
+    const recipe = await f.ports.authority.putRecipe({
+      ...f.recipe,
+      trigger: { kind: "pull", interval_ms: 86400000, at_minute: 540, timezone: "UTC" },
+      report_to: { app_id: "regenic.agent", session_id: "session-a", request_id: "session-a" },
+    });
+    const service = f.service();
+    service.dispatch = f.dispatch();
+    const first = await service.tryRecipe(recipe.id, { thread_id: f.item.thread_id, command_id: "first" });
+    assert.equal(first.report_to.session_id, "session-a");
+    assert.equal(first.run.trigger_kind, "pull");
+    const replay = await service.tryRecipe(recipe.id, { thread_id: f.item.thread_id, command_id: "first" });
+    assert.equal(replay.run.id, first.run.id);
+    assert.equal(f.calls.spawn, 1);
+    const item = await f.ports.authority.getWorkItem(ORG, first.work_item.id);
+    const run = await f.ports.authority.getWorkRun(ORG, first.run.id);
+    await observeRun(f.ports.authority, item, run, "completed", { summary: "A 的报告" });
+    await f.ports.authority.putRecipe({
+      ...recipe,
+      report_to: { app_id: "regenic.agent", session_id: "session-b", request_id: "session-b" },
+    });
+    const same = await service.tryRecipe(recipe.id, { thread_id: f.item.thread_id, command_id: "first" });
+    assert.equal(same.run.id, first.run.id);
+    assert.equal(same.report_to.session_id, "session-a");
+    const second = await service.tryRecipe(recipe.id, { thread_id: f.item.thread_id, command_id: "second" });
+    assert.notEqual(second.work_item.id, first.work_item.id);
+    assert.equal(second.report_to.session_id, "session-b");
+    const historical = await f.ports.authority.getWorkRun(ORG, first.run.id);
+    assert.equal(historical.executor_config.report_to.session_id, "session-a");
+    assert.equal(f.calls.spawn, 2);
+  });
+
   it("rebinds a settled trial only in the start claim and freezes its call-scoped keep-local decision", async (t) => {
     const f = await fixture(t, undefined, { initialStatus: "done" });
     const oldRecipe = await f.ports.authority.putRecipe({ ...f.recipe, id: "old-rule" });
@@ -2592,19 +2625,85 @@ describe("durable executor start", () => {
     assert.equal(run.checkpoint?.prompt_request_id, undefined);
   });
 
-  it("binds a prompt request when the executor says output is not proven", async (t) => {
+  it("keeps the bound prompt when the executor returns a usage checkpoint", async (t) => {
     const f = await fixture(t);
     const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
     const declared = executor.capabilities.bind(executor);
     f.setExecutor({
       ...executor,
+      async start(input, ctx) {
+        const handle = await executor.start(input, ctx);
+        return { ...handle, checkpoint: { usage_baseline: { output_tokens: 42 } } };
+      },
       capabilities() {
         return { ...declared(), output_proven: false };
       },
     });
     const run = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
     assert.equal(f.calls.stdin, 1);
+    assert.equal(run.checkpoint.usage_baseline.output_tokens, 42);
     assert.match(run.checkpoint.prompt_request_id, /\S/);
+  });
+
+  it("does not keep a request id planted by an executor that does not bind one", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    f.setExecutor({
+      ...executor,
+      async start(input, ctx) {
+        const handle = await executor.start(input, ctx);
+        return {
+          ...handle,
+          checkpoint: { usage_baseline: { output_tokens: 2 }, prompt_request_id: "planted" },
+        };
+      },
+    });
+    const run = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, run.id);
+    assert.equal(stored.checkpoint.usage_baseline.output_tokens, 2);
+    assert.equal(stored.checkpoint.prompt_request_id, undefined);
+  });
+
+  it("keeps the stored request id when a later observation brings another one", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    const declared = executor.capabilities.bind(executor);
+    let observe = false;
+    f.setExecutor({
+      ...executor,
+      async start(input, ctx) {
+        const handle = await executor.start(input, ctx);
+        return {
+          ...handle,
+          checkpoint: { usage_baseline: { output_tokens: 42 }, prompt_request_id: "planted" },
+        };
+      },
+      async status(run) {
+        return {
+          external_run_id: run.external_run_id,
+          agent_thread_id: run.agent_thread_id,
+          status: "running",
+          checkpoint: observe
+            ? { usage_baseline: { output_tokens: 7 }, prompt_request_id: "later" }
+            : undefined,
+        };
+      },
+      capabilities() {
+        return { ...declared(), output_proven: false };
+      },
+    });
+    const run = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    const owned = run.checkpoint.prompt_request_id;
+    assert.match(owned, /\S/);
+    assert.notEqual(owned, "planted");
+    observe = true;
+    await f.supervise().refreshRuns();
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, run.id);
+    assert.equal(stored.status, "running");
+    assert.equal(stored.checkpoint.prompt_request_id, owned);
+    assert.equal(stored.checkpoint.usage_baseline.output_tokens, 7);
   });
 
   it("does not submit stdin again from an already acknowledged startup context", async (t) => {
@@ -2748,12 +2847,13 @@ describe("durable executor start", () => {
     assert.equal(saved.recipe_id, oldRecipe.id);
     assert.equal(saved.status, "done");
     assert.equal(saved.current_run_id, item.current_run_id);
-    assert.equal(saved.version, item.version + 1);
-    const run = (await f.ports.authority.listWorkRuns(ORG, item.id)).find((row) => row.id !== completed.id);
+    assert.equal(saved.version, item.version);
+    assert.deepEqual(await f.ports.authority.getWorkRun(ORG, completed.id), completed);
+    const run = (await f.ports.authority.listWorkRuns(ORG)).find((row) => row.id !== completed.id);
+    assert.notEqual(run.work_item_id, item.id);
     assert.equal(run.recipe_id, f.recipe.id);
     assert.equal(run.status, "failed");
     assert.equal(run.write_back_required, false);
-    assert.deepEqual(await f.ports.authority.getWorkRun(ORG, completed.id), completed);
     assert.equal(f.calls.spawn, 0);
   });
 
