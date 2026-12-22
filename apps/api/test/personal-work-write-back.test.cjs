@@ -25,6 +25,9 @@ function recipeServiceFixture() {
     },
     listInstallations: async () => [],
     getWorkItemByThread: async () => null,
+    getWorkItemByUnitKey: async () => null,
+    getActiveWorkRun: async () => null,
+    listWorkRuns: async () => [],
     getConversationPref: async () => null,
     getConversationAttributes: async () => new Map(),
     listInbox: async () => [],
@@ -155,6 +158,35 @@ describe("recipe destination validation", () => {
     const result = await service.tryRecipe(saved.id, { thread_id: "writable:source", write_back: true });
     assert.equal(result.work_item.id, "sample");
     assert.equal(items.length, 0, "Reusing a sample must not create another work item");
+  });
+
+  it("starts a new trial after a finished run and replays that command without starting again", async () => {
+    const { service, input, items, authority, starts } = recipeServiceFixture();
+    const finished = {
+      id: "old-run", status: "completed", work_item_id: "sample", updated_at: "1",
+      executor_config: { report_to: { app_id: "regenic.agent", session_id: "session-a", request_id: "session-a" } },
+    };
+    authority.getWorkItemByThread = async () => ({
+      id: "sample", record_class: "task", status: "done", thread_id: "writable:source", unit_key: "sample",
+    });
+    authority.listWorkRuns = async (_org, itemId) => itemId === "sample" ? [finished] : [];
+    const saved = await service.putRecipe({
+      ...input, match: { record_class: "task" }, write_back_thread_id: null,
+    });
+    const created = await service.tryRecipe(saved.id, { thread_id: "writable:source", command_id: "next" });
+    assert.notEqual(created.work_item.id, "sample");
+    assert.equal(items.length, 1);
+    assert.equal(starts.length, 1);
+    authority.getWorkItemByUnitKey = async () => created.work_item;
+    authority.listWorkRuns = async (_org, itemId) => itemId === "sample" ? [finished] : [{
+      id: created.run.id, status: "running", work_item_id: itemId, updated_at: "2",
+      executor_config: { report_to: { app_id: "regenic.agent", session_id: "session-b", request_id: "session-b" } },
+    }];
+    const replay = await service.tryRecipe(saved.id, { thread_id: "writable:source", command_id: "next" });
+    assert.equal(replay.run.id, created.run.id);
+    assert.equal(replay.report_to.session_id, "session-b");
+    assert.equal(starts.length, 1);
+    assert.equal(finished.executor_config.report_to.session_id, "session-a");
   });
 });
 
