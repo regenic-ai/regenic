@@ -226,6 +226,87 @@ describe("application runs", () => {
     }
   });
 
+  it("replays an existing start after the executor goes offline", async () => {
+    const root = await createRoot();
+    const started = [];
+    const server = createServer((request, response) => {
+      const chunks = [];
+      request.on("data", (chunk) => chunks.push(chunk));
+      request.on("end", () => {
+        if (request.method === "POST" && request.url === "/v1/runs") {
+          started.push(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({
+            status: "running",
+            external_run_id: `ext-${started.length}`,
+          }));
+          return;
+        }
+        const status = request.url?.match(/^\/v1\/runs\/([^/]+)$/);
+        if (request.method === "GET" && status) {
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({
+            status: "running",
+            external_run_id: decodeURIComponent(status[1]),
+          }));
+          return;
+        }
+        response.statusCode = 404;
+        response.end();
+      });
+    });
+    await listen(server);
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const { app, origin } = await startPersonalApi(
+      join(root, "authority.db"),
+      join(root, "blobs"),
+    );
+    try {
+      const installed = await post(origin, "/v1/me/executors", {
+        kind: "http",
+        name: "Remote agent",
+        config: { base_url: baseUrl },
+      });
+      assert.equal(installed.status, 201, JSON.stringify(installed.body));
+      const executorId = installed.body.id;
+      const first = await post(origin, "/v1/me/runs", {
+        app_id: "regenic.agent",
+        chain_id: "front",
+        executor_id: executorId,
+        mode: "interactive",
+        task: "Say hello",
+        client_request_id: "req-offline",
+      });
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      const removed = await fetch(`${origin}/v1/me/executors/${executorId}`, { method: "DELETE" });
+      assert.equal(removed.status, 200, await removed.text());
+      const replay = await post(origin, "/v1/me/runs", {
+        app_id: "regenic.agent",
+        chain_id: "front",
+        executor_id: executorId,
+        mode: "interactive",
+        task: "Say hello",
+        client_request_id: "req-offline",
+      });
+      assert.equal(replay.status, 201, JSON.stringify(replay.body));
+      assert.equal(replay.body.run_id, first.body.run_id);
+      assert.equal(started.length, 1);
+      const fresh = await post(origin, "/v1/me/runs", {
+        app_id: "regenic.agent",
+        chain_id: "front",
+        executor_id: executorId,
+        mode: "interactive",
+        task: "Next turn",
+        client_request_id: "req-offline-next",
+      });
+      assert.equal(fresh.status, 409);
+      assert.equal(fresh.body.error.code, "executor_unavailable");
+    } finally {
+      await app.close();
+      server.close();
+    }
+  });
+
   it("reuses the previous agent session when continue is requested", async () => {
     const root = await createRoot();
     const started = [];

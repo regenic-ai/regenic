@@ -1442,6 +1442,12 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
+    if (existing && input.clientRequestId) {
+      const replay = await this.replayAppRun(existing, input);
+      if (replay) {
+        return replay;
+      }
+    }
     const executor = selectAppExecutor(
       await this.listExecutors(),
       boundExecutor ? { ...input, executorId: boundExecutor } : input,
