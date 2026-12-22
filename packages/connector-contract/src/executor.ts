@@ -48,8 +48,14 @@ export type WorkRunStatus =
   | "failed"
   | "cancelled";
 
+export type ResultKind = "message" | "quiet" | "empty" | "error" | "truncated";
+
 export interface ResultEnvelope {
   summary: string;
+  /** Structured outcome. Absent on an older executor; consumers then use the legacy summary rules. */
+  kind?: ResultKind;
+  /** Native end reason. Not a localized status sentence. */
+  reason?: string;
   content?: ContentPart[];
   evidence_event_ids?: string[];
   /** Reported by the executor. Regenic does not price a run that omits this. */

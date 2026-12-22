@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 116;
+export const LATEST_SCHEMA_VERSION = 117;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2525,6 +2525,44 @@ export const MIGRATIONS = [
     sql: `
       ALTER TABLE schedule_delivery_log ADD COLUMN occurrence_id TEXT;
       ALTER TABLE schedule_delivery_log ADD COLUMN scope TEXT;
+    `,
+  },
+  {
+    version: 117,
+    sql: `
+      ALTER TABLE schedule_delivery_log ADD COLUMN result_kind TEXT;
+      CREATE TABLE schedule_delivery_log_next (
+        org_id TEXT NOT NULL,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        key TEXT NOT NULL,
+        schedule_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        destination_id TEXT NOT NULL,
+        app_id TEXT NOT NULL,
+        request_id TEXT,
+        body TEXT,
+        disposition TEXT NOT NULL CHECK (disposition IN ('notify', 'quiet', 'cancelled', 'failed')),
+        created_at TEXT NOT NULL,
+        decision_key TEXT,
+        message_id TEXT,
+        revision INTEGER,
+        occurrence_id TEXT,
+        scope TEXT,
+        result_kind TEXT,
+        PRIMARY KEY (org_id, seq)
+      );
+      INSERT INTO schedule_delivery_log_next (
+        org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition, created_at, decision_key, message_id, revision, occurrence_id, scope, result_kind
+      )
+      SELECT
+        org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, body, disposition, created_at, decision_key, message_id, revision, occurrence_id, scope, result_kind
+      FROM schedule_delivery_log;
+      DROP TABLE schedule_delivery_log;
+      ALTER TABLE schedule_delivery_log_next RENAME TO schedule_delivery_log;
+      CREATE INDEX schedule_delivery_log_org_key
+        ON schedule_delivery_log (org_id, key, seq);
+      CREATE UNIQUE INDEX schedule_delivery_log_decision
+        ON schedule_delivery_log (org_id, decision_key);
     `,
   },
 ] as const;

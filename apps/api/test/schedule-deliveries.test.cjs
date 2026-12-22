@@ -106,19 +106,34 @@ describe("schedule deliveries", () => {
     assert.equal(next.deliveries[0].body, null);
   });
 
-  it("keeps a failed attempt unpublished until the retry has an answer", () => {
-    const failed = run(1, { status: "failed", result: { summary: "执行器错误" } });
+  it("publishes a failed attempt once and still delivers the later answer", () => {
+    const failed = run(1, { status: "failed", result: { summary: "执行器错误", kind: "error", reason: "failed" } });
     const first = page({ runs: [failed], items: [item(1)] });
-    assert.deepEqual(first.deliveries, []);
+    assert.deepEqual(first.deliveries.map((row) => [row.key, row.disposition, row.body, row.result_kind]), [
+      ["daily/item-1/run-1", "failed", "failed", "error"],
+    ]);
+    const replay = page({ runs: [failed], items: [item(1)], after: first.cursor }, first.log);
+    assert.deepEqual(replay.deliveries, []);
     const retried = run(1, {
       id: "run-1b",
       status: "completed",
       result: { summary: "补上的报告" },
       updated_at: "2026-12-21T09:00:05.000Z",
     });
-    const second = page({ runs: [failed, retried], items: [item(1)] }, first.log);
+    const second = page({ runs: [failed, retried], items: [item(1)], after: first.cursor }, first.log);
     assert.deepEqual(second.deliveries.map((row) => [row.key, row.disposition, row.body]), [
       ["daily/item-1", "notify", "补上的报告"],
+    ]);
+  });
+
+  it("keeps an empty result off the feed and marks a truncated answer", () => {
+    const empty = run(1, { result: { summary: "这一轮没有新的回答", kind: "empty" } });
+    const quiet = run(2, { result: { summary: "QUIET", kind: "quiet" } });
+    const cut = run(3, { result: { summary: "半句", kind: "truncated", reason: "max-tokens" } });
+    const first = page({ runs: [empty, quiet, cut], items: [item(1), item(2), item(3)] });
+    assert.deepEqual(first.deliveries.map((row) => [row.run_id, row.disposition, row.body, row.result_kind]), [
+      ["run-2", "quiet", null, "quiet"],
+      ["run-3", "notify", "半句", "truncated"],
     ]);
   });
 

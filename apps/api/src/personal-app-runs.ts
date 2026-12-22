@@ -53,7 +53,7 @@ export interface AppRunView {
   reply_protocol: boolean;
   continued: boolean;
   remote_stop?: "requested" | "unsupported" | "not_running";
-  result?: { summary: string };
+  result?: { summary: string; kind?: string; reason?: string };
   /** Original executor session. Present when this run is bound to one. */
   source?: { thread_id: string };
   prompts?: ThreadPrompt[];
@@ -199,7 +199,11 @@ export function appRunView(
     reply_protocol: run.reply_protocol === true,
     continued: run.executor_config?.continued === true,
     ...(remoteStop ? { remote_stop: remoteStop } : {}),
-    ...(run.result?.summary ? { result: { summary: run.result.summary } } : {}),
+    ...(run.result ? { result: {
+      summary: run.result.summary ?? "",
+      ...(run.result.kind ? { kind: run.result.kind } : {}),
+      ...(run.result.reason ? { reason: run.result.reason } : {}),
+    } } : {}),
     ...(run.agent_thread_id ? { source: { thread_id: run.agent_thread_id } } : {}),
     ...(run.prompts?.length ? { prompts: run.prompts } : {}),
     ...(run.prompts?.length ? { questions: openRunQuestions(run) } : {}),

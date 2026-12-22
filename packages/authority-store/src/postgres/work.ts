@@ -885,6 +885,7 @@ interface ScheduleDeliveryRow {
   scope: "occurrence" | "message" | null;
   body: string | null;
   disposition: ScheduleDeliveryRecord["disposition"];
+  result_kind: ScheduleDeliveryRecord["result_kind"];
 }
 
 function toScheduleDelivery(row: ScheduleDeliveryRow): ScheduleDeliveryRecord {
@@ -902,10 +903,11 @@ function toScheduleDelivery(row: ScheduleDeliveryRow): ScheduleDeliveryRecord {
     scope: row.scope,
     body: row.body,
     disposition: row.disposition,
+    result_kind: row.result_kind ?? null,
   };
 }
 
-const SCHEDULE_DELIVERY_COLUMNS = `seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition`;
+const SCHEDULE_DELIVERY_COLUMNS = `seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition, result_kind`;
 
 export async function listScheduleDeliveryLog(
   db: PgSql,
@@ -991,8 +993,8 @@ export async function appendScheduleDeliveryLog(
       seq += 1;
       const saved = await db.execute(
         `INSERT INTO schedule_delivery_log (
-          org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition, created_at, decision_key
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          org_id, seq, key, schedule_id, run_id, destination_id, app_id, request_id, message_id, revision, occurrence_id, scope, body, disposition, result_kind, created_at, decision_key
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
         ON CONFLICT (org_id, decision_key) DO NOTHING`,
         [
           orgId,
@@ -1009,6 +1011,7 @@ export async function appendScheduleDeliveryLog(
           row.scope ?? null,
           row.body,
           row.disposition,
+          row.result_kind ?? null,
           now,
           decisionKey(row),
         ],
