@@ -564,6 +564,92 @@ describe("application runs", () => {
       const kept = await fetch(`${origin}/v1/me/runs/${runId}/inputs/s1`);
       assert.equal(kept.status, 200);
       assert.equal((await kept.json()).status, "delivered");
+      const replayAfterStop = await post(origin, `/v1/me/runs/${runId}/input`, {
+        text: "接着说",
+        client_request_id: "s1",
+      });
+      assert.equal(replayAfterStop.status, 201, JSON.stringify(replayAfterStop.body));
+      assert.equal(replayAfterStop.body.status, "delivered");
+      assert.equal(attempts.filter((item) => item.text === "接着说").length, 1);
+    } finally {
+      await app.close();
+      server.close();
+    }
+  });
+
+  it("keeps an input receipt after the executor goes offline and does not resume twice", async () => {
+    const root = await createRoot();
+    const attempts = [];
+    const server = createServer((request, response) => {
+      const chunks = [];
+      request.on("data", (chunk) => chunks.push(chunk));
+      request.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        const body = text ? JSON.parse(text) : undefined;
+        if (request.method === "POST" && request.url === "/v1/runs") {
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ status: "running", external_run_id: "ext-offline-input" }));
+          return;
+        }
+        const input = request.url?.match(/^\/v1\/runs\/([^/]+)\/input$/);
+        if (request.method === "POST" && input) {
+          attempts.push({ text: body?.text, request: body });
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ status: "running", external_run_id: "ext-offline-input" }));
+          return;
+        }
+        const status = request.url?.match(/^\/v1\/runs\/([^/]+)$/);
+        if (request.method === "GET" && status) {
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ status: "running", external_run_id: "ext-offline-input" }));
+          return;
+        }
+        response.statusCode = 404;
+        response.end();
+      });
+    });
+    await listen(server);
+    const { app, origin } = await startPersonalApi(join(root, "authority.db"), join(root, "blobs"));
+    try {
+      const installed = await post(origin, "/v1/me/executors", {
+        kind: "http",
+        name: "Remote agent",
+        config: { base_url: `http://127.0.0.1:${server.address().port}` },
+      });
+      const started = await post(origin, "/v1/me/runs", {
+        app_id: "regenic.agent",
+        chain_id: "steer-offline",
+        executor_id: installed.body.id,
+        mode: "interactive",
+        task: "Listen",
+        client_request_id: "open-offline",
+      });
+      assert.equal(started.status, 201, JSON.stringify(started.body));
+      const runId = started.body.run_id;
+      const first = await post(origin, `/v1/me/runs/${runId}/input`, {
+        text: "接着说",
+        client_request_id: "offline-s1",
+      });
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      const removed = await fetch(`${origin}/v1/me/executors/${installed.body.id}`, { method: "DELETE" });
+      assert.equal(removed.status, 200, await removed.text());
+      const kept = await fetch(`${origin}/v1/me/runs/${runId}/inputs/offline-s1`);
+      assert.equal(kept.status, 200);
+      assert.equal((await kept.json()).status, "delivered");
+      const replay = await post(origin, `/v1/me/runs/${runId}/input`, {
+        text: "接着说",
+        client_request_id: "offline-s1",
+      });
+      assert.equal(replay.status, 201, JSON.stringify(replay.body));
+      assert.equal(replay.body.status, "delivered");
+      assert.equal(attempts.length, 1);
+      const conflict = await post(origin, `/v1/me/runs/${runId}/input`, {
+        text: "换一句",
+        client_request_id: "offline-s1",
+      });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.body.error.code, "request_conflict");
+      assert.equal(attempts.length, 1);
     } finally {
       await app.close();
       server.close();
