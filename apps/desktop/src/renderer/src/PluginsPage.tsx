@@ -21,7 +21,9 @@ import {
   type ManagedPluginEntry,
   type ManagedPluginState,
 } from "./api";
-import { ConnectorSettingsForm } from "./ConnectorSettings";
+import { initialConnectorValues } from "./connector-form";
+import type { ConnectorAlert } from "./connector-alerts";
+import { ConnectorSettingsForm, PrerequisiteList, visiblePrerequisites } from "./ConnectorSettings";
 import { Dialog } from "./Dialog";
 import { connectionSetupPlan } from "./connector-setup";
 import { appIsOnKernel, kernelSurfaces } from "./installed-apps";
@@ -86,6 +88,8 @@ interface PluginsPageProps {
   engine: PersonalEngineView | null;
   focus?: (PluginFocus & { at: number }) | null;
   onChanged?: () => Promise<void>;
+  onConfigureInstallation?: (id: string) => void;
+  alerts?: ConnectorAlert[];
   onOpenInbox?: () => void;
   onOpenExtension?: (page: { extensionId: string; pageId: string }) => void;
 }
@@ -179,6 +183,8 @@ export function PluginsPage({
   engine,
   focus,
   onChanged,
+  onConfigureInstallation,
+  alerts = [],
   onOpenInbox,
   onOpenExtension,
 }: PluginsPageProps) {
@@ -1509,15 +1515,20 @@ export function PluginsPage({
             {accountKinds.length > 0 ? (
               <ConnectionPanel
                 kinds={accountKinds}
+                alerts={alerts}
                 installations={accountInstallations}
                 mode={configMode}
-                onMode={setConfigMode}
+                onMode={(mode) => {
+                  if (mode?.kind === "edit") onConfigureInstallation?.(mode.installationId);
+                  setConfigMode(mode);
+                }}
                 onChanged={async () => {
                   await onChanged?.();
                 }}
               />
             ) : (
               <KernelAccountList
+                alerts={alerts}
                 installations={accountInstallations}
                 onChanged={async () => {
                   await onChanged?.();
@@ -1624,14 +1635,27 @@ function PluginDrawer({
   );
 }
 
+function InstallationWarning({ alerts, id }: { alerts: ConnectorAlert[]; id: string }) {
+  const reason = alerts.filter((alert) => alert.installationId === id)
+    .map((alert) => [alert.message, alert.hint].filter(Boolean).join(" · ")).join("\n");
+  return reason ? (
+    <details className="installation-warning">
+      <summary aria-label={reason} title={reason}>⚠</summary>
+      {reason}
+    </details>
+  ) : null;
+}
+
 function ConnectionPanel({
   kinds,
+  alerts,
   installations,
   mode,
   onMode,
   onChanged,
 }: {
   kinds: ConnectorCatalogItem[];
+  alerts: ConnectorAlert[];
   installations: EngineInstallationView[];
   mode: ConfigMode;
   onMode: (mode: ConfigMode) => void;
@@ -1744,6 +1768,7 @@ function ConnectionPanel({
                         <span className={`plugins-pill ${installation.status === "enabled" ? "ok" : installation.status === "needs_attention" ? "warn" : ""}`}>
                           {installationStatusLabel(installation.status)}
                         </span>
+                        <InstallationWarning alerts={alerts} id={installation.id} />
                       </div>
                       <div className="plugins-config-actions">
                         <button
@@ -1796,6 +1821,11 @@ function ConnectionPanel({
                         )}
                       </div>
                     </div>
+                    {!editing && enabled ? (
+                      <PrerequisiteList items={visiblePrerequisites(kind,
+                        initialConnectorValues(kind.fields, installation.settings),
+                      ).filter((item) => item.phase === "outdated")} />
+                    ) : null}
                     {pairing[installation.id] ? (
                       <div className="plugins-config-pairing">
                         <strong>{t("connector.pairingCode")}</strong>
@@ -1835,9 +1865,11 @@ function ConnectionPanel({
 }
 
 function KernelAccountList({
+  alerts,
   installations,
   onChanged,
 }: {
+  alerts: ConnectorAlert[];
   installations: EngineInstallationView[];
   onChanged: () => Promise<void>;
 }) {
@@ -1854,6 +1886,7 @@ function KernelAccountList({
             <div className="plugins-config-name">
               <strong>{installation.label || installation.connector_type}</strong>
               <span className="plugins-pill">{installationStatusLabel(installation.status)}</span>
+              <InstallationWarning alerts={alerts} id={installation.id} />
             </div>
             <button
               type="button"

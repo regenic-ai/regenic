@@ -459,6 +459,7 @@ export interface RecipeLastRun {
 }
 
 export interface WorkRunDetail {
+  review_preview?: string;
   run: RecipeLastRun;
   task?: string;
   trigger_text?: string;

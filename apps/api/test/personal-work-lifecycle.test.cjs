@@ -868,6 +868,20 @@ describe("work observation transaction boundaries", () => {
     assert.equal(source.body.claimed_status, "completed");
     assert.equal(source.body.request_id, "prompt-a");
 
+    const { PersonalWorkService } = require("../dist/personal-work.service");
+    const service = new PersonalWorkService(runtime, {}, {}, {}, {}, {});
+    service.channel.inspectSysout = async (threadId, options) => {
+      assert.equal(threadId, "dsh:sess");
+      assert.equal(options.promptRequestId, "prompt-a");
+      return { scan: { boundEnded: false, endedSummary: "another turn" } };
+    };
+    assert.equal((await service.workRunDetail(initialRun.id)).review_preview, undefined);
+    service.channel.inspectSysout = async () => ({
+      scan: { boundEnded: true, boundSummary: "matched turn" },
+    });
+    assert.equal((await service.workRunDetail(initialRun.id)).review_preview, "matched turn");
+    assert.equal((await authority.getWorkRun(ORG, initialRun.id)).result, undefined);
+
     const itemNow = await authority.getWorkItem(ORG, initialItem.id);
     const open = await authority.getWorkRun(ORG, initialRun.id);
     await supervisor.applyHandle(itemNow, recipe, open, {

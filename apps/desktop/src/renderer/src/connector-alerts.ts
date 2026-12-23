@@ -93,3 +93,21 @@ function streamBannerMessage(anomaly: ConnectorAnomaly): string {
   const detail = anomaly.detail?.trim() || t("chrome.connectorStreamError");
   return anomaly.subject ? `${anomaly.subject}: ${detail}` : detail;
 }
+
+// Keep potentially sensitive diagnostic text out of local storage.
+export function bannerFingerprint(alert: ConnectorAlert): string {
+  const value = JSON.stringify([alert.installationId, alert.name, alert.message, alert.hint]);
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function readHiddenBanners(key: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (Array.isArray(saved)) return saved.filter((id) => typeof id === "string");
+  } catch { /* Storage may be unavailable. */ }
+  return [];
+}
