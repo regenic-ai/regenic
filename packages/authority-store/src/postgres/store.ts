@@ -440,6 +440,7 @@ import {
   listRecipes,
   advanceRecipePullSchedule,
   putRecipeIfUnchanged,
+  putRecipeReportTarget,
   listDueWorkDeliveries,
   listHiddenExecutorThreadIds,
   listBoundPromptThreads,
@@ -1588,6 +1589,12 @@ export class PostgresAuthorityStore
     input: import("@regenic/domain").RecipeWrite,
   ): Promise<import("@regenic/domain").RecipeWriteResult> {
     return putRecipeIfUnchanged(this.sql, input);
+  }
+
+  async putRecipeReportTarget(
+    input: import("@regenic/domain").RecipeReportTargetWrite,
+  ): Promise<import("@regenic/domain").RecipeReportTargetWriteResult> {
+    return putRecipeReportTarget(this.sql, input);
   }
 
   async advanceRecipePullSchedule(

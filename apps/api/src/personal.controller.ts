@@ -11,6 +11,7 @@ import {
   MessageEvent,
   NotFoundException,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -586,6 +587,15 @@ export class PersonalController {
     @Body() body: { name?: string; config?: unknown; queue?: unknown } | undefined,
   ) {
     return this.guard(() => this.work.putFlow(body ?? {}, id));
+  }
+
+  @Patch("flows/:id/report-target")
+  @HttpCode(HttpStatus.OK)
+  patchFlowReportTarget(
+    @Param("id") id: string,
+    @Body() body: { expected_report_to?: unknown; report_to?: unknown } | undefined,
+  ) {
+    return this.guard(() => this.work.patchFlowReportTarget(id, body ?? {}));
   }
 
   @Delete("flows/:id")

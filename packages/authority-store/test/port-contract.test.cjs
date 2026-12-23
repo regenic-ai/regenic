@@ -974,6 +974,66 @@ for (const driver of drivers) {
       assert.equal(saved.recipe.name, "Current edit");
     });
 
+    it("updates only a recipe report target and keeps concurrent pause and rename", async () => {
+      const { store, orgId } = await openBoundStore();
+      const now = "2026-08-30T00:00:00.000Z";
+      const origin = { app_id: "regenic.agent", session_id: "origin-1" };
+      const dest = { app_id: "regenic.agent", session_id: "dest-1" };
+      const recipe = {
+        id: `recipe-${randomUUID()}`,
+        org_id: orgId,
+        name: "Daily report",
+        match: { thread_id: "dsh:session-recipe-report" },
+        trigger: { kind: "push" },
+        executor_type: "session",
+        executor_config: {},
+        can_write_back: false,
+        include_context: false,
+        enabled: true,
+        report_to: origin,
+        created_at: now,
+        updated_at: now,
+      };
+      await store.putRecipe(recipe);
+      await store.putRecipe({
+        ...recipe,
+        name: "Paused rename",
+        enabled: false,
+        updated_at: "2026-08-30T00:01:00.000Z",
+      });
+      const saved = await store.putRecipeReportTarget({
+        org_id: orgId,
+        id: recipe.id,
+        expected_report_to: origin,
+        report_to: dest,
+        updated_at: "2026-08-30T00:02:00.000Z",
+      });
+      assert.equal(saved.outcome, "applied");
+      const current = await store.getRecipe(orgId, recipe.id);
+      assert.equal(current.name, "Paused rename");
+      assert.equal(current.enabled, false);
+      assert.deepEqual(current.report_to, dest);
+      assert.deepEqual(await store.putRecipeReportTarget({
+        org_id: orgId,
+        id: recipe.id,
+        expected_report_to: origin,
+        report_to: { app_id: "regenic.agent", session_id: "other-1" },
+        updated_at: "2026-08-30T00:03:00.000Z",
+      }), { outcome: "conflict" });
+      await store.putRecipe({
+        ...current,
+        report_to: { ...dest, request_id: "changed-request" },
+        updated_at: "2026-08-30T00:04:00.000Z",
+      });
+      assert.deepEqual(await store.putRecipeReportTarget({
+        org_id: orgId,
+        id: recipe.id,
+        expected_report_to: dest,
+        report_to: { app_id: "regenic.agent", session_id: "other-2" },
+        updated_at: "2026-08-30T00:05:00.000Z",
+      }), { outcome: "conflict" });
+    });
+
     it("pages push candidates by event identity, including auto pending but not human exclusions", async () => {
       const { store, orgId } = await openBoundStore();
       const at = "2026-08-30T00:00:00.000Z";

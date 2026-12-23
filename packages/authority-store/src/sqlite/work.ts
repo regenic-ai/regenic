@@ -57,6 +57,8 @@ import {
   isFinishedWorkTriggerDecision,
   recipeTriggerOf,
   sameRecipeSnapshot,
+  sameReportTarget,
+  recipeWithReportTarget,
   isRecipeTriggerKind,
   pullScheduleColumns,
   pullScheduleFromColumns,
@@ -197,6 +199,28 @@ export async function putRecipeIfUnchanged(
       clearUnstartedRecipeWork(db, input.recipe.org_id, input.recipe.id, input.recipe.updated_at);
     }
     return { outcome: "applied" as const, recipe: input.recipe };
+  }).immediate();
+}
+
+export async function putRecipeReportTarget(
+  db: Database.Database,
+  input: import("@regenic/domain").RecipeReportTargetWrite,
+): Promise<import("@regenic/domain").RecipeReportTargetWriteResult> {
+  return db.transaction(() => {
+    const row = db.prepare(`SELECT * FROM recipes WHERE org_id = ? AND id = ?`)
+      .get(input.org_id, input.id) as RecipeRow | undefined;
+    if (!row) return { outcome: "missing" as const };
+    const current = toRecipe(row);
+    if (
+      !sameReportTarget(current.report_to, input.expected_report_to) &&
+      !sameReportTarget(current.report_to, input.report_to)
+    ) {
+      return { outcome: "conflict" as const };
+    }
+    const saved = recipeWithReportTarget(current, input.report_to, input.updated_at);
+    db.prepare(`UPDATE recipes SET flow_json = ?, updated_at = ? WHERE org_id = ? AND id = ?`)
+      .run(JSON.stringify(flowConfigFromRecipe(saved)), saved.updated_at, input.org_id, input.id);
+    return { outcome: "applied" as const, recipe: saved };
   }).immediate();
 }
 

@@ -34,6 +34,7 @@ const {
   recipesCanShareSubject,
   MemoryExecutorRegistry,
   MemoryWorkStore,
+  sameReportTarget,
   normalizeInboxSort,
   openOrUpdateWorkItem,
   projectThreadFacet,
@@ -593,6 +594,66 @@ describe("recipe auto-start specification", () => {
     });
     assert.equal(saved.outcome, "applied");
     assert.equal(saved.recipe.name, "Current edit");
+  });
+
+  it("treats request_id as part of the report address", () => {
+    const origin = { app_id: "regenic.agent", session_id: "origin-1", request_id: "req" };
+    assert.equal(sameReportTarget(origin, { ...origin, request_id: " req " }), true);
+    assert.equal(sameReportTarget(origin, { ...origin, request_id: "other-request" }), false);
+    assert.equal(sameReportTarget(
+      { app_id: "regenic.agent", session_id: "origin-1" },
+      { app_id: "regenic.agent", session_id: "origin-1", request_id: "  " },
+    ), true);
+    assert.equal(sameReportTarget(origin, { app_id: "regenic.agent", session_id: "origin-1" }), false);
+    assert.equal(sameReportTarget(null, null), true);
+    assert.equal(sameReportTarget(origin, null), false);
+  });
+
+  it("retargets only the report address and keeps pause and name", async () => {
+    const store = new MemoryWorkStore();
+    const origin = { app_id: "regenic.agent", session_id: "origin-1" };
+    const dest = { app_id: "regenic.agent", session_id: "dest-1" };
+    const initial = {
+      ...makeRecipe("recipe-report", { thread_id: "chat-src:t1" }),
+      report_to: origin,
+    };
+    await store.putRecipe(initial);
+    await store.putRecipe({
+      ...initial,
+      name: "Paused rename",
+      enabled: false,
+      updated_at: "2026-08-27T00:01:00.000Z",
+    });
+    const saved = await store.putRecipeReportTarget({
+      org_id: initial.org_id,
+      id: initial.id,
+      expected_report_to: origin,
+      report_to: dest,
+      updated_at: "2026-08-27T00:02:00.000Z",
+    });
+    assert.equal(saved.outcome, "applied");
+    assert.equal(saved.recipe.name, "Paused rename");
+    assert.equal(saved.recipe.enabled, false);
+    assert.deepEqual(saved.recipe.report_to, dest);
+    assert.deepEqual(await store.putRecipeReportTarget({
+      org_id: initial.org_id,
+      id: initial.id,
+      expected_report_to: origin,
+      report_to: { app_id: "regenic.agent", session_id: "other-1" },
+      updated_at: "2026-08-27T00:03:00.000Z",
+    }), { outcome: "conflict" });
+    await store.putRecipe({
+      ...saved.recipe,
+      report_to: { ...dest, request_id: "changed-request" },
+      updated_at: "2026-08-27T00:04:00.000Z",
+    });
+    assert.deepEqual(await store.putRecipeReportTarget({
+      org_id: initial.org_id,
+      id: initial.id,
+      expected_report_to: dest,
+      report_to: { app_id: "regenic.agent", session_id: "other-2" },
+      updated_at: "2026-08-27T00:05:00.000Z",
+    }), { outcome: "conflict" });
   });
 
   it("accepts a custom interval and aligns daily and weekly clocks", () => {

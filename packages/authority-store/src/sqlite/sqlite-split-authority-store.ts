@@ -1097,6 +1097,12 @@ export class SqliteSplitAuthorityStore
     return this.writer.call("putRecipeIfUnchanged", [input]);
   }
 
+  async putRecipeReportTarget(
+    input: import("@regenic/domain").RecipeReportTargetWrite,
+  ): Promise<import("@regenic/domain").RecipeReportTargetWriteResult> {
+    return this.writer.call("putRecipeReportTarget", [input]);
+  }
+
   async advanceRecipePullSchedule(
     input: import("@regenic/domain").RecipePullScheduleAdvance,
   ): Promise<boolean> {

@@ -390,6 +390,7 @@ import {
   listRecipes,
   advanceRecipePullSchedule,
   putRecipeIfUnchanged,
+  putRecipeReportTarget,
   listDueWorkDeliveries,
   listHiddenExecutorThreadIds,
   listBoundPromptThreads,
@@ -1620,6 +1621,13 @@ export class SqliteAuthorityStore
   ): Promise<import("@regenic/domain").RecipeWriteResult> {
     this.assertWritable();
     return putRecipeIfUnchanged(this.database, input);
+  }
+
+  async putRecipeReportTarget(
+    input: import("@regenic/domain").RecipeReportTargetWrite,
+  ): Promise<import("@regenic/domain").RecipeReportTargetWriteResult> {
+    this.assertWritable();
+    return putRecipeReportTarget(this.database, input);
   }
 
   async advanceRecipePullSchedule(

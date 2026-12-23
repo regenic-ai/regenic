@@ -13,6 +13,7 @@ import {
   FlowConfigError,
   flowConfigFromRecipe,
   parseFlowConfig,
+  parseReportTarget,
   recipeFieldsFromFlow,
   diagnoseWorkItemRunIdentity,
   isActiveWorkStatus,
@@ -2418,7 +2419,8 @@ export class PersonalWorkService implements OnModuleDestroy {
         unattended: fields.unattended,
         max_concurrent: fields.max_concurrent ?? null,
         enabled: fields.enabled,
-        report_to: fields.report_to,
+        // Address changes go through PATCH /report-target so a later pause or rename cannot restore a stale receipt.
+        ...(id ? {} : { report_to: fields.report_to }),
       }, id, {
         clear_unstarted: Boolean(
           id &&
@@ -2428,6 +2430,49 @@ export class PersonalWorkService implements OnModuleDestroy {
         ),
       });
       return flowViewFromRecipe(saved);
+    } catch (error) {
+      if (error instanceof FlowConfigError) {
+        throw new PersonalConnectorError("invalid_config", error.message, 400);
+      }
+      throw error;
+    }
+  }
+
+  async patchFlowReportTarget(
+    id: string,
+    input: { expected_report_to?: unknown; report_to?: unknown },
+  ): Promise<FlowView> {
+    if (isSystemRecipeId(id)) {
+      throw new PersonalConnectorError("not_found", "Flow not found", 404);
+    }
+    try {
+      if (input.expected_report_to === undefined || input.report_to === undefined) {
+        throw new PersonalConnectorError(
+          "invalid_config",
+          "expected_report_to and report_to are required",
+          400,
+        );
+      }
+      const expected = parseReportTarget(input.expected_report_to) ?? null;
+      const reportTo = parseReportTarget(input.report_to) ?? null;
+      const saved = await this.runtime.requireHost().get("authority").putRecipeReportTarget({
+        org_id: this.runtime.orgId(),
+        id,
+        expected_report_to: expected,
+        report_to: reportTo,
+        updated_at: new Date().toISOString(),
+      });
+      if (saved.outcome === "missing") {
+        throw new PersonalConnectorError("not_found", "Flow not found", 404);
+      }
+      if (saved.outcome === "conflict") {
+        throw new PersonalConnectorError(
+          "daily_address_conflict",
+          "原来的定时任务已被其他操作改过，没有改投",
+          409,
+        );
+      }
+      return flowViewFromRecipe(saved.recipe);
     } catch (error) {
       if (error instanceof FlowConfigError) {
         throw new PersonalConnectorError("invalid_config", error.message, 400);

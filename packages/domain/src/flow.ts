@@ -210,7 +210,7 @@ function reportTarget(value: ReportTarget | null | undefined): ReportTarget | nu
   return parseReportTarget(value);
 }
 
-function parseReportTarget(value: unknown): ReportTarget | null | undefined {
+export function parseReportTarget(value: unknown): ReportTarget | null | undefined {
   if (value === undefined) return undefined;
   if (value === null) return null;
   if (!isRecord(value)) throw new FlowConfigError("report_to must be an object");
