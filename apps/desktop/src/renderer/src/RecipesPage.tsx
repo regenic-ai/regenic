@@ -832,7 +832,7 @@ export function RecipesPage({
   };
 
   const stopRecipeRun = async (run: RecipeLastRun) => {
-    if (!run.work_item_id || run.work_item_version === undefined) {
+    if (!run.work_item_id || run.work_item_version === undefined || !run.run_id) {
       setError(t("recipes.stopNeedsRefresh"));
       return;
     }
@@ -842,8 +842,9 @@ export function RecipesPage({
       await dismissWorkItem(
         run.work_item_id,
         run.work_item_version,
-        `stop-${run.run_id ?? run.work_item_id}-${Date.now()}`,
+        `stop-${run.run_id}-${Date.now()}`,
         new Date().toISOString(),
+        run.run_id,
       );
       await reload();
     } catch (caught) {

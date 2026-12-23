@@ -201,6 +201,8 @@ export interface RecipePullScheduleAdvance {
 export interface RecipeWrite {
   recipe: Recipe;
   expected_recipe: Recipe | null;
+  /** Skip leftover open/failed items in the same write as a disable. */
+  clear_unstarted?: boolean;
 }
 
 export type RecipeWriteResult =

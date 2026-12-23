@@ -463,6 +463,13 @@ describe("work dismissal transitions", () => {
     assert.equal(result.run.external_run_id, undefined);
     assert.equal(result.run.agent_thread_id, undefined);
   });
+  it("refuses dismissal when the requested run is no longer current", () => {
+    const { input, facts } = dismissal();
+    assert.deepEqual(
+      prepareWorkDismissal({ ...input, expected_run_id: "run-old" }, facts),
+      { outcome: "conflict", reason: "stale_dismissal" },
+    );
+  });
   it("leaves an unbound pending start so a late spawn can still bind", () => {
     const { input, facts } = dismissal();
     facts.run = {
@@ -791,16 +798,15 @@ describe("work start checkpoint planning", () => {
     }
   });
 
-  it("fails an unbound uncertain start so the chat is not left waiting", () => {
+  it("does not fail an unbound uncertain start whose submission is unknown", () => {
     const { input, current } = checkpointFixture();
     current.run.start_state = "uncertain";
     current.run.status = "waiting_human";
     current.item.status = "waiting_human";
-    const result = prepareWorkRunStartCheckpoint({ ...input, kind: "failed", error: "Never bound" }, current);
-    assert.equal(result.outcome, "applied");
-    assert.equal(result.run.status, "failed");
-    assert.equal(result.run.start_state, undefined);
-    assert.equal(result.item.status, "failed");
+    assert.deepEqual(
+      prepareWorkRunStartCheckpoint({ ...input, kind: "failed", error: "Never bound" }, current),
+      { outcome: "conflict", reason: "start_closed" },
+    );
   });
 });
 

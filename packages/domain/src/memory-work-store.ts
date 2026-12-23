@@ -232,6 +232,9 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
         (current.hide_on_success === true) !== (saved.hide_on_success === true),
       );
     }
+    if (input.clear_unstarted) {
+      await this.clearUnstartedRecipeWork(saved.org_id, saved.id, saved.updated_at);
+    }
     return { outcome: "applied", recipe: cloneRecipe(saved) };
   }
 
@@ -773,6 +776,9 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
               previous.command.expected_version ?? previous.command.expected_item.version ?? 0,
             fold_visibility: previous.command.fold_visibility === true,
             issued_at: previous.command.issued_at,
+            ...(previous.command.expected_run_id
+              ? { expected_run_id: previous.command.expected_run_id }
+              : {}),
           },
           input,
         )

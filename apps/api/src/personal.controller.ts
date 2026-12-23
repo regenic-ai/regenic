@@ -770,10 +770,10 @@ export class PersonalController {
   @Post("work-items/:id/dismiss")
   dismissWorkItem(
     @Param("id") id: string,
-    @Body() body: { expected_version?: unknown; command_id?: unknown; issued_at?: unknown } | undefined,
+    @Body() body: { expected_version?: unknown; command_id?: unknown; issued_at?: unknown; run_id?: unknown } | undefined,
   ) {
     return this.guard(() => this.work.dismissWorkItem(
-      id, body?.expected_version, body?.command_id, body?.issued_at,
+      id, body?.expected_version, body?.command_id, body?.issued_at, body?.run_id,
     ));
   }
 

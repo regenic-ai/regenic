@@ -1163,6 +1163,7 @@ export class PersonalWorkDispatch {
       "work_abandoned", "Work start is no longer active", 409,
     );
     let handle;
+    const startGuard = { sessionCreated: false };
     try {
       const instruction = taskInstructionOf(frozenRecipe.executor_config);
       const injectUnattendedRules =
@@ -1209,8 +1210,17 @@ export class PersonalWorkDispatch {
               }
             : undefined,
         },
-        this.startContext(run, executor, this.channel.contextFor(executor)),
-      ));
+        this.startContext(run, executor, this.channel.contextFor(executor), startGuard),
+      ), async () => {
+        if (startGuard.sessionCreated) return false;
+        const saved = await authority.getWorkRun(item.org_id, run.id);
+        return Boolean(
+          saved
+          && saved.start_state === "pending"
+          && !saved.external_run_id
+          && !saved.agent_thread_id,
+        );
+      });
     } catch (error) {
       const saved = await authority.getWorkRun(item.org_id, run.id);
       const latestItem = await authority.getWorkItem(item.org_id, item.id);
@@ -1307,7 +1317,12 @@ export class PersonalWorkDispatch {
     return finishedStart;
   }
 
-  private startContext(run: WorkRun, executor: TaskExecutor, ctx: ExecutorContext): ExecutorContext {
+  private startContext(
+    run: WorkRun,
+    executor: TaskExecutor,
+    ctx: ExecutorContext,
+    startGuard?: { sessionCreated: boolean },
+  ): ExecutorContext {
     const authority = this.runtime.requireHost().get("authority");
     const current = async (): Promise<{ expected_run: WorkRun; expected_item: WorkItem }> => {
       const [saved, item] = await Promise.all([
@@ -1328,6 +1343,7 @@ export class PersonalWorkDispatch {
       spawnSysout: async (options) => {
         const expected = await current();
         const thread = await ctx.spawnSysout(options);
+        if (startGuard) startGuard.sessionCreated = true;
         const sysoutId = `${thread.source}:${thread.target}`;
         await this.checkpointStart({
           ...expected, kind: "bound",
@@ -1580,14 +1596,21 @@ export class PersonalWorkDispatch {
 const BLOB_START_ATTEMPTS = 4;
 const BLOB_START_WAIT_MS = 200;
 
-async function startExecutorWithBlobRetry<T>(start: () => Promise<T>): Promise<T> {
+async function startExecutorWithBlobRetry<T>(
+  start: () => Promise<T>,
+  canRetry: () => Promise<boolean>,
+): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt < BLOB_START_ATTEMPTS; attempt += 1) {
     try {
       return await start();
     } catch (error) {
       lastError = error;
-      if (!isBlobReservationConflict(error) || attempt + 1 >= BLOB_START_ATTEMPTS) {
+      if (
+        !isBlobReservationConflict(error)
+        || attempt + 1 >= BLOB_START_ATTEMPTS
+        || !(await canRetry())
+      ) {
         throw error;
       }
       await new Promise((resolve) => setTimeout(resolve, BLOB_START_WAIT_MS * (attempt + 1)));

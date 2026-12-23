@@ -233,24 +233,7 @@ export class PersonalWorkSupervise {
     recipe: Recipe | null,
     run: WorkRun,
   ): Promise<void> {
-    if (!run.external_run_id && !run.agent_thread_id) {
-      const host = this.runtime.requireHost();
-      const failed = await host.get("authority").checkpointWorkRunStart({
-        expected_item: item,
-        expected_run: run,
-        kind: "failed",
-        error: "Executor start never bound a session. Start a new attempt if the work should run.",
-        now: new Date().toISOString(),
-      });
-      if (failed.outcome === "conflict") {
-        throw new PersonalConnectorError(
-          "execution_start_conflict",
-          `Work start recovery rejected: ${failed.reason}. Refresh the work item.`,
-          409,
-        );
-      }
-      return;
-    }
+    if (!run.external_run_id && !run.agent_thread_id) return;
     const host = this.runtime.requireHost();
     const executor = host.get("executors").get(run.executor_type);
     if (!executor) return;

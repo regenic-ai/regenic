@@ -1832,7 +1832,7 @@ describe("durable executor start", () => {
     assert.equal(await f.ports.authority.getActiveWorkRun(ORG, f.item.id), null);
   });
 
-  it("fails an unbound uncertain start during supervision so the chat can run again", async (t) => {
+  it("keeps an unbound uncertain start unknown during supervision", async (t) => {
     const f = await fixture(t);
     f.hooks.spawn = async () => { throw new Error("Start response lost"); };
     await assert.rejects(
@@ -1842,10 +1842,11 @@ describe("durable executor start", () => {
     await f.supervise().refreshRuns();
     const item = await f.ports.authority.getWorkItem(ORG, f.item.id);
     const run = await f.ports.authority.getWorkRun(ORG, item.current_run_id);
-    assert.equal(item.status, "failed");
-    assert.equal(run.status, "failed");
-    assert.equal(run.start_state, undefined);
-    assert.equal(await f.ports.authority.getActiveWorkRun(ORG, f.item.id), null);
+    assert.equal(item.status, "waiting_human");
+    assert.equal(run.status, "waiting_human");
+    assert.equal(run.start_state, "uncertain");
+    assert.equal(run.external_run_id, undefined);
+    assert.equal((await f.ports.authority.getActiveWorkRun(ORG, f.item.id)).id, run.id);
   });
 
   it("retries a blob reservation conflict at start and fails cleanly after bounded retries", async (t) => {
@@ -1864,11 +1865,63 @@ describe("durable executor start", () => {
     assert.equal(await f.ports.authority.getActiveWorkRun(ORG, f.item.id), null);
   });
 
+  it("does not retry executor.start after a session was already created", async (t) => {
+    const f = await fixture(t);
+    f.hooks.stdin = async () => {
+      throw new BlobReservationConflictError("busy-hash");
+    };
+    await assert.rejects(
+      f.dispatch().startItem(f.item, f.recipe, "evidence", "manual"),
+      code("execution_start_uncertain"),
+    );
+    assert.equal(f.calls.spawn, 1);
+    const run = (await f.ports.authority.listWorkRuns(ORG, f.item.id))[0];
+    assert.equal(run.start_state, "uncertain");
+    assert.ok(run.external_run_id);
+  });
+
   it("clears leftover open work when a recipe is deleted", async (t) => {
     const f = await fixture(t);
     assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "open");
     assert.equal(await f.ports.authority.deleteRecipe(ORG, f.recipe.id), true);
     assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "skipped");
+  });
+
+  it("disables a recipe and clears leftover work in one write", async (t) => {
+    const f = await fixture(t);
+    const current = await f.ports.authority.getRecipe(ORG, f.recipe.id);
+    const saved = await f.ports.authority.putRecipeIfUnchanged({
+      recipe: { ...current, enabled: false, updated_at: new Date().toISOString() },
+      expected_recipe: current,
+      clear_unstarted: true,
+    });
+    assert.equal(saved.outcome, "applied");
+    assert.equal((await f.ports.authority.getRecipe(ORG, f.recipe.id)).enabled, false);
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "skipped");
+  });
+
+  it("does not stop a later run when recipe history names an earlier run", async (t) => {
+    const f = await fixture(t);
+    await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    const started = await f.ports.authority.getWorkItem(ORG, f.item.id);
+    const first = await f.ports.authority.getWorkRun(ORG, started.current_run_id);
+    const { item: done } = await observeRun(f.ports.authority, started, first, "completed", { summary: "First" });
+    assert.equal(await f.ports.authority.claimWorkRunStart({
+      expected_item: done, retry: "manual",
+      run: {
+        ...first, id: "run-later", status: "running", start_state: "pending",
+        external_run_id: undefined, agent_thread_id: undefined, version: 0, result: undefined,
+      },
+    }), true);
+    const current = await f.ports.authority.getWorkItem(ORG, f.item.id);
+    await assert.rejects(
+      f.service().dismissWorkItem(
+        current.id, current.version, `stop-${first.id}`, new Date().toISOString(), first.id,
+      ),
+      code("work_dismissal_conflict"),
+    );
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).current_run_id, "run-later");
+    assert.equal((await f.ports.authority.getWorkRun(ORG, "run-later")).status, "running");
   });
 
   it("starts the next trial on the current address and replays the same request", async (t) => {

@@ -1943,6 +1943,7 @@ export async function dismissWorkItem(
   expectedVersion: number,
   commandId: string,
   issuedAt: string,
+  runId?: string,
 ): Promise<void> {
   const response = await fetch(`${origin()}/v1/me/work-items/${id}/dismiss`, {
     method: "POST",
@@ -1951,6 +1952,7 @@ export async function dismissWorkItem(
       expected_version: expectedVersion,
       command_id: commandId,
       issued_at: issuedAt,
+      ...(runId ? { run_id: runId } : {}),
     }),
   });
   if (!response.ok) {

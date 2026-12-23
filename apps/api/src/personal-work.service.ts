@@ -2402,19 +2402,14 @@ export class PersonalWorkService implements OnModuleDestroy {
         max_concurrent: fields.max_concurrent ?? null,
         enabled: fields.enabled,
         report_to: fields.report_to,
-      }, id);
-      if (
-        id &&
-        existing?.enabled === true &&
-        saved.enabled === false &&
-        input.queue === "clear"
-      ) {
-        await this.runtime.requireHost().get("authority").clearUnstartedRecipeWork(
-          this.runtime.orgId(),
-          id,
-          new Date().toISOString(),
-        );
-      }
+      }, id, {
+        clear_unstarted: Boolean(
+          id &&
+          existing?.enabled === true &&
+          fields.enabled === false &&
+          input.queue === "clear",
+        ),
+      });
       return flowViewFromRecipe(saved);
     } catch (error) {
       if (error instanceof FlowConfigError) {
@@ -2424,7 +2419,11 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
   }
 
-  async putRecipe(input: RecipeInput, id?: string): Promise<Recipe> {
+  async putRecipe(
+    input: RecipeInput,
+    id?: string,
+    options?: { clear_unstarted?: boolean },
+  ): Promise<Recipe> {
     if (isSystemRecipeId(id)) {
       throw new PersonalConnectorError("not_found", "Recipe not found", 404);
     }
@@ -2495,6 +2494,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     const saved = await host.get("authority").putRecipeIfUnchanged({
       recipe,
       expected_recipe: existing,
+      ...(options?.clear_unstarted ? { clear_unstarted: true } : {}),
     });
     if (saved.outcome === "conflict") {
       throw new PersonalConnectorError(
@@ -3290,6 +3290,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     expectedVersion: unknown,
     commandId: unknown,
     issuedAt: unknown,
+    expectedRunId?: unknown,
   ): Promise<WorkRunView> {
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
@@ -3319,10 +3320,17 @@ export class PersonalWorkService implements OnModuleDestroy {
         400,
       );
     }
+    if (
+      expectedRunId !== undefined &&
+      (typeof expectedRunId !== "string" || expectedRunId.trim().length < 1 || expectedRunId !== expectedRunId.trim())
+    ) {
+      throw new PersonalConnectorError("invalid_command", "A valid run_id is required. Refresh the run history and try again.", 400);
+    }
     const now = new Date().toISOString();
     const dismissed = await host.get("authority").dismissWorkItem({
       expected_item: item,
       expected_version: expectedVersion,
+      ...(typeof expectedRunId === "string" ? { expected_run_id: expectedRunId } : {}),
       fold_visibility: false,
       now,
       command_id: commandId,

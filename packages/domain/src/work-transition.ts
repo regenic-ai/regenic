@@ -258,6 +258,8 @@ export interface WorkRunStartFailure {
 export interface WorkDismissal {
   expected_item: WorkItem;
   expected_version?: number;
+  /** When set, dismiss only if this run is still the work item's current attempt. */
+  expected_run_id?: string;
   now: string;
   fold_visibility?: boolean;
   command_id?: string;
@@ -725,12 +727,14 @@ export function sameWorkDismissalCommand(
 ): boolean {
   if (typeof saved !== "object" || saved === null) return false;
   const command = saved as Record<string, unknown>;
+  const savedRunId = typeof command.expected_run_id === "string" ? command.expected_run_id : undefined;
   return command.work_item_id === input.expected_item.id &&
     command.expected_version === (input.expected_version ?? input.expected_item.version ?? 0) &&
     command.fold_visibility === (input.fold_visibility === true) &&
     command.issued_at === input.issued_at &&
+    savedRunId === input.expected_run_id &&
     input.search_answer_timeout === undefined &&
-    Object.keys(command).length === 4;
+    (Object.keys(command).length === 4 || (Object.keys(command).length === 5 && savedRunId !== undefined));
 }
 
 export function prepareWorkDismissal(input: WorkDismissal, facts: {
@@ -762,6 +766,9 @@ export function prepareWorkDismissal(input: WorkDismissal, facts: {
   if (item.current_run_id && !run) return { outcome: "conflict", reason: "unknown_current_run" };
   if (run && (run.org_id !== item.org_id || run.work_item_id !== item.id || run.id !== item.current_run_id)) {
     throw new Error("Work dismissal run must belong to the current work item");
+  }
+  if (input.expected_run_id && item.current_run_id !== input.expected_run_id) {
+    return { outcome: "conflict", reason: "stale_dismissal" };
   }
   let searchAnswer: SearchAnswerRecord | undefined;
   if (input.search_answer_timeout) {
@@ -972,13 +979,9 @@ export function prepareWorkRunStartCheckpoint(
   if (!sameSnapshot(item, expectedItem) || !sameSnapshot(run, expectedRun)) {
     return { outcome: "conflict", reason: "stale_checkpoint" };
   }
-  const failUnboundUncertain = input.kind === "failed"
-    && run.start_state === "uncertain"
-    && !run.external_run_id
-    && !run.agent_thread_id;
   if (!run.start_state || isTerminalWorkRun(run)
     || (item.status !== "running" && item.status !== "waiting_human")
-    || (input.kind !== "submitted" && run.start_state !== "pending" && !failUnboundUncertain)
+    || (input.kind !== "submitted" && run.start_state !== "pending")
     || (input.kind === "failed" && (run.external_run_id || run.agent_thread_id))) {
     return { outcome: "conflict", reason: "start_closed" };
   }

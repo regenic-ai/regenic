@@ -193,6 +193,9 @@ export async function putRecipeIfUnchanged(
         recipeHidesOnSuccess(current) !== recipeHidesOnSuccess(input.recipe),
       );
     }
+    if (input.clear_unstarted) {
+      clearUnstartedRecipeWork(db, input.recipe.org_id, input.recipe.id, input.recipe.updated_at);
+    }
     return { outcome: "applied" as const, recipe: input.recipe };
   }).immediate();
 }
@@ -905,15 +908,15 @@ export async function listWorkRuns(db: Database.Database, orgId: string, workIte
 
 const LATEST_RECIPE_RUNS = `
   SELECT r.*, i.thread_id AS head_thread_id
-  FROM (
-    SELECT *, ROW_NUMBER() OVER (
-      PARTITION BY recipe_id ORDER BY updated_at DESC, id DESC
-    ) AS recipe_rank
-    FROM work_runs
-    WHERE org_id = ?
-  ) r
+  FROM recipes p
+  JOIN work_runs r ON r.org_id = p.org_id AND r.id = (
+    SELECT id FROM work_runs
+    WHERE org_id = p.org_id AND recipe_id = p.id
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 1
+  )
   LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
-  WHERE r.recipe_rank = 1
+  WHERE p.org_id = ?
 `;
 
 const RECIPE_RUNS = `
@@ -1334,6 +1337,7 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
               expected_version: input.expected_version ?? input.expected_item.version ?? 0,
               fold_visibility: input.fold_visibility === true,
               issued_at: input.issued_at,
+              ...(input.expected_run_id ? { expected_run_id: input.expected_run_id } : {}),
             },
             before_status: input.expected_item.status,
             after_status: savedWorkItem.status,
