@@ -11,6 +11,7 @@ import {
   formatWorkRunHistory,
   currentJobOnSession,
   isActiveWorkStatus,
+  isBlobReservationConflict,
   isPullDue,
   parseConversationThread,
   processSyncMetrics,
@@ -1197,11 +1198,12 @@ export class PersonalWorkDispatch {
       "work_abandoned", "Work start is no longer active", 409,
     );
     let handle;
+    const startGuard = { sessionCreated: false };
     try {
       const instruction = taskInstructionOf(frozenRecipe.executor_config);
       const injectUnattendedRules =
         run.reply_protocol === true;
-      handle = await executor.start(
+      handle = await startExecutorWithBlobRetry(() => executor.start(
         {
           run_id: run.id,
           mode: run.run_mode ?? (mode === "auxiliary" ? "interactive" : "unattended"),
@@ -1243,12 +1245,24 @@ export class PersonalWorkDispatch {
               }
             : undefined,
         },
-        this.startContext(run, executor, this.channel.contextFor(executor)),
-      );
+        this.startContext(run, executor, this.channel.contextFor(executor), startGuard),
+      ), async () => {
+        if (startGuard.sessionCreated) return false;
+        const saved = await authority.getWorkRun(item.org_id, run.id);
+        return Boolean(
+          saved
+          && saved.start_state === "pending"
+          && !saved.external_run_id
+          && !saved.agent_thread_id,
+        );
+      });
     } catch (error) {
       const saved = await authority.getWorkRun(item.org_id, run.id);
       const latestItem = await authority.getWorkItem(item.org_id, item.id);
-      const definite = definiteLocalStartFailure(error);
+      const definite = startGuard.sessionCreated
+        ? undefined
+        : definiteLocalStartFailure(error)
+          ?? preSubmitStartFailure(error, saved);
       if (
         definite &&
         saved?.start_state === "pending" &&
@@ -1340,7 +1354,12 @@ export class PersonalWorkDispatch {
     return finishedStart;
   }
 
-  private startContext(run: WorkRun, executor: TaskExecutor, ctx: ExecutorContext): ExecutorContext {
+  private startContext(
+    run: WorkRun,
+    executor: TaskExecutor,
+    ctx: ExecutorContext,
+    startGuard?: { sessionCreated: boolean },
+  ): ExecutorContext {
     const authority = this.runtime.requireHost().get("authority");
     const current = async (): Promise<{ expected_run: WorkRun; expected_item: WorkItem }> => {
       const [saved, item] = await Promise.all([
@@ -1361,6 +1380,7 @@ export class PersonalWorkDispatch {
       spawnSysout: async (options) => {
         const expected = await current();
         const thread = await ctx.spawnSysout(options);
+        if (startGuard) startGuard.sessionCreated = true;
         const sysoutId = `${thread.source}:${thread.target}`;
         await this.checkpointStart({
           ...expected, kind: "bound",
@@ -1608,6 +1628,52 @@ export class PersonalWorkDispatch {
       });
     }
   }
+}
+
+const BLOB_START_ATTEMPTS = 4;
+const BLOB_START_WAIT_MS = 200;
+
+async function startExecutorWithBlobRetry<T>(
+  start: () => Promise<T>,
+  canRetry: () => Promise<boolean>,
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < BLOB_START_ATTEMPTS; attempt += 1) {
+    try {
+      return await start();
+    } catch (error) {
+      lastError = error;
+      if (
+        !isBlobReservationConflict(error)
+        || attempt + 1 >= BLOB_START_ATTEMPTS
+        || !(await canRetry())
+      ) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, BLOB_START_WAIT_MS * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
+function preSubmitStartFailure(
+  error: unknown,
+  saved: WorkRun | null | undefined,
+): PersonalConnectorError | undefined {
+  if (!saved || saved.start_state !== "pending" || saved.external_run_id || saved.agent_thread_id) {
+    return undefined;
+  }
+  if (isBlobReservationConflict(error)) {
+    return new PersonalConnectorError(
+      "blob_reservation_conflict",
+      "Work context is busy. This start did not reach the executor.",
+      409,
+    );
+  }
+  if (error instanceof PersonalConnectorError && (error.code === "unauthorized" || error.code === "unavailable")) {
+    return error;
+  }
+  return undefined;
 }
 
 function definiteLocalStartFailure(

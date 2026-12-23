@@ -158,7 +158,7 @@ export function attentionForWork(
 ): AttentionClass {
   if (
     extraPrompts > 0 ||
-    work.output_state === "unresolved" ||
+    (work.output_state === "unresolved" && work.status !== "running") ||
     work.status === "waiting_human" ||
     work.needs_operator === true ||
     work.status === "failed" ||
@@ -169,6 +169,9 @@ export function attentionForWork(
   }
   if (work.status === "done" && work.has_result && work.can_write_back === false
     && work.auto_completed !== true) {
+    return "needs_ack";
+  }
+  if (work.output_state === "unresolved" && work.status === "running") {
     return "needs_ack";
   }
   if (work.status === "running") {

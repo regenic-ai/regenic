@@ -193,6 +193,9 @@ export async function putRecipeIfUnchanged(
         recipeHidesOnSuccess(current) !== recipeHidesOnSuccess(input.recipe),
       );
     }
+    if (input.clear_unstarted) {
+      clearUnstartedRecipeWork(db, input.recipe.org_id, input.recipe.id, input.recipe.updated_at);
+    }
     return { outcome: "applied" as const, recipe: input.recipe };
   }).immediate();
 }
@@ -358,11 +361,38 @@ function writeRecipe(db: Database.Database, recipe: Recipe, insertOnly = false):
 
 export async function deleteRecipe(db: Database.Database, orgId: string, id: string): Promise<boolean> {
     const result = db.transaction(() => {
+      clearUnstartedRecipeWork(db, orgId, id, new Date().toISOString());
       db.prepare(`DELETE FROM recipe_thread_stops WHERE org_id = ? AND recipe_id = ?`).run(orgId, id);
       return db.prepare(`DELETE FROM recipes WHERE org_id = ? AND id = ?`).run(orgId, id);
     })();
     return result.changes > 0;
   }
+
+export function clearUnstartedRecipeWork(
+  db: Database.Database,
+  orgId: string,
+  recipeId: string,
+  now: string,
+): number {
+  const rows = db.prepare(
+    `SELECT * FROM work_items WHERE org_id = ? AND recipe_id = ? AND status IN ('open', 'failed')`,
+  ).all(orgId, recipeId) as WorkItemRow[];
+  let cleared = 0;
+  for (const row of rows) {
+    const item = toWorkItem(row);
+    if (item.current_run_id) {
+      const run = db.prepare(`SELECT status FROM work_runs WHERE org_id = ? AND id = ?`)
+        .get(orgId, item.current_run_id) as { status: string } | undefined;
+      if (run && (run.status === "running" || run.status === "waiting_human")) continue;
+    }
+    const updated = db.prepare(
+      `UPDATE work_items SET status = 'skipped', version = ?, updated_at = ?
+       WHERE org_id = ? AND id = ? AND version = ?`,
+    ).run((item.version ?? 0) + 1, now, orgId, item.id, item.version ?? 0);
+    cleared += updated.changes;
+  }
+  return cleared;
+}
 
 export function listRecipeStops(db: Database.Database, orgId: string): {
   org_id: string;
@@ -1307,6 +1337,7 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
               expected_version: input.expected_version ?? input.expected_item.version ?? 0,
               fold_visibility: input.fold_visibility === true,
               issued_at: input.issued_at,
+              ...(input.expected_run_id ? { expected_run_id: input.expected_run_id } : {}),
             },
             before_status: input.expected_item.status,
             after_status: savedWorkItem.status,
@@ -1322,6 +1353,9 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
         .get(result.search_answer.outcome, input.now, orgId, result.search_answer.id) as SearchAnswerRow | undefined : undefined;
     if (result.search_answer && !savedAnswer) throw new Error("Terminal search answer disappeared inside its transaction");
     if (result.run) {
+      if (result.run.status === "cancelled") {
+        writeWorkRun(db, result.run);
+      }
       enqueueCancellationJob(db, {
         run: result.run,
         thread_id: savedWorkItem.thread_id,

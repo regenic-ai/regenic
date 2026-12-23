@@ -381,7 +381,7 @@ describe("connector live push", () => {
     let active = 0;
     let peak = 0;
     let release;
-    const gate = new Promise((resolve) => {
+    let gate = new Promise((resolve) => {
       release = resolve;
     });
     const streams = Array.from({ length: 4 }, (_, index) => ({
@@ -407,7 +407,18 @@ describe("connector live push", () => {
     });
     try {
       await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(active, 1);
+      assert.equal(peak, 1);
+      release();
+      const idleDeadline = Date.now() + 500;
+      while (active > 0 && Date.now() < idleDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
       assert.equal(active, 0);
+      const nextGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      gate = nextGate;
       pressure = "ok";
       const deadline = Date.now() + 500;
       while (active < 4 && Date.now() < deadline) {

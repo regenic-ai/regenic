@@ -207,6 +207,7 @@ const BACKGROUND_READS = new Set<string>([
   "listArtifactIndexes",
   "listEvents",
   "openContextLifecycleHeadPage",
+  "listLatestRecipeRuns",
 ]);
 
 /** Two short-query connections, plus one connection for scans. No borrowing. */
@@ -225,6 +226,13 @@ class AuthorityReadPool {
       ...this.interactive.map((client) => client.close()),
       this.background.close(),
     ]);
+  }
+
+  queueDepths(): { interactive: number; background: number } {
+    return {
+      interactive: this.interactive.reduce((sum, client) => sum + client.queueDepth(), 0),
+      background: this.background.queueDepth(),
+    };
   }
 
   private pick(method: string): SqliteWriteClient {
@@ -293,6 +301,10 @@ export class SqliteSplitAuthorityStore
 
   databasePath(): string {
     return this.path;
+  }
+
+  readQueueView(): { interactive: number; background: number } {
+    return this.reader.queueDepths();
   }
 
   get readonly(): boolean {
@@ -1091,6 +1103,10 @@ export class SqliteSplitAuthorityStore
 
   async deleteRecipe(orgId: string, id: string): Promise<boolean> {
     return this.writer.call("deleteRecipe", [orgId, id]);
+  }
+
+  async clearUnstartedRecipeWork(orgId: string, recipeId: string, now: string): Promise<number> {
+    return this.writer.call("clearUnstartedRecipeWork", [orgId, recipeId, now]);
   }
 
   async listWorkItems(
