@@ -177,18 +177,16 @@ function StatusMenu({
             </details>
           ) : null}
           <div className="status-pop-actions">
-            {status.alerts.length > 0 ? (
-              <button
-                type="button"
-                className="ghost"
-                onClick={() => {
-                  setOpen(false);
-                  onOpenConnections();
-                }}
-              >
-                {t("shell.status.openConnections")}
-              </button>
-            ) : null}
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                setOpen(false);
+                onOpenConnections();
+              }}
+            >
+              {t("shell.status.openConnections")}
+            </button>
             <button
               type="button"
               className="primary"

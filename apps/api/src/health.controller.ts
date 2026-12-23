@@ -47,6 +47,12 @@ export class HealthController {
 
     if (backend.driver === "sqlite") {
       const sqlite = ready ? "up" : "down";
+      const authority = this.runtime.getHost?.()?.get("authority") as
+        | { readQueueView?: () => { interactive: number; background: number } }
+        | undefined;
+      const readQueue = typeof authority?.readQueueView === "function"
+        ? authority.readQueueView()
+        : undefined;
       return {
         status: sqlite === "up" && pressure.interactive_ready ? "ok" : "degraded",
         service: "api",
@@ -55,6 +61,7 @@ export class HealthController {
         authority: "authority-sqlite",
         memory: processMemoryView(),
         runtime: pressure,
+        ...(readQueue ? { authority_read_queue: readQueue } : {}),
         domain: "@regenic/domain",
         ...connect,
       };

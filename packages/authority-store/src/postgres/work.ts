@@ -408,16 +408,55 @@ async function writeRecipe(db: PgSql, recipe: Recipe, client?: PoolClient, inser
   }
 
 export async function deleteRecipe(db: PgSql, orgId: string, id: string): Promise<boolean> {
-    await db.execute(
-      `DELETE FROM recipe_thread_stops WHERE org_id = $1 AND recipe_id = $2`,
-      [orgId, id],
-    );
-    const rowCount = await db.execute(
-      `DELETE FROM recipes WHERE org_id = $1 AND id = $2`,
-      [orgId, id],
-    );
-    return rowCount > 0;
+    return db.withTx(async (client) => {
+      await clearUnstartedRecipeWork(db, orgId, id, new Date().toISOString(), client);
+      await db.execute(
+        `DELETE FROM recipe_thread_stops WHERE org_id = $1 AND recipe_id = $2`,
+        [orgId, id],
+        client,
+      );
+      const rowCount = await db.execute(
+        `DELETE FROM recipes WHERE org_id = $1 AND id = $2`,
+        [orgId, id],
+        client,
+      );
+      return rowCount > 0;
+    });
   }
+
+export async function clearUnstartedRecipeWork(
+  db: PgSql,
+  orgId: string,
+  recipeId: string,
+  now: string,
+  client?: PoolClient,
+): Promise<number> {
+  const rows = await db.query<WorkItemRow>(
+    `SELECT * FROM work_items WHERE org_id = $1 AND recipe_id = $2 AND status IN ('open', 'failed')`,
+    [orgId, recipeId],
+    client,
+  );
+  let cleared = 0;
+  for (const row of rows) {
+    const item = toWorkItem(row);
+    if (item.current_run_id) {
+      const run = await db.queryOne<{ status: string }>(
+        `SELECT status FROM work_runs WHERE org_id = $1 AND id = $2`,
+        [orgId, item.current_run_id],
+        client,
+      );
+      if (run && (run.status === "running" || run.status === "waiting_human")) continue;
+    }
+    const updated = await db.execute(
+      `UPDATE work_items SET status = 'skipped', version = $1, updated_at = $2
+       WHERE org_id = $3 AND id = $4 AND version = $5`,
+      [(item.version ?? 0) + 1, now, orgId, item.id, item.version ?? 0],
+      client,
+    );
+    cleared += updated;
+  }
+  return cleared;
+}
 
 export async function listRecipeStops(db: PgSql, orgId: string): Promise<{
   org_id: string;
@@ -1058,15 +1097,15 @@ function toRecipeRunHead(row: WorkRunRow & { head_thread_id?: string | null }): 
 export async function listLatestRecipeRuns(db: PgSql, orgId: string): Promise<RecipeRunHead[]> {
   const rows = await db.query<WorkRunRow & { head_thread_id?: string | null }>(
     `SELECT r.*, i.thread_id AS head_thread_id
-     FROM recipes p
-     JOIN work_runs r ON r.org_id = p.org_id AND r.id = (
-       SELECT id FROM work_runs
-       WHERE org_id = p.org_id AND recipe_id = p.id
-       ORDER BY updated_at DESC, id DESC
-       LIMIT 1
-     )
+     FROM (
+       SELECT *, ROW_NUMBER() OVER (
+         PARTITION BY recipe_id ORDER BY updated_at DESC, id DESC
+       ) AS recipe_rank
+       FROM work_runs
+       WHERE org_id = $1
+     ) r
      LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
-     WHERE p.org_id = $1`,
+     WHERE r.recipe_rank = 1`,
     [orgId],
   );
   return rows.map(toRecipeRunHead);
@@ -1534,6 +1573,9 @@ export async function dismissWorkItem(db: PgSql, input: WorkDismissal): Promise<
     ) : null;
     if (result.search_answer && !savedAnswer) throw new Error("Terminal search answer disappeared inside its transaction");
     if (result.run) {
+      if (result.run.status === "cancelled") {
+        await putWorkRun(db, result.run, client, false);
+      }
       await enqueueCancellationJob(db, result.run, savedWorkItem.thread_id, input.now, client);
     }
     if (input.fold_visibility === true) {

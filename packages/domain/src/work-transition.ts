@@ -20,7 +20,7 @@ import {
 import type { WorkDeliveryPayload } from "./work-delivery";
 import { planWorkDeliveryCommand, enqueueWriteBack } from "./work-delivery";
 import { workOutboundReply } from "./executor";
-import { workStatusFromRun } from "./work-policy";
+import { cancelWorkRun, workStatusFromRun } from "./work-policy";
 import type { ConversationReadCursorPatch } from "./ingestion";
 
 export function assertWorkRunSnapshot(run: WorkRun, current?: WorkRun): void {
@@ -799,10 +799,15 @@ export function prepareWorkDismissal(input: WorkDismissal, facts: {
     }
     return result.delivery;
   });
+  const unboundSettled = run
+    && (run.status === "running" || run.status === "waiting_human")
+    && !run.external_run_id
+    && !run.agent_thread_id
+    && run.start_state !== "pending";
   return structuredClone({
     outcome: "applied",
     item: { ...item, status: "skipped", version: (item.version ?? 0) + 1, updated_at: input.now },
-    run,
+    run: unboundSettled && run ? cancelWorkRun(run, input.now) : run,
     deliveries,
     ...(searchAnswer ? { search_answer: searchAnswer } : {}),
   });
@@ -967,9 +972,13 @@ export function prepareWorkRunStartCheckpoint(
   if (!sameSnapshot(item, expectedItem) || !sameSnapshot(run, expectedRun)) {
     return { outcome: "conflict", reason: "stale_checkpoint" };
   }
+  const failUnboundUncertain = input.kind === "failed"
+    && run.start_state === "uncertain"
+    && !run.external_run_id
+    && !run.agent_thread_id;
   if (!run.start_state || isTerminalWorkRun(run)
     || (item.status !== "running" && item.status !== "waiting_human")
-    || (input.kind !== "submitted" && run.start_state !== "pending")
+    || (input.kind !== "submitted" && run.start_state !== "pending" && !failUnboundUncertain)
     || (input.kind === "failed" && (run.external_run_id || run.agent_thread_id))) {
     return { outcome: "conflict", reason: "start_closed" };
   }

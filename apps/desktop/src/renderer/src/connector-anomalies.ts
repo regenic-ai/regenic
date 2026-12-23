@@ -234,7 +234,7 @@ function pullAnomalies(
       continue;
     }
     const error = stream.last_error?.trim() ?? "";
-    if (!error || looksLikeSyncSoftMissMessage(error)) {
+    if (!error || looksLikeSyncSoftMissMessage(error) || looksLikeHelperOutdated(error)) {
       continue;
     }
     const matched = matchStreamInstallation(stream, activeInstallations);
@@ -269,7 +269,7 @@ function pullAnomalies(
   }
 
   const top = pull.last_error?.trim() ?? "";
-  if (!top || looksLikeSyncSoftMissMessage(top)) {
+  if (!top || looksLikeSyncSoftMissMessage(top) || looksLikeHelperOutdated(top)) {
     return anomalies;
   }
   const gone = sessionGoneId(top);
@@ -305,6 +305,10 @@ function pullAnomalies(
     note: pull.last_error_hint ?? pull.network?.hint ?? null,
   });
   return anomalies;
+}
+
+function looksLikeHelperOutdated(error: string): boolean {
+  return /helper_outdated|HTTP 404|Update DSH|api is not compatible|Update DWS/i.test(error);
 }
 
 function matchStreamInstallation(

@@ -201,15 +201,13 @@ async function runLivePush(
       await sleep(intervalMs, signal);
       continue;
     }
-    if (pressure === "critical") {
-      await sleep(intervalMs, signal);
-      continue;
-    }
     if (streams.length > 0) {
       const start = readOffset() % streams.length;
-      const limit = pressure === "elevated"
-        ? Math.max(1, Math.floor(batchSize / 2))
-        : batchSize;
+      const limit = pressure === "critical"
+        ? 1
+        : pressure === "elevated"
+          ? Math.max(1, Math.floor(batchSize / 2))
+          : batchSize;
       const selected: ConnectorStream[] = [];
       let scanned = 0;
       const now = Date.now();

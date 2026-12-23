@@ -583,7 +583,7 @@ export class PersonalController {
   @Post("flows/:id")
   updateFlow(
     @Param("id") id: string,
-    @Body() body: { name?: string; config?: unknown } | undefined,
+    @Body() body: { name?: string; config?: unknown; queue?: unknown } | undefined,
   ) {
     return this.guard(() => this.work.putFlow(body ?? {}, id));
   }

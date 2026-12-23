@@ -187,6 +187,8 @@ export interface WorkRunView {
 
 export interface RecipeLastRun {
   run_id: string;
+  work_item_id: string;
+  work_item_version?: number;
   status: WorkRunStatus;
   started_at: string;
   at: string;
@@ -1157,11 +1159,22 @@ export class PersonalWorkService implements OnModuleDestroy {
       heads.map((head) => head.run.id),
     );
     const deliveryByRun = deliveriesByRun(deliveries);
+    const items = await authority.listWorkItemsByThreads(
+      orgId,
+      [...new Set(heads.map((head) => head.thread_id).filter((id): id is string => Boolean(id)))],
+    );
+    const versionByItem = new Map(items.map((item) => [item.id, item.version ?? 0]));
+    for (const head of heads) {
+      if (versionByItem.has(head.run.work_item_id)) continue;
+      const item = await authority.getWorkItem(orgId, head.run.work_item_id);
+      if (item) versionByItem.set(item.id, item.version ?? 0);
+    }
     return {
       recent_runs: heads.map((head) => runObservation(
         head.run,
         head.thread_id,
         deliveryByRun.get(head.run.id),
+        versionByItem.get(head.run.work_item_id),
       )),
       stopped_thread_ids: stops
         .filter((stop) => stop.recipe_id === id)
@@ -2355,7 +2368,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   }
 
   async putFlow(
-    input: { name?: string; config?: unknown },
+    input: { name?: string; config?: unknown; queue?: unknown },
     id?: string,
   ): Promise<FlowView> {
     if (isSystemRecipeId(id)) {
@@ -2390,6 +2403,18 @@ export class PersonalWorkService implements OnModuleDestroy {
         enabled: fields.enabled,
         report_to: fields.report_to,
       }, id);
+      if (
+        id &&
+        existing?.enabled === true &&
+        saved.enabled === false &&
+        input.queue === "clear"
+      ) {
+        await this.runtime.requireHost().get("authority").clearUnstartedRecipeWork(
+          this.runtime.orgId(),
+          id,
+          new Date().toISOString(),
+        );
+      }
       return flowViewFromRecipe(saved);
     } catch (error) {
       if (error instanceof FlowConfigError) {
@@ -3532,11 +3557,14 @@ export function runObservation(
   run: WorkRun,
   threadId: string | undefined,
   delivery: WorkDelivery | undefined,
+  workItemVersion?: number,
 ): RecipeLastRun {
   const summary = run.result?.summary?.trim();
   const thread_id = threadId?.trim();
   return {
     run_id: run.id,
+    work_item_id: run.work_item_id,
+    ...(workItemVersion !== undefined ? { work_item_version: workItemVersion } : {}),
     status: run.status,
     started_at: run.created_at,
     at: run.updated_at,

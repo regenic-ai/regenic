@@ -257,6 +257,7 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     if (!recipe || recipe.org_id !== orgId) {
       return false;
     }
+    await this.clearUnstartedRecipeWork(orgId, id, new Date().toISOString());
     this.recipes.delete(id);
     for (const key of this.recipeStops.keys()) {
       if (key.startsWith(`${orgId}\0${id}\0`)) {
@@ -264,6 +265,24 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       }
     }
     return true;
+  }
+
+  async clearUnstartedRecipeWork(orgId: string, recipeId: string, now: string): Promise<number> {
+    let cleared = 0;
+    for (const item of this.items.values()) {
+      if (item.org_id !== orgId || item.recipe_id !== recipeId) continue;
+      if (item.status !== "open" && item.status !== "failed") continue;
+      const run = item.current_run_id ? this.runs.get(item.current_run_id) : undefined;
+      if (run && (run.status === "running" || run.status === "waiting_human")) continue;
+      this.items.set(item.id, {
+        ...item,
+        status: "skipped",
+        version: (item.version ?? 0) + 1,
+        updated_at: now,
+      });
+      cleared += 1;
+    }
+    return cleared;
   }
 
   async listRecipeStops(orgId: string) {
@@ -786,7 +805,10 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     for (const delivery of saved.deliveries) this.deliveries.set(delivery.id, delivery);
     if (saved.search_answer) this.searchAnswers.set(saved.search_answer.id, saved.search_answer);
     if (input.fold_visibility === true) this.onWorkDismissed(saved.item, input.now);
-    if (saved.run) this.enqueueCancellationJob(saved.run, input.now);
+    if (saved.run) {
+      this.runs.set(saved.run.id, structuredClone(saved.run));
+      this.enqueueCancellationJob(saved.run, input.now);
+    }
     if (commandKey !== undefined) {
       this.dismissalCommands.set(commandKey, {
         command: structuredClone(input),

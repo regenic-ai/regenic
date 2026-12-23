@@ -440,6 +440,8 @@ export interface RecipeTrigger {
 export interface RecipeLastRun {
   /** Optional for compatibility with older API responses. */
   run_id?: string;
+  work_item_id?: string;
+  work_item_version?: number;
   status: string;
   started_at?: string;
   at: string;

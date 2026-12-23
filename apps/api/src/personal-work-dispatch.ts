@@ -11,6 +11,7 @@ import {
   formatWorkRunHistory,
   currentJobOnSession,
   isActiveWorkStatus,
+  isBlobReservationConflict,
   isPullDue,
   parseConversationThread,
   processSyncMetrics,
@@ -1166,7 +1167,7 @@ export class PersonalWorkDispatch {
       const instruction = taskInstructionOf(frozenRecipe.executor_config);
       const injectUnattendedRules =
         run.reply_protocol === true;
-      handle = await executor.start(
+      handle = await startExecutorWithBlobRetry(() => executor.start(
         {
           run_id: run.id,
           mode: run.run_mode ?? (mode === "auxiliary" ? "interactive" : "unattended"),
@@ -1209,11 +1210,12 @@ export class PersonalWorkDispatch {
             : undefined,
         },
         this.startContext(run, executor, this.channel.contextFor(executor)),
-      );
+      ));
     } catch (error) {
       const saved = await authority.getWorkRun(item.org_id, run.id);
       const latestItem = await authority.getWorkItem(item.org_id, item.id);
-      const definite = definiteLocalStartFailure(error);
+      const definite = definiteLocalStartFailure(error)
+        ?? preSubmitStartFailure(error, saved);
       if (
         definite &&
         saved?.start_state === "pending" &&
@@ -1573,6 +1575,45 @@ export class PersonalWorkDispatch {
       });
     }
   }
+}
+
+const BLOB_START_ATTEMPTS = 4;
+const BLOB_START_WAIT_MS = 200;
+
+async function startExecutorWithBlobRetry<T>(start: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < BLOB_START_ATTEMPTS; attempt += 1) {
+    try {
+      return await start();
+    } catch (error) {
+      lastError = error;
+      if (!isBlobReservationConflict(error) || attempt + 1 >= BLOB_START_ATTEMPTS) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, BLOB_START_WAIT_MS * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
+function preSubmitStartFailure(
+  error: unknown,
+  saved: WorkRun | null | undefined,
+): PersonalConnectorError | undefined {
+  if (!saved || saved.start_state !== "pending" || saved.external_run_id || saved.agent_thread_id) {
+    return undefined;
+  }
+  if (isBlobReservationConflict(error)) {
+    return new PersonalConnectorError(
+      "blob_reservation_conflict",
+      "Work context is busy. This start did not reach the executor.",
+      409,
+    );
+  }
+  if (error instanceof PersonalConnectorError && (error.code === "unauthorized" || error.code === "unavailable")) {
+    return error;
+  }
+  return undefined;
 }
 
 function definiteLocalStartFailure(

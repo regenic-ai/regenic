@@ -10,7 +10,7 @@ const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
 const { PostgresAuthorityStore } = require("@regenic/authority-store/postgres");
 const { Client } = require("pg");
 const {
-  ChannelDriverError, MemoryExecutorRegistry, WORK_UNATTENDED_RULES, createSessionTaskExecutor, createHttpTaskExecutor, enqueueWriteBack,
+  BlobReservationConflictError, ChannelDriverError, MemoryExecutorRegistry, WORK_UNATTENDED_RULES, createSessionTaskExecutor, createHttpTaskExecutor, enqueueWriteBack,
 } = require("@regenic/domain");
 const { dshTaskExecutor } = require("@regenicapi/dsh-connector");
 const { PersonalWorkDispatch } = require("../dist/personal-work-dispatch");
@@ -1813,6 +1813,62 @@ describe("durable executor start", () => {
     assert.equal(cancelCalls, 0);
     assert.deepEqual(await f.ports.authority.listCancellationJobs(ORG), []);
     assert.equal((await f.ports.authority.getWorkRun(ORG, run.id)).version, 0);
+  });
+
+  it("cancels an unbound uncertain start on dismiss and frees the chat", async (t) => {
+    const f = await fixture(t);
+    f.hooks.spawn = async () => { throw new Error("Start response lost"); };
+    await assert.rejects(
+      f.dispatch().startItem(f.item, f.recipe, "evidence", "manual"),
+      code("execution_start_uncertain"),
+    );
+    const item = await f.ports.authority.getWorkItem(ORG, f.item.id);
+    const run = await f.ports.authority.getWorkRun(ORG, item.current_run_id);
+    assert.equal(run.start_state, "uncertain");
+    assert.equal(run.external_run_id, undefined);
+    const result = await submitDismissal(f.service(), item.id, item.version);
+    assert.equal(result.work_item.status, "skipped");
+    assert.equal(result.run.status, "cancelled");
+    assert.equal(await f.ports.authority.getActiveWorkRun(ORG, f.item.id), null);
+  });
+
+  it("fails an unbound uncertain start during supervision so the chat can run again", async (t) => {
+    const f = await fixture(t);
+    f.hooks.spawn = async () => { throw new Error("Start response lost"); };
+    await assert.rejects(
+      f.dispatch().startItem(f.item, f.recipe, "evidence", "manual"),
+      code("execution_start_uncertain"),
+    );
+    await f.supervise().refreshRuns();
+    const item = await f.ports.authority.getWorkItem(ORG, f.item.id);
+    const run = await f.ports.authority.getWorkRun(ORG, item.current_run_id);
+    assert.equal(item.status, "failed");
+    assert.equal(run.status, "failed");
+    assert.equal(run.start_state, undefined);
+    assert.equal(await f.ports.authority.getActiveWorkRun(ORG, f.item.id), null);
+  });
+
+  it("retries a blob reservation conflict at start and fails cleanly after bounded retries", async (t) => {
+    const f = await fixture(t);
+    f.hooks.spawn = async () => {
+      throw new BlobReservationConflictError("busy-hash");
+    };
+    await assert.rejects(
+      f.dispatch().startItem(f.item, f.recipe, "evidence", "manual"),
+      code("blob_reservation_conflict"),
+    );
+    assert.equal(f.calls.spawn, 4);
+    const run = (await f.ports.authority.listWorkRuns(ORG, f.item.id))[0];
+    assert.equal(run.status, "failed");
+    assert.equal(run.start_state, undefined);
+    assert.equal(await f.ports.authority.getActiveWorkRun(ORG, f.item.id), null);
+  });
+
+  it("clears leftover open work when a recipe is deleted", async (t) => {
+    const f = await fixture(t);
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "open");
+    assert.equal(await f.ports.authority.deleteRecipe(ORG, f.recipe.id), true);
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "skipped");
   });
 
   it("starts the next trial on the current address and replays the same request", async (t) => {

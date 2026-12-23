@@ -490,6 +490,8 @@ export interface WorkStore {
   putRecipeIfUnchanged(input: RecipeWrite): Promise<RecipeWriteResult>;
   advanceRecipePullSchedule(input: RecipePullScheduleAdvance): Promise<boolean>;
   deleteRecipe(orgId: string, id: string): Promise<boolean>;
+  /** Skip open/failed items that have not started. In-flight runs stay. */
+  clearUnstartedRecipeWork(orgId: string, recipeId: string, now: string): Promise<number>;
   /** Conversations a scheduled rule was told to stop following. */
   listRecipeStops(orgId: string): Promise<RecipeThreadStop[]>;
   stopRecipeThread(input: {
