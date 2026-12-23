@@ -12,6 +12,10 @@ const { defaultSyncSettings } = require("../dist/personal-sync-settings");
 const {
   executeClaimedDueWork, enqueueDueWorkFromCatalog, runDueWorkPlane, runCatalogTick,
 } = require("../dist/personal-connector-due-work");
+const {
+  refreshReadinessPauses,
+} = require("../dist/personal-connector-readiness");
+const { READINESS_GAP_PARK_MS } = require("@regenic/domain");
 
 function createService() {
   return new PersonalConnectorService(
@@ -458,7 +462,7 @@ describe("owned connector coordination state", () => {
     for (const name of [
       "quota", "streamCatchingUp", "streamMeta", "streamPulling", "streamPullingHistory",
       "hydrateCooldown", "liveKickCooldown", "creatingByClient", "catalogSizeByInstall",
-      "dueWorkLimiters",
+      "readinessPaused", "dueWorkLimiters",
     ]) {
       assert.notEqual(left[name], right[name], name);
     }
@@ -585,5 +589,82 @@ describe("owned connector coordination state", () => {
     await assert.rejects(state.requireInstallation({
       findInstallation: async () => ({ ...installation, org_id: "org-two" }),
     }, "install"), (error) => error.code === "not_found");
+  });
+
+  it("parks helper_outdated sync until a catalog probe finds a compatible helper", async () => {
+    const state = createService().connectorState();
+    state.kernelRuntime.pressureView = () => ({ level: "ok" });
+    const installation = {
+      id: "installation",
+      org_id: "org-one",
+      connector_type: "dsh-session",
+      status: "enabled",
+      config: { transport: "web", base_url: "http://127.0.0.1:3080" },
+    };
+    const settled = [];
+    const woken = [];
+    let probes = 0;
+    let discovers = 0;
+    const store = {
+      async listInstallations() { return [installation]; },
+      async findInstallation() { return installation; },
+      async getSyncCatalogHead() { return { member_count: 1, has_cursor: true, complete: true, generation: 1 }; },
+      async settleSyncWork(input) { settled.push(input); },
+      async listUnassignedSyncWorkIdentities() {
+        return [{ stream_key: "__catalog__", lane: "catalog", generation: 1 }];
+      },
+      async wakeUnassignedSyncWork(input) { woken.push(input); return 1; },
+    };
+    state.runtime.requireHost = () => ({ get: () => store });
+    state.requireInstallation = async () => installation;
+    state.drivers.get = () => ({
+      source: "dsh",
+      capabilities: () => ({ sync: true, reply: false, create: false }),
+      async bindSyncSource() {
+        discovers += 1;
+        throw Object.assign(new Error("Update DSH"), { code: "helper_outdated" });
+      },
+      async probeCatalog() {
+        probes += 1;
+        return {
+          services: probes === 1
+            ? { "dsh-web": { ready: false, phase: "outdated" } }
+            : { "dsh-web": { ready: true, phase: "ready" } },
+        };
+      },
+    });
+    state.drivers.runInstallation = async (_installation, work) => work();
+
+    const first = await executeClaimedDueWork(state, store, [{
+      id: "catalog",
+      installation_id: installation.id,
+      stream_key: "__catalog__",
+      lane: "catalog",
+      attempts: 1,
+    }], { plane: "steady", allowHistory: false });
+    assert.equal(first.retry_count, 1);
+    assert.equal(discovers, 1);
+    assert.equal(state.readinessPaused.has(installation.id), true);
+    assert.equal(settled[0].error_code, "helper_outdated");
+    const parkedMs = Date.parse(settled[0].next_due_at) - Date.parse(settled[0].now);
+    assert.ok(parkedMs >= READINESS_GAP_PARK_MS - 5_000);
+
+    const second = await executeClaimedDueWork(state, store, [{
+      id: "catalog-again",
+      installation_id: installation.id,
+      stream_key: "__catalog__",
+      lane: "catalog",
+      attempts: 2,
+    }], { plane: "steady", allowHistory: false });
+    assert.equal(second.retry_count, 1);
+    assert.equal(discovers, 1);
+
+    state.readinessPaused.set(installation.id, { probedAt: 0 });
+    await refreshReadinessPauses(state, store, Date.now());
+    assert.equal(state.readinessPaused.has(installation.id), true);
+    state.readinessPaused.set(installation.id, { probedAt: 0 });
+    await refreshReadinessPauses(state, store, Date.now());
+    assert.equal(state.readinessPaused.has(installation.id), false);
+    assert.equal(woken.length, 1);
   });
 });

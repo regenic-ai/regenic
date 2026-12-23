@@ -71,6 +71,8 @@ export interface ConnectorState {
   };
   readonly creatingByClient: Map<string, Promise<CreatedConversationView>>;
   readonly catalogSizeByInstall: Map<string, number>;
+  /** Installations whose helper is older than this kernel. Sync stays parked until a catalog probe recovers. */
+  readonly readinessPaused: Map<string, { probedAt: number }>;
   /** Round-robin cursor for the periodic push reconcile tick. */
   pushReconcileCursor: number;
   /** Installations whose reconcilePush is already running. */
@@ -153,6 +155,7 @@ export function createConnectorState(input: ConnectorDependencies): ConnectorSta
     },
     creatingByClient: new Map(),
     catalogSizeByInstall: new Map(),
+    readinessPaused: new Map(),
     pushReconcileCursor: 0,
     pushReconcileInflight: new Set(),
     pushReconcileNotes: new Map(),
@@ -172,7 +175,7 @@ export type ConnectorPushState = Pick<ConnectorState,
   "runtime" | "drivers" | "inbox" | "kernelRuntime" | "maintenanceHold" | "ownsLiveRuntime" | "quota" | "pushGate" | "pushReconcileInflight" | "pushReconcileNotes" | "requireInstallation">;
 export type ConnectorDueWorkState = Pick<ConnectorState,
   "runtime" | "drivers" | "inbox" | "kernelRuntime" | "quota" | "pushGate" | "pushReconcileInflight" | "pushReconcileNotes" | "syncSettings" | "refreshSyncSettings" | "maintenanceHold" | "ownsLiveRuntime" |
-  "catalogSizeByInstall" | "dueWorkLimiters" | "dueWorkOwner" | "exclusiveStream" |
+  "catalogSizeByInstall" | "readinessPaused" | "dueWorkLimiters" | "dueWorkOwner" | "exclusiveStream" |
   "publishStreams" | "rememberStreamMeta" | "rememberStreamPace" | "requireInstallation" |
   "streamIsReleased" | "reinforceReleasedStreams" |
   "streamCatchingUp" | "streamPulling" | "streamPullingHistory" | "streamPullingMedia">;

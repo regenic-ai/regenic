@@ -721,6 +721,8 @@ export interface ChannelDriver
    */
   probeCatalog?(input: {
     env: NodeJS.ProcessEnv;
+    /** Saved installations for this connector, so probes can use configured targets. */
+    installations?: readonly ConnectorInstallation[];
   }): Promise<ConnectorCatalogProbe>;
   /**
    * Form dropdowns. The kernel calls this when the user opens install/edit,

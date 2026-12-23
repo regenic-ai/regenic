@@ -378,6 +378,7 @@ export class ChannelDriverRegistry {
 
   async probeCatalog(
     env: NodeJS.ProcessEnv = process.env,
+    installations: readonly ConnectorInstallation[] = [],
   ): Promise<{
     services: Record<string, ConnectorCatalogServiceState>;
     field_options: Record<
@@ -397,7 +398,13 @@ export class ChannelDriverRegistry {
         }
         try {
           const probe = await withDeadline(
-            driver.probeCatalog({ env }),
+            driver.probeCatalog({
+              env,
+              installations: installations.filter(
+                (installation) =>
+                  installation.connector_type === driver.connector_type,
+              ),
+            }),
             DEFAULT_CATALOG_PROBE_TIMEOUT_MS,
             `probeCatalog ${driver.connector_type}`,
           );
