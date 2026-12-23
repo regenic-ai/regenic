@@ -113,7 +113,9 @@ import {
   evidenceScanAfter,
   matchScopedRun,
   nextEvidenceCursor,
+  effectivePromptRequestIdOf,
   promptRequestIdOf,
+  withEffectivePromptRequestId,
   withPromptRequestId,
   sealedEmptySourceItem,
   sealedEvidenceLink,
@@ -307,6 +309,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   private evidenceSince: { at: string; id: string } | undefined;
   /** Per sealed run: the last event page already scanned, and whether it ended. */
   private evidenceScan = new Map<string, { afterId?: string; done: boolean }>();
+  private readonly steerChains = new Map<string, Promise<unknown>>();
   private readonly channel: PersonalWorkChannel;
   private readonly dispatch: PersonalWorkDispatch;
   private readonly supervise: PersonalWorkSupervise;
@@ -2080,67 +2083,78 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
-    let handle: ExecutorRunHandle;
-    let bound: { item: WorkItem; run: WorkRun; requestId?: string; previousRequestId?: string } = {
-      item: loaded.item,
-      run: loaded.run,
-    };
-    try {
-      bound = await this.bindSteerPromptRequest(loaded.run, executor);
-      const ctx = this.channel.contextFor(executor);
-      handle = await executor.resume(
-        {
-          run: bound.run,
-          work_item: bound.item,
-          recipe: loaded.recipe,
-          input: input.text,
-        },
-        bound.requestId
-          ? {
-              ...ctx,
-              writeStdin: async (thread, text) => {
-                await ctx.writeStdin(thread, text, { idempotency_key: bound.requestId });
-              },
-            }
-          : ctx,
-      );
-    } catch (error) {
-      const rejected = inputWasRejected(error);
-      if (rejected) {
-        await this.restoreSteerPromptRequest(bound);
+    return this.exclusiveSteer(loaded.run.id, async () => {
+      let handle: ExecutorRunHandle;
+      let bound: { item: WorkItem; run: WorkRun; requestId?: string } = {
+        item: loaded.item,
+        run: loaded.run,
+      };
+      try {
+        bound = await this.bindSteerPromptRequest(loaded.run, executor);
+        const ctx = this.channel.contextFor(executor);
+        handle = await executor.resume(
+          {
+            run: bound.run,
+            work_item: bound.item,
+            recipe: loaded.recipe,
+            input: input.text,
+          },
+          bound.requestId
+            ? {
+                ...ctx,
+                writeStdin: async (thread, text) => {
+                  await ctx.writeStdin(thread, text, { idempotency_key: bound.requestId });
+                },
+              }
+            : ctx,
+        );
+      } catch (error) {
+        const rejected = inputWasRejected(error);
+        if (rejected) {
+          await this.restoreSteerPromptRequest(bound);
+        }
+        const settled = await authority.settleRunInput({
+          org_id: loaded.run.org_id,
+          run_id: loaded.run.id,
+          client_request_id: input.clientRequestId,
+          status: rejected ? "rejected" : "uncertain",
+          detail: error instanceof Error ? error.message.slice(0, 300) : undefined,
+          now: new Date().toISOString(),
+        });
+        return runInputView(settled ?? { ...claimed.request, status: rejected ? "rejected" : "uncertain" });
       }
-      const settled = await authority.settleRunInput({
+      await this.acceptSteerPromptRequest(bound);
+      const delivered = await authority.settleRunInput({
         org_id: loaded.run.org_id,
         run_id: loaded.run.id,
         client_request_id: input.clientRequestId,
-        status: rejected ? "rejected" : "uncertain",
-        detail: error instanceof Error ? error.message.slice(0, 300) : undefined,
+        status: "delivered",
         now: new Date().toISOString(),
       });
-      return runInputView(settled ?? { ...claimed.request, status: rejected ? "rejected" : "uncertain" });
-    }
-    const delivered = await authority.settleRunInput({
-      org_id: loaded.run.org_id,
-      run_id: loaded.run.id,
-      client_request_id: input.clientRequestId,
-      status: "delivered",
-      now: new Date().toISOString(),
+      try {
+        const current = await authority.getWorkRun(loaded.run.org_id, loaded.run.id);
+        await this.supervise.applyHandle(bound.item, loaded.recipe, current ?? bound.run, handle);
+      } catch (error) {
+        console.error("run input observation failed", {
+          run_id: loaded.run.id,
+          client_request_id: input.clientRequestId,
+        }, error);
+      }
+      const stored = delivered ?? await authority.getRunInput(
+        loaded.run.org_id,
+        loaded.run.id,
+        input.clientRequestId,
+      );
+      if (stored?.status === "delivered") return runInputView(stored);
+      return runInputView(stored ?? { ...claimed.request, status: "uncertain" });
     });
-    try {
-      await this.supervise.applyHandle(bound.item, loaded.recipe, bound.run, handle);
-    } catch (error) {
-      console.error("run input observation failed", {
-        run_id: loaded.run.id,
-        client_request_id: input.clientRequestId,
-      }, error);
-    }
-    const stored = delivered ?? await authority.getRunInput(
-      loaded.run.org_id,
-      loaded.run.id,
-      input.clientRequestId,
-    );
-    if (stored?.status === "delivered") return runInputView(stored);
-    return runInputView(stored ?? { ...claimed.request, status: "uncertain" });
+  }
+
+  private exclusiveSteer<T>(runId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.steerChains.get(runId) ?? Promise.resolve();
+    const run = previous.then(work, work);
+    this.steerChains.set(runId, run.then(() => undefined, () => undefined));
+    return run;
   }
 
   async getRunInput(id: string, clientRequestId: string): Promise<RunInputView> {
@@ -2193,7 +2207,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   private async bindSteerPromptRequest(
     run: WorkRun,
     executor: TaskExecutor,
-  ): Promise<{ item: WorkItem; run: WorkRun; requestId?: string; previousRequestId?: string }> {
+  ): Promise<{ item: WorkItem; run: WorkRun; requestId?: string }> {
     const authority = this.runtime.requireHost().get("authority");
     const item = await authority.getWorkItem(run.org_id, run.work_item_id);
     const current = await authority.getWorkRun(run.org_id, run.id);
@@ -2209,12 +2223,13 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
-    const previousRequestId = promptRequestIdOf(current.checkpoint);
+    const effective = effectivePromptRequestIdOf(current.checkpoint);
     const requestId = randomUUID();
+    const pending = withPromptRequestId(current.checkpoint, requestId) ?? { prompt_request_id: requestId };
     const checkpointed = await authority.checkpointWorkRunPrompt({
       expected_item: item,
       expected_run: current,
-      checkpoint: withPromptRequestId(current.checkpoint, requestId) ?? { prompt_request_id: requestId },
+      checkpoint: effective ? withEffectivePromptRequestId(pending, effective) ?? pending : pending,
       now: new Date().toISOString(),
     });
     if (checkpointed.outcome !== "applied") {
@@ -2228,20 +2243,42 @@ export class PersonalWorkService implements OnModuleDestroy {
       item: checkpointed.item,
       run: checkpointed.run,
       requestId,
-      previousRequestId,
     };
   }
 
   /**
-   * An explicit steer reject never took effect. Put the previous Core-owned
-   * request back only while this bind is still the stored identity.
+   * An explicit steer reject never took effect. Restore the last accepted
+   * request only while this bind is still the stored pending identity.
    */
   private async restoreSteerPromptRequest(bound: {
     run: WorkRun;
     requestId?: string;
-    previousRequestId?: string;
   }): Promise<void> {
-    if (!bound.requestId || !bound.previousRequestId) return;
+    if (!bound.requestId) return;
+    const authority = this.runtime.requireHost().get("authority");
+    const item = await authority.getWorkItem(bound.run.org_id, bound.run.work_item_id);
+    const current = await authority.getWorkRun(bound.run.org_id, bound.run.id);
+    if (!item || !current) return;
+    if (promptRequestIdOf(current.checkpoint) !== bound.requestId) return;
+    const effective = effectivePromptRequestIdOf(current.checkpoint);
+    if (!effective || effective === bound.requestId) return;
+    await authority.checkpointWorkRunPrompt({
+      expected_item: item,
+      expected_run: current,
+      checkpoint: withEffectivePromptRequestId(
+        withPromptRequestId(current.checkpoint, effective) ?? { prompt_request_id: effective },
+        effective,
+      ) ?? { prompt_request_id: effective, effective_prompt_request_id: effective },
+      now: new Date().toISOString(),
+    });
+  }
+
+  /** A delivered steer becomes the last accepted request for later rejects. */
+  private async acceptSteerPromptRequest(bound: {
+    run: WorkRun;
+    requestId?: string;
+  }): Promise<void> {
+    if (!bound.requestId) return;
     const authority = this.runtime.requireHost().get("authority");
     const item = await authority.getWorkItem(bound.run.org_id, bound.run.work_item_id);
     const current = await authority.getWorkRun(bound.run.org_id, bound.run.id);
@@ -2250,8 +2287,8 @@ export class PersonalWorkService implements OnModuleDestroy {
     await authority.checkpointWorkRunPrompt({
       expected_item: item,
       expected_run: current,
-      checkpoint: withPromptRequestId(current.checkpoint, bound.previousRequestId)
-        ?? { prompt_request_id: bound.previousRequestId },
+      checkpoint: withEffectivePromptRequestId(current.checkpoint, bound.requestId)
+        ?? { prompt_request_id: bound.requestId, effective_prompt_request_id: bound.requestId },
       now: new Date().toISOString(),
     });
   }

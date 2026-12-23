@@ -2932,6 +2932,64 @@ describe("durable executor start", () => {
     assert.equal(stored.checkpoint.prompt_request_id, firstRequest);
   });
 
+  it("keeps the last accepted request after concurrent rejected steers", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    const declared = executor.capabilities.bind(executor);
+    f.setExecutor({
+      ...executor,
+      capabilities() {
+        return { ...declared(), output_proven: false };
+      },
+      async status(run) {
+        return {
+          external_run_id: run.external_run_id,
+          agent_thread_id: run.agent_thread_id,
+          status: "running",
+        };
+      },
+      async resume(input, ctx) {
+        if (input.input) {
+          await ctx.writeStdin({ source: "dsh", target: "session-1" }, input.input);
+        }
+        return this.status(input.run);
+      },
+    });
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    const firstRequest = started.checkpoint.prompt_request_id;
+    let release;
+    const blocked = new Promise((resolve) => {
+      release = resolve;
+    });
+    let entered = 0;
+    f.hooks.stdin = async () => {
+      entered += 1;
+      if (entered === 1) await blocked;
+      throw new Error("DSH rejected the input");
+    };
+    const service = f.service();
+    service.channel = f.channel;
+    service.supervise = f.supervise();
+    const first = service.steerRun(started.id, {
+      text: "先追加",
+      client_request_id: "steer-b",
+    });
+    for (let attempt = 0; attempt < 50 && entered === 0; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const second = service.steerRun(started.id, {
+      text: "再追加",
+      client_request_id: "steer-c",
+    });
+    release();
+    assert.equal((await first).status, "rejected");
+    assert.equal((await second).status, "rejected");
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, started.id);
+    assert.equal(stored.status, "running");
+    assert.equal(stored.checkpoint.prompt_request_id, firstRequest);
+  });
+
   it("applies an immediate proven steer result against the bound run", async (t) => {
     const f = await fixture(t);
     const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
