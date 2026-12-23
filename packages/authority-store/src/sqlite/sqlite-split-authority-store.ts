@@ -207,7 +207,7 @@ const BACKGROUND_READS = new Set<string>([
   "listArtifactIndexes",
   "listEvents",
   "openContextLifecycleHeadPage",
-  "listLatestRecipeRuns",
+  "listWorkItems",
 ]);
 
 /** Two short-query connections, plus one connection for scans. No borrowing. */
@@ -218,7 +218,7 @@ class AuthorityReadPool {
   ) {}
 
   call<T>(method: string, args: unknown[] = []): Promise<T> {
-    return this.pick(method).call(method, args);
+    return this.pick(method, args).call(method, args);
   }
 
   async close(): Promise<void> {
@@ -235,8 +235,10 @@ class AuthorityReadPool {
     };
   }
 
-  private pick(method: string): SqliteWriteClient {
-    if (BACKGROUND_READS.has(method)) {
+  private pick(method: string, args: unknown[]): SqliteWriteClient {
+    // A single item's indexed history and the indexed recipe heads are interactive.
+    // Keep org-wide scans off both readers serving the automation page.
+    if (BACKGROUND_READS.has(method) || (method === "listWorkRuns" && !args[1])) {
       return this.background;
     }
     return this.interactive.reduce((best, client) =>

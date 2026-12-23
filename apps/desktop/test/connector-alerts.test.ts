@@ -459,3 +459,26 @@ describe("connector alerts", () => {
     );
   });
 });
+
+it("keeps dismissed faults in status and distinguishes changed reasons and installations", async () => {
+  const { bannerFingerprint } = await import("../src/renderer/src/connector-alerts.ts");
+  const alerts = bannerAlerts(connectorAnomalies(engine({ installations: [
+    installation({ status: "needs_attention", detail: "missing credentials" }),
+    installation({ id: "second", status: "needs_attention", detail: "missing credentials" }),
+  ] })));
+  const hidden = bannerFingerprint(alerts[0]!);
+  assert.equal(alerts.filter((row) => bannerFingerprint(row) !== hidden).length, 1);
+  assert.equal(alerts.length, 2);
+  assert.notEqual(hidden, bannerFingerprint({ ...alerts[0]!, hint: "expired" }));
+});
+
+it("preserves unrelated HTTP 404 sync errors", () => {
+  const alerts = bannerAlerts(connectorAnomalies(engine({ pull: pull({ last_error: "HTTP 404 from CRM" }) })));
+  assert.ok(alerts.some((a) => a.message.includes("HTTP 404")));
+});
+
+it("keeps explicit helper version errors off the sync banner", () => {
+  for (const last_error of ["DSH HTTP 404", "DWS API is not compatible", "helper_outdated"]) {
+    assert.equal(hasBanner(connectorAnomalies(engine({ pull: pull({ last_error }) }))), false);
+  }
+});

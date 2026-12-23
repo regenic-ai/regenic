@@ -2746,3 +2746,19 @@ describe("sqlite read/write split", () => {
     }
   });
 });
+
+it("keeps flow reads independent of full work scans", async (t) => {
+  const store = await SqliteSplitAuthorityStore.open(join(await createRoot(), "flows.db"));
+  try {
+    const background = store.reader.background;
+    const scan = t.mock.method(background, "call", async () => []);
+    await store.listWorkItems("org", { statuses: ["running"] });
+    await store.listWorkRuns("org");
+    await store.listRecipes("org");
+    await store.listLatestRecipeRuns("org");
+    await store.listWorkRuns("org", "work-1");
+    assert.deepEqual(scan.mock.calls.map((call) => call.arguments[0]), ["listWorkItems", "listWorkRuns"]);
+  } finally {
+    await store.close();
+  }
+});

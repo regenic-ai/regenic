@@ -194,7 +194,7 @@ export function connectorAnomalies(
       hardFailure: installation.last_hard_failure,
     });
     if (
-      hard &&
+      hard && hard.error_code !== "helper_outdated" &&
       !hardFailureSettled({
         status: installation.status,
         lastCheckedAt: installation.last_checked_at,
@@ -308,7 +308,8 @@ function pullAnomalies(
 }
 
 function looksLikeHelperOutdated(error: string): boolean {
-  return /helper_outdated|HTTP 404|Update DSH|api is not compatible|Update DWS/i.test(error);
+  return /helper_outdated|Update DSH|Update DWS/i.test(error) ||
+    (/\b(?:DSH|DWS)\b/i.test(error) && /HTTP 404|api is not compatible/i.test(error));
 }
 
 function matchStreamInstallation(

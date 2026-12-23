@@ -615,6 +615,20 @@
   min-width: 0;
 }
 
+.installation-warning {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.installation-warning summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.installation-warning:not([open]) summary:is(:hover, :focus-visible)::after {
+  content: " " attr(aria-label);
+}
+
 .plugins-config-name strong {
   overflow: hidden;
   font-weight: 500;

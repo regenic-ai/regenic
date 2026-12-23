@@ -27,9 +27,11 @@ function StatusGrid({ rows }: { rows: ShellStatusRow[] }) {
 export function StatusPage({
   status,
   onOpenConnections,
+  onRestoreAlerts,
 }: {
   status: ShellStatus;
   onOpenConnections: () => void;
+  onRestoreAlerts?: () => void;
 }) {
   const { t } = useLocale();
   const [jobs, setJobs] = useState<CancellationJobView[]>([]);
@@ -111,6 +113,9 @@ export function StatusPage({
       <section className="card">
         <div className="card-head">
           <h2>{t("status.connections")}</h2>
+          {onRestoreAlerts ? (
+            <button type="button" className="ghost" onClick={onRestoreAlerts}>{t("status.restoreAlerts")}</button>
+          ) : null}
           <button type="button" className="primary" onClick={onOpenConnections}>
             {t("shell.status.openConnections")}
           </button>

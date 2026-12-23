@@ -343,7 +343,7 @@ function SetupStepList({
   );
 }
 
-function PrerequisiteList({ items }: { items: ConnectorCatalogItem["prerequisites"] }) {
+export function PrerequisiteList({ items }: { items: ConnectorCatalogItem["prerequisites"] }) {
   const { t } = useLocale();
   if (items.length === 0) {
     return null;
@@ -378,7 +378,7 @@ function PrerequisiteList({ items }: { items: ConnectorCatalogItem["prerequisite
   );
 }
 
-function visiblePrerequisites(
+export function visiblePrerequisites(
   kind: ConnectorCatalogItem,
   values: ConnectorFormValues,
 ): ConnectorCatalogItem["prerequisites"] {

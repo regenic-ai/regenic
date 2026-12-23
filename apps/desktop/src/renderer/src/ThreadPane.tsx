@@ -3,6 +3,7 @@ import {
   answerConversationPrompt,
   ConversationPromptError,
   currentApiOrigin,
+  fetchWorkRunDetail,
   isKernelNetworkError,
   isKernelTimeoutError,
   sendForward,
@@ -831,6 +832,9 @@ export const ThreadPane = memo(function ThreadPane({
                 ) : null}
             </p>
           ) : null}
+          {thread.work?.output_state === "unresolved" && thread.work.run_id && !awaitingPrompt ? (
+            <ReviewPreview key={thread.work.run_id} runId={thread.work.run_id} />
+          ) : null}
           {/* When a prompt is up, fold the result into the dock — avoid two dense cards. */}
           {!conversationClosed ? runCard(awaitingPrompt) : null}
         </div>
@@ -1096,4 +1100,26 @@ function sendFailureCopy(
     return caught.message;
   }
   return t("error.sendFailed");
+}
+
+function ReviewPreview({ runId }: { runId: string }) {
+  const { t } = useLocale();
+  const [preview, setPreview] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="work-hint">
+      <button type="button" className="ghost" disabled={busy} onClick={async () => {
+        setBusy(true);
+        try {
+          const detail = await fetchWorkRunDetail(runId);
+          setPreview(detail.review_preview || t("work.reviewUnavailable"));
+        } catch {
+          setPreview(t("work.reviewUnavailable"));
+        } finally {
+          setBusy(false);
+        }
+      }}>{t("work.reviewPreview")}</button>
+      {preview ? <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "12rem", overflow: "auto" }}>{preview}</p> : null}
+    </div>
+  );
 }

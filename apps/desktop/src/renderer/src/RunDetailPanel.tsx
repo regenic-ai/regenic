@@ -104,6 +104,12 @@ export function RunDetailPanel({
           </button>
         </header>
         <div className="run-panel-body">
+          {detail?.run.run_id === runId && detail?.review_preview ? (
+            <section>
+              <strong>{t("work.reviewPreview")}</strong>
+              <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{detail.review_preview}</p>
+            </section>
+          ) : null}
           <RunCard
             key={runId ?? index}
             run={run}

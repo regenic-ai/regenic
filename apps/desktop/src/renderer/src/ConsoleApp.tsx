@@ -37,7 +37,7 @@ import {
   type KernelReachability,
 } from "../../shared/connection-state.ts";
 import { NAV_SHORTCUTS, Sidebar } from "./console-chrome";
-import { bannerAlerts } from "./connector-alerts";
+import { bannerAlerts, bannerFingerprint, readHiddenBanners } from "./connector-alerts";
 import { connectorAnomalies } from "./connector-anomalies";
 import { createRefreshJoin, engineRevision } from "./console-refresh";
 import { PluginsPage, type PluginFocus } from "./PluginsPage";
@@ -1490,8 +1490,24 @@ export function ConsoleApp() {
   const anomalies = connectorAnomalies(engine);
   const alerts = bannerAlerts(anomalies);
   const chip = engineChip(engine, reachability, alerts.length > 0);
-  const alert = alerts[0];
+  const bannerScope = JSON.stringify(["hidden-banners", currentApiOrigin(), engine?.org_id]);
+  const [hiddenByScope, setHiddenByScope] = useState<Record<string, string[]>>({});
+  const storedHidden = useMemo(() => readHiddenBanners(bannerScope), [bannerScope]);
+  const hidden = hiddenByScope[bannerScope] ?? storedHidden;
+  const visibleAlerts = alerts.filter((entry) => !hidden.includes(bannerFingerprint(entry)));
+  const alert = visibleAlerts[0];
+  const saveHidden = (ids: string[]) => {
+    setHiddenByScope((current) => ({ ...current, [bannerScope]: ids }));
+    try {
+      localStorage.setItem(bannerScope, JSON.stringify(ids));
+    } catch { /* Still hide for the current window. */ }
+  };
+  const restoreInstallation = (id: string) => {
+    const keys = alerts.filter((entry) => entry.installationId === id).map(bannerFingerprint);
+    if (hidden.some((key) => keys.includes(key))) saveHidden(hidden.filter((key) => !keys.includes(key)));
+  };
   const reviewConnection = (installationId?: string | null) => {
+    if (installationId) restoreInstallation(installationId);
     const installation = installationId
       ? engine?.installations.find((item) => item.id === installationId)
       : undefined;
@@ -2036,14 +2052,17 @@ export function ConsoleApp() {
               <span className="connector-alert-message">
                 {alert.message}
                 {alert.hint ? ` — ${alert.hint}` : ""}
-                {alerts.length > 1
-                  ? ` · ${t("chrome.connectorAlertMore", { count: alerts.length - 1 })}`
+                {visibleAlerts.length > 1
+                  ? ` · ${t("chrome.connectorAlertMore", { count: visibleAlerts.length - 1 })}`
                   : ""}
               </span>
             </div>
             <button type="button" className="ghost" onClick={() => reviewConnection(alert.installationId)}>
               {t("chrome.connectorAlertAction")}
             </button>
+            <button type="button" className="ghost" onClick={() =>
+              saveHidden([...hidden, bannerFingerprint(alert)].slice(-128))
+            }>{t("extension.dismiss")}</button>
           </div>
         ) : null}
         {extensionNotice ? (
@@ -2190,12 +2209,15 @@ export function ConsoleApp() {
         ) : null}
         {!extensionPage && nav === "status" ? (
           <StatusPage
+            onRestoreAlerts={hidden.length ? () => saveHidden([]) : undefined}
             status={shellStatus}
             onOpenConnections={() => reviewConnection(shellStatus.alerts[0]?.installationId)}
           />
         ) : null}
         {!extensionPage && nav === "plugins" ? (
           <PluginsPage
+            alerts={alerts}
+            onConfigureInstallation={restoreInstallation}
             engine={engine}
             focus={pluginFocus}
             onChanged={refresh}

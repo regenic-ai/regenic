@@ -4,6 +4,7 @@ import {
   ChannelDriverError,
   ChannelDriverRegistry,
   resolveExecutorCatalog,
+  readHeldSource,
   INBOX_LIST_PREF_KEY,
   INBOX_MEMBERSHIP_PREF_KEY,
   INBOX_SORT_PREF_KEY,
@@ -203,6 +204,7 @@ export interface RecipeLastRun {
 }
 
 export interface WorkRunDetailView {
+  review_preview?: string;
   run: RecipeLastRun;
   task?: string;
   trigger_text?: string;
@@ -473,6 +475,20 @@ export class PersonalWorkService implements OnModuleDestroy {
       throw new PersonalConnectorError("not_found", "Work run not found", 404);
     }
     const deliveries = await authority.listWorkDeliveriesForRuns(orgId, [run.id]);
+    // Only scan on demand. A preview never enters the result or delivery log.
+    let preview: string | undefined;
+    const requestId = promptRequestIdOf(run.checkpoint);
+    if (run.status === "running" && !run.prompts?.length && run.agent_thread_id &&
+        requestId && item.current_run_id === run.id && item.status === "running") {
+      const [source] = await authority.listLatestSourceItems(orgId, [run.id]);
+      if (source?.body.request_id === requestId &&
+          readHeldSource(source.body)?.threadId === run.agent_thread_id) {
+        const inspection = await this.channel.inspectSysout(run.agent_thread_id, {
+          promptRequestId: requestId,
+        }).catch(() => null);
+        if (inspection?.scan.boundEnded) preview = inspection.scan.boundSummary?.trim();
+      }
+    }
     const task = taskInstructionOf(run.executor_config);
     const triggerText = run.trigger_kind === "pull"
       ? undefined
@@ -481,6 +497,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       run: runObservation(run, item.thread_id, deliveriesByRun(deliveries).get(run.id)),
       ...(task ? { task } : {}),
       ...(triggerText ? { trigger_text: triggerText } : {}),
+      ...(preview ? { review_preview: preview } : {}),
     };
   }
 
