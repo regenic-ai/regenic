@@ -1224,8 +1224,10 @@ export class PersonalWorkDispatch {
     } catch (error) {
       const saved = await authority.getWorkRun(item.org_id, run.id);
       const latestItem = await authority.getWorkItem(item.org_id, item.id);
-      const definite = definiteLocalStartFailure(error)
-        ?? preSubmitStartFailure(error, saved);
+      const definite = startGuard.sessionCreated
+        ? undefined
+        : definiteLocalStartFailure(error)
+          ?? preSubmitStartFailure(error, saved);
       if (
         definite &&
         saved?.start_state === "pending" &&

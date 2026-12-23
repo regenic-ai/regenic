@@ -1880,6 +1880,26 @@ describe("durable executor start", () => {
     assert.ok(run.external_run_id);
   });
 
+  it("does not fail or respawn after a session exists even if the identity write conflicts", async (t) => {
+    const f = await fixture(t);
+    const checkpoint = f.ports.authority.checkpointWorkRunStart.bind(f.ports.authority);
+    t.mock.method(f.ports.authority, "checkpointWorkRunStart", async (input) => {
+      if (input.kind === "bound") {
+        throw new BlobReservationConflictError("busy-hash");
+      }
+      return checkpoint(input);
+    });
+    await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    assert.equal(f.calls.spawn, 1);
+    const item = await f.ports.authority.getWorkItem(ORG, f.item.id);
+    const run = await f.ports.authority.getWorkRun(ORG, item.current_run_id);
+    assert.equal(run.status, "waiting_human");
+    assert.equal(run.start_state, "uncertain");
+    assert.equal(run.external_run_id, undefined);
+    await f.dispatch().retryOrResume(item, f.recipe, "evidence");
+    assert.equal(f.calls.spawn, 1);
+  });
+
   it("clears leftover open work when a recipe is deleted", async (t) => {
     const f = await fixture(t);
     assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "open");
