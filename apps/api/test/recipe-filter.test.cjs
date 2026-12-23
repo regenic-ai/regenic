@@ -13,6 +13,13 @@ const { PersonalConnectorError } = require("../dist/personal-errors");
 
 const ORG = "local-owner";
 
+async function dispatchRound(f) {
+  await f.dispatch.dispatchPullRecipes();
+  await f.dispatch.fillOpenSlots();
+  await f.service.pauseForMaintenance();
+  f.service.resumeAfterMaintenance();
+}
+
 async function fixture(t, options = {}) {
   const writeBack = options.writeBack;
   const recipeOptions = { ...options };
@@ -53,6 +60,7 @@ async function fixture(t, options = {}) {
     },
   };
   const runtime = {
+    isReady: () => true,
     orgId: () => ORG,
     requireHost: () => ({ get: (name) => ({
       authority, blobs, executors: { get: () => executor },
@@ -101,6 +109,7 @@ async function fixture(t, options = {}) {
   );
   service.dispatch = dispatch;
   return {
+    executor,
     authority,
     recipe,
     dispatch,
@@ -411,7 +420,7 @@ describe("recipe text filters", () => {
   it("starts scheduled work regardless of stored text conditions and advances the schedule", async (t) => {
     const f = await fixture(t, { trigger: { kind: "pull", interval_ms: 60_000 } });
     await f.ingest("approve draft");
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     assert.equal(f.starts(), 1);
     const items = await f.authority.listWorkItems(ORG);
     assert.equal(items.length, 2);
@@ -426,7 +435,7 @@ describe("recipe text filters", () => {
     const create = t.mock.method(f.authority, "createWorkItem", async () => ({
       outcome: "conflict", reason: "stale_recipe",
     }));
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     assert.equal(create.mock.callCount(), 1);
     assert.equal(create.mock.calls[0].arguments[0].expected_recipe.id, f.recipe.id);
     assert.equal(f.starts(), 0);
@@ -438,7 +447,7 @@ describe("recipe text filters", () => {
     const f = await fixture(t, { trigger: { kind: "pull", interval_ms: 60_000 } });
     await f.ingest("approve release");
     const queued = t.mock.method(f.dispatch, "startItem", async () => undefined);
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     assert.equal(f.starts(), 0);
     const item = (await f.authority.listWorkItems(ORG)).find((candidate) =>
       candidate.recipe_id === f.recipe.id);
@@ -448,13 +457,89 @@ describe("recipe text filters", () => {
     queued.mock.restore();
     await f.ingest("approve draft");
     // The active occurrence prevents opening a second one; the queue must still drain.
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     await f.dispatch.fillOpenSlots();
     assert.equal(f.starts(), 1);
     assert.equal((await f.authority.getWorkItem(ORG, item.id)).status, "running");
     assert.equal((await f.authority.listWorkItems(ORG)).length, 3);
     await f.dispatch.fillOpenSlots();
     assert.equal(f.starts(), 1);
+  });
+
+  it("advances the clock before starts and keeps dispatching push work during slow pulls", async (t) => {
+    const f = await fixture(t, {
+      match: { record_class: "task", source: "test-chat" },
+      trigger: { kind: "pull", interval_ms: 60_000 },
+    });
+    for (let i = 0; i < 7; i++) await f.ingest("scheduled", { scopeId: `room-${i}` });
+    const gate = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const attempts = [];
+    const start = f.executor.start.bind(f.executor);
+    f.executor.start = async (input) => {
+      if (input.recipe.id === f.recipe.id) {
+        attempts.push(input.work_item.id);
+        if (attempts.length === 2) entered.resolve();
+        await gate.promise;
+      }
+      return start(input);
+    };
+    try {
+      await f.service.tickDispatch();
+      assert.ok((await f.authority.getRecipe(ORG, f.recipe.id)).next_run_at > f.now);
+      const queued = (await f.authority.listWorkItems(ORG)).filter((i) => i.recipe_id === f.recipe.id);
+      assert.equal(queued.length, 7);
+      assert.ok(queued.every((i) => i.status === "open"));
+      await f.service.tickDispatch();
+      await entered.promise;
+      await f.authority.putRecipe(normalizeRecipe({
+        id: "push", name: "Push", executor_type: "test",
+        match: { thread_id: "test-chat:urgent" },
+        include_context: false, can_write_back: false,
+      }, ORG, f.now));
+      await f.ingest("urgent", { scopeId: "urgent" });
+      await f.service.tickDispatch();
+      assert.equal(f.starts(), 1);
+      assert.equal(attempts.length, 2);
+      await assert.rejects(f.service.pauseForMaintenance(-1), { code: "disabled" });
+    } finally {
+      gate.resolve();
+      await f.service.pauseForMaintenance();
+      f.service.resumeAfterMaintenance();
+    }
+    for (let tick = 0; tick < 3; tick++) await dispatchRound(f);
+    assert.equal(attempts.length, 7);
+    assert.equal(new Set(attempts).size, 7);
+  });
+
+  it("bounds pending pull starts across rules and releases slots after preflight errors", async (t) => {
+    const f = await fixture(t, { trigger: { kind: "pull", interval_ms: 60_000 } });
+    for (let i = 1; i < 6; i++) {
+      await f.authority.putRecipe({
+        ...f.recipe, id: `scheduled-${i}`, match: { thread_id: `test-chat:room-${i}` },
+      });
+    }
+    await f.dispatch.dispatchPullRecipes();
+    const gate = Promise.withResolvers();
+    const seen = new Set();
+    t.mock.method(f.dispatch, "startItem", async (item) => {
+      seen.add(item.id);
+      await gate.promise;
+      throw new Error("test preflight failure");
+    });
+    const errors = t.mock.method(console, "error", () => {});
+    try {
+      await f.dispatch.fillOpenSlots();
+      await f.dispatch.fillOpenSlots();
+    } finally {
+      gate.resolve();
+      await f.service.pauseForMaintenance();
+      f.service.resumeAfterMaintenance();
+    }
+    assert.equal(errors.mock.callCount(), 4);
+    assert.equal(seen.size, 4);
+    await dispatchRound(f);
+    assert.equal(seen.size, 6);
   });
 
   it("fans a scheduled rule out across matching conversations and caps starts", async (t) => {
@@ -467,7 +552,7 @@ describe("recipe text filters", () => {
     });
     await f.ingest("review one", { scopeId: "room" });
     await f.ingest("review two", { scopeId: "other" });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
@@ -485,7 +570,7 @@ describe("recipe text filters", () => {
     });
     await f.ingest("review the task", { scopeId: "room" });
     await f.ingest("following up", { scopeId: "room", type: "message" });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
@@ -516,7 +601,7 @@ describe("recipe text filters", () => {
     });
     await f.ingest("review one", { scopeId: "quiet" });
     await f.ingest("review two", { scopeId: "room" });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
@@ -531,7 +616,7 @@ describe("recipe text filters", () => {
       next_run_at: new Date(Date.parse(f.now) - 1000).toISOString(),
       updated_at: new Date().toISOString(),
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const again = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
@@ -545,7 +630,7 @@ describe("recipe text filters", () => {
       trigger: { kind: "pull", interval_ms: 60_000 },
       can_write_back: false,
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     assert.equal(f.starts(), 1);
     let [item] = (await f.authority.listWorkItems(ORG)).filter(
       (row) => row.recipe_id === f.recipe.id,
@@ -570,7 +655,7 @@ describe("recipe text filters", () => {
       next_run_at: new Date(Date.parse(f.now) - 1000).toISOString(),
       updated_at: new Date().toISOString(),
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const held = (await f.authority.listWorkItems(ORG)).filter(
       (row) => row.recipe_id === f.recipe.id,
     );
@@ -607,7 +692,7 @@ describe("recipe text filters", () => {
       next_run_at: new Date(Date.parse(f.now) - 1000).toISOString(),
       updated_at: new Date().toISOString(),
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (row) => row.recipe_id === f.recipe.id,
     );
@@ -645,7 +730,7 @@ describe("recipe text filters", () => {
     }];
     await f.ingest("review one", { scopeId: "lagging" });
     await f.ingest("review two", { scopeId: "room" });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
@@ -661,6 +746,8 @@ describe("recipe text filters", () => {
     f.authority.listSyncPhaseHeads = listSyncPhaseHeads;
     clearOrgSyncPhaseIndex();
     await f.dispatch.fillOpenSlots();
+    await f.service.pauseForMaintenance();
+    f.service.resumeAfterMaintenance();
     assert.equal(f.starts(), 2);
     assert.equal((await f.authority.getWorkItem(ORG, lagging.id)).status, "running");
   });
@@ -710,7 +797,7 @@ describe("recipe text filters", () => {
     });
     assert.equal(named[0].has_current_work, false);
     assert.equal(named[0].display_name, "交付订单-Tiara");
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id && item.thread_id === event.thread_id,
     );
@@ -760,7 +847,7 @@ describe("recipe text filters", () => {
       });
       assert.equal(transition.outcome, "applied");
     }
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id && item.thread_id.endsWith(":order"),
     );
@@ -802,9 +889,9 @@ describe("recipe text filters", () => {
         next_run_at: new Date(Date.parse(f.now) - offsetMs).toISOString(),
         updated_at: new Date().toISOString(),
       });
-      await f.dispatch.dispatchPullRecipes();
+      await dispatchRound(f);
     };
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     let opened = await pullItems();
     assert.equal(opened.length, 1);
     await finish(opened[0]);
@@ -840,7 +927,7 @@ describe("recipe text filters", () => {
       now: f.now,
     });
     assert.equal(dismissed.outcome, "applied");
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
@@ -869,7 +956,7 @@ describe("recipe text filters", () => {
       thread_id: room.thread_id,
       now: f.now,
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const first = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
@@ -882,7 +969,7 @@ describe("recipe text filters", () => {
       next_run_at: new Date(Date.parse(f.now) - 1000).toISOString(),
       updated_at: new Date().toISOString(),
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
@@ -903,7 +990,7 @@ describe("recipe text filters", () => {
       thread_id: "test-chat:room",
       now: f.now,
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     const opened = (await f.authority.listWorkItems(ORG)).filter(
       (item) => item.recipe_id === f.recipe.id,
     );
@@ -917,7 +1004,7 @@ describe("recipe text filters", () => {
       next_run_at: new Date(Date.parse(f.now) - 1000).toISOString(),
       updated_at: new Date().toISOString(),
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     assert.equal(f.starts(), 1);
   });
 
@@ -927,7 +1014,7 @@ describe("recipe text filters", () => {
       trigger: { kind: "pull", interval_ms: 60_000 },
       can_write_back: false,
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     assert.equal(f.starts(), 0);
     assert.ok((await f.authority.getRecipe(ORG, f.recipe.id)).next_run_at > f.now);
   });
@@ -937,7 +1024,7 @@ describe("recipe text filters", () => {
       match: { thread_id: "test-chat:room", text_excludes: "draft" },
       trigger: { kind: "pull", interval_ms: 60_000 },
     });
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     assert.equal(f.starts(), 1);
   });
 
@@ -1297,7 +1384,7 @@ describe("conversation attribute change recipes", () => {
     f.authority.database.prepare(
       "UPDATE work_items SET status = 'done' WHERE org_id = ? AND id = ?",
     ).run(ORG, created.item.id);
-    await f.dispatch.dispatchPullRecipes();
+    await dispatchRound(f);
     assert.equal(f.starts(), 1);
   });
 
