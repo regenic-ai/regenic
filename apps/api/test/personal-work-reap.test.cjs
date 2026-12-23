@@ -142,6 +142,18 @@ describe("work reap helpers", () => {
     assert.equal(replaced.note, undefined);
     assert.equal(mergeRunCheckpoint(kept, { prompt_request_id: "executor-b" }), undefined);
     assert.equal(mergeRunCheckpoint(undefined, { prompt_request_id: "executor-b" }), undefined);
+    const pending = {
+      usage_baseline: { output_tokens: 1 },
+      prompt_request_id: "prompt-b",
+      effective_prompt_request_id: "prompt-a",
+    };
+    const keptEffective = mergeRunCheckpoint(pending, {
+      usage_baseline: { output_tokens: 4 },
+      prompt_request_id: "executor-b",
+      effective_prompt_request_id: "executor-a",
+    });
+    assert.equal(keptEffective.prompt_request_id, "prompt-b");
+    assert.equal(keptEffective.effective_prompt_request_id, "prompt-a");
   });
 
   it("binds only the turn that contains the prompt and ignores a heartbeat", () => {

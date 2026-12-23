@@ -113,7 +113,10 @@ import {
   evidenceScanAfter,
   matchScopedRun,
   nextEvidenceCursor,
+  effectivePromptRequestIdOf,
   promptRequestIdOf,
+  withEffectivePromptRequestId,
+  withPromptRequestId,
   sealedEmptySourceItem,
   sealedEvidenceLink,
   sealedThreadReads,
@@ -306,6 +309,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   private evidenceSince: { at: string; id: string } | undefined;
   /** Per sealed run: the last event page already scanned, and whether it ended. */
   private evidenceScan = new Map<string, { afterId?: string; done: boolean }>();
+  private readonly steerChains = new Map<string, Promise<unknown>>();
   private readonly channel: PersonalWorkChannel;
   private readonly dispatch: PersonalWorkDispatch;
   private readonly supervise: PersonalWorkSupervise;
@@ -2079,51 +2083,78 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
-    let handle: ExecutorRunHandle;
-    try {
-      handle = await executor.resume(
-        {
-          run: loaded.run,
-          work_item: loaded.item,
-          recipe: loaded.recipe,
-          input: input.text,
-        },
-        this.channel.contextFor(executor),
-      );
-    } catch (error) {
-      const rejected = inputWasRejected(error);
-      const settled = await authority.settleRunInput({
+    return this.exclusiveSteer(loaded.run.id, async () => {
+      let handle: ExecutorRunHandle;
+      let bound: { item: WorkItem; run: WorkRun; requestId?: string } = {
+        item: loaded.item,
+        run: loaded.run,
+      };
+      try {
+        bound = await this.bindSteerPromptRequest(loaded.run, executor);
+        const ctx = this.channel.contextFor(executor);
+        handle = await executor.resume(
+          {
+            run: bound.run,
+            work_item: bound.item,
+            recipe: loaded.recipe,
+            input: input.text,
+          },
+          bound.requestId
+            ? {
+                ...ctx,
+                writeStdin: async (thread, text) => {
+                  await ctx.writeStdin(thread, text, { idempotency_key: bound.requestId });
+                },
+              }
+            : ctx,
+        );
+      } catch (error) {
+        const rejected = inputWasRejected(error);
+        if (rejected) {
+          await this.restoreSteerPromptRequest(bound);
+        }
+        const settled = await authority.settleRunInput({
+          org_id: loaded.run.org_id,
+          run_id: loaded.run.id,
+          client_request_id: input.clientRequestId,
+          status: rejected ? "rejected" : "uncertain",
+          detail: error instanceof Error ? error.message.slice(0, 300) : undefined,
+          now: new Date().toISOString(),
+        });
+        return runInputView(settled ?? { ...claimed.request, status: rejected ? "rejected" : "uncertain" });
+      }
+      await this.acceptSteerPromptRequest(bound);
+      const delivered = await authority.settleRunInput({
         org_id: loaded.run.org_id,
         run_id: loaded.run.id,
         client_request_id: input.clientRequestId,
-        status: rejected ? "rejected" : "uncertain",
-        detail: error instanceof Error ? error.message.slice(0, 300) : undefined,
+        status: "delivered",
         now: new Date().toISOString(),
       });
-      return runInputView(settled ?? { ...claimed.request, status: rejected ? "rejected" : "uncertain" });
-    }
-    const delivered = await authority.settleRunInput({
-      org_id: loaded.run.org_id,
-      run_id: loaded.run.id,
-      client_request_id: input.clientRequestId,
-      status: "delivered",
-      now: new Date().toISOString(),
+      try {
+        const current = await authority.getWorkRun(loaded.run.org_id, loaded.run.id);
+        await this.supervise.applyHandle(bound.item, loaded.recipe, current ?? bound.run, handle);
+      } catch (error) {
+        console.error("run input observation failed", {
+          run_id: loaded.run.id,
+          client_request_id: input.clientRequestId,
+        }, error);
+      }
+      const stored = delivered ?? await authority.getRunInput(
+        loaded.run.org_id,
+        loaded.run.id,
+        input.clientRequestId,
+      );
+      if (stored?.status === "delivered") return runInputView(stored);
+      return runInputView(stored ?? { ...claimed.request, status: "uncertain" });
     });
-    try {
-      await this.supervise.applyHandle(loaded.item, loaded.recipe, loaded.run, handle);
-    } catch (error) {
-      console.error("run input observation failed", {
-        run_id: loaded.run.id,
-        client_request_id: input.clientRequestId,
-      }, error);
-    }
-    const stored = delivered ?? await authority.getRunInput(
-      loaded.run.org_id,
-      loaded.run.id,
-      input.clientRequestId,
-    );
-    if (stored?.status === "delivered") return runInputView(stored);
-    return runInputView(stored ?? { ...claimed.request, status: "uncertain" });
+  }
+
+  private exclusiveSteer<T>(runId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.steerChains.get(runId) ?? Promise.resolve();
+    const run = previous.then(work, work);
+    this.steerChains.set(runId, run.then(() => undefined, () => undefined));
+    return run;
   }
 
   async getRunInput(id: string, clientRequestId: string): Promise<RunInputView> {
@@ -2167,6 +2198,131 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const current = await this.runtime.requireHost().get("authority").getWorkItem(item.org_id, item.id);
     return appRunView(current ?? item, prior);
+  }
+
+  /**
+   * Steer is a new prompt on the same run. Executors that cannot prove output
+   * need a fresh Core-owned request id persisted before the send.
+   */
+  private async bindSteerPromptRequest(
+    run: WorkRun,
+    executor: TaskExecutor,
+  ): Promise<{ item: WorkItem; run: WorkRun; requestId?: string }> {
+    const authority = this.runtime.requireHost().get("authority");
+    const item = await authority.getWorkItem(run.org_id, run.work_item_id);
+    const current = await authority.getWorkRun(run.org_id, run.id);
+    if (!item || !current) {
+      throw new PersonalConnectorError("not_found", "Run not found", 404);
+    }
+    if (executor.capabilities().output_proven !== false) return { item, run: current };
+    const external = current.external_run_id ?? current.agent_thread_id;
+    if (!external) {
+      throw new PersonalConnectorError(
+        "unavailable",
+        "This run cannot take input until its session is bound.",
+        409,
+      );
+    }
+    const effective = effectivePromptRequestIdOf(current.checkpoint);
+    const requestId = randomUUID();
+    const pending = withPromptRequestId(current.checkpoint, requestId) ?? { prompt_request_id: requestId };
+    const checkpointed = await authority.checkpointWorkRunPrompt({
+      expected_item: item,
+      expected_run: current,
+      checkpoint: effective ? withEffectivePromptRequestId(pending, effective) ?? pending : pending,
+      now: new Date().toISOString(),
+    });
+    if (checkpointed.outcome !== "applied") {
+      throw new PersonalConnectorError(
+        "execution_start_conflict",
+        `Work prompt checkpoint rejected: ${checkpointed.reason}. Refresh the work item.`,
+        409,
+      );
+    }
+    return {
+      item: checkpointed.item,
+      run: checkpointed.run,
+      requestId,
+    };
+  }
+
+  /**
+   * An explicit steer reject never took effect. Restore the last accepted
+   * request only while this bind is still the stored pending identity.
+   */
+  private async restoreSteerPromptRequest(bound: {
+    run: WorkRun;
+    requestId?: string;
+  }): Promise<void> {
+    if (!bound.requestId) return;
+    const authority = this.runtime.requireHost().get("authority");
+    const item = await authority.getWorkItem(bound.run.org_id, bound.run.work_item_id);
+    const current = await authority.getWorkRun(bound.run.org_id, bound.run.id);
+    if (!item || !current) return;
+    if (promptRequestIdOf(current.checkpoint) !== bound.requestId) return;
+    const effective = effectivePromptRequestIdOf(current.checkpoint);
+    if (!effective || effective === bound.requestId) return;
+    await this.checkpointSteerPromptRequest(bound.run, (latest) => {
+      if (promptRequestIdOf(latest.checkpoint) !== bound.requestId) return undefined;
+      const currentEffective = effectivePromptRequestIdOf(latest.checkpoint);
+      if (!currentEffective || currentEffective === bound.requestId) return undefined;
+      return withEffectivePromptRequestId(
+        withPromptRequestId(latest.checkpoint, currentEffective) ?? { prompt_request_id: currentEffective },
+        currentEffective,
+      ) ?? { prompt_request_id: currentEffective, effective_prompt_request_id: currentEffective };
+    });
+  }
+
+  /** A delivered steer becomes the last accepted request for later rejects. */
+  private async acceptSteerPromptRequest(bound: {
+    run: WorkRun;
+    requestId?: string;
+  }): Promise<void> {
+    if (!bound.requestId) return;
+    const authority = this.runtime.requireHost().get("authority");
+    const item = await authority.getWorkItem(bound.run.org_id, bound.run.work_item_id);
+    const current = await authority.getWorkRun(bound.run.org_id, bound.run.id);
+    if (!item || !current) return;
+    if (promptRequestIdOf(current.checkpoint) !== bound.requestId) return;
+    await this.checkpointSteerPromptRequest(bound.run, (latest) => {
+      if (promptRequestIdOf(latest.checkpoint) !== bound.requestId) return undefined;
+      return withEffectivePromptRequestId(latest.checkpoint, bound.requestId!)
+        ?? { prompt_request_id: bound.requestId!, effective_prompt_request_id: bound.requestId! };
+    });
+  }
+
+  /** Persist a Core-owned prompt identity, retrying only while this bind is still current. */
+  private async checkpointSteerPromptRequest(
+    run: WorkRun,
+    nextCheckpoint: (latest: WorkRun) => WorkRun["checkpoint"] | undefined,
+  ): Promise<void> {
+    const authority = this.runtime.requireHost().get("authority");
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const item = await authority.getWorkItem(run.org_id, run.work_item_id);
+      const current = await authority.getWorkRun(run.org_id, run.id);
+      if (!item || !current) return;
+      const checkpoint = nextCheckpoint(current);
+      if (!checkpoint) return;
+      const result = await authority.checkpointWorkRunPrompt({
+        expected_item: item,
+        expected_run: current,
+        checkpoint,
+        now: new Date().toISOString(),
+      });
+      if (result.outcome === "applied") return;
+      if (result.reason !== "stale_checkpoint") {
+        throw new PersonalConnectorError(
+          "execution_start_conflict",
+          `Work prompt checkpoint rejected: ${result.reason}. Refresh the work item.`,
+          409,
+        );
+      }
+    }
+    throw new PersonalConnectorError(
+      "execution_start_conflict",
+      "Work prompt checkpoint rejected: stale_checkpoint. Refresh the work item.",
+      409,
+    );
   }
 
   private async loadOwnedRun(id: string): Promise<{ item: WorkItem; run: WorkRun; recipe: Recipe }> {

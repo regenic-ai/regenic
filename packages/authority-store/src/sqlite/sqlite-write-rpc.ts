@@ -196,6 +196,7 @@ export const AUTHORITY_WRITE_METHODS = [
   "retryCancellationJob",
   "claimWorkRunStart",
   "checkpointWorkRunStart",
+  "checkpointWorkRunPrompt",
   "recordWorkRunStartFailure",
   "dismissWorkItem",
   "acknowledgeWorkResult",

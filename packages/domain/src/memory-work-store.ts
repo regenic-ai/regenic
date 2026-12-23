@@ -75,6 +75,7 @@ import {
   assertWorkRunWrite,
   canClaimWorkRunStartItem,
   prepareWorkRunStartCheckpoint,
+  prepareWorkRunPromptCheckpoint,
   prepareWorkRunStartFailure,
   prepareWorkDismissal,
   sameWorkDismissalCommand,
@@ -102,6 +103,8 @@ import {
   type WorkRunStartFailureResult,
   type WorkRunStartCheckpoint,
   type WorkRunStartCheckpointResult,
+  type WorkRunPromptCheckpoint,
+  type WorkRunPromptCheckpointResult,
   type CommitWorkObservation,
   type CommitWorkObservationResult,
   workObservationLifecycleEvents,
@@ -719,6 +722,20 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     if (saved.cancellation_requested) {
       this.enqueueCancellationJob(saved.run, input.now);
     }
+    return structuredClone(saved);
+  }
+
+  async checkpointWorkRunPrompt(input: WorkRunPromptCheckpoint): Promise<WorkRunPromptCheckpointResult> {
+    const item = this.items.get(input.expected_item.id);
+    const run = this.runs.get(input.expected_run.id);
+    const result = prepareWorkRunPromptCheckpoint(input, {
+      item: item?.org_id === input.expected_item.org_id ? item : null,
+      run: run?.org_id === input.expected_item.org_id ? run : null,
+    });
+    if (result.outcome !== "applied") return result;
+    const saved = structuredClone(result);
+    this.items.set(saved.item.id, saved.item);
+    this.runs.set(saved.run.id, saved.run);
     return structuredClone(saved);
   }
 

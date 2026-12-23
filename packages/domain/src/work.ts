@@ -26,6 +26,7 @@ import type { PlannedRunItem, RunItem, RunItemKind } from "./run-item";
 import type {
   CommitWorkObservation, CommitWorkObservationResult,
   WorkRunStartCheckpoint, WorkRunStartCheckpointResult,
+  WorkRunPromptCheckpoint, WorkRunPromptCheckpointResult,
   WorkRunStartFailure, WorkRunStartFailureResult,
   WorkDismissal, WorkDismissalResult,
   WorkAcknowledgment, WorkAcknowledgmentResult,
@@ -605,6 +606,8 @@ export interface WorkStore {
   claimWorkRunStart(input: WorkRunStartClaim): Promise<boolean>;
   /** Atomically checkpoint a current reserved start and its matching item status. */
   checkpointWorkRunStart(input: WorkRunStartCheckpoint): Promise<WorkRunStartCheckpointResult>;
+  /** Persist a Core-owned prompt request before a later send on the same run. */
+  checkpointWorkRunPrompt(input: WorkRunPromptCheckpoint): Promise<WorkRunPromptCheckpointResult>;
   recordWorkRunStartFailure(input: WorkRunStartFailure): Promise<WorkRunStartFailureResult>;
   dismissWorkItem(input: WorkDismissal): Promise<WorkDismissalResult>;
   acknowledgeWorkResult(input: WorkAcknowledgment): Promise<WorkAcknowledgmentResult>;

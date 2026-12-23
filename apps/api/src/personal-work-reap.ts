@@ -234,9 +234,25 @@ function assistantLine(row: InboxTurnRow | undefined): string | undefined {
 }
 
 const PROMPT_REQUEST_ID = "prompt_request_id";
+const EFFECTIVE_PROMPT_REQUEST_ID = "effective_prompt_request_id";
 
 export function promptRequestIdOf(checkpoint: WorkRun["checkpoint"]): string | undefined {
-  const value = checkpoint?.[PROMPT_REQUEST_ID];
+  return visibleRequestId(checkpoint?.[PROMPT_REQUEST_ID]);
+}
+
+/** Last request the executor accepted. A pending steer does not replace it. */
+export function effectivePromptRequestIdOf(checkpoint: WorkRun["checkpoint"]): string | undefined {
+  return visibleRequestId(checkpoint?.[EFFECTIVE_PROMPT_REQUEST_ID]) ?? promptRequestIdOf(checkpoint);
+}
+
+export function withEffectivePromptRequestId(
+  checkpoint: WorkRun["checkpoint"],
+  requestId: string,
+): WorkRun["checkpoint"] {
+  return { ...checkpoint, [EFFECTIVE_PROMPT_REQUEST_ID]: requestId };
+}
+
+function visibleRequestId(value: unknown): string | undefined {
   return typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
 }
 
@@ -454,10 +470,19 @@ export function mergeRunCheckpoint(
   next: WorkRun["checkpoint"],
 ): WorkRun["checkpoint"] | undefined {
   if (!next) return undefined;
-  const { [PROMPT_REQUEST_ID]: _incoming, ...rest } = next;
+  const {
+    [PROMPT_REQUEST_ID]: _incoming,
+    [EFFECTIVE_PROMPT_REQUEST_ID]: _incomingEffective,
+    ...rest
+  } = next;
   if (Object.keys(rest).length === 0) return undefined;
   const owned = promptRequestIdOf(saved);
-  return owned ? { ...rest, [PROMPT_REQUEST_ID]: owned } : rest;
+  const effective = visibleRequestId(saved?.[EFFECTIVE_PROMPT_REQUEST_ID]);
+  return {
+    ...rest,
+    ...(owned ? { [PROMPT_REQUEST_ID]: owned } : {}),
+    ...(effective ? { [EFFECTIVE_PROMPT_REQUEST_ID]: effective } : {}),
+  };
 }
 
 function reapSummary(
