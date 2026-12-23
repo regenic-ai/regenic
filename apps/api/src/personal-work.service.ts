@@ -2262,14 +2262,14 @@ export class PersonalWorkService implements OnModuleDestroy {
     if (promptRequestIdOf(current.checkpoint) !== bound.requestId) return;
     const effective = effectivePromptRequestIdOf(current.checkpoint);
     if (!effective || effective === bound.requestId) return;
-    await authority.checkpointWorkRunPrompt({
-      expected_item: item,
-      expected_run: current,
-      checkpoint: withEffectivePromptRequestId(
-        withPromptRequestId(current.checkpoint, effective) ?? { prompt_request_id: effective },
-        effective,
-      ) ?? { prompt_request_id: effective, effective_prompt_request_id: effective },
-      now: new Date().toISOString(),
+    await this.checkpointSteerPromptRequest(bound.run, (latest) => {
+      if (promptRequestIdOf(latest.checkpoint) !== bound.requestId) return undefined;
+      const currentEffective = effectivePromptRequestIdOf(latest.checkpoint);
+      if (!currentEffective || currentEffective === bound.requestId) return undefined;
+      return withEffectivePromptRequestId(
+        withPromptRequestId(latest.checkpoint, currentEffective) ?? { prompt_request_id: currentEffective },
+        currentEffective,
+      ) ?? { prompt_request_id: currentEffective, effective_prompt_request_id: currentEffective };
     });
   }
 
@@ -2284,13 +2284,45 @@ export class PersonalWorkService implements OnModuleDestroy {
     const current = await authority.getWorkRun(bound.run.org_id, bound.run.id);
     if (!item || !current) return;
     if (promptRequestIdOf(current.checkpoint) !== bound.requestId) return;
-    await authority.checkpointWorkRunPrompt({
-      expected_item: item,
-      expected_run: current,
-      checkpoint: withEffectivePromptRequestId(current.checkpoint, bound.requestId)
-        ?? { prompt_request_id: bound.requestId, effective_prompt_request_id: bound.requestId },
-      now: new Date().toISOString(),
+    await this.checkpointSteerPromptRequest(bound.run, (latest) => {
+      if (promptRequestIdOf(latest.checkpoint) !== bound.requestId) return undefined;
+      return withEffectivePromptRequestId(latest.checkpoint, bound.requestId!)
+        ?? { prompt_request_id: bound.requestId!, effective_prompt_request_id: bound.requestId! };
     });
+  }
+
+  /** Persist a Core-owned prompt identity, retrying only while this bind is still current. */
+  private async checkpointSteerPromptRequest(
+    run: WorkRun,
+    nextCheckpoint: (latest: WorkRun) => WorkRun["checkpoint"] | undefined,
+  ): Promise<void> {
+    const authority = this.runtime.requireHost().get("authority");
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const item = await authority.getWorkItem(run.org_id, run.work_item_id);
+      const current = await authority.getWorkRun(run.org_id, run.id);
+      if (!item || !current) return;
+      const checkpoint = nextCheckpoint(current);
+      if (!checkpoint) return;
+      const result = await authority.checkpointWorkRunPrompt({
+        expected_item: item,
+        expected_run: current,
+        checkpoint,
+        now: new Date().toISOString(),
+      });
+      if (result.outcome === "applied") return;
+      if (result.reason !== "stale_checkpoint") {
+        throw new PersonalConnectorError(
+          "execution_start_conflict",
+          `Work prompt checkpoint rejected: ${result.reason}. Refresh the work item.`,
+          409,
+        );
+      }
+    }
+    throw new PersonalConnectorError(
+      "execution_start_conflict",
+      "Work prompt checkpoint rejected: stale_checkpoint. Refresh the work item.",
+      409,
+    );
   }
 
   private async loadOwnedRun(id: string): Promise<{ item: WorkItem; run: WorkRun; recipe: Recipe }> {

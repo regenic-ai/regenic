@@ -2932,6 +2932,57 @@ describe("durable executor start", () => {
     assert.equal(stored.checkpoint.prompt_request_id, firstRequest);
   });
 
+  it("retries a stale prompt restore after a rejected steer", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    const declared = executor.capabilities.bind(executor);
+    f.setExecutor({
+      ...executor,
+      capabilities() {
+        return { ...declared(), output_proven: false };
+      },
+      async status(run) {
+        return {
+          external_run_id: run.external_run_id,
+          agent_thread_id: run.agent_thread_id,
+          status: "running",
+        };
+      },
+      async resume(input, ctx) {
+        if (input.input) {
+          await ctx.writeStdin({ source: "dsh", target: "session-1" }, input.input);
+        }
+        return this.status(input.run);
+      },
+    });
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    const firstRequest = started.checkpoint.prompt_request_id;
+    const original = f.ports.authority.checkpointWorkRunPrompt.bind(f.ports.authority);
+    let staleOnce = true;
+    f.ports.authority.checkpointWorkRunPrompt = async (input) => {
+      if (staleOnce && input.checkpoint?.prompt_request_id === firstRequest
+        && input.expected_run.checkpoint?.prompt_request_id !== firstRequest) {
+        staleOnce = false;
+        return { outcome: "conflict", reason: "stale_checkpoint" };
+      }
+      return original(input);
+    };
+    f.hooks.stdin = async () => {
+      throw new Error("DSH rejected the input");
+    };
+    const service = f.service();
+    service.channel = f.channel;
+    service.supervise = f.supervise();
+    const receipt = await service.steerRun(started.id, {
+      text: "接着说",
+      client_request_id: "steer-stale",
+    });
+    assert.equal(receipt.status, "rejected");
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, started.id);
+    assert.equal(stored.checkpoint.prompt_request_id, firstRequest);
+  });
+
   it("keeps the last accepted request after concurrent rejected steers", async (t) => {
     const f = await fixture(t);
     const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
