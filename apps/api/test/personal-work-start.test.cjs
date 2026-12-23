@@ -2889,6 +2889,93 @@ describe("durable executor start", () => {
     assert.equal(f.calls.stdinText, "接着说");
   });
 
+  it("restores the previous prompt request after a rejected steer", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    const declared = executor.capabilities.bind(executor);
+    f.setExecutor({
+      ...executor,
+      capabilities() {
+        return { ...declared(), output_proven: false };
+      },
+      async status(run) {
+        return {
+          external_run_id: run.external_run_id,
+          agent_thread_id: run.agent_thread_id,
+          status: "running",
+        };
+      },
+      async resume(input, ctx) {
+        if (input.input) {
+          await ctx.writeStdin({ source: "dsh", target: "session-1" }, input.input);
+        }
+        return this.status(input.run);
+      },
+    });
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    const firstRequest = started.checkpoint.prompt_request_id;
+    assert.match(firstRequest, /\S/);
+    f.hooks.stdin = async () => {
+      throw new Error("DSH rejected the input");
+    };
+    const service = f.service();
+    service.channel = f.channel;
+    service.supervise = f.supervise();
+    const receipt = await service.steerRun(started.id, {
+      text: "接着说",
+      client_request_id: "steer-reject",
+    });
+    assert.equal(receipt.status, "rejected");
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, started.id);
+    assert.equal(stored.status, "running");
+    assert.equal(stored.checkpoint.prompt_request_id, firstRequest);
+  });
+
+  it("applies an immediate proven steer result against the bound run", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    const declared = executor.capabilities.bind(executor);
+    f.setExecutor({
+      ...executor,
+      capabilities() {
+        return { ...declared(), output_proven: false };
+      },
+      async status(run) {
+        return {
+          external_run_id: run.external_run_id,
+          agent_thread_id: run.agent_thread_id,
+          status: "running",
+        };
+      },
+      async resume(input, ctx) {
+        if (input.input) {
+          await ctx.writeStdin({ source: "dsh", target: "session-1" }, input.input);
+        }
+        return {
+          external_run_id: input.run.external_run_id,
+          agent_thread_id: input.run.agent_thread_id,
+          status: "completed",
+          output_proven: true,
+          result: { summary: "steer answer", kind: "message" },
+        };
+      },
+    });
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    const service = f.service();
+    service.channel = f.channel;
+    service.supervise = f.supervise();
+    const receipt = await service.steerRun(started.id, {
+      text: "接着说",
+      client_request_id: "steer-complete",
+    });
+    assert.equal(receipt.status, "delivered");
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, started.id);
+    assert.equal(stored.status, "completed");
+    assert.equal(stored.result?.summary, "steer answer");
+  });
+
   it("does not rebind the prompt request when answering a question", async (t) => {
     const f = await fixture(t);
     const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh", prompts: true });

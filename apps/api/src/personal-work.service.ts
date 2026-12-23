@@ -2081,13 +2081,17 @@ export class PersonalWorkService implements OnModuleDestroy {
       );
     }
     let handle: ExecutorRunHandle;
+    let bound: { item: WorkItem; run: WorkRun; requestId?: string; previousRequestId?: string } = {
+      item: loaded.item,
+      run: loaded.run,
+    };
     try {
-      const bound = await this.bindSteerPromptRequest(loaded.run, executor);
+      bound = await this.bindSteerPromptRequest(loaded.run, executor);
       const ctx = this.channel.contextFor(executor);
       handle = await executor.resume(
         {
           run: bound.run,
-          work_item: loaded.item,
+          work_item: bound.item,
           recipe: loaded.recipe,
           input: input.text,
         },
@@ -2102,6 +2106,9 @@ export class PersonalWorkService implements OnModuleDestroy {
       );
     } catch (error) {
       const rejected = inputWasRejected(error);
+      if (rejected) {
+        await this.restoreSteerPromptRequest(bound);
+      }
       const settled = await authority.settleRunInput({
         org_id: loaded.run.org_id,
         run_id: loaded.run.id,
@@ -2120,7 +2127,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       now: new Date().toISOString(),
     });
     try {
-      await this.supervise.applyHandle(loaded.item, loaded.recipe, loaded.run, handle);
+      await this.supervise.applyHandle(bound.item, loaded.recipe, bound.run, handle);
     } catch (error) {
       console.error("run input observation failed", {
         run_id: loaded.run.id,
@@ -2186,14 +2193,14 @@ export class PersonalWorkService implements OnModuleDestroy {
   private async bindSteerPromptRequest(
     run: WorkRun,
     executor: TaskExecutor,
-  ): Promise<{ run: WorkRun; requestId?: string }> {
-    if (executor.capabilities().output_proven !== false) return { run };
+  ): Promise<{ item: WorkItem; run: WorkRun; requestId?: string; previousRequestId?: string }> {
     const authority = this.runtime.requireHost().get("authority");
     const item = await authority.getWorkItem(run.org_id, run.work_item_id);
     const current = await authority.getWorkRun(run.org_id, run.id);
     if (!item || !current) {
       throw new PersonalConnectorError("not_found", "Run not found", 404);
     }
+    if (executor.capabilities().output_proven !== false) return { item, run: current };
     const external = current.external_run_id ?? current.agent_thread_id;
     if (!external) {
       throw new PersonalConnectorError(
@@ -2202,6 +2209,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
+    const previousRequestId = promptRequestIdOf(current.checkpoint);
     const requestId = randomUUID();
     const checkpointed = await authority.checkpointWorkRunPrompt({
       expected_item: item,
@@ -2216,7 +2224,36 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
-    return { run: checkpointed.run, requestId };
+    return {
+      item: checkpointed.item,
+      run: checkpointed.run,
+      requestId,
+      previousRequestId,
+    };
+  }
+
+  /**
+   * An explicit steer reject never took effect. Put the previous Core-owned
+   * request back only while this bind is still the stored identity.
+   */
+  private async restoreSteerPromptRequest(bound: {
+    run: WorkRun;
+    requestId?: string;
+    previousRequestId?: string;
+  }): Promise<void> {
+    if (!bound.requestId || !bound.previousRequestId) return;
+    const authority = this.runtime.requireHost().get("authority");
+    const item = await authority.getWorkItem(bound.run.org_id, bound.run.work_item_id);
+    const current = await authority.getWorkRun(bound.run.org_id, bound.run.id);
+    if (!item || !current) return;
+    if (promptRequestIdOf(current.checkpoint) !== bound.requestId) return;
+    await authority.checkpointWorkRunPrompt({
+      expected_item: item,
+      expected_run: current,
+      checkpoint: withPromptRequestId(current.checkpoint, bound.previousRequestId)
+        ?? { prompt_request_id: bound.previousRequestId },
+      now: new Date().toISOString(),
+    });
   }
 
   private async loadOwnedRun(id: string): Promise<{ item: WorkItem; run: WorkRun; recipe: Recipe }> {
