@@ -880,6 +880,21 @@ export type WorkRunStartCheckpointResult =
       reason: "missing_work" | "work_skipped" | "not_current_run" | "stale_checkpoint" | "start_closed" | "execution_identity_mismatch";
     };
 
+/** Persist a Core-owned prompt request on a run that has already started. */
+export type WorkRunPromptCheckpoint = {
+  expected_item: WorkItem;
+  expected_run: WorkRun;
+  checkpoint: NonNullable<WorkRun["checkpoint"]>;
+  now: string;
+};
+
+export type WorkRunPromptCheckpointResult =
+  | { outcome: "applied"; item: WorkItem; run: WorkRun }
+  | {
+      outcome: "conflict";
+      reason: "missing_work" | "not_current_run" | "stale_checkpoint" | "run_closed";
+    };
+
 export interface WorkRunStartLifecycleEvent {
   thread_id: string;
   aggregate_type: "work_run";
@@ -1017,6 +1032,45 @@ export function prepareWorkRunStartCheckpoint(
   const nextItem = status === item.status ? item
     : { ...item, status, version: (item.version ?? 0) + 1, updated_at: input.now };
   return { outcome: "applied", item: nextItem, run: nextRun };
+}
+
+export function prepareWorkRunPromptCheckpoint(
+  input: WorkRunPromptCheckpoint,
+  current: { item: WorkItem | null; run: WorkRun | null },
+): WorkRunPromptCheckpointResult {
+  const { expected_item: expectedItem, expected_run: expectedRun } = input;
+  if (!Number.isFinite(Date.parse(input.now))) throw new Error("Prompt checkpoint requires a valid timestamp");
+  if (expectedRun.org_id !== expectedItem.org_id || expectedRun.work_item_id !== expectedItem.id) {
+    throw new Error("Prompt checkpoint must belong to the same organization and work item");
+  }
+  const requestId = input.checkpoint?.prompt_request_id;
+  if (typeof requestId !== "string" || !requestId.trim()) {
+    throw new Error("Prompt checkpoint requires a request id");
+  }
+  const { item, run } = current;
+  if (!item || !run) return { outcome: "conflict", reason: "missing_work" };
+  if (item.org_id !== expectedItem.org_id || item.id !== expectedItem.id
+    || run.org_id !== item.org_id || run.id !== expectedRun.id || run.work_item_id !== item.id) {
+    throw new Error("Stored prompt checkpoint does not match the requested identities");
+  }
+  if (item.current_run_id !== run.id) return { outcome: "conflict", reason: "not_current_run" };
+  if (!sameSnapshot(item, expectedItem) || !sameSnapshot(run, expectedRun)) {
+    return { outcome: "conflict", reason: "stale_checkpoint" };
+  }
+  if (isTerminalWorkRun(run)
+    || (run.status !== "running" && run.status !== "waiting_human")
+    || run.start_state === "pending"
+    || run.start_state === "uncertain") {
+    return { outcome: "conflict", reason: "run_closed" };
+  }
+  const nextRun: WorkRun = {
+    ...run,
+    version: (run.version ?? 0) + 1,
+    updated_at: input.now,
+    checkpoint: input.checkpoint,
+  };
+  assertWorkRunWrite(nextRun, run);
+  return { outcome: "applied", item: structuredClone(item), run: nextRun };
 }
 
 export type ObservedWorkDelivery =

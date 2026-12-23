@@ -126,6 +126,8 @@ import type {
   CommitWorkObservationResult,
   WorkRunStartCheckpoint,
   WorkRunStartCheckpointResult,
+  WorkRunPromptCheckpoint,
+  WorkRunPromptCheckpointResult,
   WorkRunStartFailure,
   WorkRunStartFailureResult,
   WorkDismissal,
@@ -1244,6 +1246,10 @@ export class SqliteSplitAuthorityStore
 
   async checkpointWorkRunStart(input: WorkRunStartCheckpoint): Promise<WorkRunStartCheckpointResult> {
     return this.writer.call("checkpointWorkRunStart", [input]);
+  }
+
+  async checkpointWorkRunPrompt(input: WorkRunPromptCheckpoint): Promise<WorkRunPromptCheckpointResult> {
+    return this.writer.call("checkpointWorkRunPrompt", [input]);
   }
 
   async recordWorkRunStartFailure(input: WorkRunStartFailure): Promise<WorkRunStartFailureResult> {

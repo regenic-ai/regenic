@@ -114,6 +114,7 @@ import {
   matchScopedRun,
   nextEvidenceCursor,
   promptRequestIdOf,
+  withPromptRequestId,
   sealedEmptySourceItem,
   sealedEvidenceLink,
   sealedThreadReads,
@@ -2081,14 +2082,23 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     let handle: ExecutorRunHandle;
     try {
+      const bound = await this.bindSteerPromptRequest(loaded.run, executor);
+      const ctx = this.channel.contextFor(executor);
       handle = await executor.resume(
         {
-          run: loaded.run,
+          run: bound.run,
           work_item: loaded.item,
           recipe: loaded.recipe,
           input: input.text,
         },
-        this.channel.contextFor(executor),
+        bound.requestId
+          ? {
+              ...ctx,
+              writeStdin: async (thread, text) => {
+                await ctx.writeStdin(thread, text, { idempotency_key: bound.requestId });
+              },
+            }
+          : ctx,
       );
     } catch (error) {
       const rejected = inputWasRejected(error);
@@ -2167,6 +2177,46 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const current = await this.runtime.requireHost().get("authority").getWorkItem(item.org_id, item.id);
     return appRunView(current ?? item, prior);
+  }
+
+  /**
+   * Steer is a new prompt on the same run. Executors that cannot prove output
+   * need a fresh Core-owned request id persisted before the send.
+   */
+  private async bindSteerPromptRequest(
+    run: WorkRun,
+    executor: TaskExecutor,
+  ): Promise<{ run: WorkRun; requestId?: string }> {
+    if (executor.capabilities().output_proven !== false) return { run };
+    const authority = this.runtime.requireHost().get("authority");
+    const item = await authority.getWorkItem(run.org_id, run.work_item_id);
+    const current = await authority.getWorkRun(run.org_id, run.id);
+    if (!item || !current) {
+      throw new PersonalConnectorError("not_found", "Run not found", 404);
+    }
+    const external = current.external_run_id ?? current.agent_thread_id;
+    if (!external) {
+      throw new PersonalConnectorError(
+        "unavailable",
+        "This run cannot take input until its session is bound.",
+        409,
+      );
+    }
+    const requestId = randomUUID();
+    const checkpointed = await authority.checkpointWorkRunPrompt({
+      expected_item: item,
+      expected_run: current,
+      checkpoint: withPromptRequestId(current.checkpoint, requestId) ?? { prompt_request_id: requestId },
+      now: new Date().toISOString(),
+    });
+    if (checkpointed.outcome !== "applied") {
+      throw new PersonalConnectorError(
+        "execution_start_conflict",
+        `Work prompt checkpoint rejected: ${checkpointed.reason}. Refresh the work item.`,
+        409,
+      );
+    }
+    return { run: checkpointed.run, requestId };
   }
 
   private async loadOwnedRun(id: string): Promise<{ item: WorkItem; run: WorkRun; recipe: Recipe }> {

@@ -82,6 +82,7 @@ import {
   assertWorkRunWrite,
   canClaimWorkRunStartItem,
   prepareWorkRunStartCheckpoint,
+  prepareWorkRunPromptCheckpoint,
   prepareWorkRunStartFailure,
   prepareWorkDismissal,
   sameWorkDismissalCommand,
@@ -106,6 +107,8 @@ import {
   type WorkRunStartFailureResult,
   type WorkRunStartCheckpoint,
   type WorkRunStartCheckpointResult,
+  type WorkRunPromptCheckpoint,
+  type WorkRunPromptCheckpointResult,
   assertWorkDeliveryWrite,
   planWorkDeliveryCommand,
   type CommitWorkObservation,
@@ -1438,6 +1441,33 @@ export async function checkpointWorkRunStart(
     if (result.cancellation_requested) {
       await enqueueCancellationJob(db, result.run, result.item.thread_id, input.now, client);
     }
+    return result;
+  });
+}
+
+export async function checkpointWorkRunPrompt(
+  db: PgSql, input: WorkRunPromptCheckpoint,
+): Promise<WorkRunPromptCheckpointResult> {
+  return db.withTx(async (client) => {
+    const orgId = input.expected_item.org_id;
+    await lockConversationThreads(db, client, [{
+      org_id: orgId,
+      thread_id: input.expected_item.thread_id,
+    }]);
+    const item = await db.queryOne<WorkItemRow>(
+      "SELECT * FROM work_items WHERE org_id = $1 AND id = $2 FOR UPDATE",
+      [orgId, input.expected_item.id], client,
+    );
+    const run = await db.queryOne<WorkRunRow>(
+      "SELECT * FROM work_runs WHERE org_id = $1 AND id = $2 FOR UPDATE",
+      [orgId, input.expected_run.id], client,
+    );
+    const result = prepareWorkRunPromptCheckpoint(input, {
+      item: item ? toWorkItem(item) : null,
+      run: run ? toWorkRun(run) : null,
+    });
+    if (result.outcome !== "applied") return result;
+    await putWorkRun(db, result.run, client, false);
     return result;
   });
 }

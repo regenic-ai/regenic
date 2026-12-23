@@ -102,6 +102,8 @@ import type {
   WorkRunStartReplay,
   WorkRunStartCheckpoint,
   WorkRunStartCheckpointResult,
+  WorkRunPromptCheckpoint,
+  WorkRunPromptCheckpointResult,
   WorkRunStartFailure,
   WorkRunStartFailureResult,
   WorkDismissal,
@@ -393,6 +395,7 @@ import {
   claimWorkRunStart,
   getWorkRunStartReplay,
   checkpointWorkRunStart,
+  checkpointWorkRunPrompt,
   recordWorkRunStartFailure,
   dismissWorkItem,
   acknowledgeWorkResult,
@@ -1751,6 +1754,10 @@ export class PostgresAuthorityStore
 
   async checkpointWorkRunStart(input: WorkRunStartCheckpoint): Promise<WorkRunStartCheckpointResult> {
     return checkpointWorkRunStart(this.sql, input);
+  }
+
+  async checkpointWorkRunPrompt(input: WorkRunPromptCheckpoint): Promise<WorkRunPromptCheckpointResult> {
+    return checkpointWorkRunPrompt(this.sql, input);
   }
 
   async recordWorkRunStartFailure(input: WorkRunStartFailure): Promise<WorkRunStartFailureResult> {

@@ -90,6 +90,8 @@ import type {
   WorkRunStartReplay,
   WorkRunStartCheckpoint,
   WorkRunStartCheckpointResult,
+  WorkRunPromptCheckpoint,
+  WorkRunPromptCheckpointResult,
   WorkRunStartFailure,
   WorkRunStartFailureResult,
   WorkDismissal,
@@ -343,6 +345,7 @@ import {
   claimWorkRunStart,
   getWorkRunStartReplay,
   checkpointWorkRunStart,
+  checkpointWorkRunPrompt,
   recordWorkRunStartFailure,
   dismissWorkItem,
   acknowledgeWorkResult,
@@ -1793,6 +1796,11 @@ export class SqliteAuthorityStore
   async checkpointWorkRunStart(input: WorkRunStartCheckpoint): Promise<WorkRunStartCheckpointResult> {
     this.assertWritable();
     return checkpointWorkRunStart(this.database, input);
+  }
+
+  async checkpointWorkRunPrompt(input: WorkRunPromptCheckpoint): Promise<WorkRunPromptCheckpointResult> {
+    this.assertWritable();
+    return checkpointWorkRunPrompt(this.database, input);
   }
 
   async recordWorkRunStartFailure(input: WorkRunStartFailure): Promise<WorkRunStartFailureResult> {

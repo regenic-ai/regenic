@@ -82,6 +82,7 @@ import {
   assertWorkRunWrite,
   canClaimWorkRunStartItem,
   prepareWorkRunStartCheckpoint,
+  prepareWorkRunPromptCheckpoint,
   prepareWorkRunStartFailure,
   prepareWorkDismissal,
   sameWorkDismissalCommand,
@@ -106,6 +107,8 @@ import {
   type WorkRunStartFailureResult,
   type WorkRunStartCheckpoint,
   type WorkRunStartCheckpointResult,
+  type WorkRunPromptCheckpoint,
+  type WorkRunPromptCheckpointResult,
   assertWorkDeliveryWrite,
   planWorkDeliveryCommand,
   canonicalContextJson,
@@ -1142,6 +1145,25 @@ export async function checkpointWorkRunStart(
         now: input.now,
       });
     }
+    return result;
+  }).immediate();
+}
+
+export async function checkpointWorkRunPrompt(
+  db: Database.Database, input: WorkRunPromptCheckpoint,
+): Promise<WorkRunPromptCheckpointResult> {
+  return db.transaction((): WorkRunPromptCheckpointResult => {
+    const orgId = input.expected_item.org_id;
+    const item = db.prepare("SELECT * FROM work_items WHERE org_id = ? AND id = ?")
+      .get(orgId, input.expected_item.id) as WorkItemRow | undefined;
+    const run = db.prepare("SELECT * FROM work_runs WHERE org_id = ? AND id = ?")
+      .get(orgId, input.expected_run.id) as WorkRunRow | undefined;
+    const result = prepareWorkRunPromptCheckpoint(input, {
+      item: item ? toWorkItem(item) : null,
+      run: run ? toWorkRun(run) : null,
+    });
+    if (result.outcome !== "applied") return result;
+    writeWorkRun(db, result.run);
     return result;
   }).immediate();
 }

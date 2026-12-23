@@ -10,7 +10,7 @@ const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
 const { PostgresAuthorityStore } = require("@regenic/authority-store/postgres");
 const { Client } = require("pg");
 const {
-  BlobReservationConflictError, ChannelDriverError, MemoryExecutorRegistry, WORK_UNATTENDED_RULES, createSessionTaskExecutor, createHttpTaskExecutor, enqueueWriteBack,
+  BlobReservationConflictError, ChannelDriverError, MemoryExecutorRegistry, WORK_UNATTENDED_RULES, createSessionTaskExecutor, createHttpTaskExecutor, enqueueWriteBack, openRunQuestions,
 } = require("@regenic/domain");
 const { dshTaskExecutor } = require("@regenicapi/dsh-connector");
 const { PersonalWorkDispatch } = require("../dist/personal-work-dispatch");
@@ -122,10 +122,11 @@ async function fixture(t, maxConcurrent, { initialStatus = "open", withTrigger =
       if (hooks.spawn) return hooks.spawn();
       return { source: "dsh", target: `session-${calls.spawn}` };
     },
-    async writeStdin(thread, text) {
+    async writeStdin(thread, text, options) {
       calls.stdin += 1;
       calls.stdinText = text;
-      if (hooks.stdin) await hooks.stdin(thread, text);
+      calls.stdinKey = options?.idempotency_key;
+      if (hooks.stdin) await hooks.stdin(thread, text, options);
     },
     async answerPrompt(thread, answer) {
       if (hooks.answerPrompt) return hooks.answerPrompt(thread, answer);
@@ -2833,6 +2834,118 @@ describe("durable executor start", () => {
     assert.equal(stored.status, "running");
     assert.equal(stored.checkpoint.prompt_request_id, owned);
     assert.equal(stored.checkpoint.usage_baseline.output_tokens, 7);
+  });
+
+  it("persists a new prompt request before steering an unproven run", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
+    const declared = executor.capabilities.bind(executor);
+    let firstRequest;
+    f.setExecutor({
+      ...executor,
+      capabilities() {
+        return { ...declared(), output_proven: false };
+      },
+      async status(run) {
+        if (firstRequest && run.checkpoint?.prompt_request_id === firstRequest) {
+          return {
+            external_run_id: run.external_run_id,
+            agent_thread_id: run.agent_thread_id,
+            status: "completed",
+            output_proven: true,
+            result: { summary: "first answer", kind: "message" },
+          };
+        }
+        return {
+          external_run_id: run.external_run_id,
+          agent_thread_id: run.agent_thread_id,
+          status: "running",
+        };
+      },
+      async resume(input, ctx) {
+        if (input.input) {
+          await ctx.writeStdin({ source: "dsh", target: "session-1" }, input.input);
+        }
+        return this.status(input.run);
+      },
+    });
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    firstRequest = started.checkpoint.prompt_request_id;
+    assert.match(firstRequest, /\S/);
+    const service = f.service();
+    service.channel = f.channel;
+    service.supervise = f.supervise();
+    const receipt = await service.steerRun(started.id, {
+      text: "接着说",
+      client_request_id: "steer-1",
+    });
+    assert.equal(receipt.status, "delivered");
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, started.id);
+    assert.equal(stored.status, "running");
+    assert.match(stored.checkpoint.prompt_request_id, /\S/);
+    assert.notEqual(stored.checkpoint.prompt_request_id, firstRequest);
+    assert.equal(f.calls.stdinKey, stored.checkpoint.prompt_request_id);
+    assert.equal(f.calls.stdinText, "接着说");
+  });
+
+  it("does not rebind the prompt request when answering a question", async (t) => {
+    const f = await fixture(t);
+    const executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh", prompts: true });
+    const declared = executor.capabilities.bind(executor);
+    f.setExecutor({
+      ...executor,
+      capabilities() {
+        return { ...declared(), output_proven: false, prompts: true };
+      },
+      async start(input, ctx) {
+        const handle = await executor.start(input, ctx);
+        return {
+          ...handle,
+          status: "waiting_human",
+          prompts: [{
+            prompt_id: "choice-1",
+            presentation: "choice",
+            title: "Need a choice",
+            questions: [{
+              id: "continue",
+              prompt: "Continue?",
+              options: [{ label: "yes" }, { label: "no" }],
+            }],
+          }],
+        };
+      },
+      async status(run) {
+        return {
+          external_run_id: run.external_run_id,
+          agent_thread_id: run.agent_thread_id,
+          status: "waiting_human",
+          prompts: run.prompts ?? [],
+        };
+      },
+      async resume(input, ctx) {
+        if (input.answer) {
+          await ctx.answerPrompt({ source: "dsh", target: "session-1" }, input.answer);
+        }
+        return this.status(input.run);
+      },
+    });
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual");
+    const owned = started.checkpoint.prompt_request_id;
+    const question = openRunQuestions(started)[0];
+    assert.ok(question);
+    const service = f.service();
+    service.channel = f.channel;
+    service.supervise = f.supervise();
+    const receipt = await service.answerRun(started.id, {
+      client_request_id: "answer-1",
+      question_id: question.question_id,
+      answers: [{ id: "continue", selected: ["yes"] }],
+    });
+    assert.equal(receipt.status, "accepted");
+    f.reopen();
+    const stored = await f.ports.authority.getWorkRun(ORG, started.id);
+    assert.equal(stored.checkpoint.prompt_request_id, owned);
   });
 
   it("does not submit stdin again from an already acknowledged startup context", async (t) => {
