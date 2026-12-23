@@ -1238,7 +1238,6 @@ export class PersonalInboxService implements OnModuleDestroy {
           });
         }
       }
-      this.catalogProbes.schedule(this.drivers);
       const probed = this.catalogProbes.peek();
       return connectorCatalog(installations, {
         env: process.env,
@@ -1266,7 +1265,10 @@ export class PersonalInboxService implements OnModuleDestroy {
         installations: [],
         sync_runs: [],
         sync_readiness: currentSyncReadiness(null),
-        catalog: catalogReady([]),
+        catalog: (() => {
+          this.catalogProbes.schedule(this.drivers);
+          return catalogReady([]);
+        })(),
         executor_installations: [],
         executor_catalog: executorCatalog,
         plugins: listPluginInventory(),
@@ -1368,7 +1370,17 @@ export class PersonalInboxService implements OnModuleDestroy {
       installations: views,
       sync_runs: syncRuns,
       sync_readiness: syncReadiness,
-      catalog: catalogReady(views),
+      catalog: (() => {
+        if (tier.include_connector_catalog) {
+          this.catalogProbes.schedule(
+            this.drivers,
+            process.env,
+            Date.now,
+            installations,
+          );
+        }
+        return catalogReady(views);
+      })(),
       executor_installations: executorInstallations,
       executor_catalog: tier.include_executor_catalog
         ? this.executors.kindCatalog(

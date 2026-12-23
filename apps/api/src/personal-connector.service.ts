@@ -12,7 +12,7 @@ import {
   isBlobReservationConflict,
   isReadinessGap,
   isSyncSoftMiss,
-  READINESS_GAP_IDLE_MS,
+  READINESS_GAP_PARK_MS,
   asConnectorHost,
   SyncPlaneGate,
   type SyncPlane,
@@ -1389,7 +1389,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       this.state.streamPulling.delete(input.key);
       this.state.streamPullingHistory.delete(input.key);
       this.state.streamPullingMedia.delete(input.key);
-      this.streamIdleUntil.set(input.key, Date.now() + READINESS_GAP_IDLE_MS);
+      this.streamIdleUntil.set(input.key, Date.now() + READINESS_GAP_PARK_MS);
       return;
     }
     const softMiss = input.error != null && isSyncSoftMiss(input.error);

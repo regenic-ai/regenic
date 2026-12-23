@@ -849,6 +849,44 @@ describe("channel driver registry", () => {
     assert.deepEqual(probed.field_options, {});
   });
 
+  it("passes matching installations into each catalog probe", async () => {
+    const seen = [];
+    const drivers = new ChannelDriverRegistry().register(
+      stubDriver({
+        connector_type: "dsh-session",
+        source: "dsh",
+        matchesThread: () => false,
+        ownsThread: () => false,
+        canReply: () => false,
+        async probeCatalog(input) {
+          seen.push(input.installations?.map((item) => item.id) ?? []);
+          return { services: { "dsh-web": { ready: true } } };
+        },
+      }),
+    );
+    await drivers.probeCatalog({}, [
+      {
+        id: "dsh-1",
+        org_id: "org",
+        connector_type: "dsh-session",
+        status: "enabled",
+        config: { base_url: "http://127.0.0.1:4080" },
+        created_at: "2026-12-23T00:00:00.000Z",
+        updated_at: "2026-12-23T00:00:00.000Z",
+      },
+      {
+        id: "feishu-1",
+        org_id: "org",
+        connector_type: "feishu-chat",
+        status: "enabled",
+        config: {},
+        created_at: "2026-12-23T00:00:00.000Z",
+        updated_at: "2026-12-23T00:00:00.000Z",
+      },
+    ]);
+    assert.deepEqual(seen, [["dsh-1"]]);
+  });
+
   it("does not let a hung catalog probe block other drivers", async () => {
     const drivers = new ChannelDriverRegistry()
       .register(

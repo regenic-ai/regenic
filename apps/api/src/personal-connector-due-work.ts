@@ -4,7 +4,6 @@ import {
   DeadlineExceededError,
   isBlobReservationConflict,
   isReadinessGap,
-  READINESS_GAP_IDLE_MS,
   asConnectorHost,
   connectorSyncTimeoutMs,
   driverPolls,
@@ -59,6 +58,11 @@ import { loadEligibleInstallationThreads } from "./personal-eligible-threads";
 import { catalogMembersFromStreams } from "./connector-sync-members";
 
 import type { ConnectorDueWorkState as ConnectorState } from "./personal-connector-state";
+import {
+  pauseInstallationForReadiness,
+  readinessParkUntil,
+  refreshReadinessPauses,
+} from "./personal-connector-readiness";
 import type { PersonalSyncSettings } from "./personal-sync-settings";
 import { ensureConnectorLivePush, reconcilePush } from "./personal-connector-push";
 import {
@@ -96,6 +100,7 @@ export async function runDueWorkPlane(
   },
 ): Promise<boolean> {
   await state.refreshSyncSettings();
+  await refreshReadinessPauses(state, store);
   const settings = state.syncSettings;
   const now = new Date().toISOString();
   const limit = dueWorkClaimLimitFor(state.dueWorkLimiters, input.plane, settings);
@@ -166,7 +171,8 @@ async function planDueWorkForInstallations(
       !installationSyncAllowed(installation) ||
       !connectorTrafficAllowed(installation) ||
       !driver ||
-      !driverPolls(driver)
+      !driverPolls(driver) ||
+      state.readinessPaused.has(installation.id)
     ) {
       continue;
     }
@@ -302,6 +308,20 @@ export async function executeClaimedDueWork(
     const now = new Date().toISOString();
     const catalogWork = work.filter((item) => item.lane === "catalog");
     const streamWork = work.filter((item) => item.lane !== "catalog");
+    if (state.readinessPaused.has(installationId)) {
+      retryCount += work.length;
+      for (const item of work) {
+        await store.settleSyncWork({
+          id: item.id,
+          owner: state.dueWorkOwner,
+          now,
+          outcome: "retry",
+          next_due_at: readinessParkUntil(now),
+          error_code: "helper_outdated",
+        });
+      }
+      return;
+    }
     try {
       if (catalogWork.length > 0) {
         await withDeadline(
@@ -354,6 +374,9 @@ export async function executeClaimedDueWork(
       // rows immediately; this is not a connector failure.
       const timedOut = error instanceof DeadlineExceededError;
       const retryAt = new Date().toISOString();
+      if (readiness) {
+        pauseInstallationForReadiness(state, installationId);
+      }
       for (const item of work) {
         await store.settleSyncWork({
           id: item.id,
@@ -361,7 +384,7 @@ export async function executeClaimedDueWork(
           now: retryAt,
           outcome: "retry",
           next_due_at: readiness
-            ? new Date(Date.parse(retryAt) + READINESS_GAP_IDLE_MS).toISOString()
+            ? readinessParkUntil(retryAt)
             : timedOut
               ? retryAt
               : nextDueAfterFailure(item.attempts, retryAt),
@@ -824,16 +847,19 @@ async function pollClaimedDueWorkStreams(
         const now = new Date().toISOString();
         const blobContention = isBlobReservationConflict(error);
         const readiness = isReadinessGap(error);
+        if (readiness) {
+          pauseInstallationForReadiness(state, installation.id);
+        }
         await settleDueWork(state, store, item, {
           now,
           nextDueAt: readiness
-            ? new Date(Date.parse(now) + READINESS_GAP_IDLE_MS).toISOString()
+            ? readinessParkUntil(now)
             : blobContention
               ? nextDueAfterBlobContention(now)
               : nextDueAfterFailure(item.attempts, now),
           // Shared body writes are not a failure streak. A later real error
           // starts its backoff from the next claim, not from dozens of pages.
-          // A helper version gap waits out the readiness idle instead of a sync retry.
+          // A helper version gap parks sync until a catalog probe finds a compatible helper.
           errorCode: readiness
             ? "helper_outdated"
             : blobContention
@@ -1042,6 +1068,10 @@ async function catchUpDueWork(state: ConnectorState, installationId: string): Pr
   if (installation && driver?.reconcilePush) {
     await reconcilePush(state, installationId);
   }
+  await refreshReadinessPauses(state, store);
+  if (installation && state.readinessPaused.has(installation.id)) {
+    return;
+  }
   await discoverCatalogDueWork(state, store, installationId, "bootstrap");
   await runDueWorkPlane(state, store, {
     plane: "bootstrap",
@@ -1146,6 +1176,7 @@ export async function runCatalogTick(state: ConnectorState): Promise<void> {
   const host = state.runtime.requireHost();
   const store = host.get("authority");
   const installations = await store.listInstallations(state.runtime.orgId());
+  await refreshReadinessPauses(state, store);
   const errors: unknown[] = [];
   await mapLimit(installations, state.syncSettings?.installation_concurrency ?? installationConcurrency(), async (installation) => {
     if (state.kernelRuntime.shouldDeferHistorySync()) {
@@ -1156,7 +1187,8 @@ export async function runCatalogTick(state: ConnectorState): Promise<void> {
       !installationSyncAllowed(installation) ||
       !connectorTrafficAllowed(installation) ||
       !driver?.bindSyncSource ||
-      !driverPolls(driver)
+      !driverPolls(driver) ||
+      state.readinessPaused.has(installation.id)
     ) {
       return;
     }
