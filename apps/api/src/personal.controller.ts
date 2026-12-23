@@ -61,6 +61,7 @@ import {
   type ExecutorInput,
 } from "./personal-executor.service";
 import { PersonalWorkService } from "./personal-work.service";
+import { ScheduleToolService } from "./schedule-tool.service";
 import { PersonalEventsService } from "./personal-events.service";
 import { ConnectorMarketService } from "./connector-market.service";
 import { PersonalApiKeyService } from "./personal-api-key.service";
@@ -82,6 +83,8 @@ export class PersonalController {
     private readonly forwards: PersonalForwardService,
     @Inject(forwardRef(() => PersonalWorkService))
     private readonly work: PersonalWorkService,
+    @Inject(ScheduleToolService)
+    private readonly scheduleTools: ScheduleToolService,
     @Inject(forwardRef(() => PersonalExecutorService))
     private readonly executors: PersonalExecutorService,
     @Inject(PersonalConnectorImportService)
@@ -549,6 +552,38 @@ export class PersonalController {
   ) {
     noteHumanActivity();
     return this.guard(() => this.inbox.answerConversationPrompt(body ?? {}));
+  }
+
+  @Get("schedule-tools")
+  listScheduleTools() {
+    return this.guard(async () => this.scheduleTools.capability());
+  }
+
+  @Get("schedule-operations")
+  listScheduleOperations(@Query("run_id") runId?: string) {
+    return this.guard(() => this.scheduleTools.listOperations(runId?.trim() || undefined));
+  }
+
+  @Get("schedule-operations/:id")
+  getScheduleOperation(@Param("id") id: string) {
+    return this.guard(async () => {
+      const receipt = await this.scheduleTools.getOperation(id);
+      if (!receipt) {
+        throw new HttpException(
+          { error: { code: "not_found", message: "Schedule operation not found" } },
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      return receipt;
+    });
+  }
+
+  @Post("schedule-proposals/:id")
+  resolveScheduleProposal(
+    @Param("id") id: string,
+    @Body() body: { decision?: unknown; version?: unknown } | undefined,
+  ) {
+    return this.guard(() => this.scheduleTools.resolveProposal(id, body ?? {}));
   }
 
   @Get("flows")

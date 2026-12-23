@@ -26,6 +26,8 @@ import {
 } from "./personal-agent-context-access.service";
 import { PersonalContextService } from "./personal-context.service";
 import { PersonalConversationLabelsService } from "./personal-conversation-labels.service";
+import { ScheduleToolService } from "./schedule-tool.service";
+import { isScheduleToolName, scheduleToolDefinitions } from "./schedule-tools";
 import { attachmentContentDisposition } from "./attachment-file";
 import { requestLocale } from "./request-locale";
 
@@ -134,6 +136,8 @@ export class PersonalAgentContextController {
     private readonly context: PersonalContextService,
     @Inject(PersonalConversationLabelsService)
     private readonly labels: PersonalConversationLabelsService,
+    @Inject(ScheduleToolService)
+    private readonly schedules: ScheduleToolService,
   ) {}
 
   @Get("files/:eventId/:partIndex")
@@ -323,6 +327,9 @@ export class PersonalAgentContextController {
       });
       return result;
     }
+    if (isScheduleToolName(name)) {
+      return this.schedules.call(scope, name, args);
+    }
     throw new Error(`Unknown tool: ${name}`);
   }
 
@@ -412,7 +419,7 @@ function lockedSearchThread(run: { executor_config?: Record<string, unknown> }):
 }
 
 function toolList(credential: AgentContextCredential) {
-  return TOOLS.map((tool) => ({
+  const reads = TOOLS.map((tool) => ({
     name: tool.name,
     description: tool.description,
     inputSchema: {
@@ -426,6 +433,7 @@ function toolList(credential: AgentContextCredential) {
         : tool.required,
     },
   }));
+  return [...reads, ...scheduleToolDefinitions(credential.kind === "agent")];
 }
 
 function asObject(value: unknown): Record<string, unknown> | undefined {

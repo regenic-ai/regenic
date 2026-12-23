@@ -40,6 +40,7 @@ export interface ParsedAppRunCreate {
   deliver: AppRunDeliver;
   clientRequestId?: string;
   continue: boolean;
+  origin?: { app_id: string; session_id: string; request_id?: string };
 }
 
 export interface AppRunView {
@@ -95,6 +96,7 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
   const clientRequestId = record.client_request_id === undefined || record.client_request_id === null
     ? undefined
     : requiredId(record.client_request_id, "client_request_id", REQUEST_ID);
+  const origin = parseOrigin(record.origin, appId);
   if (record.continue !== undefined && record.continue !== null && typeof record.continue !== "boolean") {
     throw invalid("continue must be a boolean");
   }
@@ -109,7 +111,24 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     deliver,
     ...(clientRequestId ? { clientRequestId } : {}),
     continue: record.continue === true,
+    ...(origin ? { origin } : {}),
   };
+}
+
+function parseOrigin(
+  value: unknown,
+  appId: string,
+): { app_id: string; session_id: string; request_id?: string } | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw invalid("origin must be an object");
+  }
+  const record = value as Record<string, unknown>;
+  const sessionId = requiredId(record.session_id, "origin.session_id", REQUEST_ID);
+  const requestId = record.request_id === undefined || record.request_id === null
+    ? sessionId
+    : requiredId(record.request_id, "origin.request_id", REQUEST_ID);
+  return { app_id: appId, session_id: sessionId, request_id: requestId };
 }
 
 export function continueAgentThread(
@@ -138,12 +157,28 @@ export function appRunConfig(
     app_id: input.appId,
     chain_id: input.chainId,
     ...(input.clientRequestId ? { client_request_id: input.clientRequestId } : {}),
+    ...((input.origin ?? originFromRequest(input))
+      ? { schedule_origin: input.origin ?? originFromRequest(input) }
+      : {}),
     ...(input.continue ? { continue: true } : {}),
     ...(continued ? { continued: true } : {}),
     deliver_kind: input.deliver.kind,
     ...(input.deliver.kind === "thread" ? { deliver_thread_id: input.deliver.thread_id } : {}),
     ...(input.context !== undefined ? { context: input.context } : {}),
   };
+}
+
+function originFromRequest(input: ParsedAppRunCreate): {
+  app_id: string;
+  session_id: string;
+  request_id?: string;
+} | undefined {
+  const requestId = input.clientRequestId;
+  if (requestId?.startsWith("turn-") && requestId.length > 5) {
+    const session = requestId.slice(5);
+    return { app_id: input.appId, session_id: session, request_id: session };
+  }
+  return undefined;
 }
 
 export function appRunEvidence(input: ParsedAppRunCreate): string {
