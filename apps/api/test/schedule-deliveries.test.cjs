@@ -975,25 +975,16 @@ describe("schedule deliveries", () => {
           assert.equal(feed.body.deliveries.length, 1);
           assert.equal(feed.body.deliveries[0].destination_id, "assistant-a");
           assert.equal(feed.body.deliveries[0].body, "群里的安排");
-          const clearedResponse = await fetch(`${reading.origin}/v1/me/flows/${created.id}`, {
-            method: "POST",
+          const clearedResponse = await fetch(`${reading.origin}/v1/me/flows/${created.id}/report-target`, {
+            method: "PATCH",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              config: {
-                source: { installations: "all" },
-                scope: { kind: "new_messages", match: { record_class: "task", thread_id: "dsh:group-b" } },
-                handler: { kind: "agent", executor_type: "dsh", task: "分析群里的安排" },
-                trigger: { kind: "pull", interval_ms: 86_400_000 },
-                hide_on_success: false,
-                include_context: false,
-                unattended: true,
-                enabled: true,
-                report_to: null,
-              },
+              expected_report_to: report,
+              report_to: null,
             }),
           });
           const cleared = await clearedResponse.json();
-          assert.equal(clearedResponse.status, 201, JSON.stringify(cleared));
+          assert.equal(clearedResponse.status, 200, JSON.stringify(cleared));
           assert.equal(cleared.config.report_to, undefined);
           assert.equal(cleared.config.enabled, true);
           await reading.app.close();
@@ -1100,6 +1091,171 @@ describe("schedule deliveries", () => {
       assert.equal(saved.name, "已暂停的日报");
       assert.equal(saved.config.enabled, false);
       assert.deepEqual(saved.config.report_to, destReport);
+      const requestShift = await fetch(`${started.origin}/v1/me/flows/${created.id}/report-target`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_report_to: destReport,
+          report_to: { ...destReport, request_id: "req-shifted" },
+        }),
+      });
+      assert.equal(requestShift.status, 200, await requestShift.text());
+      const staleRequest = await fetch(`${started.origin}/v1/me/flows/${created.id}/report-target`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_report_to: destReport,
+          report_to: { app_id: "regenic.agent", session_id: "assistant-d" },
+        }),
+      });
+      const staleBody = await staleRequest.json();
+      assert.equal(staleRequest.status, 409, JSON.stringify(staleBody));
+      assert.equal(staleBody.error.code, "daily_address_conflict");
+      const afterStale = await (await fetch(`${started.origin}/v1/me/flows`)).json();
+      const kept = afterStale.find((flow) => flow.id === created.id);
+      assert.deepEqual(kept.config.report_to, { ...destReport, request_id: "req-shifted" });
+    } finally {
+      await started.app.close().catch(() => {});
+      await dsh.close();
+    }
+  });
+
+  it("keeps a patched report target when a stale pause arrives at the same time", async () => {
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const blobRoot = join(root, "blobs");
+    const originReport = { app_id: "regenic.agent", session_id: "assistant-a", request_id: "req" };
+    const destReport = { app_id: "regenic.agent", session_id: "assistant-b", request_id: "req-b" };
+    const dsh = await startDshWebStub();
+    const started = await startPersonalApi(database, blobRoot);
+    try {
+      const installed = await fetch(`${started.origin}/v1/me/connectors`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          connector_type: "dsh-session",
+          config: { transport: "web", base_url: dsh.origin },
+        }),
+      });
+      assert.equal(installed.status, 201, await installed.text());
+      for (let round = 0; round < 12; round += 1) {
+        const createdResponse = await fetch(`${started.origin}/v1/me/flows`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: "每天调研",
+            config: {
+              source: { installations: "all" },
+              scope: { kind: "new_messages", match: { record_class: "task", thread_id: `dsh:group-race-${round}` } },
+              handler: { kind: "agent", executor_type: "dsh", task: "分析群里的安排" },
+              trigger: { kind: "pull", interval_ms: 86_400_000 },
+              hide_on_success: false,
+              include_context: false,
+              unattended: true,
+              enabled: true,
+              report_to: originReport,
+            },
+          }),
+        });
+        const created = await createdResponse.json();
+        assert.equal(createdResponse.status, 201, JSON.stringify(created));
+        const [pausedResponse, patchedResponse] = await Promise.all([
+          fetch(`${started.origin}/v1/me/flows/${created.id}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              name: "已暂停的日报",
+              config: { ...created.config, enabled: false },
+            }),
+          }),
+          fetch(`${started.origin}/v1/me/flows/${created.id}/report-target`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              expected_report_to: originReport,
+              report_to: destReport,
+            }),
+          }),
+        ]);
+        const paused = await pausedResponse.json();
+        const patched = await patchedResponse.json();
+        const listed = await (await fetch(`${started.origin}/v1/me/flows`)).json();
+        const saved = listed.find((flow) => flow.id === created.id);
+        assert.equal(saved.config.report_to.session_id, "assistant-b", JSON.stringify({ round, paused, patched, saved }));
+        assert.equal(patchedResponse.status, 200, JSON.stringify(patched));
+        if (pausedResponse.status === 201) {
+          assert.equal(saved.config.enabled, false);
+          assert.equal(saved.name, "已暂停的日报");
+        } else {
+          assert.equal(pausedResponse.status, 409, JSON.stringify(paused));
+        }
+      }
+    } finally {
+      await started.app.close().catch(() => {});
+      await dsh.close();
+    }
+  });
+
+  it("keeps a patched report target when a later pause still carries the old address", async () => {
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const blobRoot = join(root, "blobs");
+    const originReport = { app_id: "regenic.agent", session_id: "assistant-a", request_id: "req" };
+    const destReport = { app_id: "regenic.agent", session_id: "assistant-b", request_id: "req-b" };
+    const dsh = await startDshWebStub();
+    const started = await startPersonalApi(database, blobRoot);
+    try {
+      const installed = await fetch(`${started.origin}/v1/me/connectors`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          connector_type: "dsh-session",
+          config: { transport: "web", base_url: dsh.origin },
+        }),
+      });
+      assert.equal(installed.status, 201, await installed.text());
+      const createdResponse = await fetch(`${started.origin}/v1/me/flows`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "每天调研",
+          config: {
+            source: { installations: "all" },
+            scope: { kind: "new_messages", match: { record_class: "task", thread_id: "dsh:group-stale-pause" } },
+            handler: { kind: "agent", executor_type: "dsh", task: "分析群里的安排" },
+            trigger: { kind: "pull", interval_ms: 86_400_000 },
+            hide_on_success: false,
+            include_context: false,
+            unattended: true,
+            enabled: true,
+            report_to: originReport,
+          },
+        }),
+      });
+      const created = await createdResponse.json();
+      assert.equal(createdResponse.status, 201, JSON.stringify(created));
+      const patchedResponse = await fetch(`${started.origin}/v1/me/flows/${created.id}/report-target`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_report_to: originReport,
+          report_to: destReport,
+        }),
+      });
+      assert.equal(patchedResponse.status, 200, await patchedResponse.text());
+      const pausedResponse = await fetch(`${started.origin}/v1/me/flows/${created.id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "已暂停的日报",
+          config: { ...created.config, enabled: false },
+        }),
+      });
+      const paused = await pausedResponse.json();
+      assert.equal(pausedResponse.status, 201, JSON.stringify(paused));
+      assert.equal(paused.name, "已暂停的日报");
+      assert.equal(paused.config.enabled, false);
+      assert.deepEqual(paused.config.report_to, destReport);
     } finally {
       await started.app.close().catch(() => {});
       await dsh.close();

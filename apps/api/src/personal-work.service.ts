@@ -2389,7 +2389,8 @@ export class PersonalWorkService implements OnModuleDestroy {
         unattended: fields.unattended,
         max_concurrent: fields.max_concurrent ?? null,
         enabled: fields.enabled,
-        report_to: fields.report_to,
+        // Address changes go through PATCH /report-target so a later pause or rename cannot restore a stale receipt.
+        ...(id ? {} : { report_to: fields.report_to }),
       }, id);
       return flowViewFromRecipe(saved);
     } catch (error) {

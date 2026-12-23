@@ -1020,6 +1020,18 @@ for (const driver of drivers) {
         report_to: { app_id: "regenic.agent", session_id: "other-1" },
         updated_at: "2026-08-30T00:03:00.000Z",
       }), { outcome: "conflict" });
+      await store.putRecipe({
+        ...current,
+        report_to: { ...dest, request_id: "changed-request" },
+        updated_at: "2026-08-30T00:04:00.000Z",
+      });
+      assert.deepEqual(await store.putRecipeReportTarget({
+        org_id: orgId,
+        id: recipe.id,
+        expected_report_to: dest,
+        report_to: { app_id: "regenic.agent", session_id: "other-2" },
+        updated_at: "2026-08-30T00:05:00.000Z",
+      }), { outcome: "conflict" });
     });
 
     it("pages push candidates by event identity, including auto pending but not human exclusions", async () => {

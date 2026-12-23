@@ -156,7 +156,13 @@ export function sameReportTarget(
   const expected = right ?? null;
   if (!current && !expected) return true;
   if (!current || !expected) return false;
-  return current.app_id === expected.app_id && current.session_id === expected.session_id;
+  return current.app_id === expected.app_id
+    && current.session_id === expected.session_id
+    && reportRequestId(current.request_id) === reportRequestId(expected.request_id);
+}
+
+function reportRequestId(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
 }
 
 export function recipeWithReportTarget(
