@@ -57,6 +57,8 @@ import {
   isFinishedWorkTriggerDecision,
   recipeTriggerOf,
   sameRecipeSnapshot,
+  sameReportTarget,
+  recipeWithReportTarget,
   isRecipeTriggerKind,
   pullScheduleColumns,
   pullScheduleFromColumns,
@@ -213,6 +215,39 @@ export async function putRecipeIfUnchanged(
       );
     }
     return { outcome: "applied", recipe: input.recipe };
+  });
+}
+
+export async function putRecipeReportTarget(
+  db: PgSql,
+  input: import("@regenic/domain").RecipeReportTargetWrite,
+): Promise<import("@regenic/domain").RecipeReportTargetWriteResult> {
+  return db.withTx(async (client) => {
+    await db.queryOne(
+      `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array('recipe', $1::text)::text, 0))`,
+      [input.id],
+      client,
+    );
+    const row = await db.queryOne<RecipeRow>(
+      `SELECT * FROM recipes WHERE org_id = $1 AND id = $2 FOR UPDATE`,
+      [input.org_id, input.id],
+      client,
+    );
+    if (!row) return { outcome: "missing" };
+    const current = toRecipe(row);
+    if (
+      !sameReportTarget(current.report_to, input.expected_report_to) &&
+      !sameReportTarget(current.report_to, input.report_to)
+    ) {
+      return { outcome: "conflict" };
+    }
+    const saved = recipeWithReportTarget(current, input.report_to, input.updated_at);
+    await db.execute(
+      `UPDATE recipes SET flow_json = $1, updated_at = $2 WHERE org_id = $3 AND id = $4`,
+      [jsonb(flowConfigFromRecipe(saved)), saved.updated_at, input.org_id, input.id],
+      client,
+    );
+    return { outcome: "applied", recipe: saved };
   });
 }
 

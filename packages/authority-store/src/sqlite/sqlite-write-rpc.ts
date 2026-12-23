@@ -183,6 +183,7 @@ export const AUTHORITY_WRITE_METHODS = [
   "clearOperationalData",
   "putRecipe",
   "putRecipeIfUnchanged",
+  "putRecipeReportTarget",
   "advanceRecipePullSchedule",
   "deleteRecipe",
   "stopRecipeThread",

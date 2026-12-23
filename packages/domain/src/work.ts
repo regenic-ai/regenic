@@ -148,6 +148,28 @@ export interface ReportTarget {
   request_id?: string;
 }
 
+export function sameReportTarget(
+  left?: ReportTarget | null,
+  right?: ReportTarget | null,
+): boolean {
+  const current = left ?? null;
+  const expected = right ?? null;
+  if (!current && !expected) return true;
+  if (!current || !expected) return false;
+  return current.app_id === expected.app_id && current.session_id === expected.session_id;
+}
+
+export function recipeWithReportTarget(
+  recipe: Recipe,
+  reportTo: ReportTarget | null,
+  updatedAt: string,
+): Recipe {
+  const next = { ...recipe, updated_at: updatedAt };
+  if (reportTo) next.report_to = reportTo;
+  else delete next.report_to;
+  return next;
+}
+
 export interface Recipe {
   id: string;
   org_id: string;
@@ -206,6 +228,19 @@ export interface RecipeWrite {
 export type RecipeWriteResult =
   | { outcome: "applied"; recipe: Recipe }
   | { outcome: "conflict" };
+
+export interface RecipeReportTargetWrite {
+  org_id: string;
+  id: string;
+  expected_report_to: ReportTarget | null;
+  report_to: ReportTarget | null;
+  updated_at: string;
+}
+
+export type RecipeReportTargetWriteResult =
+  | { outcome: "applied"; recipe: Recipe }
+  | { outcome: "conflict" }
+  | { outcome: "missing" };
 
 export interface WorkItem {
   id: string;
@@ -488,6 +523,7 @@ export interface WorkStore {
   getRecipe(orgId: string, id: string): Promise<Recipe | null>;
   putRecipe(recipe: Recipe): Promise<Recipe>;
   putRecipeIfUnchanged(input: RecipeWrite): Promise<RecipeWriteResult>;
+  putRecipeReportTarget(input: RecipeReportTargetWrite): Promise<RecipeReportTargetWriteResult>;
   advanceRecipePullSchedule(input: RecipePullScheduleAdvance): Promise<boolean>;
   deleteRecipe(orgId: string, id: string): Promise<boolean>;
   /** Conversations a scheduled rule was told to stop following. */

@@ -2,9 +2,12 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutorInstallation, ExecutorStore } from "./executor-installation";
 import { currentJobOnSession } from "./job-control";
+import { recipeWithReportTarget, sameReportTarget } from "./work";
 import { sameRecipeSnapshot } from "./recipe-trigger";
 import type {
   Recipe,
+  RecipeReportTargetWrite,
+  RecipeReportTargetWriteResult,
   RecipeWrite,
   RecipeWriteResult,
   CancellationJob,
@@ -232,6 +235,24 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
         (current.hide_on_success === true) !== (saved.hide_on_success === true),
       );
     }
+    return { outcome: "applied", recipe: cloneRecipe(saved) };
+  }
+
+  async putRecipeReportTarget(
+    input: RecipeReportTargetWrite,
+  ): Promise<RecipeReportTargetWriteResult> {
+    const current = this.recipes.get(input.id);
+    if (!current || current.org_id !== input.org_id) {
+      return { outcome: "missing" };
+    }
+    if (
+      !sameReportTarget(current.report_to, input.expected_report_to) &&
+      !sameReportTarget(current.report_to, input.report_to)
+    ) {
+      return { outcome: "conflict" };
+    }
+    const saved = recipeWithReportTarget(current, input.report_to, input.updated_at);
+    this.recipes.set(saved.id, cloneRecipe(saved));
     return { outcome: "applied", recipe: cloneRecipe(saved) };
   }
 

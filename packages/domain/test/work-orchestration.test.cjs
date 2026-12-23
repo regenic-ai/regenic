@@ -595,6 +595,41 @@ describe("recipe auto-start specification", () => {
     assert.equal(saved.recipe.name, "Current edit");
   });
 
+  it("retargets only the report address and keeps pause and name", async () => {
+    const store = new MemoryWorkStore();
+    const origin = { app_id: "regenic.agent", session_id: "origin-1" };
+    const dest = { app_id: "regenic.agent", session_id: "dest-1" };
+    const initial = {
+      ...makeRecipe("recipe-report", { thread_id: "chat-src:t1" }),
+      report_to: origin,
+    };
+    await store.putRecipe(initial);
+    await store.putRecipe({
+      ...initial,
+      name: "Paused rename",
+      enabled: false,
+      updated_at: "2026-08-27T00:01:00.000Z",
+    });
+    const saved = await store.putRecipeReportTarget({
+      org_id: initial.org_id,
+      id: initial.id,
+      expected_report_to: origin,
+      report_to: dest,
+      updated_at: "2026-08-27T00:02:00.000Z",
+    });
+    assert.equal(saved.outcome, "applied");
+    assert.equal(saved.recipe.name, "Paused rename");
+    assert.equal(saved.recipe.enabled, false);
+    assert.deepEqual(saved.recipe.report_to, dest);
+    assert.deepEqual(await store.putRecipeReportTarget({
+      org_id: initial.org_id,
+      id: initial.id,
+      expected_report_to: origin,
+      report_to: { app_id: "regenic.agent", session_id: "other-1" },
+      updated_at: "2026-08-27T00:03:00.000Z",
+    }), { outcome: "conflict" });
+  });
+
   it("accepts a custom interval and aligns daily and weekly clocks", () => {
     assert.equal(isPullIntervalMs(5 * 60 * 1000), true);
     assert.equal(isPullIntervalMs(90 * 60 * 1000), true);

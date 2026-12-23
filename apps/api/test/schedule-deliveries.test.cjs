@@ -1022,6 +1022,90 @@ describe("schedule deliveries", () => {
     }
   });
 
+  it("patches only the report target and keeps a concurrent pause and rename", async () => {
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const blobRoot = join(root, "blobs");
+    const originReport = { app_id: "regenic.agent", session_id: "assistant-a", request_id: "req" };
+    const destReport = { app_id: "regenic.agent", session_id: "assistant-b", request_id: "req-b" };
+    const dsh = await startDshWebStub();
+    const started = await startPersonalApi(database, blobRoot);
+    try {
+      const installed = await fetch(`${started.origin}/v1/me/connectors`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          connector_type: "dsh-session",
+          config: { transport: "web", base_url: dsh.origin },
+        }),
+      });
+      assert.equal(installed.status, 201, await installed.text());
+      const createdResponse = await fetch(`${started.origin}/v1/me/flows`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "每天调研",
+          config: {
+            source: { installations: "all" },
+            scope: { kind: "new_messages", match: { record_class: "task", thread_id: "dsh:group-b" } },
+            handler: { kind: "agent", executor_type: "dsh", task: "分析群里的安排" },
+            trigger: { kind: "pull", interval_ms: 86_400_000 },
+            hide_on_success: false,
+            include_context: false,
+            unattended: true,
+            enabled: true,
+            report_to: originReport,
+          },
+        }),
+      });
+      const created = await createdResponse.json();
+      assert.equal(createdResponse.status, 201, JSON.stringify(created));
+      const pausedResponse = await fetch(`${started.origin}/v1/me/flows/${created.id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "已暂停的日报",
+          config: { ...created.config, enabled: false },
+        }),
+      });
+      const paused = await pausedResponse.json();
+      assert.equal(pausedResponse.status, 201, JSON.stringify(paused));
+      assert.equal(paused.config.enabled, false);
+      const patchedResponse = await fetch(`${started.origin}/v1/me/flows/${created.id}/report-target`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_report_to: originReport,
+          report_to: destReport,
+        }),
+      });
+      const patched = await patchedResponse.json();
+      assert.equal(patchedResponse.status, 200, JSON.stringify(patched));
+      assert.equal(patched.name, "已暂停的日报");
+      assert.equal(patched.config.enabled, false);
+      assert.deepEqual(patched.config.report_to, destReport);
+      const conflictResponse = await fetch(`${started.origin}/v1/me/flows/${created.id}/report-target`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_report_to: originReport,
+          report_to: { app_id: "regenic.agent", session_id: "assistant-c" },
+        }),
+      });
+      const conflict = await conflictResponse.json();
+      assert.equal(conflictResponse.status, 409, JSON.stringify(conflict));
+      assert.equal(conflict.error.code, "daily_address_conflict");
+      const listed = await (await fetch(`${started.origin}/v1/me/flows`)).json();
+      const saved = listed.find((flow) => flow.id === created.id);
+      assert.equal(saved.name, "已暂停的日报");
+      assert.equal(saved.config.enabled, false);
+      assert.deepEqual(saved.config.report_to, destReport);
+    } finally {
+      await started.app.close().catch(() => {});
+      await dsh.close();
+    }
+  });
+
   it("lets the assistant client catch up, then show only the known session", { skip: !agentDist() }, async () => {
     const dist = agentDist();
     const { createHttpKernel } = require(join(dist, "kernel"));
