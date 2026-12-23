@@ -402,7 +402,7 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   private async waitForQuiet(timeoutMs = 10_000): Promise<void> {
     const started = Date.now();
-    while (this.dispatching || this.supervising || this.flushing) {
+    while (this.dispatching || this.dispatch.hasPendingPullStarts || this.supervising || this.flushing) {
       if (Date.now() - started > timeoutMs) {
         throw storeBusyError();
       }
