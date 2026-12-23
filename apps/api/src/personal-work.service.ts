@@ -188,6 +188,8 @@ export interface WorkRunView {
 
 export interface RecipeLastRun {
   run_id: string;
+  work_item_id: string;
+  work_item_version?: number;
   status: WorkRunStatus;
   started_at: string;
   at: string;
@@ -403,7 +405,7 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   private async waitForQuiet(timeoutMs = 10_000): Promise<void> {
     const started = Date.now();
-    while (this.dispatching || this.supervising || this.flushing) {
+    while (this.dispatching || this.dispatch.hasPendingPullStarts || this.supervising || this.flushing) {
       if (Date.now() - started > timeoutMs) {
         throw storeBusyError();
       }
@@ -1158,11 +1160,22 @@ export class PersonalWorkService implements OnModuleDestroy {
       heads.map((head) => head.run.id),
     );
     const deliveryByRun = deliveriesByRun(deliveries);
+    const items = await authority.listWorkItemsByThreads(
+      orgId,
+      [...new Set(heads.map((head) => head.thread_id).filter((id): id is string => Boolean(id)))],
+    );
+    const versionByItem = new Map(items.map((item) => [item.id, item.version ?? 0]));
+    for (const head of heads) {
+      if (versionByItem.has(head.run.work_item_id)) continue;
+      const item = await authority.getWorkItem(orgId, head.run.work_item_id);
+      if (item) versionByItem.set(item.id, item.version ?? 0);
+    }
     return {
       recent_runs: heads.map((head) => runObservation(
         head.run,
         head.thread_id,
         deliveryByRun.get(head.run.id),
+        versionByItem.get(head.run.work_item_id),
       )),
       stopped_thread_ids: stops
         .filter((stop) => stop.recipe_id === id)
@@ -2356,7 +2369,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   }
 
   async putFlow(
-    input: { name?: string; config?: unknown },
+    input: { name?: string; config?: unknown; queue?: unknown },
     id?: string,
   ): Promise<FlowView> {
     if (isSystemRecipeId(id)) {
@@ -2391,7 +2404,14 @@ export class PersonalWorkService implements OnModuleDestroy {
         enabled: fields.enabled,
         // Address changes go through PATCH /report-target so a later pause or rename cannot restore a stale receipt.
         ...(id ? {} : { report_to: fields.report_to }),
-      }, id);
+      }, id, {
+        clear_unstarted: Boolean(
+          id &&
+          existing?.enabled === true &&
+          fields.enabled === false &&
+          input.queue === "clear",
+        ),
+      });
       return flowViewFromRecipe(saved);
     } catch (error) {
       if (error instanceof FlowConfigError) {
@@ -2444,7 +2464,11 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
   }
 
-  async putRecipe(input: RecipeInput, id?: string): Promise<Recipe> {
+  async putRecipe(
+    input: RecipeInput,
+    id?: string,
+    options?: { clear_unstarted?: boolean },
+  ): Promise<Recipe> {
     if (isSystemRecipeId(id)) {
       throw new PersonalConnectorError("not_found", "Recipe not found", 404);
     }
@@ -2515,6 +2539,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     const saved = await host.get("authority").putRecipeIfUnchanged({
       recipe,
       expected_recipe: existing,
+      ...(options?.clear_unstarted ? { clear_unstarted: true } : {}),
     });
     if (saved.outcome === "conflict") {
       throw new PersonalConnectorError(
@@ -3310,6 +3335,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     expectedVersion: unknown,
     commandId: unknown,
     issuedAt: unknown,
+    expectedRunId?: unknown,
   ): Promise<WorkRunView> {
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
@@ -3339,10 +3365,17 @@ export class PersonalWorkService implements OnModuleDestroy {
         400,
       );
     }
+    if (
+      expectedRunId !== undefined &&
+      (typeof expectedRunId !== "string" || expectedRunId.trim().length < 1 || expectedRunId !== expectedRunId.trim())
+    ) {
+      throw new PersonalConnectorError("invalid_command", "A valid run_id is required. Refresh the run history and try again.", 400);
+    }
     const now = new Date().toISOString();
     const dismissed = await host.get("authority").dismissWorkItem({
       expected_item: item,
       expected_version: expectedVersion,
+      ...(typeof expectedRunId === "string" ? { expected_run_id: expectedRunId } : {}),
       fold_visibility: false,
       now,
       command_id: commandId,
@@ -3577,11 +3610,14 @@ export function runObservation(
   run: WorkRun,
   threadId: string | undefined,
   delivery: WorkDelivery | undefined,
+  workItemVersion?: number,
 ): RecipeLastRun {
   const summary = run.result?.summary?.trim();
   const thread_id = threadId?.trim();
   return {
     run_id: run.id,
+    work_item_id: run.work_item_id,
+    ...(workItemVersion !== undefined ? { work_item_version: workItemVersion } : {}),
     status: run.status,
     started_at: run.created_at,
     at: run.updated_at,

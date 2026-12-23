@@ -362,6 +362,7 @@ import {
   getAggregateFactCache,
   deleteExecutorInstallation,
   deleteRecipe,
+  clearUnstartedRecipeWork,
   listRecipeStops,
   stopRecipeThread,
   resumeRecipeThread,
@@ -1658,6 +1659,11 @@ export class SqliteAuthorityStore
   async deleteRecipe(orgId: string, id: string): Promise<boolean> {
     this.assertWritable();
     return deleteRecipe(this.database, orgId, id);
+  }
+
+  async clearUnstartedRecipeWork(orgId: string, recipeId: string, now: string): Promise<number> {
+    this.assertWritable();
+    return clearUnstartedRecipeWork(this.database, orgId, recipeId, now);
   }
 
   async listWorkItems(orgId: string, options?: { statuses?: readonly import("@regenic/domain").WorkItemStatus[] }): Promise<WorkItem[]> {

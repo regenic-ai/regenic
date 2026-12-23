@@ -1526,7 +1526,9 @@ export async function setRecipeFollow(
 }
 
 export async function fetchRecipes(): Promise<RecipeView[]> {
-  const response = await fetch(`${origin()}/v1/me/flows`);
+  const response = await fetch(`${origin()}/v1/me/flows`, {
+    signal: AbortSignal.timeout(KERNEL_FETCH_MS),
+  });
   if (!response.ok) {
     throw new Error(`flows ${response.status}`);
   }
@@ -1715,6 +1717,7 @@ export async function saveRecipe(
     unattended?: boolean;
     max_concurrent?: number | null;
     enabled: boolean;
+    queue?: "keep" | "clear";
   },
   id?: string,
 ): Promise<RecipeView> {
@@ -1723,7 +1726,12 @@ export async function saveRecipe(
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: input.name, config: flowConfigFromFields(input) }),
+      signal: AbortSignal.timeout(KERNEL_FETCH_MS),
+      body: JSON.stringify({
+        name: input.name,
+        config: flowConfigFromFields(input),
+        ...(input.queue ? { queue: input.queue } : {}),
+      }),
     },
   );
   const body = (await response.json()) as FlowWireRecord | { error?: { message?: string } };
@@ -1740,6 +1748,7 @@ export async function saveRecipe(
 export async function deleteRecipe(id: string): Promise<void> {
   const response = await fetch(`${origin()}/v1/me/flows/${id}`, {
     method: "DELETE",
+    signal: AbortSignal.timeout(KERNEL_FETCH_MS),
   });
   if (!response.ok) {
     const body = (await response.json()) as { error?: { message?: string } };
@@ -1934,6 +1943,7 @@ export async function dismissWorkItem(
   expectedVersion: number,
   commandId: string,
   issuedAt: string,
+  runId?: string,
 ): Promise<void> {
   const response = await fetch(`${origin()}/v1/me/work-items/${id}/dismiss`, {
     method: "POST",
@@ -1942,6 +1952,7 @@ export async function dismissWorkItem(
       expected_version: expectedVersion,
       command_id: commandId,
       issued_at: issuedAt,
+      ...(runId ? { run_id: runId } : {}),
     }),
   });
   if (!response.ok) {

@@ -108,6 +108,15 @@ export function StatusPage({
         </div>
       ) : null}
 
+      <section className="card">
+        <div className="card-head">
+          <h2>{t("status.connections")}</h2>
+          <button type="button" className="primary" onClick={onOpenConnections}>
+            {t("shell.status.openConnections")}
+          </button>
+        </div>
+      </section>
+
       {status.alerts.length > 0 ? (
         <section className="card">
           <div className="card-head">

@@ -412,6 +412,7 @@ import {
   getAggregateFactCache,
   deleteExecutorInstallation,
   deleteRecipe,
+  clearUnstartedRecipeWork,
   listRecipeStops,
   stopRecipeThread,
   resumeRecipeThread,
@@ -1621,6 +1622,10 @@ export class PostgresAuthorityStore
 
   async deleteRecipe(orgId: string, id: string): Promise<boolean> {
     return deleteRecipe(this.sql, orgId, id);
+  }
+
+  async clearUnstartedRecipeWork(orgId: string, recipeId: string, now: string): Promise<number> {
+    return clearUnstartedRecipeWork(this.sql, orgId, recipeId, now);
   }
 
   async listWorkItems(

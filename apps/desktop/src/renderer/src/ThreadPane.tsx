@@ -518,12 +518,14 @@ export const ThreadPane = memo(function ThreadPane({
       (thread.work?.status === "done" && needsDeliveryRetry));
   const canReconcileDelivery = thread.work?.delivery?.status === "uncertain" &&
     Boolean(onReconcileDelivery);
+  const canStop =
+    Boolean(onDismissWork) &&
+    Boolean(thread.work) &&
+    (thread.work?.status === "running" || thread.work?.status === "waiting_human");
   const canDismiss =
     Boolean(onDismissWork) &&
     Boolean(thread.work) &&
-    (thread.work?.status === "open" ||
-      thread.work?.status === "running" ||
-      thread.work?.status === "waiting_human");
+    thread.work?.status === "open";
   const follows = thread.pull_follows ?? [];
   const canFollow = Boolean(onSetFollow) && follows.length > 0;
   const canAcknowledge = Boolean(onAcknowledgeWork)
@@ -673,7 +675,7 @@ export const ThreadPane = memo(function ThreadPane({
                 ) : null}
               </p>
             </div>
-            {canForwardConversation || canRun || canDismiss || canFollow || canAcknowledge || canAcknowledgeFailure || canBind || canReconcileDelivery ? (
+            {canForwardConversation || canRun || canStop || canDismiss || canFollow || canAcknowledge || canAcknowledgeFailure || canBind || canReconcileDelivery ? (
               <div className="thread-actions">
                 {canForwardConversation ? (
                   <button
@@ -693,6 +695,18 @@ export const ThreadPane = memo(function ThreadPane({
                     onClick={onBindRecipe}
                   >
                     {t("thread.bindRecipe")}
+                  </button>
+                ) : null}
+                {canStop ? (
+                  <button
+                    type="button"
+                    className="ghost thread-run"
+                    title={t("thread.stopTitle")}
+                    onClick={() => {
+                      void onDismissWork?.();
+                    }}
+                  >
+                    {t("thread.stop")}
                   </button>
                 ) : null}
                 {canDismiss ? (

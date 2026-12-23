@@ -11,6 +11,7 @@ import {
   formatWorkRunHistory,
   currentJobOnSession,
   isActiveWorkStatus,
+  isBlobReservationConflict,
   isPullDue,
   parseConversationThread,
   processSyncMetrics,
@@ -76,6 +77,9 @@ import {
 
 /** Failed retries are a second pass so open work is not stuck behind them. */
 const FAILED_RETRY_PAGE = 20;
+// Bound executor handshakes across ticks, independently of the active-run cap.
+const PULL_START_LIMIT = 4;
+const PULL_STARTS_PER_RECIPE = 2;
 
 function persistedRunTriggerKind(recipe: Recipe): "push" | "pull" | "manual" {
   const kind = recipeTriggerOf(recipe).kind;
@@ -118,6 +122,13 @@ export class PersonalWorkDispatch {
   private readonly startLanes = new Map<string, Promise<void>>();
   private autoWork: Promise<void>[] = [];
   private failedScan = 0;
+  private pullScan = { open: 0, failed: 0 };
+  private retryFirst = false;
+  private readonly pullStarts = new Map<string, string>();
+
+  get hasPendingPullStarts(): boolean {
+    return this.pullStarts.size > 0;
+  }
 
   constructor(
     private readonly runtime: PersonalRuntimeService,
@@ -153,14 +164,27 @@ export class PersonalWorkDispatch {
       const stopped = new Set(stops.map((stop) => `${stop.recipe_id}\0${stop.thread_id}`));
       const open: WorkItem[] = [];
       const failed: WorkItem[] = [];
+      const pulls: Record<"open" | "failed", WorkItem[]> = { open: [], failed: [] };
+      const pullIds = new Set(recipes.filter(recipeAllowsPullDispatch).map((r) => r.id));
       for (const item of items) {
-        if (item.status === "open") {
+        if (item.status === "failed" && item.current_run_id &&
+          item.acknowledged_run_id === item.current_run_id) continue;
+        if (item.recipe_id && pullIds.has(item.recipe_id)) {
+          if (!hidden.has(item.thread_id) && !stopped.has(`${item.recipe_id}\0${item.thread_id}`)) {
+            pulls[item.status === "open" ? "open" : "failed"].push(item);
+          }
+        } else if (item.status === "open") {
           open.push(item);
-        } else if (item.status === "failed"
-          && !(item.current_run_id && item.acknowledged_run_id === item.current_run_id)) {
+        } else if (item.status === "failed") {
           failed.push(item);
         }
       }
+      // Keep a large history of exhausted failures out of the open-work cursor.
+      const first = this.retryFirst ? "failed" : "open";
+      const second = this.retryFirst ? "open" : "failed";
+      this.retryFirst = !this.retryFirst;
+      this.launchPullStarts(first, pulls[first], recipes, hidden, stopped);
+      this.launchPullStarts(second, pulls[second], recipes, hidden, stopped);
       for (const item of interleaveByRecipe(open)) {
         await this.resumeListedItem(item, recipes, hidden, stopped);
       }
@@ -171,6 +195,36 @@ export class PersonalWorkDispatch {
       }
     } finally {
       await this.drainAutoWork();
+    }
+  }
+
+  private launchPullStarts(
+    kind: "open" | "failed",
+    pulls: WorkItem[],
+    recipes: Recipe[],
+    hidden: Set<string>,
+    stopped: ReadonlySet<string>,
+  ): void {
+    if (!pulls.length || this.pullStarts.size >= PULL_START_LIMIT) return;
+    const queue = interleaveByRecipe(pulls);
+    // Rotate past deferred conversations and full recipes even if they stay open.
+    const start = this.pullScan[kind];
+    for (let scanned = 0; scanned < queue.length; scanned++) {
+      if (this.pullStarts.size >= PULL_START_LIMIT) break;
+      const index = (start + scanned) % queue.length;
+      const item = queue[index]!;
+      if (!item.recipe_id || this.pullStarts.has(item.id)) continue;
+      const pending = [...this.pullStarts.values()].filter((id) => id === item.recipe_id);
+      if (pending.length >= PULL_STARTS_PER_RECIPE) continue;
+      this.pullStarts.set(item.id, item.recipe_id);
+      this.pullScan[kind] = index + 1;
+      // Own the entire start here, including capped recipes. Attaching it to
+      // autoWork would make the dispatch tick wait for the executor again.
+      void this.resumeListedItem(item, recipes, hidden, stopped, false)
+        .catch((error) => {
+          console.error("personal pull start failed", { work_item_id: item.id, error });
+        })
+        .finally(() => this.pullStarts.delete(item.id));
     }
   }
 
@@ -295,6 +349,7 @@ export class PersonalWorkDispatch {
     recipes: Recipe[],
     hidden: Set<string>,
     stopped: ReadonlySet<string>,
+    schedule = true,
   ): Promise<void> {
     if (hidden.has(item.thread_id) || !item.recipe_id) {
       return;
@@ -318,7 +373,7 @@ export class PersonalWorkDispatch {
       item,
       recipe,
       undefined,
-      recipe.max_concurrent !== undefined,
+      schedule && recipe.max_concurrent !== undefined,
     );
   }
 
@@ -333,15 +388,9 @@ export class PersonalWorkDispatch {
     return result.outcome !== "conflict";
   }
 
+  // Only persist occurrences here. The next slot pass reads the advanced
+  // recipe snapshot before reserving any start.
   async dispatchPullRecipes(): Promise<void> {
-    try {
-      await this.dispatchDuePulls();
-    } finally {
-      await this.drainAutoWork();
-    }
-  }
-
-  private async dispatchDuePulls(): Promise<void> {
     if (await this.workspacePaused()) {
       return;
     }
@@ -395,7 +444,6 @@ export class PersonalWorkDispatch {
           unit_key,
         );
         if (existing) {
-          await this.retryOrResume(existing, recipe, undefined, false);
           continue;
         }
         const created = await authority.createWorkItem({
@@ -418,19 +466,7 @@ export class PersonalWorkDispatch {
           conflict = true;
           break;
         }
-        const opened = created.item;
-        items.push(opened);
-        if (
-          recipeWantsContext(recipe) &&
-          (await shouldDeferWorkForThread(authority, orgId, target.threadId))
-        ) {
-          // Keep this occurrence open. The clock still moves, and the item
-          // starts from the open queue once history sync finishes.
-          continue;
-        }
-        // Claim the start before the clock moves. A queued start would see a
-        // stale recipe snapshot once next_run_at is advanced.
-        await this.beginStart(opened, recipe, undefined, false);
+        items.push(created.item);
       }
       if (conflict) {
         continue;
@@ -1162,11 +1198,12 @@ export class PersonalWorkDispatch {
       "work_abandoned", "Work start is no longer active", 409,
     );
     let handle;
+    const startGuard = { sessionCreated: false };
     try {
       const instruction = taskInstructionOf(frozenRecipe.executor_config);
       const injectUnattendedRules =
         run.reply_protocol === true;
-      handle = await executor.start(
+      handle = await startExecutorWithBlobRetry(() => executor.start(
         {
           run_id: run.id,
           mode: run.run_mode ?? (mode === "auxiliary" ? "interactive" : "unattended"),
@@ -1208,12 +1245,24 @@ export class PersonalWorkDispatch {
               }
             : undefined,
         },
-        this.startContext(run, executor, this.channel.contextFor(executor)),
-      );
+        this.startContext(run, executor, this.channel.contextFor(executor), startGuard),
+      ), async () => {
+        if (startGuard.sessionCreated) return false;
+        const saved = await authority.getWorkRun(item.org_id, run.id);
+        return Boolean(
+          saved
+          && saved.start_state === "pending"
+          && !saved.external_run_id
+          && !saved.agent_thread_id,
+        );
+      });
     } catch (error) {
       const saved = await authority.getWorkRun(item.org_id, run.id);
       const latestItem = await authority.getWorkItem(item.org_id, item.id);
-      const definite = definiteLocalStartFailure(error);
+      const definite = startGuard.sessionCreated
+        ? undefined
+        : definiteLocalStartFailure(error)
+          ?? preSubmitStartFailure(error, saved);
       if (
         definite &&
         saved?.start_state === "pending" &&
@@ -1305,7 +1354,12 @@ export class PersonalWorkDispatch {
     return finishedStart;
   }
 
-  private startContext(run: WorkRun, executor: TaskExecutor, ctx: ExecutorContext): ExecutorContext {
+  private startContext(
+    run: WorkRun,
+    executor: TaskExecutor,
+    ctx: ExecutorContext,
+    startGuard?: { sessionCreated: boolean },
+  ): ExecutorContext {
     const authority = this.runtime.requireHost().get("authority");
     const current = async (): Promise<{ expected_run: WorkRun; expected_item: WorkItem }> => {
       const [saved, item] = await Promise.all([
@@ -1326,6 +1380,7 @@ export class PersonalWorkDispatch {
       spawnSysout: async (options) => {
         const expected = await current();
         const thread = await ctx.spawnSysout(options);
+        if (startGuard) startGuard.sessionCreated = true;
         const sysoutId = `${thread.source}:${thread.target}`;
         await this.checkpointStart({
           ...expected, kind: "bound",
@@ -1573,6 +1628,52 @@ export class PersonalWorkDispatch {
       });
     }
   }
+}
+
+const BLOB_START_ATTEMPTS = 4;
+const BLOB_START_WAIT_MS = 200;
+
+async function startExecutorWithBlobRetry<T>(
+  start: () => Promise<T>,
+  canRetry: () => Promise<boolean>,
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < BLOB_START_ATTEMPTS; attempt += 1) {
+    try {
+      return await start();
+    } catch (error) {
+      lastError = error;
+      if (
+        !isBlobReservationConflict(error)
+        || attempt + 1 >= BLOB_START_ATTEMPTS
+        || !(await canRetry())
+      ) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, BLOB_START_WAIT_MS * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
+function preSubmitStartFailure(
+  error: unknown,
+  saved: WorkRun | null | undefined,
+): PersonalConnectorError | undefined {
+  if (!saved || saved.start_state !== "pending" || saved.external_run_id || saved.agent_thread_id) {
+    return undefined;
+  }
+  if (isBlobReservationConflict(error)) {
+    return new PersonalConnectorError(
+      "blob_reservation_conflict",
+      "Work context is busy. This start did not reach the executor.",
+      409,
+    );
+  }
+  if (error instanceof PersonalConnectorError && (error.code === "unauthorized" || error.code === "unavailable")) {
+    return error;
+  }
+  return undefined;
 }
 
 function definiteLocalStartFailure(

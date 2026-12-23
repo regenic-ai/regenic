@@ -445,6 +445,44 @@ describe("work dismissal transitions", () => {
     result.run.result = { summary: "Changed" };
     assert.deepEqual(facts, original);
   });
+  it("cancels an unbound settled run locally when dismissal has no executor identity", () => {
+    const { input, facts } = dismissal();
+    facts.run = {
+      ...facts.run,
+      external_run_id: undefined,
+      agent_thread_id: undefined,
+      status: "waiting_human",
+      start_state: "uncertain",
+    };
+    facts.item.status = "waiting_human";
+    const result = prepareWorkDismissal(input, facts);
+    assert.equal(result.outcome, "applied");
+    assert.equal(result.item.status, "skipped");
+    assert.equal(result.run.status, "cancelled");
+    assert.equal(result.run.start_state, undefined);
+    assert.equal(result.run.external_run_id, undefined);
+    assert.equal(result.run.agent_thread_id, undefined);
+  });
+  it("refuses dismissal when the requested run is no longer current", () => {
+    const { input, facts } = dismissal();
+    assert.deepEqual(
+      prepareWorkDismissal({ ...input, expected_run_id: "run-old" }, facts),
+      { outcome: "conflict", reason: "stale_dismissal" },
+    );
+  });
+  it("leaves an unbound pending start so a late spawn can still bind", () => {
+    const { input, facts } = dismissal();
+    facts.run = {
+      ...facts.run,
+      external_run_id: undefined,
+      agent_thread_id: undefined,
+      start_state: "pending",
+    };
+    const result = prepareWorkDismissal(input, facts);
+    assert.equal(result.outcome, "applied");
+    assert.equal(result.item.status, "skipped");
+    assert.deepEqual(result.run, facts.run);
+  });
   it("plans the timeout cause with local dismissal without mutating its input", () => {
     const { input, facts } = dismissal();
     const record = {
@@ -740,15 +778,35 @@ describe("work start checkpoint planning", () => {
       { outcome: "conflict", reason: "not_current_run" });
   });
 
-  it("does not turn a submitted or uncertain request into a definite failure", () => {
-    for (const start_state of ["submitted", "uncertain"]) {
+  it("does not turn a submitted or bound uncertain request into a definite failure", () => {
+    {
       const { input, current } = checkpointFixture();
-      current.run.start_state = start_state;
+      current.run.start_state = "submitted";
       assert.deepEqual(prepareWorkRunStartCheckpoint({ ...input, kind: "failed" }, current),
         { outcome: "conflict", reason: "start_closed" });
       assert.deepEqual(prepareWorkRunStartCheckpoint(input, current),
         { outcome: "conflict", reason: "start_closed" });
     }
+    {
+      const { input, current } = checkpointFixture();
+      current.run.start_state = "uncertain";
+      current.run.external_run_id = "external-1";
+      assert.deepEqual(prepareWorkRunStartCheckpoint({ ...input, kind: "failed" }, current),
+        { outcome: "conflict", reason: "start_closed" });
+      assert.deepEqual(prepareWorkRunStartCheckpoint(input, current),
+        { outcome: "conflict", reason: "start_closed" });
+    }
+  });
+
+  it("does not fail an unbound uncertain start whose submission is unknown", () => {
+    const { input, current } = checkpointFixture();
+    current.run.start_state = "uncertain";
+    current.run.status = "waiting_human";
+    current.item.status = "waiting_human";
+    assert.deepEqual(
+      prepareWorkRunStartCheckpoint({ ...input, kind: "failed", error: "Never bound" }, current),
+      { outcome: "conflict", reason: "start_closed" },
+    );
   });
 });
 

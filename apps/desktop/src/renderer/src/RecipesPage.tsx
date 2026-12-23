@@ -1,5 +1,6 @@
 import {
   deleteRecipe,
+  dismissWorkItem,
   fetchExecutors,
   fetchInbox,
   fetchRecipeActivity,
@@ -97,6 +98,7 @@ import {
 import type {
   ExecutorCatalogEntry,
   RecipeConversationOption,
+  RecipeLastRun,
   RecipeSeed,
   RecipeSourceOption,
   RecipeView,
@@ -230,6 +232,9 @@ export function RecipesPage({
             const previous = new Map(current.map((item) => [item.id, item]));
             const incoming = nextRecipes.map((item) => {
               const kept = previous.get(item.id);
+              if (kept && kept.updated_at > item.updated_at) {
+                return kept;
+              }
               if (!kept?.recent_runs?.length && !kept?.stopped_thread_ids?.length) {
                 return item;
               }
@@ -826,12 +831,42 @@ export function RecipesPage({
     });
   };
 
-  const toggleRecipe = async (recipe: RecipeView) => {
-    pinVisitOrder();
+  const stopRecipeRun = async (run: RecipeLastRun) => {
+    if (!run.work_item_id || run.work_item_version === undefined || !run.run_id) {
+      setError(t("recipes.stopNeedsRefresh"));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await saveRecipe(recipeToggleInput(recipe), recipe.id);
+      await dismissWorkItem(
+        run.work_item_id,
+        run.work_item_version,
+        `stop-${run.run_id}-${Date.now()}`,
+        new Date().toISOString(),
+        run.run_id,
+      );
+      await reload();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t("recipes.stopError"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleRecipe = async (recipe: RecipeView) => {
+    pinVisitOrder();
+    let queue: "keep" | "clear" | undefined;
+    if (recipe.enabled) {
+      if (!window.confirm(t("recipes.disableConfirm", { name: recipe.name }))) {
+        return;
+      }
+      queue = window.confirm(t("recipes.disableClearQueue")) ? "clear" : "keep";
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      rememberSaved(await saveRecipe({ ...recipeToggleInput(recipe), queue }, recipe.id));
       setDraft((current) =>
         current.id === recipe.id
           ? { ...current, enabled: !recipe.enabled }
@@ -1097,6 +1132,9 @@ export function RecipesPage({
                       if (!window.confirm(t("recipes.deleteConfirm", { name: recipe.name }))) {
                         return;
                       }
+                      if (!window.confirm(t("recipes.deleteClearQueue"))) {
+                        return;
+                      }
                       setBusy(true);
                       void deleteRecipe(recipe.id)
                         .then(() => {
@@ -1185,6 +1223,7 @@ export function RecipesPage({
                 executorLabel={(type) => executorByType.get(type)?.label}
                 onOpenThread={onOpenThread}
                 onRunNow={tryThreadId ? () => void runTryOnce(false) : undefined}
+                onStopRun={(run) => void stopRecipeRun(run)}
               />
             );
           })()

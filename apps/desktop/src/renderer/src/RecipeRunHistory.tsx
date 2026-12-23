@@ -69,6 +69,7 @@ export function RecipeRunHistory({
   executorLabel,
   onOpenThread,
   onRunNow,
+  onStopRun,
 }: {
   /** Newest first. */
   runs: RecipeLastRun[];
@@ -77,6 +78,7 @@ export function RecipeRunHistory({
   executorLabel?: (executorType: string) => string | undefined;
   onOpenThread?: (threadId: string) => void;
   onRunNow?: () => void;
+  onStopRun?: (run: RecipeLastRun) => void;
 }) {
   const { t } = useLocale();
   const [showAll, setShowAll] = useState(false);
@@ -113,6 +115,15 @@ export function RecipeRunHistory({
             {visible.map((run, index) => (
               <li key={run.run_id ?? `${run.at}:${index}`}>
                 <HistoryRow run={run} current={selected === index} onOpen={() => setSelected(index)} />
+                {onStopRun && (run.status === "running" || run.status === "waiting_human") ? (
+                  <button
+                    type="button"
+                    className="ghost run-history-stop"
+                    onClick={() => onStopRun(run)}
+                  >
+                    {t("recipes.stopRun")}
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>

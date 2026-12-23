@@ -1262,6 +1262,101 @@ describe("schedule deliveries", () => {
     }
   });
 
+  it("keeps a retargeted address after pause clears unstarted work", async () => {
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const blobRoot = join(root, "blobs");
+    const originReport = { app_id: "regenic.agent", session_id: "assistant-a", request_id: "req" };
+    const destReport = { app_id: "regenic.agent", session_id: "assistant-b", request_id: "req-b" };
+    const dsh = await startDshWebStub();
+    const started = await startPersonalApi(database, blobRoot);
+    try {
+      const installed = await fetch(`${started.origin}/v1/me/connectors`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          connector_type: "dsh-session",
+          config: { transport: "web", base_url: dsh.origin },
+        }),
+      });
+      assert.equal(installed.status, 201, await installed.text());
+      const createdResponse = await fetch(`${started.origin}/v1/me/flows`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "每天调研",
+          config: {
+            source: { installations: "all" },
+            scope: { kind: "new_messages", match: { record_class: "task", thread_id: "dsh:group-clear-queue" } },
+            handler: { kind: "agent", executor_type: "dsh", task: "分析群里的安排" },
+            trigger: { kind: "pull", interval_ms: 86_400_000 },
+            hide_on_success: false,
+            include_context: false,
+            unattended: true,
+            enabled: true,
+            report_to: originReport,
+          },
+        }),
+      });
+      const created = await createdResponse.json();
+      assert.equal(createdResponse.status, 201, JSON.stringify(created));
+      const patchedResponse = await fetch(`${started.origin}/v1/me/flows/${created.id}/report-target`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_report_to: originReport,
+          report_to: destReport,
+        }),
+      });
+      assert.equal(patchedResponse.status, 200, await patchedResponse.text());
+      await started.app.close();
+      const queuedAt = "2026-12-23T09:00:00.000Z";
+      const db = new DatabaseSync(database);
+      db.prepare(`INSERT INTO work_items (
+        id, org_id, thread_id, unit_key, record_class, thread_facet, status,
+        recipe_id, created_at, updated_at, version
+      ) VALUES (?, 'local-owner', ?, ?, 'task', 'ticket', 'open', ?, ?, ?, 0)`).run(
+        "item-clear-queue",
+        "dsh:group-clear-queue",
+        `pull:${created.id}:${queuedAt}`,
+        created.id,
+        queuedAt,
+        queuedAt,
+      );
+      db.close();
+      const restarted = await startPersonalApi(database, blobRoot);
+      try {
+        const pausedResponse = await fetch(`${restarted.origin}/v1/me/flows/${created.id}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: "已暂停的日报",
+            queue: "clear",
+            config: { ...created.config, enabled: false },
+          }),
+        });
+        const paused = await pausedResponse.json();
+        assert.equal(pausedResponse.status, 201, JSON.stringify(paused));
+        assert.equal(paused.name, "已暂停的日报");
+        assert.equal(paused.config.enabled, false);
+        assert.deepEqual(paused.config.report_to, destReport);
+        const listed = await (await fetch(`${restarted.origin}/v1/me/flows`)).json();
+        const saved = listed.find((flow) => flow.id === created.id);
+        assert.deepEqual(saved.config.report_to, destReport);
+        await restarted.app.close();
+        const check = new DatabaseSync(database);
+        const item = check.prepare(`SELECT status FROM work_items WHERE id = ?`).get("item-clear-queue");
+        check.close();
+        assert.equal(item.status, "skipped");
+      } finally {
+        await restarted.app.close().catch(() => {});
+      }
+    } finally {
+      await started.app.close().catch(() => {});
+      await dsh.close();
+    }
+  });
+
   it("lets the assistant client catch up, then show only the known session", { skip: !agentDist() }, async () => {
     const dist = agentDist();
     const { createHttpKernel } = require(join(dist, "kernel"));

@@ -186,6 +186,7 @@ export const AUTHORITY_WRITE_METHODS = [
   "putRecipeReportTarget",
   "advanceRecipePullSchedule",
   "deleteRecipe",
+  "clearUnstartedRecipeWork",
   "stopRecipeThread",
   "resumeRecipeThread",
   "claimCancellationJobs",

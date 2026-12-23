@@ -1504,7 +1504,7 @@ export function PluginsPage({
           title={t("plugins.accounts")}
           wide
           closeLabel={t("plugins.dismiss")}
-          onClose={() => { setAccountsTarget(null); setConfigMode(null); }}
+          onClose={() => { setAccountsTarget(null); setDetailId(null); setConfigMode(null); }}
         >
             {accountKinds.length > 0 ? (
               <ConnectionPanel
