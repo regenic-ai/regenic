@@ -523,23 +523,52 @@ let remoteSqliteKernel = false;
 async function startDesktopAppHosting(): Promise<void> {
   const preference = loadDesktopPreference(settingsFile());
   if (preference.mode === "custom" && preference.origin && preference.origin === apiOrigin) {
-    customSqliteKernel = await probeKernelSqlite(apiOrigin, 15_000);
-    if (!customSqliteKernel) {
+    const sqlite = await probeKernelSqlite(apiOrigin, 15_000);
+    if (!sqlite) {
+      customSqliteKernel = false;
       remoteSqliteKernel = false;
       await stopExtensionHost();
       await closeLocalAppPlugins();
       return;
     }
-    const host = await probeKernelAppHost(apiOrigin, personalApiKey, 15_000);
-    remoteSqliteKernel = host === "none";
-    if (remoteSqliteKernel) await openLocalAppPlugins();
-    else await closeLocalAppPlugins();
-    await noteKernelReady();
+    const host = await probeKernelAppHostWithRetry();
+    if (host === "none") {
+      customSqliteKernel = true;
+      remoteSqliteKernel = false;
+      await openLocalAppPlugins();
+      remoteSqliteKernel = true;
+      await noteKernelReady();
+      return;
+    }
+    if (host === "kernel") {
+      customSqliteKernel = true;
+      remoteSqliteKernel = false;
+      await closeLocalAppPlugins();
+      await noteKernelReady();
+      return;
+    }
+    if (remoteSqliteKernel) {
+      await noteKernelReady();
+      return;
+    }
+    customSqliteKernel = false;
+    remoteSqliteKernel = false;
+    await stopExtensionHost();
+    await closeLocalAppPlugins();
     return;
   }
   customSqliteKernel = false;
   remoteSqliteKernel = false;
   await closeLocalAppPlugins();
+}
+
+async function probeKernelAppHostWithRetry(): Promise<"kernel" | "none" | null> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const host = await probeKernelAppHost(apiOrigin, personalApiKey, 15_000);
+    if (host) return host;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  return null;
 }
 
 function isUsingCustomKernel(): boolean {

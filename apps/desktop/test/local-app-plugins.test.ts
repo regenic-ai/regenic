@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,8 +12,11 @@ import {
 import {
   closeLocalAppPlugins,
   extractAppPackage,
+  installLocalAppPlugin,
   installLocalAppPlugins,
   openLocalAppPlugins,
+  pickRelease,
+  readLimited,
 } from "../src/main/local-app-plugins.ts";
 
 async function writeAppPackage(root: string, version: string): Promise<string> {
@@ -142,5 +146,124 @@ describe("local app plugins", () => {
     const linkDir = join(linkRoot, "out");
     await mkdir(linkDir);
     await assert.rejects(() => extractAppPackage(linkArchive, linkDir), /越界路径、链接或过大的内容/);
+  });
+
+  it("serializes concurrent opens onto one plugin host", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-local-app-concurrent-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    installLocalAppPlugins({
+      pluginDir: () => pluginDir,
+      dataRoot: () => dataRoot,
+      origin: () => "http://127.0.0.1:9",
+      personalKey: () => "test-key",
+    });
+    await Promise.all([openLocalAppPlugins(), openLocalAppPlugins(), openLocalAppPlugins()]);
+    const blocked = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "other.sqlite"),
+      deployment: "local",
+    });
+    try {
+      await assert.rejects(() => blocked.start("offline"));
+    } finally {
+      await blocked.close();
+      await closeLocalAppPlugins();
+    }
+    const afterClose = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "after.sqlite"),
+      deployment: "local",
+    });
+    try {
+      await afterClose.start("offline");
+    } finally {
+      await afterClose.close();
+    }
+  });
+
+  it("does not reopen the plugin host after it has been closed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-local-app-closed-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const server = createServer((_request, response) => {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({
+        plugins: [{
+          id: "@regenicapi/regenic-insights",
+          kind: "app",
+          version: "1.0.0",
+          releases: [{ version: "1.0.0", integrity: "sha512-YQ==" }],
+        }],
+      }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    installLocalAppPlugins({
+      pluginDir: () => pluginDir,
+      dataRoot: () => dataRoot,
+      origin: () => `http://127.0.0.1:${address.port}`,
+      personalKey: () => "test-key",
+    });
+    try {
+      await openLocalAppPlugins();
+      await closeLocalAppPlugins();
+      await assert.rejects(
+        () => installLocalAppPlugin("@regenicapi/regenic-insights", "1.0.0"),
+        /local app host unavailable/,
+      );
+      const afterClose = new PluginSystem({
+        pluginDir,
+        dataRoot,
+        databasePath: join(root, "after.sqlite"),
+        deployment: "local",
+      });
+      try {
+        await afterClose.start("offline");
+      } finally {
+        await afterClose.close();
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
+  it("rejects a requested version that is missing from the catalog", () => {
+    assert.throws(
+      () => pickRelease({
+        id: "@regenicapi/regenic-insights",
+        kind: "app",
+        version: "1.0.0",
+        releases: [{ version: "1.0.0", integrity: "sha512-YQ==" }],
+      }, "9.9.9"),
+      /没有和当前 Regenic 兼容的版本/,
+    );
+    assert.deepEqual(
+      pickRelease({
+        id: "@regenicapi/regenic-insights",
+        kind: "app",
+        version: "1.0.0",
+        releases: [{ version: "1.0.0", integrity: "sha512-YQ==" }],
+      }),
+      { version: "1.0.0", integrity: "sha512-YQ==" },
+    );
+  });
+
+  it("stops reading a response once it exceeds the size limit", async () => {
+    const oversized = new Response("abcdef", { headers: { "content-length": "6" } });
+    await assert.rejects(() => readLimited(oversized, 4), /响应超过大小限制/);
+    const streamed = new Response("abcdef");
+    await assert.rejects(() => readLimited(streamed, 4), /响应超过大小限制/);
+    const ok = new Response("abcd");
+    assert.equal((await readLimited(ok, 4)).toString("utf8"), "abcd");
   });
 });

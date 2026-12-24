@@ -10,9 +10,13 @@ const PUBLIC_REGISTRY = "https://registry.npmjs.org/";
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
 const SHA512 = /^sha512-[A-Za-z0-9+/]+={0,2}$/u;
+const MAX_CATALOG_BYTES = 8 * 1024 * 1024;
+const MAX_PACKUMENT_BYTES = 2 * 1024 * 1024;
 const MAX_TARBALL_BYTES = 50 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES = 20_000;
 const MAX_EXTRACTED_BYTES = 200 * 1024 * 1024;
+const CATALOG_TIMEOUT_MS = 15_000;
+const INSTALL_TIMEOUT_MS = 5 * 60_000;
 
 export interface LocalAppCatalogPlugin {
   id: string;
@@ -38,35 +42,23 @@ interface LocalAppPluginOptions {
 
 let options: LocalAppPluginOptions | null = null;
 let system: PluginSystem | null = null;
+let hostWanted = false;
+let hostEpoch = 0;
+let hostQueue: Promise<void> = Promise.resolve();
 
 export function installLocalAppPlugins(next: LocalAppPluginOptions): void {
   options = next;
 }
 
 export async function openLocalAppPlugins(): Promise<void> {
-  if (!options) throw new Error("local app plugins are not ready");
-  if (system) return;
-  const pluginDir = options.pluginDir();
-  await mkdir(pluginDir, { recursive: true });
-  system = new PluginSystem({
-    pluginDir,
-    dataRoot: resolvePluginDataRoot(process.env, pluginDir),
-    databasePath: join(options.dataRoot(), "plugin-data-versions.sqlite"),
-    deployment: "local",
-  });
-  try {
-    await system.start("offline");
-  } catch (error) {
-    await system.close();
-    system = null;
-    throw error;
-  }
+  hostWanted = true;
+  await enqueueHost(openLocked);
 }
 
 export async function closeLocalAppPlugins(): Promise<void> {
-  const current = system;
-  system = null;
-  if (current) await current.close();
+  hostWanted = false;
+  hostEpoch += 1;
+  await enqueueHost(closeLocked);
 }
 
 export async function listLocalAppPlugins(): Promise<Record<string, PluginEntry & {
@@ -93,54 +85,130 @@ export async function listLocalAppPlugins(): Promise<Record<string, PluginEntry 
 }
 
 export async function installLocalAppPlugin(id: string, version?: string): Promise<LocalAppInstallResult | null> {
+  const epoch = hostEpoch;
+  assertHostOpen(epoch);
   const catalog = await readRemoteCatalog();
+  assertHostOpen(epoch);
   const plugin = findCatalogPlugin(catalog, id);
   if (!plugin || plugin.kind !== "app") return null;
-  await openLocalAppPlugins();
   const release = pickRelease(plugin, version);
-  if (!release.integrity) {
+  const integrity = release.integrity;
+  if (!integrity) {
     throw new Error("市场没有给出这个版本的完整性校验值。");
   }
-  const staged = await stageAppPackage(plugin.id, release.version, release.integrity);
+  const staged = await stageAppPackage(plugin.id, release.version, integrity);
   try {
-    const installed = await requireSystem().installFromDirectory(staged, "copy", {
-      type: "npm",
-      registry: PUBLIC_REGISTRY,
-      integrity: release.integrity,
+    return await enqueueHost(async () => {
+      assertHostOpen(epoch);
+      const installed = await requireSystem().installFromDirectory(staged, "copy", {
+        type: "npm",
+        registry: PUBLIC_REGISTRY,
+        integrity,
+      });
+      await requireSystem().noteStable();
+      const current = (await requireSystem().list())[plugin.id] ?? installed;
+      if (current.pending) {
+        throw new Error("应用更新还没生效");
+      }
+      return {
+        id: plugin.id,
+        version: current.version,
+        restart_required: false,
+        notes: [],
+      };
     });
-    await requireSystem().noteStable();
-    const current = (await requireSystem().list())[plugin.id] ?? installed;
-    return {
-      id: plugin.id,
-      version: current.pending?.to ?? current.version,
-      restart_required: false,
-      notes: [],
-    };
   } finally {
     await rm(join(staged, ".."), { recursive: true, force: true });
   }
 }
 
 export async function setLocalAppPluginEnabled(id: string, enabled: boolean): Promise<boolean> {
-  const entry = await localAppEntry(id);
-  if (!entry) return false;
-  await requireSystem().setEnabled(entry.id, enabled);
-  return true;
+  return enqueueHost(async () => {
+    const entry = await localAppEntry(id);
+    if (!entry) return false;
+    await requireSystem().setEnabled(entry.id, enabled);
+    return true;
+  });
 }
 
 export async function uninstallLocalAppPlugin(id: string, purgeData: boolean): Promise<boolean> {
-  const entry = await localAppEntry(id);
-  if (!entry) return false;
-  await requireSystem().uninstall(entry.id, purgeData);
-  return true;
+  return enqueueHost(async () => {
+    const entry = await localAppEntry(id);
+    if (!entry) return false;
+    await requireSystem().uninstall(entry.id, purgeData);
+    return true;
+  });
 }
 
 export async function rollbackLocalAppPlugin(id: string, confirmed: boolean): Promise<boolean> {
-  const entry = await localAppEntry(id);
-  if (!entry) return false;
-  await requireSystem().rollback(entry.id, confirmed);
-  await requireSystem().noteStable();
-  return true;
+  return enqueueHost(async () => {
+    const entry = await localAppEntry(id);
+    if (!entry) return false;
+    await requireSystem().rollback(entry.id, confirmed);
+    await requireSystem().noteStable();
+    const current = (await requireSystem().list())[entry.id];
+    if (current?.pending) {
+      throw new Error("应用回滚还没生效");
+    }
+    return true;
+  });
+}
+
+export function pickRelease(
+  plugin: LocalAppCatalogPlugin,
+  version?: string,
+): { version: string; integrity: string | null } {
+  const requested = version?.trim();
+  const wanted = requested || plugin.version;
+  const release = plugin.releases.find((item) => item.version === wanted);
+  if (!release || release.compatible === false) {
+    throw new Error("没有和当前 Regenic 兼容的版本。");
+  }
+  return { version: release.version, integrity: release.integrity ?? null };
+}
+
+async function openLocked(): Promise<void> {
+  if (!options) throw new Error("local app plugins are not ready");
+  if (!hostWanted) return;
+  if (system) return;
+  const pluginDir = options.pluginDir();
+  await mkdir(pluginDir, { recursive: true });
+  if (!hostWanted) return;
+  const next = new PluginSystem({
+    pluginDir,
+    dataRoot: resolvePluginDataRoot(process.env, pluginDir),
+    databasePath: join(options.dataRoot(), "plugin-data-versions.sqlite"),
+    deployment: "local",
+  });
+  try {
+    await next.start("offline");
+  } catch (error) {
+    await next.close();
+    throw error;
+  }
+  if (!hostWanted) {
+    await next.close();
+    return;
+  }
+  system = next;
+}
+
+async function closeLocked(): Promise<void> {
+  const current = system;
+  system = null;
+  if (current) await current.close();
+}
+
+function enqueueHost<T>(fn: () => Promise<T>): Promise<T> {
+  const run = hostQueue.then(fn, fn);
+  hostQueue = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+function assertHostOpen(epoch: number): void {
+  if (epoch !== hostEpoch || !hostWanted || !system) {
+    throw new Error("local app host unavailable");
+  }
 }
 
 async function localAppEntry(id: string): Promise<{ id: string; entry: PluginEntry } | null> {
@@ -165,25 +233,19 @@ async function readRemoteCatalog(): Promise<LocalAppCatalogPlugin[]> {
   const key = options.personalKey();
   const response = await fetch(`${options.origin()}/v1/me/plugins/catalog`, {
     headers: key ? { "x-regenic-personal-key": key } : {},
+    signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`plugins ${response.status}`);
   }
-  const body = await response.json() as { plugins?: LocalAppCatalogPlugin[] };
+  const body = JSON.parse((await readLimited(response, MAX_CATALOG_BYTES)).toString("utf8")) as {
+    plugins?: LocalAppCatalogPlugin[];
+  };
   return Array.isArray(body.plugins) ? body.plugins : [];
 }
 
 function findCatalogPlugin(plugins: LocalAppCatalogPlugin[], id: string): LocalAppCatalogPlugin | undefined {
   return plugins.find((plugin) => plugin.id === id || (plugin.legacy_ids ?? []).includes(id));
-}
-
-function pickRelease(plugin: LocalAppCatalogPlugin, version?: string): { version: string; integrity: string | null } {
-  const wanted = version?.trim() || plugin.version;
-  const release = plugin.releases.find((item) => item.version === wanted) ?? plugin.releases[0];
-  if (!release || release.compatible === false) {
-    throw new Error("没有和当前 Regenic 兼容的版本。");
-  }
-  return { version: release.version, integrity: release.integrity ?? null };
 }
 
 async function stageAppPackage(name: string, version: string, integrity: string): Promise<string> {
@@ -195,7 +257,11 @@ async function stageAppPackage(name: string, version: string, integrity: string)
     const metaUrl = `${PUBLIC_REGISTRY}${encodeURIComponent(name).replace(/^%40/, "@")}/${encodeURIComponent(version)}`;
     const meta = await fetch(metaUrl, { redirect: "error", signal: AbortSignal.timeout(15_000) });
     if (!meta.ok) throw new Error(`npm registry returned HTTP ${meta.status}`);
-    const packument = await meta.json() as { name?: string; version?: string; dist?: { integrity?: string; tarball?: string } };
+    const packument = JSON.parse((await readLimited(meta, MAX_PACKUMENT_BYTES)).toString("utf8")) as {
+      name?: string;
+      version?: string;
+      dist?: { integrity?: string; tarball?: string };
+    };
     if (packument.name !== name || packument.version !== version) {
       throw new Error("npm metadata does not match the requested version");
     }
@@ -208,10 +274,7 @@ async function stageAppPackage(name: string, version: string, integrity: string)
     }
     const download = await fetch(tarball, { redirect: "error", signal: AbortSignal.timeout(60_000) });
     if (!download.ok) throw new Error(`npm registry returned HTTP ${download.status} for the tarball`);
-    const archive = Buffer.from(await download.arrayBuffer());
-    if (archive.byteLength > MAX_TARBALL_BYTES) {
-      throw new Error("应用插件包超过大小限制");
-    }
+    const archive = await readLimited(download, MAX_TARBALL_BYTES);
     if (`sha512-${createHash("sha512").update(archive).digest("base64")}` !== integrity) {
       throw new Error("Downloaded package integrity does not match the market JSON");
     }
@@ -236,6 +299,36 @@ async function stageAppPackage(name: string, version: string, integrity: string)
     await rm(staging, { recursive: true, force: true });
     throw error;
   }
+}
+
+export async function readLimited(response: Response, maxBytes: number): Promise<Buffer> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error("响应超过大小限制");
+  }
+  if (!response.body) {
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.byteLength > maxBytes) throw new Error("响应超过大小限制");
+    return buffer;
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new Error("响应超过大小限制");
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  }
+  return Buffer.concat(chunks, total);
 }
 
 export async function extractAppPackage(archivePath: string, packageDir: string): Promise<void> {
@@ -273,8 +366,15 @@ function installDependencies(packageDir: string): Promise<void> {
       shell: process.platform === "win32",
       stdio: "ignore",
     });
-    child.on("error", reject);
-    child.on("exit", (code) => {
+    const timer = setTimeout(() => {
+      child.kill();
+    }, INSTALL_TIMEOUT_MS);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
       if (code === 0) resolve();
       else reject(new Error("无法安装应用插件依赖"));
     });
