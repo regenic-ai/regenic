@@ -1237,6 +1237,15 @@ export class SqliteSplitAuthorityStore
     await this.writer.call("putScheduleToolVersion", [orgId, scheduleId, version, now]);
   }
 
+  async claimScheduleToolVersion(
+    orgId: string,
+    scheduleId: string,
+    expectedVersion: number,
+    now: string,
+  ): Promise<number | null> {
+    return this.writer.call("claimScheduleToolVersion", [orgId, scheduleId, expectedVersion, now]);
+  }
+
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
     return this.reader.call("listWorkRunsByIds", [orgId, runIds]);
   }

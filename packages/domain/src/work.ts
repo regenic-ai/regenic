@@ -753,6 +753,12 @@ export interface WorkStore {
     version: number,
     now: string,
   ): Promise<void>;
+  claimScheduleToolVersion(
+    orgId: string,
+    scheduleId: string,
+    expectedVersion: number,
+    now: string,
+  ): Promise<number | null>;
 }
 
 export interface ScheduleDeliveryRecord {

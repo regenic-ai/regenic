@@ -729,6 +729,20 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     this.scheduleToolVersions.set(`${orgId}\0${scheduleId}`, version);
   }
 
+  async claimScheduleToolVersion(
+    orgId: string,
+    scheduleId: string,
+    expectedVersion: number,
+    _now: string,
+  ): Promise<number | null> {
+    const key = `${orgId}\0${scheduleId}`;
+    const current = this.scheduleToolVersions.get(key) ?? 1;
+    if (current !== expectedVersion) return null;
+    const next = current + 1;
+    this.scheduleToolVersions.set(key, next);
+    return next;
+  }
+
   async listWorkRuns(orgId: string, workItemId?: string): Promise<WorkRun[]> {
     return [...this.runs.values()]
       .filter(
@@ -761,7 +775,9 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     const capped = Math.max(1, Math.min(51, Math.floor(limit) || 1));
     const runs = [...this.runs.values()]
       .filter((run) => run.org_id === orgId && run.recipe_id === recipeId)
-      .sort(newestRunFirst);
+      .sort((left, right) => left.created_at === right.created_at
+        ? (left.id < right.id ? 1 : -1)
+        : (left.created_at < right.created_at ? 1 : -1));
     const start = cursor ? runs.findIndex((run) => run.id === cursor) + 1 : 0;
     return runs
       .slice(start, start + capped)

@@ -145,6 +145,17 @@ for (const driver of drivers) {
           ]);
           assert.equal([first, second].filter(Boolean).length, 1);
           assert.equal((first ?? second).status, "accepted");
+          const versions = await Promise.all([
+            opened.store.claimScheduleToolVersion("local-owner", "flow-claim", 1, now),
+            opened.store.claimScheduleToolVersion("local-owner", "flow-claim", 1, now),
+          ]);
+          assert.equal(versions.filter((version) => version === 2).length, 1);
+          assert.equal(versions.filter((version) => version === null).length, 1);
+          assert.equal(await opened.store.getScheduleToolVersion("local-owner", "flow-claim"), 2);
+          assert.equal(
+            await opened.store.claimScheduleToolVersion("local-owner", "missing-flow", 7, now),
+            null,
+          );
         } finally {
           await opened.close();
         }

@@ -101,6 +101,49 @@ export class ScheduleOperationService {
     };
   }
 
+  async claimVersion(
+    id: string,
+    version: unknown,
+    operationId: string,
+    tool: ScheduleToolName,
+  ): Promise<{ version: number } | { receipt: ScheduleToolReceipt }> {
+    if (typeof version !== "number") {
+      return {
+        receipt: (await this.versionConflict(id, version, operationId, tool))!,
+      };
+    }
+    const current = await this.versionOf(id);
+    if (version !== current) {
+      return {
+        receipt: {
+          status: "conflict",
+          operation_id: operationId,
+          tool,
+          schedule_id: id,
+          version: current,
+          message: "The schedule changed. Review the new version.",
+        },
+      };
+    }
+    const claimed = await this.runtime.requireHost().get("authority").claimScheduleToolVersion(
+      this.runtime.orgId(),
+      id,
+      version,
+      new Date().toISOString(),
+    );
+    if (claimed !== null) return { version: claimed };
+    return {
+      receipt: {
+        status: "conflict",
+        operation_id: operationId,
+        tool,
+        schedule_id: id,
+        version: await this.versionOf(id),
+        message: "The schedule changed. Review the new version.",
+      },
+    };
+  }
+
   async rememberCall(
     runId: string,
     operationId: string,

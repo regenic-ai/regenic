@@ -417,6 +417,7 @@ import {
   claimScheduleToolProposal,
   getScheduleToolVersion,
   putScheduleToolVersion,
+  claimScheduleToolVersion,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1766,6 +1767,10 @@ export class SqliteAuthorityStore
 
   async putScheduleToolVersion(orgId: string, scheduleId: string, version: number, now: string) {
     putScheduleToolVersion(this.database, orgId, scheduleId, version, now);
+  }
+
+  async claimScheduleToolVersion(orgId: string, scheduleId: string, expectedVersion: number, now: string) {
+    return claimScheduleToolVersion(this.database, orgId, scheduleId, expectedVersion, now);
   }
 
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {

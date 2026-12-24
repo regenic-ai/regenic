@@ -467,6 +467,7 @@ import {
   claimScheduleToolProposal,
   getScheduleToolVersion,
   putScheduleToolVersion,
+  claimScheduleToolVersion,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1731,6 +1732,10 @@ export class PostgresAuthorityStore
 
   async putScheduleToolVersion(orgId: string, scheduleId: string, version: number, now: string) {
     await putScheduleToolVersion(this.sql, orgId, scheduleId, version, now);
+  }
+
+  async claimScheduleToolVersion(orgId: string, scheduleId: string, expectedVersion: number, now: string) {
+    return claimScheduleToolVersion(this.sql, orgId, scheduleId, expectedVersion, now);
   }
 
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {

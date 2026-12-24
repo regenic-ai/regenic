@@ -953,10 +953,10 @@ const RECIPE_RUNS = `
   FROM work_runs r
   LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
   WHERE r.org_id = ? AND r.recipe_id = ?
-    AND (? IS NULL OR (r.updated_at, r.id) < (
-      SELECT updated_at, id FROM work_runs WHERE org_id = ? AND id = ?
+    AND (? IS NULL OR (r.created_at, r.id) < (
+      SELECT created_at, id FROM work_runs WHERE org_id = ? AND id = ?
     ))
-  ORDER BY r.updated_at DESC, r.id DESC
+  ORDER BY r.created_at DESC, r.id DESC
   LIMIT ?
 `;
 
@@ -3266,6 +3266,31 @@ export function putScheduleToolVersion(
        version = excluded.version,
        updated_at = excluded.updated_at`,
   ).run(orgId, scheduleId, version, now);
+}
+
+export function claimScheduleToolVersion(
+  db: Database.Database,
+  orgId: string,
+  scheduleId: string,
+  expectedVersion: number,
+  now: string,
+): number | null {
+  return db.transaction(() => {
+    const updated = db.prepare(
+      `UPDATE schedule_tool_versions
+       SET version = version + 1, updated_at = ?
+       WHERE org_id = ? AND schedule_id = ? AND version = ?
+       RETURNING version`,
+    ).get(now, orgId, scheduleId, expectedVersion) as { version: number } | undefined;
+    if (updated) return updated.version;
+    if (expectedVersion !== 1) return null;
+    const inserted = db.prepare(
+      `INSERT OR IGNORE INTO schedule_tool_versions (org_id, schedule_id, version, updated_at)
+       VALUES (?, ?, 2, ?)
+       RETURNING version`,
+    ).get(orgId, scheduleId, now) as { version: number } | undefined;
+    return inserted?.version ?? null;
+  })();
 }
 
 interface ScheduleToolOperationRow {

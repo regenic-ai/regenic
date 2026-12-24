@@ -153,8 +153,6 @@ export class ScheduleCommandService {
   ): Promise<ScheduleToolReceipt> {
     const recipe = await this.queries.requireRecipe(args.ref);
     if ("receipt" in recipe) return { ...recipe.receipt, operation_id: operationId, tool: "update_schedule" };
-    const conflict = await this.operations.versionConflict(recipe.recipe.id, args.version, operationId, "update_schedule");
-    if (conflict) return conflict;
     const current = flowConfigFromRecipe(recipe.recipe);
     let next = { ...current, handler: { ...current.handler } };
     if (typeof args.instruction === "string" && args.instruction.trim() && next.handler.kind === "agent") {
@@ -180,12 +178,34 @@ export class ScheduleCommandService {
         },
       };
     }
-    const saved = await this.work.putFlow({
-      ...(typeof args.title === "string" && args.title.trim() ? { name: args.title.trim() } : {}),
-      config: next,
-    }, recipe.recipe.id);
+    const claimed = await this.operations.claimVersion(
+      recipe.recipe.id,
+      args.version,
+      operationId,
+      "update_schedule",
+    );
+    if ("receipt" in claimed) return claimed.receipt;
+    let saved: Awaited<ReturnType<PersonalWorkService["putFlow"]>>;
+    try {
+      saved = await this.work.putFlow({
+        ...(typeof args.title === "string" && args.title.trim() ? { name: args.title.trim() } : {}),
+        config: next,
+      }, recipe.recipe.id, { expected_recipe: recipe.recipe });
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error
+        && String((error as { code?: unknown }).code) === "recipe_conflict") {
+        return {
+          status: "conflict",
+          operation_id: operationId,
+          tool: "update_schedule",
+          schedule_id: recipe.recipe.id,
+          version: await this.operations.versionOf(recipe.recipe.id),
+          message: "The schedule changed. Review the new version.",
+        };
+      }
+      throw error;
+    }
     await this.operations.noteSchedule(operationId, saved.id);
-    const version = await this.operations.bumpVersion(saved.id);
     const updated = await this.operations.recipe(saved.id);
     if (!updated) {
       return {
@@ -196,7 +216,7 @@ export class ScheduleCommandService {
         message: "The schedule was saved. Checking the stored result.",
       };
     }
-    return this.operations.writeReceipt(operationId, "update_schedule", updated, version, origin, saved.next_run_at);
+    return this.operations.writeReceipt(operationId, "update_schedule", updated, claimed.version, origin, saved.next_run_at);
   }
 
   async setEnabled(
@@ -208,15 +228,30 @@ export class ScheduleCommandService {
     const tool = enabled ? "resume_schedule" : "pause_schedule";
     const recipe = await this.queries.requireRecipe(args.ref);
     if ("receipt" in recipe) return { ...recipe.receipt, operation_id: operationId, tool };
-    const conflict = await this.operations.versionConflict(recipe.recipe.id, args.version, operationId, tool);
-    if (conflict) return conflict;
     const current = flowConfigFromRecipe(recipe.recipe);
-    const saved = await this.work.putFlow({
-      config: { ...current, enabled },
-      ...(!enabled && args.queue === "clear" ? { queue: "clear" } : {}),
-    }, recipe.recipe.id);
+    const claimed = await this.operations.claimVersion(recipe.recipe.id, args.version, operationId, tool);
+    if ("receipt" in claimed) return claimed.receipt;
+    let saved: Awaited<ReturnType<PersonalWorkService["putFlow"]>>;
+    try {
+      saved = await this.work.putFlow({
+        config: { ...current, enabled },
+        ...(!enabled && args.queue === "clear" ? { queue: "clear" } : {}),
+      }, recipe.recipe.id, { expected_recipe: recipe.recipe });
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error
+        && String((error as { code?: unknown }).code) === "recipe_conflict") {
+        return {
+          status: "conflict",
+          operation_id: operationId,
+          tool,
+          schedule_id: recipe.recipe.id,
+          version: await this.operations.versionOf(recipe.recipe.id),
+          message: "The schedule changed. Review the new version.",
+        };
+      }
+      throw error;
+    }
     await this.operations.noteSchedule(operationId, saved.id);
-    const version = await this.operations.bumpVersion(saved.id);
     const updated = await this.operations.recipe(saved.id);
     if (!updated) {
       return {
@@ -227,7 +262,7 @@ export class ScheduleCommandService {
         message: "The schedule was saved. Checking the stored result.",
       };
     }
-    return this.operations.writeReceipt(operationId, tool, updated, version, origin, saved.next_run_at);
+    return this.operations.writeReceipt(operationId, tool, updated, claimed.version, origin, saved.next_run_at);
   }
 
   async retarget(
@@ -255,13 +290,19 @@ export class ScheduleCommandService {
         recipe.recipe.next_run_at,
       );
     }
+    const claimed = await this.operations.claimVersion(
+      recipe.recipe.id,
+      args.version,
+      operationId,
+      "retarget_schedule",
+    );
+    if ("receipt" in claimed) return claimed.receipt;
     try {
       const saved = await this.work.patchFlowReportTarget(recipe.recipe.id, {
         expected_report_to: current.report_to ?? null,
         report_to: next,
       });
       await this.operations.noteSchedule(operationId, saved.id);
-      const version = await this.operations.bumpVersion(saved.id);
       const updated = await this.operations.recipe(saved.id);
       if (!updated) {
         return {
@@ -272,7 +313,14 @@ export class ScheduleCommandService {
           message: "The schedule was saved. Checking the stored result.",
         };
       }
-      return this.operations.writeReceipt(operationId, "retarget_schedule", updated, version, origin, saved.next_run_at);
+      return this.operations.writeReceipt(
+        operationId,
+        "retarget_schedule",
+        updated,
+        claimed.version,
+        origin,
+        saved.next_run_at,
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : "The schedule destination changed.";
       const code = error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code) : "";

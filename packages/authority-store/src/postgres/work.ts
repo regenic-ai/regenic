@@ -1172,10 +1172,10 @@ export async function listRecipeRuns(
      FROM work_runs r
      LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
      WHERE r.org_id = $1 AND r.recipe_id = $2
-       AND ($3::text IS NULL OR (r.updated_at, r.id) < (
-         SELECT updated_at, id FROM work_runs WHERE org_id = $1 AND id = $3
+       AND ($3::text IS NULL OR (r.created_at, r.id) < (
+         SELECT created_at, id FROM work_runs WHERE org_id = $1 AND id = $3
        ))
-     ORDER BY r.updated_at DESC, r.id DESC
+     ORDER BY r.created_at DESC, r.id DESC
      LIMIT $4`,
     [orgId, recipeId, cursor ?? null, cappedRunLimit(limit)],
   );
@@ -3811,6 +3811,35 @@ export async function putScheduleToolVersion(
        updated_at = EXCLUDED.updated_at`,
     [orgId, scheduleId, version, now],
   );
+}
+
+export async function claimScheduleToolVersion(
+  db: PgSql,
+  orgId: string,
+  scheduleId: string,
+  expectedVersion: number,
+  now: string,
+): Promise<number | null> {
+  const row = await db.queryOne<{ version: number }>(
+    `WITH updated AS (
+       UPDATE schedule_tool_versions
+       SET version = version + 1, updated_at = $4
+       WHERE org_id = $1 AND schedule_id = $2 AND version = $3
+       RETURNING version
+     ), inserted AS (
+       INSERT INTO schedule_tool_versions (org_id, schedule_id, version, updated_at)
+       SELECT $1, $2, 2, $4
+       WHERE $3 = 1 AND NOT EXISTS (SELECT 1 FROM updated)
+       ON CONFLICT (org_id, schedule_id) DO NOTHING
+       RETURNING version
+     )
+     SELECT version FROM updated
+     UNION ALL
+     SELECT version FROM inserted
+     LIMIT 1`,
+    [orgId, scheduleId, expectedVersion, now],
+  );
+  return row ? asNumber(row.version) : null;
 }
 
 interface ScheduleToolOperationRow {

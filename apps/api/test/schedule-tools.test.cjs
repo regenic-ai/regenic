@@ -315,6 +315,33 @@ describe("schedule MCP tools", () => {
     assert.equal(conflict.status, "conflict", JSON.stringify(conflict));
   });
 
+  it("allows only one concurrent write for the same schedule version", async () => {
+    const { origin, token } = await startBoundApi();
+    const created = await callTool(origin, token, "create_schedule", {
+      title: "Original",
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    const writes = await Promise.all([
+      callTool(origin, token, "update_schedule", {
+        ref: created.schedule_id,
+        version: created.version,
+        title: "Concurrent A",
+      }, "call-concurrent-a"),
+      callTool(origin, token, "update_schedule", {
+        ref: created.schedule_id,
+        version: created.version,
+        title: "Concurrent B",
+      }, "call-concurrent-b"),
+    ]);
+    assert.equal(writes.filter((receipt) => receipt.status === "committed").length, 1);
+    assert.equal(writes.filter((receipt) => receipt.status === "conflict").length, 1);
+    const listed = await callTool(origin, token, "list_schedules", {}, "call-concurrent-list");
+    const saved = listed.schedules.find((schedule) => schedule.ref === created.schedule_id);
+    assert.equal(saved.version, created.version + 1);
+    assert.equal(["Concurrent A", "Concurrent B"].includes(saved.title), true);
+  });
+
   it("lists the latest schedules after a create in the same run", async () => {
     const { origin, token } = await startBoundApi();
     const before = await callTool(origin, token, "list_schedules", {}, "call-list-1");
