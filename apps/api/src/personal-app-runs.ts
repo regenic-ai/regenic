@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { openRunQuestions } from "@regenic/domain";
+import { canonicalContextJson, openRunQuestions } from "@regenic/domain";
 import type {
   ExecutorCatalogEntry,
   ExecutorRunMode,
@@ -283,7 +283,7 @@ function sameAppRunRequest(run: WorkRun, input: ParsedAppRunCreate): boolean {
     && (config.continue === true) === input.continue
     && config.deliver_kind === input.deliver.kind
     && config.deliver_thread_id === deliverThread
-    && JSON.stringify(config.context ?? null) === JSON.stringify(input.context ?? null)
+    && canonicalContextJson(config.context ?? null) === canonicalContextJson(input.context ?? null)
     && (input.executorId === undefined || run.executor_type === input.executorId);
 }
 
