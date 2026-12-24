@@ -551,7 +551,7 @@ async function startDesktopAppHosting(): Promise<void> {
       await noteKernelReady();
       return;
     }
-    if (remoteSqliteKernel) {
+    if (customSqliteKernel) {
       await noteKernelReady();
       return;
     }
@@ -1020,6 +1020,8 @@ async function applyKernelPreference(
   if (preference.mode === "custom" && preference.origin) {
     const previousOrigin = apiOrigin;
     const previousKey = personalApiKey;
+    const previousPreference = loadDesktopPreference(settingsFile());
+    let stoppedLocalRuntime = false;
     customSqliteKernel = false;
     remoteSqliteKernel = false;
     await stopExtensionHost();
@@ -1032,6 +1034,7 @@ async function applyKernelPreference(
       await stopOwnedSidecarAndWait();
       await managedSemantic().stop();
       releaseOwnedStoreLock();
+      stoppedLocalRuntime = true;
       apiOrigin = connected.origin;
       personalApiKey = connected.key;
       await startDesktopAppHosting();
@@ -1041,8 +1044,24 @@ async function applyKernelPreference(
     } catch (error) {
       apiOrigin = previousOrigin;
       personalApiKey = previousKey;
-      await startDesktopAppHosting();
-      if (!isUsingCustomKernel()) await noteKernelReady();
+      if (stoppedLocalRuntime && previousPreference.mode !== "custom") {
+        try {
+          await startDatabaseRuntime({
+            database: previousPreference.database,
+            semanticEnabled: previousPreference.semanticEnabled,
+            startSemantic: () => managedSemantic().start(),
+            startKernel: () => startLocalKernel({ forceSpawn: true }),
+            onSemanticError: reportSemanticStartupError,
+          });
+        } catch (restoreError) {
+          process.stderr.write(
+            `[kernel] ${restoreError instanceof Error ? restoreError.message : restoreError}\n`,
+          );
+        }
+      } else {
+        await startDesktopAppHosting();
+        if (!isUsingCustomKernel()) await noteKernelReady();
+      }
       throw error;
     }
   }

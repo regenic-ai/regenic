@@ -287,12 +287,14 @@ async function stageAppPackage(name: string, version: string, integrity: string)
       name?: string;
       version?: string;
       dependencies?: Record<string, string>;
+      bundleDependencies?: unknown;
+      bundledDependencies?: unknown;
     };
     if (manifest.name !== name || manifest.version !== version) {
       throw new Error("Package manifest does not match the requested version");
     }
-    if (manifest.dependencies && Object.keys(manifest.dependencies).length > 0) {
-      await installDependencies(packageDir);
+    if (unbundledDependencies(manifest).length > 0) {
+      await installDependencies(packageDir, name, version);
     }
     return packageDir;
   } catch (error) {
@@ -358,11 +360,69 @@ export async function extractAppPackage(archivePath: string, packageDir: string)
   }
 }
 
-function installDependencies(packageDir: string): Promise<void> {
+function unbundledDependencies(manifest: {
+  dependencies?: Record<string, string>;
+  bundleDependencies?: unknown;
+  bundledDependencies?: unknown;
+}): string[] {
+  const listed = manifest.bundleDependencies ?? manifest.bundledDependencies;
+  const names = Object.keys(manifest.dependencies ?? {});
+  if (listed === true) return [];
+  const bundled = new Set(Array.isArray(listed) ? listed.filter((name) => typeof name === "string") : []);
+  return names.filter((name) => !bundled.has(name));
+}
+
+function withoutNpmConfig(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^npm_config_/i.test(key)));
+}
+
+function dependencyLockPath(name: string, version: string): string {
+  if (!options) throw new Error("local app plugins are not ready");
+  return join(options.dataRoot(), "app-plugin-locks", `${encodeURIComponent(name)}@${version}.json`);
+}
+
+async function readDependencyLock(packageDir: string, name: string, version: string): Promise<string | null> {
+  const packaged = await readFile(join(packageDir, "package-lock.json"), "utf8").catch(() => null);
+  if (packaged?.trim()) return packaged;
+  return readFile(dependencyLockPath(name, version), "utf8").catch(() => null);
+}
+
+async function installDependencies(packageDir: string, name: string, version: string): Promise<void> {
+  const lock = await readDependencyLock(packageDir, name, version);
+  const npmrc = join(packageDir, ".regenic-npmrc");
+  const globalNpmrc = join(packageDir, ".regenic-global-npmrc");
+  await writeFile(npmrc, `registry=${PUBLIC_REGISTRY}\nignore-scripts=true\n`, { mode: 0o600 });
+  await writeFile(globalNpmrc, "", { mode: 0o600 });
+  if (lock) {
+    await writeFile(join(packageDir, "package-lock.json"), lock);
+  }
+  const args = lock
+    ? ["ci", "--omit=dev", "--omit=peer", "--ignore-scripts", "--no-audit", "--no-fund", `--userconfig=${npmrc}`]
+    : ["install", "--omit=dev", "--omit=peer", "--legacy-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund", `--userconfig=${npmrc}`];
+  try {
+    await runNpm(args, packageDir, {
+      ...withoutNpmConfig(process.env),
+      npm_config_userconfig: npmrc,
+      npm_config_globalconfig: globalNpmrc,
+      npm_config_ignore_scripts: "true",
+    });
+    const written = await readFile(join(packageDir, "package-lock.json"), "utf8").catch(() => null);
+    if (written?.trim()) {
+      await mkdir(join(options!.dataRoot(), "app-plugin-locks"), { recursive: true });
+      await writeFile(dependencyLockPath(name, version), written);
+    }
+  } finally {
+    await rm(npmrc, { force: true });
+    await rm(globalNpmrc, { force: true });
+  }
+}
+
+function runNpm(args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
   return new Promise((resolve, reject) => {
-    const child = spawn(command, ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], {
-      cwd: packageDir,
+    const child = spawn(command, args, {
+      cwd,
+      env,
       shell: process.platform === "win32",
       stdio: "ignore",
     });
