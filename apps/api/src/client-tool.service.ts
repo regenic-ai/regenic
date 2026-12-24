@@ -3,11 +3,13 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { ExecutorRunHandle, WorkItem, WorkRun } from "@regenic/domain";
 import {
   CLIENT_TOOLS_CAPABILITY,
+  argumentProblem,
   clientToolResultText,
   clientToolStateKey,
   clientToolsFromConfig,
   pendingClientCalls,
   sameClientResult,
+  unionDeclaredTools,
   type ClientToolCall,
   type ClientToolDefinition,
   type ClientToolState,
@@ -56,17 +58,29 @@ export class ClientToolService {
       return run ? this.toolsOf(run) : [];
     }
     const runs = await authority.listWorkRuns(orgId);
-    const seen = new Set<string>();
-    const tools: ClientToolDefinition[] = [];
+    return unionDeclaredTools(
+      runs
+        .filter((run) => run.status === "running" || run.status === "waiting_human")
+        .map((run) => this.toolsOf(run)),
+    );
+  }
+
+  async markedQuiet(runId: string): Promise<boolean> {
+    return (await this.load(runId))?.quiet === true;
+  }
+
+  async listPending(): Promise<Array<ClientToolCall & { destination_id?: string }>> {
+    const authority = this.runtime.requireHost().get("authority");
+    const runs = await authority.listWorkRuns(this.runtime.orgId());
+    const calls: Array<ClientToolCall & { destination_id?: string }> = [];
     for (const run of runs) {
       if (run.status !== "running" && run.status !== "waiting_human") continue;
-      for (const tool of this.toolsOf(run)) {
-        if (seen.has(tool.name)) continue;
-        seen.add(tool.name);
-        tools.push(tool);
+      const destination = destinationOf(run.executor_config as Record<string, unknown> | undefined);
+      for (const call of await this.pending(run.id)) {
+        calls.push(destination ? { ...call, destination_id: destination } : call);
       }
     }
-    return tools;
+    return calls;
   }
 
   async invoke(
@@ -79,7 +93,7 @@ export class ClientToolService {
     if (!tool) {
       throw new Error(`Unknown tool: ${name}`);
     }
-    const missing = missingRequired(tool, args);
+    const missing = argumentProblem(tool, args);
     if (missing) throw new Error(`${name} needs ${missing}`);
     if (run.status !== "running" && run.status !== "waiting_human") {
       throw new Error("This run is finished or unknown; context is no longer available");
@@ -126,7 +140,7 @@ export class ClientToolService {
     }
     const replayed = call.result !== undefined || call.error !== undefined;
     if (replayed) {
-      if (!sameClientResult(call, input)) {
+      if (!sameClientResult(call, input) || Boolean(state.quiet) !== Boolean(input.quiet)) {
         throw new PersonalConnectorError(
           "request_conflict",
           "This call was already answered with different content.",
@@ -140,6 +154,7 @@ export class ClientToolService {
       call.client_request_id = input.clientRequestId;
       if (input.error) call.error = input.error;
       else call.result = input.result ?? null;
+      if (input.quiet) state.quiet = true;
       await this.save(run.id, state);
     }
     const open = pendingClientCalls(state);
@@ -168,15 +183,30 @@ export class ClientToolService {
   async claimResume(runId: string): Promise<string | undefined> {
     const state = await this.load(runId);
     if (!state?.resume_needed || pendingClientCalls(state).length > 0) return undefined;
+    const delivered = new Set(state.delivered ?? []);
+    const fresh = state.calls.filter((call) =>
+      (call.result !== undefined || call.error !== undefined) && !delivered.has(call.call_id));
     delete state.resume_needed;
+    state.resuming = fresh.map((call) => call.call_id);
     await this.save(runId, state);
-    return clientToolResultText(state.calls);
+    return fresh.length > 0 ? clientToolResultText(fresh, state.quiet === true) : undefined;
+  }
+
+  async ackResume(runId: string): Promise<void> {
+    const state = await this.load(runId);
+    if (!state) return;
+    const delivered = new Set(state.delivered ?? []);
+    for (const id of state.resuming ?? []) delivered.add(id);
+    state.delivered = [...delivered];
+    delete state.resuming;
+    await this.save(runId, state);
   }
 
   async releaseResume(runId: string): Promise<void> {
     const state = await this.load(runId);
     if (!state || pendingClientCalls(state).length > 0) return;
     state.resume_needed = true;
+    delete state.resuming;
     await this.save(runId, state);
   }
 
@@ -222,17 +252,27 @@ export class ClientToolService {
   }
 }
 
-function missingRequired(tool: ClientToolDefinition, args: Record<string, unknown>): string | undefined {
-  const required = Array.isArray(tool.input_schema.required)
-    ? tool.input_schema.required.filter((item): item is string => typeof item === "string")
-    : [];
-  return required.find((key) => {
-    const value = args[key];
-    return value === undefined || value === null || value === "";
-  });
+function destinationOf(config: Record<string, unknown> | undefined): string | undefined {
+  const report = config?.report_to;
+  if (report && typeof report === "object" && !Array.isArray(report)) {
+    const session = (report as { session_id?: unknown }).session_id;
+    if (typeof session === "string" && session.trim()) return session.trim();
+  }
+  const origin = config?.schedule_origin;
+  if (origin && typeof origin === "object" && !Array.isArray(origin)) {
+    const session = (origin as { session_id?: unknown }).session_id;
+    if (typeof session === "string" && session.trim()) return session.trim();
+  }
+  return undefined;
 }
 
-function parseCallAnswer(body: unknown): { callId: string; clientRequestId: string; result?: unknown; error?: string } {
+function parseCallAnswer(body: unknown): {
+  callId: string;
+  clientRequestId: string;
+  result?: unknown;
+  error?: string;
+  quiet?: boolean;
+} {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new PersonalConnectorError("invalid_config", "Answer request must be an object", 400);
   }
@@ -255,5 +295,6 @@ function parseCallAnswer(body: unknown): { callId: string; clientRequestId: stri
     clientRequestId: record.client_request_id,
     ...(record.result !== undefined ? { result: record.result } : {}),
     ...(error ? { error } : {}),
+    ...(record.quiet === true ? { quiet: true } : {}),
   };
 }

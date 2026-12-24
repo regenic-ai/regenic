@@ -68,6 +68,7 @@ import { PersonalWorkSupervise } from "./personal-work-supervise";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { shouldDeferWorkForThread } from "./personal-sync-phase";
 import { isSystemRecipeId } from "./personal-system-work";
+import { appClientToolsKey, parseClientTools, reportAppId, withDeclaredClientTools } from "./client-tools";
 import { freezeReportConfig, receiptForAttempt, visibleExecutorConfig } from "./schedule-deliveries";
 import {
   mergeRunCheckpoint,
@@ -1082,13 +1083,28 @@ export class PersonalWorkDispatch {
         ?.visibility_version ?? 0;
     const runMode: ExecutorRunMode = options?.run_mode
       ?? (mode === "auxiliary" ? "interactive" : "unattended");
+    const persistedConfig = persistedExecutorConfig(recipe, priorRuns, options?.executor_config);
+    const reportApp = reportAppId(persistedConfig as Record<string, unknown> | undefined);
+    let declared;
+    if (reportApp) {
+      try {
+        const raw = await authority.getUiPref(item.org_id, appClientToolsKey(reportApp));
+        declared = raw ? parseClientTools(JSON.parse(raw)) : undefined;
+      } catch {
+        declared = undefined;
+      }
+    }
+    const executorConfig = (withDeclaredClientTools(
+      persistedConfig as Record<string, unknown> | undefined,
+      declared,
+    ) ?? persistedConfig) as WorkRun["executor_config"];
     const run: WorkRun & { status: "running"; start_state: "pending" } = {
       id: runId,
       org_id: item.org_id,
       work_item_id: item.id,
       recipe_id: recipe.id,
       executor_type: executor.executor_type,
-      executor_config: persistedExecutorConfig(recipe, priorRuns, options?.executor_config),
+      executor_config: executorConfig,
       include_context: includeContext,
       status: "running",
       start_state: "pending",

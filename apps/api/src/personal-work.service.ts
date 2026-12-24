@@ -124,6 +124,7 @@ import {
 } from "./personal-work-reap";
 import { PersonalAgentContextAccessService } from "./personal-agent-context-access.service";
 import { ClientToolService } from "./client-tool.service";
+import { appClientToolsKey } from "./client-tools";
 import {
   APP_RUN_PURPOSE,
   isAppRunRecipeId,
@@ -1001,7 +1002,12 @@ export class PersonalWorkService implements OnModuleDestroy {
       authority.listRecipes(orgId),
       authority.listScheduleDeliveryFacts(orgId),
     ]);
-    const pending = planScheduleDeliveries({ runs, items, recipes, existing });
+    const pending = planScheduleDeliveries({
+      runs: await this.withClientQuiet(runs),
+      items,
+      recipes,
+      existing,
+    });
     if (pending.length > 0) {
       await authority.appendScheduleDeliveryLog(orgId, pending, new Date().toISOString());
     }
@@ -1526,6 +1532,12 @@ export class PersonalWorkService implements OnModuleDestroy {
         input.clientTools = inherited as unknown as NonNullable<ParsedAppRunCreate["clientTools"]>;
       }
     }
+    await authority.putUiPref(
+      orgId,
+      appClientToolsKey(input.appId),
+      JSON.stringify(input.clientTools ?? []),
+      new Date().toISOString(),
+    );
     const continueThreadId = continueAgentThread(
       input.continue,
       executor.capabilities?.continue === true,
@@ -1804,6 +1816,21 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
   }
 
+  private async withClientQuiet(runs: WorkRun[]): Promise<WorkRun[]> {
+    const marked: WorkRun[] = [];
+    for (const run of runs) {
+      if (!(await this.clientTools.markedQuiet(run.id))) {
+        marked.push(run);
+        continue;
+      }
+      marked.push({
+        ...run,
+        result: { summary: run.result?.summary ?? "", ...run.result, kind: "quiet" },
+      });
+    }
+    return marked;
+  }
+
   private async publishLinkedReport(
     authority: ReturnType<PersonalWorkService["authorityStore"]>,
     orgId: string,
@@ -1816,7 +1843,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     const recipe = await authority.getRecipe(orgId, run.recipe_id);
     const existing = await authority.listScheduleDeliveryFacts(orgId);
     const pending = planScheduleDeliveries({
-      runs: [run],
+      runs: await this.withClientQuiet([run]),
       items: [item],
       recipes: recipe ? [recipe] : [],
       existing,
@@ -2417,6 +2444,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         this.channel.contextFor(executor),
       );
       await this.supervise.applyHandle(loaded.item, recipe, latest, handle);
+      await this.clientTools.ackResume(loaded.run.id);
     } catch (error) {
       await this.clientTools.releaseResume(loaded.run.id);
       throw error;

@@ -4,9 +4,32 @@ const { once } = require("node:events");
 const { join } = require("node:path");
 const { describe, it } = require("node:test");
 const { PersonalAgentContextAccessService } = require("../dist/personal-agent-context-access.service");
+const { argumentProblem, unionDeclaredTools, withDeclaredClientTools } = require("../dist/client-tools");
 const { createRoot, startPersonalApi } = require("./personal-api-harness.cjs");
 
 describe("client tools", () => {
+  it("rejects an empty required list and inherits tools onto a reporting run", () => {
+    const ask = {
+      name: "ask_user",
+      description: "Ask",
+      input_schema: {
+        type: "object",
+        properties: { questions: { type: "array", minItems: 1 } },
+        required: ["questions"],
+      },
+    };
+    assert.equal(argumentProblem(ask, { questions: [] }), "questions");
+    assert.equal(argumentProblem(ask, { questions: [{ prompt: "继续？" }] }), undefined);
+    const inherited = withDeclaredClientTools(
+      { report_to: { app_id: "regenic.agent", session_id: "bubble-1" } },
+      [ask],
+    );
+    assert.deepEqual(inherited.client_tools, [ask]);
+    const send = { name: "ask_user", description: "Other", input_schema: { type: "object" } };
+    assert.deepEqual(unionDeclaredTools([[ask], [send]]), []);
+    assert.deepEqual(unionDeclaredTools([[ask], [{ input_schema: ask.input_schema, description: ask.description, name: ask.name }]]), [ask]);
+  });
+
   it("records a waiting call, replays the same result, and resumes once", async () => {
     const root = await createRoot();
     const inputs = [];
@@ -62,6 +85,15 @@ describe("client tools", () => {
             properties: { thread_id: { type: "string" }, text: { type: "string" } },
             required: ["thread_id", "text"],
           },
+        }, {
+          name: "ask_user",
+          description: "Ask the user.",
+          input_schema: {
+            type: "object",
+            additionalProperties: false,
+            properties: { questions: { type: "array", minItems: 1 } },
+            required: ["questions"],
+          },
         }],
       });
       assert.equal(started.status, 201, JSON.stringify(started.body));
@@ -77,6 +109,12 @@ describe("client tools", () => {
       });
       assert.equal(incomplete.body.result.isError, true);
       assert.match(JSON.stringify(incomplete.body), /send_message needs text/);
+      const emptyAsk = await mcp(origin, token, "tools/call", {
+        name: "ask_user",
+        arguments: { questions: [] },
+      });
+      assert.equal(emptyAsk.body.result.isError, true);
+      assert.match(JSON.stringify(emptyAsk.body), /ask_user needs questions/);
       const stillRunning = await (await fetch(`${origin}/v1/me/runs/${runId}`)).json();
       assert.equal(stillRunning.pending_calls, undefined);
 
@@ -97,6 +135,8 @@ describe("client tools", () => {
       assert.equal(snapshot.pending_calls.length, 1);
       assert.equal(snapshot.pending_calls[0].call_id, waiting.call_id);
       assert.equal(snapshot.pending_calls[0].name, "send_message");
+      const listedCalls = await (await fetch(`${origin}/v1/me/client-calls`)).json();
+      assert.equal(listedCalls.calls.some((call) => call.call_id === waiting.call_id), true);
 
       const answered = await post(origin, `/v1/me/runs/${runId}/answer`, {
         call_id: waiting.call_id,
@@ -125,6 +165,22 @@ describe("client tools", () => {
       assert.equal(inputs.length, 1);
       assert.match(inputs[0], /send_message/);
       assert.match(inputs[0], /sent/);
+
+      const againWaiting = await callTool(origin, token, "send_message", {
+        thread_id: "demo:room",
+        text: "第二次",
+      });
+      await waitForRun(origin, runId, "waiting_human");
+      const secondAnswer = await post(origin, `/v1/me/runs/${runId}/answer`, {
+        call_id: againWaiting.call_id,
+        client_request_id: "ans-3",
+        result: { status: "declined" },
+      });
+      assert.equal(secondAnswer.status, 201, JSON.stringify(secondAnswer.body));
+      await waitForRun(origin, runId, "running");
+      assert.equal(inputs.length, 2);
+      assert.equal(inputs[1].includes(waiting.call_id), false);
+      assert.match(inputs[1], /declined/);
     } finally {
       await app.close();
       server.close();

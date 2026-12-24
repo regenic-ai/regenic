@@ -567,6 +567,11 @@ export class PersonalController {
     return this.guard(async () => this.clientTools.capability());
   }
 
+  @Get("client-calls")
+  listClientCalls() {
+    return this.guard(async () => ({ calls: await this.clientTools.listPending() }));
+  }
+
   @Get("schedule-operations")
   listScheduleOperations(@Query("run_id") runId?: string) {
     return this.guard(() => this.scheduleTools.listOperations(runId?.trim() || undefined));
