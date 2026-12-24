@@ -5,6 +5,7 @@ import { bootingProgress, type KernelBooting, type KernelProbe } from "../shared
 import { PERSONAL_API_KEY_HEADER } from "./personal-api-key.ts";
 
 const DEFAULT_PROBE_TIMEOUT_MS = 1_500;
+const MAX_PROBE_JSON_BYTES = 2 * 1024 * 1024;
 
 export async function probeKernelAuthority(
   origin: string,
@@ -114,10 +115,23 @@ function getJson<T>(
       },
       (response: IncomingMessage) => {
         const chunks: Buffer[] = [];
+        let total = 0;
+        let overflow = false;
         response.on("data", (chunk: Buffer | string) => {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          if (overflow) return;
+          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buffer.byteLength;
+          if (total > MAX_PROBE_JSON_BYTES) {
+            overflow = true;
+            response.destroy();
+            req.destroy();
+            reject(new Error(`probe ${path} exceeded the size limit`));
+            return;
+          }
+          chunks.push(buffer);
         });
         response.on("end", () => {
+          if (overflow) return;
           if ((response.statusCode ?? 500) >= 400) {
             reject(new Error(`probe ${path} failed (${response.statusCode})`));
             return;

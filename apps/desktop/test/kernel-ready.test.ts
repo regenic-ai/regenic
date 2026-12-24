@@ -179,6 +179,31 @@ describe("kernel ready wait", () => {
     }
   });
 
+  it("rejects an oversized app-host probe response", async () => {
+    const server = createServer((request, response) => {
+      if (request.url === "/v1/me/extensions") {
+        response.setHeader("content-type", "application/json");
+        response.end(`{"host":"none","apps":[],"pad":"${"x".repeat(2 * 1024 * 1024)}"}`);
+        return;
+      }
+      response.statusCode = 404;
+      response.end();
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const origin = `http://127.0.0.1:${address.port}`;
+    try {
+      assert.equal(await probeKernelAppHost(origin, "test-key"), null);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
   it("probes /health over Node http instead of Chromium fetch", async () => {
     const server = createServer((_request, response) => {
       response.setHeader("content-type", "application/json");

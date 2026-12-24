@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -366,17 +366,33 @@ function installDependencies(packageDir: string): Promise<void> {
       shell: process.platform === "win32",
       stdio: "ignore",
     });
+    let settled = false;
+    const finish = (next: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      next();
+    };
     const timer = setTimeout(() => {
-      child.kill();
+      killProcessTree(child);
+      finish(() => reject(new Error("无法安装应用插件依赖")));
     }, INSTALL_TIMEOUT_MS);
     child.on("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
+      finish(() => reject(error));
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error("无法安装应用插件依赖"));
+      finish(() => {
+        if (code === 0) resolve();
+        else reject(new Error("无法安装应用插件依赖"));
+      });
     });
   });
+}
+
+function killProcessTree(child: ChildProcess): void {
+  if (process.platform === "win32" && child.pid) {
+    spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+    return;
+  }
+  child.kill("SIGKILL");
 }
