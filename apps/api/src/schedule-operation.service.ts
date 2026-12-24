@@ -232,24 +232,33 @@ export class ScheduleOperationService {
       if (!proposal || proposal.status !== "accepted") return stored;
       const decision = typeof proposal.args.decision === "string" ? proposal.args.decision : "";
       if (decision === "cancel" || decision === "decline") {
-        return {
+        const recovered = {
           ...stored,
           receipt: {
             ...stored.receipt,
-            status: "rejected",
+            status: "rejected" as const,
             schedule_id: undefined,
             message: "The proposal was cancelled. Nothing was created.",
           },
         };
+        await this.finish(stored.operation_id, recovered.receipt);
+        await this.settleProposal(proposal, "declined");
+        return recovered;
       }
       const similarId = typeof proposal.args.similar_id === "string"
         ? proposal.args.similar_id
         : stored.receipt.similar_id ?? stored.receipt.schedule_id;
       if ((decision === "create" || decision === "confirm")
         && (!stored.schedule_id || stored.schedule_id === similarId)) {
-        return checkingOperation(stored);
+        const recovered = checkingOperation(stored);
+        await this.finish(stored.operation_id, recovered.receipt);
+        return recovered;
       }
-      if (decision === "edit" || decision === "resume") return checkingOperation(stored);
+      if (decision === "edit" || decision === "resume") {
+        const recovered = checkingOperation(stored);
+        await this.finish(stored.operation_id, recovered.receipt);
+        return recovered;
+      }
       kept = decision === "keep";
     }
     if (!stored.schedule_id) return stored;

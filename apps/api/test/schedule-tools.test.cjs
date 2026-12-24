@@ -172,11 +172,13 @@ describe("schedule MCP tools", () => {
       instruction: "Research Regenic",
       schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
     }, "call-create-pause");
-    const first = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id, version: created.version }, "call-pause-1");
+    const first = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id, version: created.version }, "call-shared-write");
     assert.equal(first.status, "committed");
     assert.equal(first.enabled, false);
-    const resumed = await callTool(origin, token, "resume_schedule", { ref: created.schedule_id, version: first.version }, "call-resume-1");
+    const resumed = await callTool(origin, token, "resume_schedule", { ref: created.schedule_id, version: first.version }, "call-shared-write");
+    assert.equal(resumed.status, "committed", JSON.stringify(resumed));
     assert.equal(resumed.enabled, true);
+    assert.notEqual(resumed.operation_id, first.operation_id);
     const second = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id, version: resumed.version }, "call-pause-2");
     assert.equal(second.status, "committed", JSON.stringify(second));
     assert.equal(second.enabled, false);
@@ -266,8 +268,48 @@ describe("schedule MCP tools", () => {
     assert.equal(operations.some((row) => row.operation_id === similar.operation_id && row.status === "committed"), true);
   });
 
+  it("persists a recovered cancellation after a confirmation claim", async () => {
+    const { origin, token, database, blobRoot, close } = await startBoundApi();
+    await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    const similar = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic projects",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    assert.equal(similar.status, "needs_confirmation");
+    const db = new DatabaseSync(database);
+    const row = db.prepare(
+      "SELECT args_json FROM schedule_tool_proposals WHERE proposal_id = ?",
+    ).get(similar.proposal_id);
+    db.prepare(
+      "UPDATE schedule_tool_proposals SET status = 'accepted', args_json = ? WHERE proposal_id = ?",
+    ).run(JSON.stringify({ ...JSON.parse(row.args_json), decision: "cancel" }), similar.proposal_id);
+    db.close();
+
+    await close();
+    const restarted = await startPersonalApi(database, blobRoot);
+    extras.push(() => restarted.app.close());
+    const recovered = JSON.parse((await json(
+      `${restarted.origin}/v1/me/schedule-operations/${similar.operation_id}`,
+    )).text);
+    assert.equal(recovered.status, "rejected");
+
+    const storedDb = new DatabaseSync(database);
+    const operation = storedDb.prepare(
+      "SELECT receipt_json FROM schedule_tool_operations WHERE operation_id = ?",
+    ).get(similar.operation_id);
+    const proposal = storedDb.prepare(
+      "SELECT status FROM schedule_tool_proposals WHERE proposal_id = ?",
+    ).get(similar.proposal_id);
+    storedDb.close();
+    assert.equal(JSON.parse(operation.receipt_json).status, "rejected");
+    assert.equal(proposal.status, "declined");
+  });
+
   it("claims a proposal once and applies edits against the reviewed version", async () => {
-    const { origin, token } = await startBoundApi();
+    const { origin, token, database } = await startBoundApi();
     const created = await callTool(origin, token, "create_schedule", {
       instruction: "Research Regenic",
       schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
@@ -313,6 +355,12 @@ describe("schedule MCP tools", () => {
       version: stale.version,
     });
     assert.equal(conflict.status, "conflict", JSON.stringify(conflict));
+    const db = new DatabaseSync(database);
+    const proposal = db.prepare(
+      "SELECT status FROM schedule_tool_proposals WHERE proposal_id = ?",
+    ).get(stale.proposal_id);
+    db.close();
+    assert.equal(proposal.status, "declined");
   });
 
   it("allows only one concurrent write for the same schedule version", async () => {

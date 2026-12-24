@@ -778,7 +778,9 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       .sort((left, right) => left.created_at === right.created_at
         ? (left.id < right.id ? 1 : -1)
         : (left.created_at < right.created_at ? 1 : -1));
-    const start = cursor ? runs.findIndex((run) => run.id === cursor) + 1 : 0;
+    const cursorIndex = cursor ? runs.findIndex((run) => run.id === cursor) : -1;
+    if (cursor && cursorIndex < 0) return [];
+    const start = cursor ? cursorIndex + 1 : 0;
     return runs
       .slice(start, start + capped)
       .map((run) => this.recipeRunHead(run));

@@ -143,13 +143,19 @@ export class ScheduleToolService {
     if (decision === "keep") {
       const receipt = await this.keptScheduleReceipt(claimed);
       await this.operations.finish(claimed.operation_id, receipt);
-      await this.operations.settleProposal(claimed, "accepted");
+      await this.operations.settleProposal(
+        claimed,
+        receipt.status === "committed" || receipt.status === "checking" ? "accepted" : "declined",
+      );
       return receipt;
     }
     if (decision === "resume" || decision === "edit") {
       const receipt = await this.applyExistingChoice(claimed, decision);
       await this.operations.finish(claimed.operation_id, receipt);
-      await this.operations.settleProposal(claimed, "accepted");
+      await this.operations.settleProposal(
+        claimed,
+        receipt.status === "committed" || receipt.status === "checking" ? "accepted" : "declined",
+      );
       return receipt;
     }
     const receipt = await this.commands.commitCreate(claimed.run_id, claimed.operation_id, {
@@ -158,7 +164,10 @@ export class ScheduleToolService {
     }, claimed.origin);
     const finished = { ...receipt, proposal_id: claimed.proposal_id };
     await this.operations.finish(claimed.operation_id, finished);
-    await this.operations.settleProposal(claimed, "accepted");
+    await this.operations.settleProposal(
+      claimed,
+      finished.status === "committed" || finished.status === "checking" ? "accepted" : "declined",
+    );
     return finished;
   }
 
@@ -195,7 +204,7 @@ export class ScheduleToolService {
     const stableCall = typeof callId === "string" ? callId.trim() : "";
     const readTool = SCHEDULE_READ_TOOLS.has(name);
     if (!readTool && stableCall) {
-      const operationId = operationIdForCall(scope.run.id, stableCall);
+      const operationId = operationIdForCall(scope.run.id, stableCall, name);
       const existing = await this.operations.readOp(operationId);
       if (existing) {
         if (existing.tool === name && existing.digest === digest) {
@@ -218,7 +227,7 @@ export class ScheduleToolService {
     }
 
     const operationId = stableCall
-      ? operationIdForCall(scope.run.id, stableCall, readTool ? name : "")
+      ? operationIdForCall(scope.run.id, stableCall, name)
       : newOperationId();
     if (!(readTool && await this.operations.readOp(operationId))) {
       await this.operations.begin(scope.run.id, operationId, name, digest, args);
