@@ -16,6 +16,8 @@ import type {
   RecipeRunHead,
   ScheduleDeliveryAppend,
   ScheduleDeliveryRecord,
+  ScheduleToolOperationRecord,
+  ScheduleToolProposalRecord,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -3639,6 +3641,207 @@ function toRunItem(row: RunItemRow): RunItem {
     kind: row.kind,
     body: asJson<Record<string, unknown>>(row.body_json),
     created_at: toIso(row.created_at),
+  };
+}
+
+export async function getScheduleToolOperation(
+  db: PgSql,
+  orgId: string,
+  operationId: string,
+): Promise<ScheduleToolOperationRecord | null> {
+  const row = await db.queryOne<ScheduleToolOperationRow>(
+    `SELECT operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+     FROM schedule_tool_operations
+     WHERE org_id = $1 AND operation_id = $2`,
+    [orgId, operationId],
+  );
+  return row ? toScheduleToolOperation(row) : null;
+}
+
+export async function putScheduleToolOperation(
+  db: PgSql,
+  orgId: string,
+  record: ScheduleToolOperationRecord,
+): Promise<void> {
+  await db.execute(
+    `INSERT INTO schedule_tool_operations (
+      org_id, operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11)
+    ON CONFLICT (org_id, operation_id) DO UPDATE SET
+      proposal_id = EXCLUDED.proposal_id,
+      tool = EXCLUDED.tool,
+      run_id = EXCLUDED.run_id,
+      digest = EXCLUDED.digest,
+      schedule_id = EXCLUDED.schedule_id,
+      args_json = EXCLUDED.args_json,
+      receipt_json = EXCLUDED.receipt_json,
+      updated_at = EXCLUDED.updated_at`,
+    [
+      orgId,
+      record.operation_id,
+      record.proposal_id,
+      record.tool,
+      record.run_id,
+      record.digest,
+      record.schedule_id,
+      jsonb(record.args),
+      jsonb(record.receipt),
+      record.created_at,
+      record.updated_at,
+    ],
+  );
+}
+
+export async function listScheduleToolOperations(
+  db: PgSql,
+  orgId: string,
+  runId?: string,
+): Promise<ScheduleToolOperationRecord[]> {
+  const rows = runId
+    ? await db.query<ScheduleToolOperationRow>(
+      `SELECT operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+       FROM schedule_tool_operations
+       WHERE org_id = $1 AND run_id = $2
+       ORDER BY created_at, operation_id`,
+      [orgId, runId],
+    )
+    : await db.query<ScheduleToolOperationRow>(
+      `SELECT operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+       FROM schedule_tool_operations
+       WHERE org_id = $1
+       ORDER BY created_at, operation_id`,
+      [orgId],
+    );
+  return rows.map(toScheduleToolOperation);
+}
+
+export async function getScheduleToolProposal(
+  db: PgSql,
+  orgId: string,
+  proposalId: string,
+): Promise<ScheduleToolProposalRecord | null> {
+  const row = await db.queryOne<ScheduleToolProposalRow>(
+    `SELECT proposal_id, operation_id, version, tool, run_id, args_json, origin_json, status, updated_at
+     FROM schedule_tool_proposals
+     WHERE org_id = $1 AND proposal_id = $2`,
+    [orgId, proposalId],
+  );
+  return row ? toScheduleToolProposal(row) : null;
+}
+
+export async function putScheduleToolProposal(
+  db: PgSql,
+  orgId: string,
+  record: ScheduleToolProposalRecord,
+): Promise<void> {
+  await db.execute(
+    `INSERT INTO schedule_tool_proposals (
+      org_id, proposal_id, operation_id, version, tool, run_id, args_json, origin_json, status, updated_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10)
+    ON CONFLICT (org_id, proposal_id) DO UPDATE SET
+      operation_id = EXCLUDED.operation_id,
+      version = EXCLUDED.version,
+      tool = EXCLUDED.tool,
+      run_id = EXCLUDED.run_id,
+      args_json = EXCLUDED.args_json,
+      origin_json = EXCLUDED.origin_json,
+      status = EXCLUDED.status,
+      updated_at = EXCLUDED.updated_at`,
+    [
+      orgId,
+      record.proposal_id,
+      record.operation_id,
+      record.version,
+      record.tool,
+      record.run_id,
+      jsonb(record.args),
+      jsonb(record.origin),
+      record.status,
+      record.updated_at,
+    ],
+  );
+}
+
+export async function getScheduleToolVersion(
+  db: PgSql,
+  orgId: string,
+  scheduleId: string,
+): Promise<number> {
+  const row = await db.queryOne<{ version: number }>(
+    `SELECT version FROM schedule_tool_versions WHERE org_id = $1 AND schedule_id = $2`,
+    [orgId, scheduleId],
+  );
+  return row ? asNumber(row.version) : 1;
+}
+
+export async function putScheduleToolVersion(
+  db: PgSql,
+  orgId: string,
+  scheduleId: string,
+  version: number,
+  now: string,
+): Promise<void> {
+  await db.execute(
+    `INSERT INTO schedule_tool_versions (org_id, schedule_id, version, updated_at)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (org_id, schedule_id) DO UPDATE SET
+       version = EXCLUDED.version,
+       updated_at = EXCLUDED.updated_at`,
+    [orgId, scheduleId, version, now],
+  );
+}
+
+interface ScheduleToolOperationRow {
+  operation_id: string;
+  proposal_id: string | null;
+  tool: string;
+  run_id: string;
+  digest: string;
+  schedule_id: string | null;
+  args_json: unknown;
+  receipt_json: unknown;
+  created_at: unknown;
+  updated_at: unknown;
+}
+
+interface ScheduleToolProposalRow {
+  proposal_id: string;
+  operation_id: string;
+  version: number;
+  tool: string;
+  run_id: string;
+  args_json: unknown;
+  origin_json: unknown;
+  status: ScheduleToolProposalRecord["status"];
+  updated_at: unknown;
+}
+
+function toScheduleToolOperation(row: ScheduleToolOperationRow): ScheduleToolOperationRecord {
+  return {
+    operation_id: row.operation_id,
+    proposal_id: row.proposal_id,
+    tool: row.tool,
+    run_id: row.run_id,
+    digest: row.digest,
+    schedule_id: row.schedule_id,
+    args: asJson<Record<string, unknown>>(row.args_json),
+    receipt: asJson<Record<string, unknown>>(row.receipt_json),
+    created_at: toIso(row.created_at),
+    updated_at: toIso(row.updated_at),
+  };
+}
+
+function toScheduleToolProposal(row: ScheduleToolProposalRow): ScheduleToolProposalRecord {
+  return {
+    proposal_id: row.proposal_id,
+    operation_id: row.operation_id,
+    version: asNumber(row.version),
+    tool: row.tool,
+    run_id: row.run_id,
+    args: asJson<Record<string, unknown>>(row.args_json),
+    origin: asJson<Record<string, unknown>>(row.origin_json),
+    status: row.status,
+    updated_at: toIso(row.updated_at),
   };
 }
 

@@ -409,6 +409,13 @@ import {
   listScheduleDeliveryLog,
   listScheduleDeliveryFacts,
   appendScheduleDeliveryLog,
+  getScheduleToolOperation,
+  putScheduleToolOperation,
+  listScheduleToolOperations,
+  getScheduleToolProposal,
+  putScheduleToolProposal,
+  getScheduleToolVersion,
+  putScheduleToolVersion,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1716,6 +1723,40 @@ export class SqliteAuthorityStore
     appendScheduleDeliveryLog(this.database, orgId, rows, now);
   }
 
+  async getScheduleToolOperation(orgId: string, operationId: string) {
+    return getScheduleToolOperation(this.database, orgId, operationId);
+  }
+
+  async putScheduleToolOperation(
+    orgId: string,
+    record: import("@regenic/domain").ScheduleToolOperationRecord,
+  ) {
+    putScheduleToolOperation(this.database, orgId, record);
+  }
+
+  async listScheduleToolOperations(orgId: string, runId?: string) {
+    return listScheduleToolOperations(this.database, orgId, runId);
+  }
+
+  async getScheduleToolProposal(orgId: string, proposalId: string) {
+    return getScheduleToolProposal(this.database, orgId, proposalId);
+  }
+
+  async putScheduleToolProposal(
+    orgId: string,
+    record: import("@regenic/domain").ScheduleToolProposalRecord,
+  ) {
+    putScheduleToolProposal(this.database, orgId, record);
+  }
+
+  async getScheduleToolVersion(orgId: string, scheduleId: string) {
+    return getScheduleToolVersion(this.database, orgId, scheduleId);
+  }
+
+  async putScheduleToolVersion(orgId: string, scheduleId: string, version: number, now: string) {
+    putScheduleToolVersion(this.database, orgId, scheduleId, version, now);
+  }
+
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
     return listWorkRunsByIds(this.database, orgId, runIds);
   }
@@ -2592,6 +2633,10 @@ export class SqliteAuthorityStore
           // Upgrade fixtures rewind user_version on a database that already
           // has the rebuilt log. A real version-116 database still receives it.
           if (!this.columnExists("schedule_delivery_log", "result_kind")) {
+            this.database.exec(migration.sql);
+          }
+        } else if (migration.version === 118) {
+          if (!this.tableExists("schedule_tool_operations")) {
             this.database.exec(migration.sql);
           }
         } else if (migration.version === 97) {

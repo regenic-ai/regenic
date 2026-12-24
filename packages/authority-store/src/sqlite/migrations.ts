@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 117;
+export const LATEST_SCHEMA_VERSION = 118;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2563,6 +2563,47 @@ export const MIGRATIONS = [
         ON schedule_delivery_log (org_id, key, seq);
       CREATE UNIQUE INDEX schedule_delivery_log_decision
         ON schedule_delivery_log (org_id, decision_key);
+    `,
+  },
+  {
+    version: 118,
+    sql: `
+      CREATE TABLE IF NOT EXISTS schedule_tool_operations (
+        org_id TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        proposal_id TEXT,
+        tool TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        schedule_id TEXT,
+        args_json TEXT NOT NULL,
+        receipt_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, operation_id)
+      );
+      CREATE INDEX IF NOT EXISTS schedule_tool_operations_run
+        ON schedule_tool_operations (org_id, run_id, created_at);
+      CREATE TABLE IF NOT EXISTS schedule_tool_proposals (
+        org_id TEXT NOT NULL,
+        proposal_id TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        tool TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        args_json TEXT NOT NULL,
+        origin_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('open', 'accepted', 'declined', 'expired')),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, proposal_id)
+      );
+      CREATE TABLE IF NOT EXISTS schedule_tool_versions (
+        org_id TEXT NOT NULL,
+        schedule_id TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK (version > 0),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (org_id, schedule_id)
+      );
     `,
   },
 ] as const;

@@ -22,7 +22,7 @@ describe("schedule MCP tools", () => {
       instruction: "Compare changes and cite sources",
       schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
       delivery: "current_conversation",
-      notify: "on_change",
+      notify: "always",
     });
     assert.equal(created.status, "committed", JSON.stringify(created));
     assert.equal(created.timezone, "Asia/Shanghai");
@@ -36,10 +36,31 @@ describe("schedule MCP tools", () => {
       instruction: "Compare changes and cite sources",
       schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
       delivery: "current_conversation",
-      notify: "on_change",
+      notify: "always",
     });
     assert.equal(replay.operation_id, created.operation_id);
     assert.equal(replay.schedule_id, created.schedule_id);
+
+    const bound = await callTool(origin, token, "create_schedule", {
+      title: "Call identity",
+      instruction: "E03 call identity",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    }, "call-e03");
+    assert.equal(bound.status, "committed", JSON.stringify(bound));
+    const sameCall = await callTool(origin, token, "create_schedule", {
+      title: "Call identity",
+      instruction: "E03 call identity",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    }, "call-e03");
+    assert.equal(sameCall.operation_id, bound.operation_id);
+    assert.equal(sameCall.schedule_id, bound.schedule_id);
+    const changed = await callTool(origin, token, "create_schedule", {
+      title: "Call identity",
+      instruction: "E03 call identity",
+      schedule: { frequency: "daily", time: "10:00", timezone: "Asia/Shanghai" },
+    }, "call-e03");
+    assert.equal(changed.status, "rejected");
+    assert.equal(changed.operation_id, bound.operation_id);
 
     const listed = await json(`${origin}/v1/me/schedule-operations?run_id=run-open`);
     assert.equal(listed.response.status, 200, listed.text);
@@ -48,6 +69,18 @@ describe("schedule MCP tools", () => {
 
     const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
     assert.equal(flows.filter((flow) => flow.id === created.schedule_id).length, 1);
+  });
+
+  it("rejects notify-on-change until a reliable baseline exists", async () => {
+    const { origin, token } = await startBoundApi();
+    const rejected = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+      notify: "on_change",
+    });
+    assert.equal(rejected.status, "unsupported");
+    const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
+    assert.equal(flows.filter((flow) => flow.name !== "Assistant" && !String(flow.id).startsWith("system:")).length, 0);
   });
 
   it("asks for a missing time and does not write a flow", async () => {
@@ -62,6 +95,38 @@ describe("schedule MCP tools", () => {
     assert.equal(flows.filter((flow) => flow.name !== "Assistant" && !String(flow.id).startsWith("system:")).length, 0);
   });
 
+  it("retargets future reports to the bound conversation and rejects a stale version", async () => {
+    const { origin, token } = await startBoundApi();
+    const created = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    assert.equal(created.status, "committed");
+    const shifted = await fetch(`${origin}/v1/me/flows/${created.schedule_id}/report-target`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        expected_report_to: created.report_to,
+        report_to: { app_id: "regenic.agent", session_id: "b-other", request_id: "b-other" },
+      }),
+    });
+    assert.equal(shifted.status, 200, await shifted.text());
+    const moved = await callTool(origin, token, "retarget_schedule", {
+      ref: created.schedule_id,
+      version: created.version,
+    });
+    assert.equal(moved.status, "committed", JSON.stringify(moved));
+    assert.equal(moved.report_to.session_id, "b-origin");
+    const stale = await callTool(origin, token, "retarget_schedule", {
+      ref: created.schedule_id,
+      version: 1,
+    });
+    assert.equal(stale.status, "conflict");
+    const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
+    const flow = flows.find((item) => item.id === created.schedule_id);
+    assert.equal(flow.config.report_to.session_id, "b-origin");
+  });
+
   it("pauses and resumes the same schedule", async () => {
     const { origin, token } = await startBoundApi();
     const created = await callTool(origin, token, "create_schedule", {
@@ -74,6 +139,53 @@ describe("schedule MCP tools", () => {
     const resumed = await callTool(origin, token, "resume_schedule", { ref: created.schedule_id });
     assert.equal(resumed.status, "committed");
     assert.equal(resumed.enabled, true);
+  });
+
+  it("asks before creating a similar schedule and keeps the receipt after reopen", async () => {
+    const { origin, token, database, blobRoot, close } = await startBoundApi();
+    const created = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    assert.equal(created.status, "committed");
+    const similar = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic projects",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+      confirm_create: true,
+    });
+    assert.equal(similar.status, "needs_confirmation");
+    assert.deepEqual(similar.choices.map((choice) => choice.id), ["keep", "create", "cancel"]);
+    const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
+    assert.equal(flows.filter((flow) => flow.id === created.schedule_id).length, 1);
+
+    await close();
+    const restarted = await startPersonalApi(database, blobRoot);
+    extras.push(() => restarted.app.close());
+    const listed = JSON.parse((await json(`${restarted.origin}/v1/me/schedule-operations?run_id=run-open`)).text);
+    assert.equal(listed.some((row) => row.operation_id === created.operation_id && row.status === "committed"), true);
+  });
+
+  it("creates one schedule on each independent dataset and writes nothing for advice", async () => {
+    const expressions = [
+      "每天早上九点帮我调研当天值得关注的开源项目动态",
+      "Research notable open-source projects every day at 09:00",
+      "每天 09:00 调研 开源项目",
+    ];
+    for (const instruction of expressions) {
+      const { origin, token } = await startBoundApi();
+      const created = await callTool(origin, token, "create_schedule", {
+        instruction,
+        schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+      });
+      assert.equal(created.status, "committed", instruction);
+      const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
+      assert.equal(flows.filter((flow) => !String(flow.id).startsWith("system:") && flow.name !== "Assistant").length, 1);
+    }
+    const { origin, token } = await startBoundApi();
+    const listed = await callTool(origin, token, "list_schedules", { query: "如何设置每天九点调研" });
+    assert.equal(listed.status, "committed");
+    const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
+    assert.equal(flows.filter((flow) => !String(flow.id).startsWith("system:") && flow.name !== "Assistant").length, 0);
   });
 });
 
@@ -96,7 +208,13 @@ async function startBoundApi() {
   });
   assert.equal(installed.status, 201, await installed.text());
   const access = started.app.get(PersonalAgentContextAccessService);
-  return { origin: started.origin, token: access.runToken("run-open") };
+  return {
+    origin: started.origin,
+    token: access.runToken("run-open"),
+    database,
+    blobRoot,
+    close: () => started.app.close(),
+  };
 }
 
 async function seedBoundRun(database, blobRoot) {
@@ -183,7 +301,7 @@ async function seedBoundRun(database, blobRoot) {
   authority.close();
 }
 
-async function callTool(origin, token, name, args) {
+async function callTool(origin, token, name, args, callId) {
   const response = await fetch(`${origin}/v1/agent/context/mcp`, {
     method: "POST",
     headers: {
@@ -194,7 +312,11 @@ async function callTool(origin, token, name, args) {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name, arguments: args },
+      params: {
+        name,
+        arguments: args,
+        ...(callId ? { _meta: { callId } } : {}),
+      },
     }),
   });
   const body = await response.json();

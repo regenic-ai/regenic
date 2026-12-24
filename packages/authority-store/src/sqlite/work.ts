@@ -16,6 +16,8 @@ import type {
   RecipeRunHead,
   ScheduleDeliveryAppend,
   ScheduleDeliveryRecord,
+  ScheduleToolOperationRecord,
+  ScheduleToolProposalRecord,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -3096,6 +3098,199 @@ function toRunItem(row: RunItemRow): RunItem {
     kind: row.kind,
     body: JSON.parse(row.body_json) as Record<string, unknown>,
     created_at: row.created_at,
+  };
+}
+
+export function getScheduleToolOperation(
+  db: Database.Database,
+  orgId: string,
+  operationId: string,
+): ScheduleToolOperationRecord | null {
+  const row = db.prepare(
+    `SELECT operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+     FROM schedule_tool_operations
+     WHERE org_id = ? AND operation_id = ?`,
+  ).get(orgId, operationId) as ScheduleToolOperationRow | undefined;
+  return row ? toScheduleToolOperation(row) : null;
+}
+
+export function putScheduleToolOperation(
+  db: Database.Database,
+  orgId: string,
+  record: ScheduleToolOperationRecord,
+): void {
+  db.prepare(
+    `INSERT INTO schedule_tool_operations (
+      org_id, operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(org_id, operation_id) DO UPDATE SET
+      proposal_id = excluded.proposal_id,
+      tool = excluded.tool,
+      run_id = excluded.run_id,
+      digest = excluded.digest,
+      schedule_id = excluded.schedule_id,
+      args_json = excluded.args_json,
+      receipt_json = excluded.receipt_json,
+      updated_at = excluded.updated_at`,
+  ).run(
+    orgId,
+    record.operation_id,
+    record.proposal_id,
+    record.tool,
+    record.run_id,
+    record.digest,
+    record.schedule_id,
+    JSON.stringify(record.args),
+    JSON.stringify(record.receipt),
+    record.created_at,
+    record.updated_at,
+  );
+}
+
+export function listScheduleToolOperations(
+  db: Database.Database,
+  orgId: string,
+  runId?: string,
+): ScheduleToolOperationRecord[] {
+  const rows = (runId
+    ? db.prepare(
+      `SELECT operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+       FROM schedule_tool_operations
+       WHERE org_id = ? AND run_id = ?
+       ORDER BY created_at, operation_id`,
+    ).all(orgId, runId)
+    : db.prepare(
+      `SELECT operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+       FROM schedule_tool_operations
+       WHERE org_id = ?
+       ORDER BY created_at, operation_id`,
+    ).all(orgId)) as ScheduleToolOperationRow[];
+  return rows.map(toScheduleToolOperation);
+}
+
+export function getScheduleToolProposal(
+  db: Database.Database,
+  orgId: string,
+  proposalId: string,
+): ScheduleToolProposalRecord | null {
+  const row = db.prepare(
+    `SELECT proposal_id, operation_id, version, tool, run_id, args_json, origin_json, status, updated_at
+     FROM schedule_tool_proposals
+     WHERE org_id = ? AND proposal_id = ?`,
+  ).get(orgId, proposalId) as ScheduleToolProposalRow | undefined;
+  return row ? toScheduleToolProposal(row) : null;
+}
+
+export function putScheduleToolProposal(
+  db: Database.Database,
+  orgId: string,
+  record: ScheduleToolProposalRecord,
+): void {
+  db.prepare(
+    `INSERT INTO schedule_tool_proposals (
+      org_id, proposal_id, operation_id, version, tool, run_id, args_json, origin_json, status, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(org_id, proposal_id) DO UPDATE SET
+      operation_id = excluded.operation_id,
+      version = excluded.version,
+      tool = excluded.tool,
+      run_id = excluded.run_id,
+      args_json = excluded.args_json,
+      origin_json = excluded.origin_json,
+      status = excluded.status,
+      updated_at = excluded.updated_at`,
+  ).run(
+    orgId,
+    record.proposal_id,
+    record.operation_id,
+    record.version,
+    record.tool,
+    record.run_id,
+    JSON.stringify(record.args),
+    JSON.stringify(record.origin),
+    record.status,
+    record.updated_at,
+  );
+}
+
+export function getScheduleToolVersion(
+  db: Database.Database,
+  orgId: string,
+  scheduleId: string,
+): number {
+  const row = db.prepare(
+    `SELECT version FROM schedule_tool_versions WHERE org_id = ? AND schedule_id = ?`,
+  ).get(orgId, scheduleId) as { version: number } | undefined;
+  return row?.version ?? 1;
+}
+
+export function putScheduleToolVersion(
+  db: Database.Database,
+  orgId: string,
+  scheduleId: string,
+  version: number,
+  now: string,
+): void {
+  db.prepare(
+    `INSERT INTO schedule_tool_versions (org_id, schedule_id, version, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(org_id, schedule_id) DO UPDATE SET
+       version = excluded.version,
+       updated_at = excluded.updated_at`,
+  ).run(orgId, scheduleId, version, now);
+}
+
+interface ScheduleToolOperationRow {
+  operation_id: string;
+  proposal_id: string | null;
+  tool: string;
+  run_id: string;
+  digest: string;
+  schedule_id: string | null;
+  args_json: string;
+  receipt_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ScheduleToolProposalRow {
+  proposal_id: string;
+  operation_id: string;
+  version: number;
+  tool: string;
+  run_id: string;
+  args_json: string;
+  origin_json: string;
+  status: ScheduleToolProposalRecord["status"];
+  updated_at: string;
+}
+
+function toScheduleToolOperation(row: ScheduleToolOperationRow): ScheduleToolOperationRecord {
+  return {
+    operation_id: row.operation_id,
+    proposal_id: row.proposal_id,
+    tool: row.tool,
+    run_id: row.run_id,
+    digest: row.digest,
+    schedule_id: row.schedule_id,
+    args: JSON.parse(row.args_json) as Record<string, unknown>,
+    receipt: JSON.parse(row.receipt_json) as Record<string, unknown>,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function toScheduleToolProposal(row: ScheduleToolProposalRow): ScheduleToolProposalRecord {
+  return {
+    proposal_id: row.proposal_id,
+    operation_id: row.operation_id,
+    version: row.version,
+    tool: row.tool,
+    run_id: row.run_id,
+    args: JSON.parse(row.args_json) as Record<string, unknown>,
+    origin: JSON.parse(row.origin_json) as Record<string, unknown>,
+    status: row.status,
+    updated_at: row.updated_at,
   };
 }
 

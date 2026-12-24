@@ -1,12 +1,12 @@
 # 用自然语言安排任务并将结果送回原会话
 
-**架构提案与执行计划 · v1，待实现** · [English](../en/AGENT_SCHEDULE_TOOLS.md) · [会话协议](AGENT_CONNECTOR_PROTOCOL.md) · [投递计划](ASSISTANT_DELIVERY_PLAN.md)
+**架构与执行计划 · v1，已实现工具链路，验收未全部完成** · [English](../en/AGENT_SCHEDULE_TOOLS.md) · [会话协议](AGENT_CONNECTOR_PROTOCOL.md) · [投递计划](ASSISTANT_DELIVERY_PLAN.md)
 
 ## 1. 用户目标与边界
 
 用户说「每天早上九点帮我看看 Regenic 有哪些值得借鉴的开源项目，有新发现再告诉我」。助手应说明执行时间、时区和报告去向。即使用户关掉助手，Core 仍按时触发。重新打开后，用户能在原对话看到一次报告，接着说「以后改到周一」「先停一下」。没有新内容时保持安静。
 
-当前 Agent 的 `dailyRequest()` 识别固定格式。其他说法可进入普通对话，执行器说“已设置”并不能证明 Core 存在任务。Core 已有 Flow、运行记录、定时投递和上下文 MCP 的三个读取工具。以下工具、上下文字段、回执和事务要求是新增设计。v1 复用现有调度器，先支持每日、每周和现有内核可表达的周期。跨应用外发、任意脚本、导入 DSH 私有计划和强制 ACP 不在本期。
+工具模式下，Agent 把原话交给模型，由模型调用 Core 调度工具。执行器说“已设置”并不能证明 Core 存在任务，只有 `committed` 回执可以。Core 提供 Flow、运行记录、定时投递和上下文 MCP 工具。操作、方案和版本写入权威存储，SQLite 与 PostgreSQL 共用同一契约。v1 复用现有调度器，先支持每日、每周和现有内核可表达的周期。跨应用外发、任意脚本、导入 DSH 私有计划和强制 ACP 不在本期。
 
 ## 2. 一次请求的路径
 
@@ -56,6 +56,7 @@ sequenceDiagram
 | `list_schedules` | query、状态、游标 | 复用 GET /flows，返回范围内的候选引用、周期、状态、目标摘要和版本 |
 | `create_schedule` | title、instruction、schedule、delivery、notify | 复用 POST /flows，生成受支持的触发器、处理器和原会话目标 |
 | `update_schedule` | ref、变更字段 | 复用 POST /flows/:id，保留未改字段、执行器和目标；明确改投单独走 PATCH /flows/:id/report-target |
+| `retarget_schedule` | ref、版本 | 把后续报告改到当前会话。目标只取可信运行绑定，模型不能指定地址 |
 | `pause_schedule` / `resume_schedule` | ref、队列处置选择 | 变更 enabled；默认保留，清空未启动队列需明确选择 |
 | `run_schedule` | ref | 复用 POST /flows/:id/try，单独标记试跑，不改变下次触发 |
 | `get_schedule_history` | ref、游标 | 复用 GET /flows/:id/activity，返回触发、运行与投递状态 |

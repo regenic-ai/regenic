@@ -12,6 +12,7 @@ export const SCHEDULE_TOOL_NAMES = [
   "resume_schedule",
   "run_schedule",
   "get_schedule_history",
+  "retarget_schedule",
 ] as const;
 
 export type ScheduleToolName = (typeof SCHEDULE_TOOL_NAMES)[number];
@@ -22,6 +23,7 @@ export const SCHEDULE_WRITE_TOOLS = new Set<ScheduleToolName>([
   "pause_schedule",
   "resume_schedule",
   "run_schedule",
+  "retarget_schedule",
 ]);
 
 export type ScheduleToolStatus =
@@ -110,7 +112,6 @@ export function scheduleToolDefinitions(includeRunId: boolean) {
       },
       delivery: { type: "string", enum: ["current_conversation"] },
       notify: { type: "string", enum: ["always", "on_change"] },
-      confirm_create: { type: "boolean" },
     }, [...requiredRun, "instruction"]),
     tool("update_schedule", "Change an existing schedule. Pass the ref from list_schedules. Ordinary edits cannot change the destination.", {
       ...run,
@@ -148,6 +149,11 @@ export function scheduleToolDefinitions(includeRunId: boolean) {
       ...run,
       ref: str,
     }, [...requiredRun, "ref"]),
+    tool("retarget_schedule", "Send future reports for this schedule to the current conversation. Do not pass a destination. Ordinary edits cannot change the destination.", {
+      ...run,
+      ref: str,
+      version: { type: "integer", minimum: 1 },
+    }, [...requiredRun, "ref"]),
   ];
 }
 
@@ -157,6 +163,12 @@ export function digestArgs(value: unknown): string {
 
 export function newOperationId(): string {
   return `op-${randomUUID()}`;
+}
+
+/** Stable operation id for one executor tool call. The model cannot choose it. */
+export function operationIdForCall(runId: string, callId: string): string {
+  const digest = createHash("sha256").update(`${runId}\n${callId}`).digest("hex").slice(0, 32);
+  return `op-call-${digest}`;
 }
 
 export function newProposalId(): string {
@@ -303,7 +315,7 @@ export function similarRecipes(recipes: Recipe[], origin: ScheduleOrigin, instru
     if (recipe.id.startsWith("system:")) return false;
     const flow = flowConfigFromRecipe(recipe);
     const target = flow.report_to;
-    if (!target || target.app_id !== origin.app_id || target.session_id !== origin.session_id) {
+    if (!target || target.app_id !== origin.app_id) {
       return false;
     }
     const task = flow.handler.kind === "agent" ? flow.handler.task ?? "" : "";

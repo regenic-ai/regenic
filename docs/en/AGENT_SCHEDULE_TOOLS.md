@@ -1,12 +1,12 @@
 # Schedule work in conversation and return reports to the originating chat
 
-**Architecture and delivery proposal · v1, pending implementation** · [简体中文](../zh/AGENT_SCHEDULE_TOOLS.md) · [Connector protocol](../zh/AGENT_CONNECTOR_PROTOCOL.md) · [Delivery plan](ASSISTANT_DELIVERY_PLAN.md)
+**Architecture and delivery plan · v1, tool path implemented, acceptance incomplete** · [简体中文](../zh/AGENT_SCHEDULE_TOOLS.md) · [Connector protocol](../zh/AGENT_CONNECTOR_PROTOCOL.md) · [Delivery plan](ASSISTANT_DELIVERY_PLAN.md)
 
 ## 1. User outcome and scope
 
 “Check for open-source ideas for Regenic every morning at nine. Tell me when something changes.” The assistant shows the local time, zone and destination. Core runs the task while the assistant is closed. The user sees one report in the original chat and can say “Mondays instead” or “Pause it.”
 
-Today `dailyRequest()` recognizes a fixed command. Other wording may reach a normal chat. A model saying it scheduled work cannot prove a Core schedule exists. Core already has flows, runs, scheduled deliveries and three read tools on its context MCP endpoint. The tools, context fields, receipts and transaction guarantees below are proposed. Reuse the existing scheduler for daily, weekly and other supported recurrences. External sends, arbitrary scripts, importing private DSH schedules and mandatory ACP support are outside v1.
+In tool mode the Agent sends the original utterance to the model, and the model calls Core schedule tools. A model saying it scheduled work cannot prove a Core schedule exists; only a `committed` receipt can. Core provides flows, runs, scheduled deliveries and context MCP tools. Operations, proposals and versions live in the authority store, with one contract for SQLite and PostgreSQL. Reuse the existing scheduler for daily, weekly and other supported recurrences. External sends, arbitrary scripts, importing private DSH schedules and mandatory ACP support are outside v1.
 
 ## 2. Request lifecycle
 
@@ -56,6 +56,7 @@ Extend `apps/api/src/personal-agent-context.controller.ts`. Share application se
 | `list_schedules` | query, state, cursor | GET /flows semantics, scoped refs, recurrence, state, destination label and version |
 | `create_schedule` | title, instruction, schedule, delivery, notify | POST /flows semantics, supported trigger, handler and bound origin |
 | `update_schedule` | ref, changed fields | POST /flows/:id preserves omitted fields, executor and destination. Explicit reroutes use PATCH /flows/:id/report-target |
+| `retarget_schedule` | ref, version | Sends later reports to the current conversation. Destination comes from the trusted run binding; the model cannot set an address |
 | `pause_schedule` / `resume_schedule` | ref, queue choice | Toggle enabled. Preserve queued work by default. Clearing unstarted items needs explicit selection |
 | `run_schedule` | ref | POST /flows/:id/try records a trial separately without shifting the next occurrence |
 | `get_schedule_history` | ref, cursor | GET /flows/:id/activity semantics, occurrences, runs and delivery status |

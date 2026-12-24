@@ -719,6 +719,33 @@ export interface WorkStore {
     rows: readonly ScheduleDeliveryAppend[],
     now: string,
   ): Promise<void>;
+  getScheduleToolOperation(
+    orgId: string,
+    operationId: string,
+  ): Promise<ScheduleToolOperationRecord | null>;
+  putScheduleToolOperation(
+    orgId: string,
+    record: ScheduleToolOperationRecord,
+  ): Promise<void>;
+  listScheduleToolOperations(
+    orgId: string,
+    runId?: string,
+  ): Promise<ScheduleToolOperationRecord[]>;
+  getScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+  ): Promise<ScheduleToolProposalRecord | null>;
+  putScheduleToolProposal(
+    orgId: string,
+    record: ScheduleToolProposalRecord,
+  ): Promise<void>;
+  getScheduleToolVersion(orgId: string, scheduleId: string): Promise<number>;
+  putScheduleToolVersion(
+    orgId: string,
+    scheduleId: string,
+    version: number,
+    now: string,
+  ): Promise<void>;
 }
 
 export interface ScheduleDeliveryRecord {
@@ -756,6 +783,31 @@ export interface ScheduleDeliveryAppend {
   body: string | null;
   disposition: "notify" | "quiet" | "cancelled" | "failed";
   result_kind?: "message" | "quiet" | "empty" | "error" | "truncated" | null;
+}
+
+export interface ScheduleToolOperationRecord {
+  operation_id: string;
+  proposal_id: string | null;
+  tool: string;
+  run_id: string;
+  digest: string;
+  schedule_id: string | null;
+  args: Record<string, unknown>;
+  receipt: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScheduleToolProposalRecord {
+  proposal_id: string;
+  operation_id: string;
+  version: number;
+  tool: string;
+  run_id: string;
+  args: Record<string, unknown>;
+  origin: Record<string, unknown>;
+  status: "open" | "accepted" | "declined" | "expired";
+  updated_at: string;
 }
 
 export type WorkDeliveryCommand = {

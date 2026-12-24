@@ -22,6 +22,8 @@ import type {
   WorkDelivery,
   ScheduleDeliveryAppend,
   ScheduleDeliveryRecord,
+  ScheduleToolOperationRecord,
+  ScheduleToolProposalRecord,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -129,6 +131,9 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
   private readonly items = new Map<string, WorkItem>();
   private readonly runs = new Map<string, WorkRun>();
   private readonly scheduleDeliveries: Array<ScheduleDeliveryRecord & { org_id: string }> = [];
+  private readonly scheduleToolOperations = new Map<string, ScheduleToolOperationRecord>();
+  private readonly scheduleToolProposals = new Map<string, ScheduleToolProposalRecord>();
+  private readonly scheduleToolVersions = new Map<string, number>();
   private readonly deliveries = new Map<string, WorkDelivery>();
   private readonly uiPrefs = new Map<string, string>();
   private readonly searchAnswers = new Map<string, SearchAnswerRecord>();
@@ -649,6 +654,59 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
         created_at: now,
       } as ScheduleDeliveryRecord & { org_id: string });
     }
+  }
+
+  async getScheduleToolOperation(
+    orgId: string,
+    operationId: string,
+  ): Promise<ScheduleToolOperationRecord | null> {
+    const record = this.scheduleToolOperations.get(`${orgId}\0${operationId}`);
+    return record ? structuredClone(record) : null;
+  }
+
+  async putScheduleToolOperation(
+    orgId: string,
+    record: ScheduleToolOperationRecord,
+  ): Promise<void> {
+    this.scheduleToolOperations.set(`${orgId}\0${record.operation_id}`, structuredClone(record));
+  }
+
+  async listScheduleToolOperations(
+    orgId: string,
+    runId?: string,
+  ): Promise<ScheduleToolOperationRecord[]> {
+    return [...this.scheduleToolOperations.entries()]
+      .filter(([key, record]) => key.startsWith(`${orgId}\0`) && (runId === undefined || record.run_id === runId))
+      .map(([, record]) => structuredClone(record))
+      .sort((left, right) => left.created_at.localeCompare(right.created_at));
+  }
+
+  async getScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+  ): Promise<ScheduleToolProposalRecord | null> {
+    const record = this.scheduleToolProposals.get(`${orgId}\0${proposalId}`);
+    return record ? structuredClone(record) : null;
+  }
+
+  async putScheduleToolProposal(
+    orgId: string,
+    record: ScheduleToolProposalRecord,
+  ): Promise<void> {
+    this.scheduleToolProposals.set(`${orgId}\0${record.proposal_id}`, structuredClone(record));
+  }
+
+  async getScheduleToolVersion(orgId: string, scheduleId: string): Promise<number> {
+    return this.scheduleToolVersions.get(`${orgId}\0${scheduleId}`) ?? 1;
+  }
+
+  async putScheduleToolVersion(
+    orgId: string,
+    scheduleId: string,
+    version: number,
+    _now: string,
+  ): Promise<void> {
+    this.scheduleToolVersions.set(`${orgId}\0${scheduleId}`, version);
   }
 
   async listWorkRuns(orgId: string, workItemId?: string): Promise<WorkRun[]> {

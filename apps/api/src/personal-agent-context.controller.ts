@@ -328,7 +328,11 @@ export class PersonalAgentContextController {
       return result;
     }
     if (isScheduleToolName(name)) {
-      return this.schedules.call(scope, name, args);
+      const meta = asObject(params._meta);
+      const callId = typeof meta?.callId === "string"
+        ? meta.callId
+        : typeof meta?.call_id === "string" ? meta.call_id : undefined;
+      return this.schedules.call(scope, name, args, callId);
     }
     throw new Error(`Unknown tool: ${name}`);
   }
