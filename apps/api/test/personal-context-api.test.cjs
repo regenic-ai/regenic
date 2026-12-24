@@ -503,7 +503,19 @@ describe("agent context MCP", () => {
     const listed = await mcp(origin, token, "tools/list");
     assert.deepEqual(
       listed.body.result.tools.map((tool) => tool.name),
-      ["read_task_conversation", "read_conversation_window", "search_conversations"],
+      [
+        "read_task_conversation",
+        "read_conversation_window",
+        "search_conversations",
+        "list_schedules",
+        "create_schedule",
+        "update_schedule",
+        "pause_schedule",
+        "resume_schedule",
+        "run_schedule",
+        "get_schedule_history",
+        "retarget_schedule",
+      ],
     );
     const searchTool = listed.body.result.tools.find((tool) => tool.name === "search_conversations");
     assert.deepEqual(searchTool.inputSchema.properties.sort.enum, ["relevance", "newest", "oldest"]);

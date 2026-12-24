@@ -459,6 +459,15 @@ import {
   listScheduleDeliveryLog,
   listScheduleDeliveryFacts,
   appendScheduleDeliveryLog,
+  getScheduleToolOperation,
+  putScheduleToolOperation,
+  listScheduleToolOperations,
+  getScheduleToolProposal,
+  putScheduleToolProposal,
+  claimScheduleToolProposal,
+  getScheduleToolVersion,
+  putScheduleToolVersion,
+  claimScheduleToolVersion,
   putExecutorInstallation,
   putRecipe,
   putSearchAnswer,
@@ -1681,6 +1690,54 @@ export class PostgresAuthorityStore
     await appendScheduleDeliveryLog(this.sql, orgId, rows, now);
   }
 
+  async getScheduleToolOperation(orgId: string, operationId: string) {
+    return getScheduleToolOperation(this.sql, orgId, operationId);
+  }
+
+  async putScheduleToolOperation(
+    orgId: string,
+    record: import("@regenic/domain").ScheduleToolOperationRecord,
+  ) {
+    await putScheduleToolOperation(this.sql, orgId, record);
+  }
+
+  async listScheduleToolOperations(orgId: string, runId?: string) {
+    return listScheduleToolOperations(this.sql, orgId, runId);
+  }
+
+  async getScheduleToolProposal(orgId: string, proposalId: string) {
+    return getScheduleToolProposal(this.sql, orgId, proposalId);
+  }
+
+  async putScheduleToolProposal(
+    orgId: string,
+    record: import("@regenic/domain").ScheduleToolProposalRecord,
+  ) {
+    await putScheduleToolProposal(this.sql, orgId, record);
+  }
+
+  async claimScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+    expectedVersion: number,
+    args: Record<string, unknown>,
+    now: string,
+  ) {
+    return claimScheduleToolProposal(this.sql, orgId, proposalId, expectedVersion, args, now);
+  }
+
+  async getScheduleToolVersion(orgId: string, scheduleId: string) {
+    return getScheduleToolVersion(this.sql, orgId, scheduleId);
+  }
+
+  async putScheduleToolVersion(orgId: string, scheduleId: string, version: number, now: string) {
+    await putScheduleToolVersion(this.sql, orgId, scheduleId, version, now);
+  }
+
+  async claimScheduleToolVersion(orgId: string, scheduleId: string, expectedVersion: number, now: string) {
+    return claimScheduleToolVersion(this.sql, orgId, scheduleId, expectedVersion, now);
+  }
+
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
     return listWorkRunsByIds(this.sql, orgId, runIds);
   }
@@ -1689,8 +1746,8 @@ export class PostgresAuthorityStore
     return listLatestRecipeRuns(this.sql, orgId);
   }
 
-  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
-    return listRecipeRuns(this.sql, orgId, recipeId, limit);
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number, cursor?: string): Promise<RecipeRunHead[]> {
+    return listRecipeRuns(this.sql, orgId, recipeId, limit, cursor);
   }
 
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {

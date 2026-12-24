@@ -1158,7 +1158,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   }
 
   /** Recent runs and stopped conversations for the rule being edited. */
-  async recipeActivity(id: string): Promise<{
+  async recipeActivity(id: string, limit = RECIPE_RECENT_RUN_LIMIT, cursor?: string): Promise<{
     recent_runs: RecipeLastRun[];
     stopped_thread_ids: string[];
   }> {
@@ -1172,8 +1172,14 @@ export class PersonalWorkService implements OnModuleDestroy {
     if (!recipe || isSystemRecipeId(recipe.id)) {
       throw new PersonalConnectorError("not_found", "Flow not found", 404);
     }
+    if (cursor) {
+      const anchor = await authority.getWorkRun(orgId, cursor);
+      if (!anchor || anchor.recipe_id !== id) {
+        throw new PersonalConnectorError("invalid_config", "Invalid history cursor", 400);
+      }
+    }
     const [heads, stops] = await Promise.all([
-      authority.listRecipeRuns(orgId, id, RECIPE_RECENT_RUN_LIMIT),
+      authority.listRecipeRuns(orgId, id, limit, cursor),
       authority.listRecipeStops(orgId),
     ]);
     const deliveries = await authority.listWorkDeliveriesForRuns(
@@ -2544,6 +2550,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   async putFlow(
     input: { name?: string; config?: unknown; queue?: unknown },
     id?: string,
+    options?: { expected_recipe?: Recipe },
   ): Promise<FlowView> {
     if (isSystemRecipeId(id)) {
       throw new PersonalConnectorError("not_found", "Flow not found", 404);
@@ -2578,6 +2585,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         // Address changes go through PATCH /report-target so a later pause or rename cannot restore a stale receipt.
         ...(id ? {} : { report_to: fields.report_to }),
       }, id, {
+        ...(options?.expected_recipe ? { expected_recipe: options.expected_recipe } : {}),
         clear_unstarted: Boolean(
           id &&
           existing?.enabled === true &&
@@ -2640,7 +2648,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   async putRecipe(
     input: RecipeInput,
     id?: string,
-    options?: { clear_unstarted?: boolean },
+    options?: { clear_unstarted?: boolean; expected_recipe?: Recipe },
   ): Promise<Recipe> {
     if (isSystemRecipeId(id)) {
       throw new PersonalConnectorError("not_found", "Recipe not found", 404);
@@ -2655,7 +2663,11 @@ export class PersonalWorkService implements OnModuleDestroy {
     if (id && !existing) {
       throw new PersonalConnectorError("not_found", "Recipe not found", 404);
     }
-    const recipe = normalizeRecipe(input, orgId, now, existing ?? undefined);
+    const expected = options?.expected_recipe ?? existing;
+    if (expected && (expected.id !== id || expected.org_id !== orgId)) {
+      throw new PersonalConnectorError("recipe_conflict", "Recipe identity changed.", 409);
+    }
+    const recipe = normalizeRecipe(input, orgId, now, expected ?? undefined);
     const executor = host.get("executors").get(recipe.executor_type);
     if (!executor) {
       throw new PersonalConnectorError(
@@ -2665,7 +2677,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       );
     }
     if (
-      (!existing || taskInstructionOf(existing.executor_config)) &&
+      (!expected || taskInstructionOf(expected.executor_config)) &&
       !taskInstructionOf(recipe.executor_config)
     ) {
       throw new PersonalConnectorError(
@@ -2696,11 +2708,11 @@ export class PersonalWorkService implements OnModuleDestroy {
         throw new PersonalConnectorError("invalid_config", "Invalid write-back chat id", 400);
       }
     }
-    const sameDestination = existing &&
-      existing.write_back_thread_id === recipe.write_back_thread_id &&
-      (existing.write_back_thread_id || existing.match.thread_id) === threadId;
+    const sameDestination = expected &&
+      expected.write_back_thread_id === recipe.write_back_thread_id &&
+      (expected.write_back_thread_id || expected.match.thread_id) === threadId;
     // Capability loss must not rewrite a saved delivery preference on unrelated edits.
-    if (recipe.can_write_back && threadId && !(existing?.can_write_back && sameDestination)) {
+    if (recipe.can_write_back && threadId && !(expected?.can_write_back && sameDestination)) {
       if (await this.channel.canReplyThread(threadId) !== true) {
         throw new PersonalConnectorError(
           "invalid_config",
@@ -2711,7 +2723,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const saved = await host.get("authority").putRecipeIfUnchanged({
       recipe,
-      expected_recipe: existing,
+      expected_recipe: expected,
       ...(options?.clear_unstarted ? { clear_unstarted: true } : {}),
     });
     if (saved.outcome === "conflict") {

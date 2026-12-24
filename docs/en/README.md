@@ -4,6 +4,7 @@
 - [Product overview](PRODUCT.md)
 - [Message orchestration](MESSAGE_ORCHESTRATION.md)
 - [Assistant message delivery implementation plan](ASSISTANT_DELIVERY_PLAN.md)
+- [Schedule work in conversation](AGENT_SCHEDULE_TOOLS.md)
 - [Connector catalog](CONNECTOR_CATALOG.md)
 - [Build a connector](CONNECTOR.md)
 - [Automated testing](TESTING.md)

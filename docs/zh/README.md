@@ -6,6 +6,7 @@
 - [连接器目录](CONNECTOR_CATALOG.md)
 - [开发连接器](CONNECTOR.md)
 - [Agent 应用连接器会话协议](AGENT_CONNECTOR_PROTOCOL.md)
+- [自然语言任务编排与原会话投递](AGENT_SCHEDULE_TOOLS.md)
 - [自动化测试](TESTING.md)
 - [内置连接器](CONNECTOR_DRIVERS.md)
 - [飞书安装选择器：目录页与登录态](FEISHU_CATALOG_DIRECTORY.md)

@@ -1228,7 +1228,7 @@ export class PersonalWorkDispatch {
           ...(options?.continue_thread_id
             ? { continue_thread_id: options.continue_thread_id }
             : {}),
-          conversation: frozenRecipe.include_context
+          conversation: frozenRecipe.include_context || (workspace && this.contextAccess)
             ? {
                 current: composed.current,
                 current_line: composed.current_line,

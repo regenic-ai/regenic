@@ -16,6 +16,8 @@ import type {
   RecipeRunHead,
   ScheduleDeliveryAppend,
   ScheduleDeliveryRecord,
+  ScheduleToolOperationRecord,
+  ScheduleToolProposalRecord,
   WorkItem,
   WorkRun,
   WorkRunStartClaim,
@@ -951,13 +953,16 @@ const RECIPE_RUNS = `
   FROM work_runs r
   LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
   WHERE r.org_id = ? AND r.recipe_id = ?
-  ORDER BY r.updated_at DESC, r.id DESC
+    AND (? IS NULL OR (r.created_at, r.id) < (
+      SELECT created_at, id FROM work_runs WHERE org_id = ? AND id = ?
+    ))
+  ORDER BY r.created_at DESC, r.id DESC
   LIMIT ?
 `;
 
 function cappedRunLimit(limit: number): number {
   if (!Number.isFinite(limit)) return 1;
-  return Math.max(1, Math.min(20, Math.floor(limit)));
+  return Math.max(1, Math.min(51, Math.floor(limit)));
 }
 
 function toRecipeRunHead(row: WorkRunRow & { head_thread_id?: string | null }): RecipeRunHead {
@@ -978,8 +983,16 @@ export async function listRecipeRuns(
   orgId: string,
   recipeId: string,
   limit: number,
+  cursor?: string,
 ): Promise<RecipeRunHead[]> {
-  const rows = db.prepare(RECIPE_RUNS).all(orgId, recipeId, cappedRunLimit(limit)) as Array<
+  const rows = db.prepare(RECIPE_RUNS).all(
+    orgId,
+    recipeId,
+    cursor ?? null,
+    orgId,
+    cursor ?? null,
+    cappedRunLimit(limit),
+  ) as Array<
     WorkRunRow & { head_thread_id?: string | null }
   >;
   return rows.map(toRecipeRunHead);
@@ -3096,6 +3109,241 @@ function toRunItem(row: RunItemRow): RunItem {
     kind: row.kind,
     body: JSON.parse(row.body_json) as Record<string, unknown>,
     created_at: row.created_at,
+  };
+}
+
+export function getScheduleToolOperation(
+  db: Database.Database,
+  orgId: string,
+  operationId: string,
+): ScheduleToolOperationRecord | null {
+  const row = db.prepare(
+    `SELECT operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+     FROM schedule_tool_operations
+     WHERE org_id = ? AND operation_id = ?`,
+  ).get(orgId, operationId) as ScheduleToolOperationRow | undefined;
+  return row ? toScheduleToolOperation(row) : null;
+}
+
+export function putScheduleToolOperation(
+  db: Database.Database,
+  orgId: string,
+  record: ScheduleToolOperationRecord,
+): void {
+  db.prepare(
+    `INSERT INTO schedule_tool_operations (
+      org_id, operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(org_id, operation_id) DO UPDATE SET
+      proposal_id = excluded.proposal_id,
+      tool = excluded.tool,
+      run_id = excluded.run_id,
+      digest = excluded.digest,
+      schedule_id = excluded.schedule_id,
+      args_json = excluded.args_json,
+      receipt_json = excluded.receipt_json,
+      updated_at = excluded.updated_at`,
+  ).run(
+    orgId,
+    record.operation_id,
+    record.proposal_id,
+    record.tool,
+    record.run_id,
+    record.digest,
+    record.schedule_id,
+    JSON.stringify(record.args),
+    JSON.stringify(record.receipt),
+    record.created_at,
+    record.updated_at,
+  );
+}
+
+export function listScheduleToolOperations(
+  db: Database.Database,
+  orgId: string,
+  runId?: string,
+): ScheduleToolOperationRecord[] {
+  const rows = (runId
+    ? db.prepare(
+      `SELECT operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+       FROM schedule_tool_operations
+       WHERE org_id = ? AND run_id = ?
+       ORDER BY created_at, operation_id`,
+    ).all(orgId, runId)
+    : db.prepare(
+      `SELECT operation_id, proposal_id, tool, run_id, digest, schedule_id, args_json, receipt_json, created_at, updated_at
+       FROM schedule_tool_operations
+       WHERE org_id = ?
+       ORDER BY created_at, operation_id`,
+    ).all(orgId)) as ScheduleToolOperationRow[];
+  return rows.map(toScheduleToolOperation);
+}
+
+export function getScheduleToolProposal(
+  db: Database.Database,
+  orgId: string,
+  proposalId: string,
+): ScheduleToolProposalRecord | null {
+  const row = db.prepare(
+    `SELECT proposal_id, operation_id, version, tool, run_id, args_json, origin_json, status, updated_at
+     FROM schedule_tool_proposals
+     WHERE org_id = ? AND proposal_id = ?`,
+  ).get(orgId, proposalId) as ScheduleToolProposalRow | undefined;
+  return row ? toScheduleToolProposal(row) : null;
+}
+
+export function putScheduleToolProposal(
+  db: Database.Database,
+  orgId: string,
+  record: ScheduleToolProposalRecord,
+): void {
+  db.prepare(
+    `INSERT INTO schedule_tool_proposals (
+      org_id, proposal_id, operation_id, version, tool, run_id, args_json, origin_json, status, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(org_id, proposal_id) DO UPDATE SET
+      operation_id = excluded.operation_id,
+      version = excluded.version,
+      tool = excluded.tool,
+      run_id = excluded.run_id,
+      args_json = excluded.args_json,
+      origin_json = excluded.origin_json,
+      status = excluded.status,
+      updated_at = excluded.updated_at`,
+  ).run(
+    orgId,
+    record.proposal_id,
+    record.operation_id,
+    record.version,
+    record.tool,
+    record.run_id,
+    JSON.stringify(record.args),
+    JSON.stringify(record.origin),
+    record.status,
+    record.updated_at,
+  );
+}
+
+export function claimScheduleToolProposal(
+  db: Database.Database,
+  orgId: string,
+  proposalId: string,
+  expectedVersion: number,
+  args: Record<string, unknown>,
+  now: string,
+): ScheduleToolProposalRecord | null {
+  const row = db.prepare(
+    `UPDATE schedule_tool_proposals
+     SET args_json = ?, status = 'accepted', updated_at = ?
+     WHERE org_id = ? AND proposal_id = ? AND version = ? AND status = 'open'
+     RETURNING proposal_id, operation_id, version, tool, run_id, args_json, origin_json, status, updated_at`,
+  ).get(JSON.stringify(args), now, orgId, proposalId, expectedVersion) as ScheduleToolProposalRow | undefined;
+  return row ? toScheduleToolProposal(row) : null;
+}
+
+export function getScheduleToolVersion(
+  db: Database.Database,
+  orgId: string,
+  scheduleId: string,
+): number {
+  const row = db.prepare(
+    `SELECT version FROM schedule_tool_versions WHERE org_id = ? AND schedule_id = ?`,
+  ).get(orgId, scheduleId) as { version: number } | undefined;
+  return row?.version ?? 1;
+}
+
+export function putScheduleToolVersion(
+  db: Database.Database,
+  orgId: string,
+  scheduleId: string,
+  version: number,
+  now: string,
+): void {
+  db.prepare(
+    `INSERT INTO schedule_tool_versions (org_id, schedule_id, version, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(org_id, schedule_id) DO UPDATE SET
+       version = excluded.version,
+       updated_at = excluded.updated_at`,
+  ).run(orgId, scheduleId, version, now);
+}
+
+export function claimScheduleToolVersion(
+  db: Database.Database,
+  orgId: string,
+  scheduleId: string,
+  expectedVersion: number,
+  now: string,
+): number | null {
+  return db.transaction(() => {
+    const updated = db.prepare(
+      `UPDATE schedule_tool_versions
+       SET version = version + 1, updated_at = ?
+       WHERE org_id = ? AND schedule_id = ? AND version = ?
+       RETURNING version`,
+    ).get(now, orgId, scheduleId, expectedVersion) as { version: number } | undefined;
+    if (updated) return updated.version;
+    if (expectedVersion !== 1) return null;
+    const inserted = db.prepare(
+      `INSERT OR IGNORE INTO schedule_tool_versions (org_id, schedule_id, version, updated_at)
+       VALUES (?, ?, 2, ?)
+       RETURNING version`,
+    ).get(orgId, scheduleId, now) as { version: number } | undefined;
+    return inserted?.version ?? null;
+  })();
+}
+
+interface ScheduleToolOperationRow {
+  operation_id: string;
+  proposal_id: string | null;
+  tool: string;
+  run_id: string;
+  digest: string;
+  schedule_id: string | null;
+  args_json: string;
+  receipt_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ScheduleToolProposalRow {
+  proposal_id: string;
+  operation_id: string;
+  version: number;
+  tool: string;
+  run_id: string;
+  args_json: string;
+  origin_json: string;
+  status: ScheduleToolProposalRecord["status"];
+  updated_at: string;
+}
+
+function toScheduleToolOperation(row: ScheduleToolOperationRow): ScheduleToolOperationRecord {
+  return {
+    operation_id: row.operation_id,
+    proposal_id: row.proposal_id,
+    tool: row.tool,
+    run_id: row.run_id,
+    digest: row.digest,
+    schedule_id: row.schedule_id,
+    args: JSON.parse(row.args_json) as Record<string, unknown>,
+    receipt: JSON.parse(row.receipt_json) as Record<string, unknown>,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function toScheduleToolProposal(row: ScheduleToolProposalRow): ScheduleToolProposalRecord {
+  return {
+    proposal_id: row.proposal_id,
+    operation_id: row.operation_id,
+    version: row.version,
+    tool: row.tool,
+    run_id: row.run_id,
+    args: JSON.parse(row.args_json) as Record<string, unknown>,
+    origin: JSON.parse(row.origin_json) as Record<string, unknown>,
+    status: row.status,
+    updated_at: row.updated_at,
   };
 }
 

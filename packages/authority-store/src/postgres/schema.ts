@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 114;
+export const PG_SCHEMA_VERSION = 115;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1344,6 +1344,47 @@ ON CONFLICT DO NOTHING;
         CHECK (disposition IN ('notify', 'quiet', 'cancelled', 'failed'));
     `,
   },
+  {
+    version: 115,
+    sql: `
+      CREATE TABLE IF NOT EXISTS schedule_tool_operations (
+        org_id TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        proposal_id TEXT,
+        tool TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        schedule_id TEXT,
+        args_json JSONB NOT NULL,
+        receipt_json JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, operation_id)
+      );
+      CREATE INDEX IF NOT EXISTS schedule_tool_operations_run
+        ON schedule_tool_operations (org_id, run_id, created_at);
+      CREATE TABLE IF NOT EXISTS schedule_tool_proposals (
+        org_id TEXT NOT NULL,
+        proposal_id TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        tool TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        args_json JSONB NOT NULL,
+        origin_json JSONB NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('open', 'accepted', 'declined', 'expired')),
+        updated_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, proposal_id)
+      );
+      CREATE TABLE IF NOT EXISTS schedule_tool_versions (
+        org_id TEXT NOT NULL,
+        schedule_id TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK (version > 0),
+        updated_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, schedule_id)
+      );
+    `,
+  },
 ] as const;
 
 export const PG_BASELINE_SQL = `
@@ -1726,6 +1767,42 @@ CREATE INDEX schedule_delivery_log_org_key
   ON schedule_delivery_log (org_id, key, seq);
 CREATE UNIQUE INDEX schedule_delivery_log_decision
   ON schedule_delivery_log (org_id, decision_key);
+CREATE TABLE schedule_tool_operations (
+  org_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL,
+  proposal_id TEXT,
+  tool TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  schedule_id TEXT,
+  args_json JSONB NOT NULL,
+  receipt_json JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, operation_id)
+);
+CREATE INDEX schedule_tool_operations_run
+  ON schedule_tool_operations (org_id, run_id, created_at);
+CREATE TABLE schedule_tool_proposals (
+  org_id TEXT NOT NULL,
+  proposal_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  tool TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  args_json JSONB NOT NULL,
+  origin_json JSONB NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open', 'accepted', 'declined', 'expired')),
+  updated_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, proposal_id)
+);
+CREATE TABLE schedule_tool_versions (
+  org_id TEXT NOT NULL,
+  schedule_id TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK (version > 0),
+  updated_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (org_id, schedule_id)
+);
 CREATE UNIQUE INDEX work_runs_org_id_idx ON work_runs (org_id, id);
 
 CREATE TABLE search_answers (

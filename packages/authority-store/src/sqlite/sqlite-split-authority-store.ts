@@ -1173,6 +1173,79 @@ export class SqliteSplitAuthorityStore
     await this.writer.call("appendScheduleDeliveryLog", [orgId, rows, now]);
   }
 
+  async getScheduleToolOperation(
+    orgId: string,
+    operationId: string,
+  ): Promise<import("@regenic/domain").ScheduleToolOperationRecord | null> {
+    return this.reader.call("getScheduleToolOperation", [orgId, operationId]);
+  }
+
+  async putScheduleToolOperation(
+    orgId: string,
+    record: import("@regenic/domain").ScheduleToolOperationRecord,
+  ): Promise<void> {
+    await this.writer.call("putScheduleToolOperation", [orgId, record]);
+  }
+
+  async listScheduleToolOperations(
+    orgId: string,
+    runId?: string,
+  ): Promise<import("@regenic/domain").ScheduleToolOperationRecord[]> {
+    return this.reader.call("listScheduleToolOperations", [orgId, runId]);
+  }
+
+  async getScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+  ): Promise<import("@regenic/domain").ScheduleToolProposalRecord | null> {
+    return this.reader.call("getScheduleToolProposal", [orgId, proposalId]);
+  }
+
+  async putScheduleToolProposal(
+    orgId: string,
+    record: import("@regenic/domain").ScheduleToolProposalRecord,
+  ): Promise<void> {
+    await this.writer.call("putScheduleToolProposal", [orgId, record]);
+  }
+
+  async claimScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+    expectedVersion: number,
+    args: Record<string, unknown>,
+    now: string,
+  ): Promise<import("@regenic/domain").ScheduleToolProposalRecord | null> {
+    return this.writer.call("claimScheduleToolProposal", [
+      orgId,
+      proposalId,
+      expectedVersion,
+      args,
+      now,
+    ]);
+  }
+
+  async getScheduleToolVersion(orgId: string, scheduleId: string): Promise<number> {
+    return this.reader.call("getScheduleToolVersion", [orgId, scheduleId]);
+  }
+
+  async putScheduleToolVersion(
+    orgId: string,
+    scheduleId: string,
+    version: number,
+    now: string,
+  ): Promise<void> {
+    await this.writer.call("putScheduleToolVersion", [orgId, scheduleId, version, now]);
+  }
+
+  async claimScheduleToolVersion(
+    orgId: string,
+    scheduleId: string,
+    expectedVersion: number,
+    now: string,
+  ): Promise<number | null> {
+    return this.writer.call("claimScheduleToolVersion", [orgId, scheduleId, expectedVersion, now]);
+  }
+
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
     return this.reader.call("listWorkRunsByIds", [orgId, runIds]);
   }
@@ -1181,8 +1254,8 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listLatestRecipeRuns", [orgId]);
   }
 
-  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
-    return this.reader.call("listRecipeRuns", [orgId, recipeId, limit]);
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number, cursor?: string): Promise<RecipeRunHead[]> {
+    return this.reader.call("listRecipeRuns", [orgId, recipeId, limit, cursor]);
   }
 
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {

@@ -596,6 +596,20 @@ describe("recipe auto-start specification", () => {
     assert.equal(saved.recipe.name, "Current edit");
   });
 
+  it("does not repeat the first memory history page for an unknown cursor", async () => {
+    const store = new MemoryWorkStore();
+    store.runs.set("history-run", {
+      id: "history-run",
+      org_id: "local-owner",
+      recipe_id: "history-recipe",
+      created_at: "2026-08-27T00:00:00.000Z",
+    });
+    assert.deepEqual(
+      await store.listRecipeRuns("local-owner", "history-recipe", 10, "missing-run"),
+      [],
+    );
+  });
+
   it("treats request_id as part of the report address", () => {
     const origin = { app_id: "regenic.agent", session_id: "origin-1", request_id: "req" };
     assert.equal(sameReportTarget(origin, { ...origin, request_id: " req " }), true);

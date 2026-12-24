@@ -20,6 +20,10 @@ import { PersonalPairingService } from "./personal-pairing.service";
 import { PersonalContextController } from "./personal-context.controller";
 import { PersonalAgentContextController } from "./personal-agent-context.controller";
 import { PersonalAgentContextAccessService } from "./personal-agent-context-access.service";
+import { ScheduleCommandService } from "./schedule-command.service";
+import { ScheduleOperationService } from "./schedule-operation.service";
+import { ScheduleQueryService } from "./schedule-query.service";
+import { ScheduleToolService } from "./schedule-tool.service";
 import { PersonalContextService } from "./personal-context.service";
 import { PersonalSearchAnswerService } from "./personal-search-answer.service";
 import { PersonalConversationLabelsService } from "./personal-conversation-labels.service";
@@ -74,6 +78,10 @@ import { PluginMarketService } from "./plugin-market.service";
     PersonalRuntimeService,
     PersonalContextService,
     PersonalAgentContextAccessService,
+    ScheduleOperationService,
+    ScheduleQueryService,
+    ScheduleCommandService,
+    ScheduleToolService,
     PersonalSearchAnswerService,
     PersonalConversationLabelsService,
     PersonalConversationContextService,
