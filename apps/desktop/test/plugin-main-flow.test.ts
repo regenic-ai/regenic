@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import {
   PluginSystem,
   kernelRestartRequired,
@@ -158,6 +159,19 @@ async function outboxPackage(root: string): Promise<string> {
 }
 
 describe("plugin main flows", () => {
+  const previousDatabase = process.env.REGENIC_DATABASE;
+  const previousPluginData = process.env.REGENIC_PLUGIN_DATA_ROOT;
+  before(() => {
+    delete process.env.REGENIC_DATABASE;
+    delete process.env.REGENIC_PLUGIN_DATA_ROOT;
+  });
+  after(() => {
+    if (previousDatabase === undefined) delete process.env.REGENIC_DATABASE;
+    else process.env.REGENIC_DATABASE = previousDatabase;
+    if (previousPluginData === undefined) delete process.env.REGENIC_PLUGIN_DATA_ROOT;
+    else process.env.REGENIC_PLUGIN_DATA_ROOT = previousPluginData;
+  });
+
   it("asks the kernel to store outgoing messages without a data directory", async () => {
     let body = "";
     const server = createServer((request, response) => {
@@ -248,6 +262,63 @@ describe("plugin main flows", () => {
       const page = await fetch(pageUrl);
       assert.equal(page.status, 200);
       assert.match(await page.text(), /Insights/);
+    } finally {
+      await stopExtensionHost();
+      await kernel.close();
+      system.close();
+    }
+  });
+
+  it("starts a hosted app on the kernel data directory and keeps saved boards", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-flow-kernel-data-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    const kernelData = join(dataRoot, "extensions", "extensions", "bioby.insights");
+    await mkdir(pluginDir);
+    await mkdir(kernelData, { recursive: true });
+    await writeFile(join(kernelData, "boards.json"), "{\"kept\":true}");
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    const kernel = await listenKernel();
+    try {
+      const source = await insightsPackage(root);
+      await writeFile(join(source, "server.cjs"), `
+        const http = require("node:http");
+        const { readFileSync } = require("node:fs");
+        const { join } = require("node:path");
+        http.createServer((req, res) => {
+          const url = req.url ?? "/";
+          if (url.startsWith("/health")) {
+            res.writeHead(200, { "content-type": "text/plain" });
+            res.end("ok");
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(readFileSync(join(process.env.REGENIC_EXTENSION_DATA_DIR, "boards.json"), "utf8"));
+        }).listen(Number(process.env.PORT), "127.0.0.1");
+      `);
+      await system.installFromDirectory(source, "copy");
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => kernel.origin,
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => dataRoot,
+        getPluginDir: () => pluginDir,
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      await waitUntilReady("bioby.insights");
+      const pageUrl = extensionPageUrl("bioby.insights", "main");
+      assert.ok(pageUrl);
+      const page = await fetch(pageUrl);
+      assert.equal(page.status, 200);
+      assert.equal(await page.text(), "{\"kept\":true}");
+      assert.equal(existsSync(join(dataRoot, "extensions", "bioby.insights", "boards.json")), false);
     } finally {
       await stopExtensionHost();
       await kernel.close();

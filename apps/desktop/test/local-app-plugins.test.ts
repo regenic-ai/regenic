@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { c as createTar } from "tar";
 import {
   PluginSystem,
@@ -16,8 +17,11 @@ import {
   installLocalAppPlugins,
   openLocalAppPlugins,
   pickRelease,
+  purgeUninstalledAppData,
   readLimited,
+  uninstallLocalAppPlugin,
 } from "../src/main/local-app-plugins.ts";
+import { hostedAppDataDir, legacyDesktopAppDataDir } from "../src/main/app-data-dir.ts";
 
 async function writeAppPackage(root: string, version: string): Promise<string> {
   const dir = join(root, `insights-${version}`);
@@ -62,8 +66,18 @@ async function packAppArchive(root: string, files: Record<string, string>, links
 }
 
 describe("local app plugins", () => {
+  const previousDatabase = process.env.REGENIC_DATABASE;
+  const previousPluginData = process.env.REGENIC_PLUGIN_DATA_ROOT;
+  before(() => {
+    delete process.env.REGENIC_DATABASE;
+    delete process.env.REGENIC_PLUGIN_DATA_ROOT;
+  });
   after(async () => {
     await closeLocalAppPlugins();
+    if (previousDatabase === undefined) delete process.env.REGENIC_DATABASE;
+    else process.env.REGENIC_DATABASE = previousDatabase;
+    if (previousPluginData === undefined) delete process.env.REGENIC_PLUGIN_DATA_ROOT;
+    else process.env.REGENIC_PLUGIN_DATA_ROOT = previousPluginData;
   });
 
   it("holds the plugin lock after the local app host starts", async () => {
@@ -256,6 +270,48 @@ describe("local app plugins", () => {
       }),
       { version: "1.0.0", integrity: "sha512-YQ==" },
     );
+  });
+
+  it("purges hosted app data when uninstall asks to clear it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-local-app-purge-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const installer = new PluginSystem({
+      pluginDir,
+      dataRoot: join(dataRoot, "extensions"),
+      databasePath: join(dataRoot, "plugin-data-versions.sqlite"),
+      deployment: "local",
+    });
+    try {
+      await installer.start("offline");
+      await installer.installFromDirectory(await writeAppPackage(root, "1.0.0"), "copy");
+    } finally {
+      await installer.close();
+    }
+    const canonical = hostedAppDataDir(pluginDir, dataRoot, "bioby.insights");
+    const legacy = legacyDesktopAppDataDir(dataRoot, "bioby.insights");
+    await mkdir(canonical, { recursive: true });
+    await mkdir(legacy, { recursive: true });
+    await writeFile(join(canonical, "insights.sqlite"), "db");
+    await writeFile(join(legacy, "boards.json"), "{}");
+    installLocalAppPlugins({
+      pluginDir: () => pluginDir,
+      dataRoot: () => dataRoot,
+      origin: () => "http://127.0.0.1:9",
+      personalKey: () => "test-key",
+    });
+    try {
+      await openLocalAppPlugins();
+      const extensionIds = await uninstallLocalAppPlugin("@regenicapi/regenic-insights", true);
+      assert.ok(extensionIds?.includes("bioby.insights"));
+      purgeUninstalledAppData(extensionIds ?? []);
+      assert.equal(existsSync(canonical), false);
+      assert.equal(existsSync(legacy), false);
+    } finally {
+      await closeLocalAppPlugins();
+    }
   });
 
   it("stops reading a response once it exceeds the size limit", async () => {

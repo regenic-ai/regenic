@@ -1,4 +1,5 @@
 import { managedAppDirectoriesSync } from "@regenic/plugin-manager";
+import { adoptLegacyDesktopAppData } from "./app-data-dir.ts";
 import { forwardExtensionRequest } from "@regenic/plugin-manager/access";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -367,8 +368,7 @@ async function discover(): Promise<void> {
       continue;
     }
     const port = await freePort();
-    const dataDir = join(deps!.getDataRoot(), "extensions", manifest.id);
-    mkdirSync(dataDir, { recursive: true });
+    const dataDir = adoptLegacyDesktopAppData(deps!.getPluginDir(), deps!.getDataRoot(), manifest.id);
     extensions.set(manifest.id, {
       manifest,
       directory,

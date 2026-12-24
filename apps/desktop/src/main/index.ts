@@ -103,6 +103,7 @@ import {
   installLocalAppPlugins,
   listLocalAppPlugins,
   openLocalAppPlugins,
+  purgeUninstalledAppData,
   rollbackLocalAppPlugin,
   setLocalAppPluginEnabled,
   uninstallLocalAppPlugin,
@@ -1588,8 +1589,11 @@ app.whenReady().then(async () => {
     if (!remoteSqliteKernel) throw new Error("local app host unavailable");
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id) throw new Error("invalid plugin id");
-    if (!await uninstallLocalAppPlugin(id, input.purgeData === true)) throw new Error("这个插件不是本机应用");
+    const purgeData = input.purgeData === true;
+    const extensionIds = await uninstallLocalAppPlugin(id, purgeData);
+    if (!extensionIds) throw new Error("这个插件不是本机应用");
     await syncManagedExtensions();
+    if (purgeData) purgeUninstalledAppData(extensionIds);
   });
   ipcMain.handle("regenic:local-app-plugin-rollback", async (_event, input: { id?: string; confirmed?: boolean }) => {
     if (!remoteSqliteKernel) throw new Error("local app host unavailable");

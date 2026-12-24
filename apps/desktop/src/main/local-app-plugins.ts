@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PluginSystem, resolvePluginDataRoot, type PluginEntry } from "@regenic/plugin-manager";
+import { PluginSystem, installedPackageDirectory, resolvePluginDataRoot, type PluginEntry } from "@regenic/plugin-manager";
+import { purgeHostedAppData } from "./app-data-dir.ts";
 import { x as extractTar } from "tar";
 
 const PUBLIC_REGISTRY = "https://registry.npmjs.org/";
@@ -131,13 +132,19 @@ export async function setLocalAppPluginEnabled(id: string, enabled: boolean): Pr
   });
 }
 
-export async function uninstallLocalAppPlugin(id: string, purgeData: boolean): Promise<boolean> {
+export async function uninstallLocalAppPlugin(id: string, purgeData: boolean): Promise<string[] | null> {
   return enqueueHost(async () => {
     const entry = await localAppEntry(id);
-    if (!entry) return false;
+    if (!entry) return null;
+    const extensionIds = purgeData ? await installedExtensionIds(entry.id, entry.entry) : [];
     await requireSystem().uninstall(entry.id, purgeData);
-    return true;
+    return extensionIds;
   });
+}
+
+export function purgeUninstalledAppData(extensionIds: string[]): void {
+  if (!options) throw new Error("local app plugins are not ready");
+  purgeHostedAppData(options.pluginDir(), options.dataRoot(), extensionIds);
 }
 
 export async function rollbackLocalAppPlugin(id: string, confirmed: boolean): Promise<boolean> {
@@ -209,6 +216,21 @@ function assertHostOpen(epoch: number): void {
   if (epoch !== hostEpoch || !hostWanted || !system) {
     throw new Error("local app host unavailable");
   }
+}
+
+async function installedExtensionIds(pluginId: string, entry: PluginEntry): Promise<string[]> {
+  if (!options) throw new Error("local app plugins are not ready");
+  const ids = new Set<string>([pluginId, ...(entry.aliases ?? [])]);
+  const directory = installedPackageDirectory(options.pluginDir(), pluginId, entry);
+  if (directory) {
+    try {
+      const manifest = JSON.parse(await readFile(join(directory, "regenic-extension.json"), "utf8")) as { id?: unknown };
+      if (typeof manifest.id === "string" && manifest.id.trim()) ids.add(manifest.id.trim());
+    } catch {
+      // The package can already be gone; plugin id and aliases still identify leftover data.
+    }
+  }
+  return [...ids];
 }
 
 async function localAppEntry(id: string): Promise<{ id: string; entry: PluginEntry } | null> {
