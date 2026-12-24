@@ -26,6 +26,17 @@ export const SCHEDULE_WRITE_TOOLS = new Set<ScheduleToolName>([
   "retarget_schedule",
 ]);
 
+export const SCHEDULE_READ_TOOLS = new Set<ScheduleToolName>([
+  "list_schedules",
+  "get_schedule_history",
+]);
+
+export type ScheduleDestination =
+  | "current_conversation"
+  | "original_conversation"
+  | "other_conversation"
+  | "unbound";
+
 export type ScheduleToolStatus =
   | "needs_input"
   | "needs_confirmation"
@@ -51,8 +62,15 @@ export interface ScheduleToolReceipt {
   enabled?: boolean;
   timezone?: string;
   next_run_at?: string;
-  destination?: string;
+  destination?: ScheduleDestination;
   report_to?: ReportTarget | null;
+  title?: string;
+  schedule?: {
+    frequency: "daily" | "weekly";
+    time: string;
+    weekdays?: number[];
+    timezone: string;
+  };
   question?: string;
   choices?: Array<{ id: string; label: string }>;
   schedules?: ScheduleSummary[];
@@ -67,9 +85,16 @@ export interface ScheduleSummary {
   enabled: boolean;
   timezone?: string;
   next_run_at?: string;
-  destination?: string;
+  destination?: ScheduleDestination;
+  report_to?: ReportTarget | null;
   version: number;
   instruction?: string;
+  schedule?: {
+    frequency: "daily" | "weekly";
+    time: string;
+    weekdays?: number[];
+    timezone: string;
+  };
 }
 
 export interface ParsedSchedule {
@@ -292,17 +317,55 @@ export function flowFromSchedule(input: {
   };
 }
 
-export function summarizeRecipe(recipe: Recipe, version: number): ScheduleSummary {
+export function scheduleFromRecipe(recipe: Recipe): ScheduleToolReceipt["schedule"] | undefined {
+  const trigger = flowConfigFromRecipe(recipe).trigger;
+  if (trigger.kind !== "pull" || typeof trigger.at_minute !== "number") return undefined;
+  const hour = Math.floor(trigger.at_minute / 60);
+  const minute = trigger.at_minute % 60;
+  const weekdays = Array.isArray(trigger.weekdays) ? trigger.weekdays : undefined;
+  return {
+    frequency: weekdays && weekdays.length > 0 ? "weekly" : "daily",
+    time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
+    timezone: trigger.timezone || "UTC",
+    ...(weekdays && weekdays.length > 0 ? { weekdays } : {}),
+  };
+}
+
+export function destinationRelation(
+  reportTo: ReportTarget | null | undefined,
+  current: ScheduleOrigin | undefined,
+  originalThread?: string,
+): ScheduleDestination {
+  if (!reportTo?.app_id || !reportTo.session_id) return "unbound";
+  if (current && reportTo.app_id === current.app_id && reportTo.session_id === current.session_id) {
+    return "current_conversation";
+  }
+  const reportThread = `${reportTo.app_id}:${reportTo.session_id}`;
+  if (originalThread && originalThread === reportThread) return "original_conversation";
+  return "other_conversation";
+}
+
+export function summarizeRecipe(
+  recipe: Recipe,
+  version: number,
+  current?: ScheduleOrigin,
+): ScheduleSummary {
   const flow = flowConfigFromRecipe(recipe);
   const trigger = flow.trigger;
+  const schedule = scheduleFromRecipe(recipe);
+  const originalThread = flow.scope.kind === "new_messages"
+    ? flow.scope.match.thread_id
+    : flow.scope.kind === "conversation" ? flow.scope.thread_id : undefined;
   return {
     ref: recipe.id,
     title: recipe.name,
     enabled: recipe.enabled !== false,
     ...(trigger.timezone ? { timezone: trigger.timezone } : {}),
     ...(recipe.next_run_at ? { next_run_at: recipe.next_run_at } : {}),
-    destination: flow.report_to ? "current_conversation" : undefined,
+    destination: destinationRelation(flow.report_to, current, originalThread),
+    report_to: flow.report_to ?? null,
     version,
+    ...(schedule ? { schedule } : {}),
     ...(typeof flow.handler === "object" && flow.handler.kind === "agent" && flow.handler.task
       ? { instruction: flow.handler.task }
       : {}),
@@ -339,6 +402,10 @@ function tool(
       required,
     },
   };
+}
+
+export function defaultScheduleZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
 }
 
 function asOrigin(value: unknown): ScheduleOrigin | undefined {

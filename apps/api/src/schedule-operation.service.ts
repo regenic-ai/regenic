@@ -1,0 +1,388 @@
+import { Inject, Injectable } from "@nestjs/common";
+import {
+  flowConfigFromRecipe,
+  type Recipe,
+  type ScheduleToolOperationRecord,
+  type ScheduleToolProposalRecord,
+} from "@regenic/domain";
+import { PersonalRuntimeService } from "./personal-runtime.service";
+import {
+  destinationRelation,
+  newProposalId,
+  originFromRun,
+  scheduleFromRecipe,
+  type ScheduleOrigin,
+  type ScheduleToolName,
+  type ScheduleToolReceipt,
+} from "./schedule-tools";
+
+export interface StoredOperation {
+  operation_id: string;
+  proposal_id?: string;
+  tool: ScheduleToolName;
+  run_id: string;
+  digest: string;
+  schedule_id?: string;
+  args: Record<string, unknown>;
+  receipt: ScheduleToolReceipt;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StoredProposal {
+  proposal_id: string;
+  operation_id: string;
+  version: number;
+  tool: ScheduleToolName;
+  run_id: string;
+  args: Record<string, unknown>;
+  origin: ScheduleOrigin;
+  status: "open" | "accepted" | "declined" | "expired";
+}
+
+@Injectable()
+export class ScheduleOperationService {
+  constructor(
+    @Inject(PersonalRuntimeService)
+    private readonly runtime: PersonalRuntimeService,
+  ) {}
+
+  async recipe(id: string): Promise<Recipe | null> {
+    return this.runtime.requireHost().get("authority").getRecipe(this.runtime.orgId(), id);
+  }
+
+  async versionOf(id: string): Promise<number> {
+    const authority = this.runtime.requireHost().get("authority");
+    const stored = await authority.getScheduleToolVersion(this.runtime.orgId(), id);
+    if (stored > 1) return stored;
+    const raw = await authority.getUiPref(this.runtime.orgId(), versionKey(id));
+    const value = raw ? Number(raw) : stored;
+    return Number.isInteger(value) && value > 0 ? value : 1;
+  }
+
+  async bumpVersion(id: string): Promise<number> {
+    const next = (await this.versionOf(id)) + 1;
+    await this.runtime.requireHost().get("authority").putScheduleToolVersion(
+      this.runtime.orgId(),
+      id,
+      next,
+      new Date().toISOString(),
+    );
+    return next;
+  }
+
+  async versionConflict(
+    id: string,
+    version: unknown,
+    operationId: string,
+    tool: ScheduleToolName,
+  ): Promise<ScheduleToolReceipt | undefined> {
+    if (typeof version !== "number") return undefined;
+    const current = await this.versionOf(id);
+    if (version === current) return undefined;
+    return {
+      status: "conflict",
+      operation_id: operationId,
+      tool,
+      schedule_id: id,
+      version: current,
+      message: "The schedule changed. Review the new version.",
+    };
+  }
+
+  async rememberCall(
+    runId: string,
+    operationId: string,
+    tool: ScheduleToolName,
+    digest: string,
+    args: Record<string, unknown>,
+    receipt: ScheduleToolReceipt,
+  ): Promise<void> {
+    if (await this.readOp(operationId)) return;
+    const now = new Date().toISOString();
+    await this.writeOp({
+      operation_id: operationId,
+      tool,
+      run_id: runId,
+      digest,
+      args,
+      receipt,
+      ...(receipt.proposal_id ? { proposal_id: receipt.proposal_id } : {}),
+      ...(receipt.schedule_id ? { schedule_id: receipt.schedule_id } : {}),
+      created_at: now,
+      updated_at: now,
+    });
+  }
+
+  async replay(runId: string, digest: string): Promise<ScheduleToolReceipt | undefined> {
+    for (const stored of await this.listStored(runId)) {
+      if (stored.digest !== digest) continue;
+      const recovered = await this.recover(stored);
+      return recovered.receipt;
+    }
+    return undefined;
+  }
+
+  async begin(
+    runId: string,
+    operationId: string,
+    tool: ScheduleToolName,
+    digest: string,
+    args: Record<string, unknown>,
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    await this.writeOp({
+      operation_id: operationId,
+      tool,
+      run_id: runId,
+      digest,
+      args,
+      receipt: { status: "checking", operation_id: operationId, tool },
+      created_at: now,
+      updated_at: now,
+    });
+  }
+
+  async finish(operationId: string, receipt: ScheduleToolReceipt): Promise<void> {
+    const stored = await this.readOp(operationId);
+    if (!stored) return;
+    stored.receipt = receipt;
+    stored.updated_at = new Date().toISOString();
+    if (receipt.proposal_id) stored.proposal_id = receipt.proposal_id;
+    if (receipt.schedule_id) stored.schedule_id = receipt.schedule_id;
+    await this.writeOp(stored);
+  }
+
+  async noteSchedule(operationId: string, scheduleId: string): Promise<void> {
+    const stored = await this.readOp(operationId);
+    if (!stored) return;
+    stored.schedule_id = scheduleId;
+    stored.updated_at = new Date().toISOString();
+    await this.writeOp(stored);
+  }
+
+  async recover(stored: StoredOperation): Promise<StoredOperation> {
+    const unfinished = stored.receipt.status === "checking"
+      || (stored.receipt.status === "needs_confirmation" && stored.tool === "create_schedule");
+    if (!unfinished || !stored.schedule_id) return stored;
+    if (stored.tool === "run_schedule" || stored.tool === "list_schedules" || stored.tool === "get_schedule_history") {
+      return stored;
+    }
+    const recipe = await this.recipe(stored.schedule_id);
+    if (!recipe) return stored;
+    const run = await this.runtime.requireHost().get("authority").getWorkRun(this.runtime.orgId(), stored.run_id);
+    const origin = originFromRun({
+      executor_config: run?.executor_config as Record<string, unknown> | undefined,
+      recipe_id: run?.recipe_id,
+    });
+    const receipt = {
+      ...await this.writeReceipt(
+        stored.operation_id,
+        stored.tool,
+        recipe,
+        await this.versionOf(recipe.id),
+        origin,
+        recipe.next_run_at,
+      ),
+      ...(stored.proposal_id ? { proposal_id: stored.proposal_id } : {}),
+    };
+    await this.finish(stored.operation_id, receipt);
+    return { ...stored, receipt };
+  }
+
+  async writeReceipt(
+    operationId: string,
+    tool: ScheduleToolName,
+    recipe: Recipe,
+    version: number,
+    origin: ScheduleOrigin | undefined,
+    nextRunAt?: string,
+  ): Promise<ScheduleToolReceipt> {
+    const flow = flowConfigFromRecipe(recipe);
+    const originalThread = flow.scope.kind === "new_messages"
+      ? flow.scope.match.thread_id
+      : flow.scope.kind === "conversation" ? flow.scope.thread_id : undefined;
+    const schedule = scheduleFromRecipe(recipe);
+    return {
+      status: "committed",
+      operation_id: operationId,
+      tool,
+      schedule_id: recipe.id,
+      title: recipe.name,
+      version,
+      enabled: recipe.enabled !== false,
+      ...(flow.trigger.timezone ? { timezone: flow.trigger.timezone } : {}),
+      ...(nextRunAt || recipe.next_run_at ? { next_run_at: nextRunAt || recipe.next_run_at } : {}),
+      destination: destinationRelation(flow.report_to, origin, originalThread),
+      report_to: flow.report_to ?? null,
+      ...(schedule ? { schedule } : {}),
+    };
+  }
+
+  async openProposal(
+    runId: string,
+    operationId: string,
+    tool: ScheduleToolName,
+    args: Record<string, unknown>,
+    origin: ScheduleOrigin,
+  ): Promise<StoredProposal> {
+    const proposal: StoredProposal = {
+      proposal_id: newProposalId(),
+      operation_id: operationId,
+      version: 1,
+      tool,
+      run_id: runId,
+      args,
+      origin,
+      status: "open",
+    };
+    await this.writeProposal(proposal);
+    return proposal;
+  }
+
+  async listStored(runId?: string): Promise<StoredOperation[]> {
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const rows = (await authority.listScheduleToolOperations(orgId, runId)).map(fromOperationRecord);
+    const seen = new Set(rows.map((row) => row.operation_id));
+    const legacyIds = runId
+      ? parseIds(await authority.getUiPref(orgId, runKey(runId)))
+      : parseIds(await authority.getUiPref(orgId, "schedule-tool-ops"));
+    for (const id of legacyIds) {
+      if (seen.has(id)) continue;
+      const legacy = await this.readOp(id);
+      if (legacy) rows.push(legacy);
+    }
+    return rows;
+  }
+
+  async readOp(id: string): Promise<StoredOperation | null> {
+    const authority = this.runtime.requireHost().get("authority");
+    const stored = await authority.getScheduleToolOperation(this.runtime.orgId(), id);
+    if (stored) return fromOperationRecord(stored);
+    const legacy = parseJson<StoredOperation>(
+      await authority.getUiPref(this.runtime.orgId(), opKey(id)),
+    );
+    if (!legacy) return null;
+    await this.writeOp(legacy);
+    return legacy;
+  }
+
+  async writeOp(stored: StoredOperation): Promise<void> {
+    await this.runtime.requireHost().get("authority").putScheduleToolOperation(
+      this.runtime.orgId(),
+      toOperationRecord(stored),
+    );
+  }
+
+  async readProposal(id: string): Promise<StoredProposal | null> {
+    const authority = this.runtime.requireHost().get("authority");
+    const stored = await authority.getScheduleToolProposal(this.runtime.orgId(), id);
+    if (stored) return fromProposalRecord(stored);
+    const legacy = parseJson<StoredProposal>(
+      await authority.getUiPref(this.runtime.orgId(), proposalKey(id)),
+    );
+    if (!legacy) return null;
+    await this.writeProposal(legacy);
+    return legacy;
+  }
+
+  async writeProposal(proposal: StoredProposal): Promise<void> {
+    await this.runtime.requireHost().get("authority").putScheduleToolProposal(
+      this.runtime.orgId(),
+      toProposalRecord(proposal),
+    );
+  }
+}
+
+function opKey(id: string): string {
+  return `schedule-tool-op:${id}`;
+}
+
+function proposalKey(id: string): string {
+  return `schedule-tool-proposal:${id}`;
+}
+
+function runKey(id: string): string {
+  return `schedule-tool-run:${id}`;
+}
+
+function versionKey(id: string): string {
+  return `schedule-tool-ver:${id}`;
+}
+
+function parseIds(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const value = JSON.parse(raw) as unknown;
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseJson<T>(raw: string | null): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function toOperationRecord(stored: StoredOperation): ScheduleToolOperationRecord {
+  return {
+    operation_id: stored.operation_id,
+    proposal_id: stored.proposal_id ?? null,
+    tool: stored.tool,
+    run_id: stored.run_id,
+    digest: stored.digest,
+    schedule_id: stored.schedule_id ?? stored.receipt.schedule_id ?? null,
+    args: stored.args,
+    receipt: stored.receipt as unknown as Record<string, unknown>,
+    created_at: stored.created_at,
+    updated_at: stored.updated_at,
+  };
+}
+
+function fromOperationRecord(record: ScheduleToolOperationRecord): StoredOperation {
+  return {
+    operation_id: record.operation_id,
+    ...(record.proposal_id ? { proposal_id: record.proposal_id } : {}),
+    tool: record.tool as ScheduleToolName,
+    run_id: record.run_id,
+    digest: record.digest,
+    ...(record.schedule_id ? { schedule_id: record.schedule_id } : {}),
+    args: record.args,
+    receipt: record.receipt as unknown as ScheduleToolReceipt,
+    created_at: record.created_at,
+    updated_at: record.updated_at,
+  };
+}
+
+function toProposalRecord(proposal: StoredProposal): ScheduleToolProposalRecord {
+  return {
+    proposal_id: proposal.proposal_id,
+    operation_id: proposal.operation_id,
+    version: proposal.version,
+    tool: proposal.tool,
+    run_id: proposal.run_id,
+    args: proposal.args,
+    origin: proposal.origin as unknown as Record<string, unknown>,
+    status: proposal.status,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+function fromProposalRecord(record: ScheduleToolProposalRecord): StoredProposal {
+  return {
+    proposal_id: record.proposal_id,
+    operation_id: record.operation_id,
+    version: record.version,
+    tool: record.tool as ScheduleToolName,
+    run_id: record.run_id,
+    args: record.args,
+    origin: record.origin as unknown as ScheduleOrigin,
+    status: record.status,
+  };
+}

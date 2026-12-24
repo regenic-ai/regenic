@@ -87,6 +87,8 @@ Example arguments and committed receipt with an illustrative date:
   "next_run_at": "2026-12-24T09:00:00+08:00",
   "destination": "current_conversation"
 }
+
+Destination is relative to the current conversation: `current_conversation`, `original_conversation`, `other_conversation`, or `unbound`. Read tools always return the latest state. Write tools reuse a receipt only for the same call identity. After a confirmation is accepted, the original operation receipt must store the final committed result. Tool entry, write commands, live queries and operation receipts are handled by separate services.
 ```
 
 - Commit clear, unambiguous requests when policy permits. Ask about missing time without an applicable preference. For similar or paused tasks offer valid keep, resume, edit or create-another choices. Freeze proposal ID, version, changes and expected destination. Reject expired or declined proposals without writes. Refresh the diff on conflict.

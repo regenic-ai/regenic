@@ -165,6 +165,79 @@ describe("schedule MCP tools", () => {
     assert.equal(listed.some((row) => row.operation_id === created.operation_id && row.status === "committed"), true);
   });
 
+  it("commits the original confirmation receipt and keeps it after a second submit", async () => {
+    const { origin, token } = await startBoundApi();
+    const created = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    assert.equal(created.status, "committed");
+    const similar = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic projects",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    assert.equal(similar.status, "needs_confirmation");
+    const confirmed = await jsonPost(`${origin}/v1/me/schedule-proposals/${similar.proposal_id}`, {
+      decision: "create",
+      version: similar.version,
+    });
+    assert.equal(confirmed.status, "committed", JSON.stringify(confirmed));
+    assert.equal(confirmed.operation_id, similar.operation_id);
+    const replay = await jsonPost(`${origin}/v1/me/schedule-proposals/${similar.proposal_id}`, {
+      decision: "create",
+      version: similar.version,
+    });
+    assert.equal(replay.status, "committed", JSON.stringify(replay));
+    const stored = JSON.parse((await json(`${origin}/v1/me/schedule-operations/${similar.operation_id}`)).text);
+    assert.equal(stored.status, "committed");
+    assert.equal(stored.schedule_id, confirmed.schedule_id);
+    const operations = JSON.parse((await json(`${origin}/v1/me/schedule-operations?run_id=run-open`)).text);
+    assert.equal(operations.some((row) => row.operation_id === similar.operation_id && row.status === "committed"), true);
+  });
+
+  it("lists the latest schedules after a create in the same run", async () => {
+    const { origin, token } = await startBoundApi();
+    const before = await callTool(origin, token, "list_schedules", {}, "call-list-1");
+    assert.equal(before.status, "committed");
+    assert.equal((before.schedules ?? []).some((row) => row.title === "Fresh research"), false);
+    const created = await callTool(origin, token, "create_schedule", {
+      title: "Fresh research",
+      instruction: "Summarize competitor pricing",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    }, "call-create-1");
+    assert.equal(created.status, "committed", JSON.stringify(created));
+    const after = await callTool(origin, token, "list_schedules", {}, "call-list-2");
+    assert.equal(after.status, "committed");
+    assert.equal((after.schedules ?? []).some((row) => row.ref === created.schedule_id), true);
+    const replayList = await callTool(origin, token, "list_schedules", {});
+    assert.equal((replayList.schedules ?? []).some((row) => row.ref === created.schedule_id), true);
+  });
+
+  it("reports the real destination after a schedule is retargeted", async () => {
+    const { origin, token } = await startBoundApi();
+    const created = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    const shifted = await fetch(`${origin}/v1/me/flows/${created.schedule_id}/report-target`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        expected_report_to: created.report_to,
+        report_to: { app_id: "regenic.agent", session_id: "b-other", request_id: "b-other" },
+      }),
+    });
+    assert.equal(shifted.status, 200, await shifted.text());
+    const paused = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id });
+    assert.equal(paused.status, "committed", JSON.stringify(paused));
+    assert.equal(paused.report_to.session_id, "b-other");
+    assert.equal(paused.destination, "other_conversation");
+    const listed = await callTool(origin, token, "list_schedules", {});
+    const row = (listed.schedules ?? []).find((item) => item.ref === created.schedule_id);
+    assert.equal(row.destination, "other_conversation");
+    assert.equal(row.report_to.session_id, "b-other");
+  });
+
   it("creates one schedule on each independent dataset and writes nothing for advice", async () => {
     const expressions = [
       "每天早上九点帮我调研当天值得关注的开源项目动态",
@@ -328,4 +401,15 @@ async function callTool(origin, token, name, args, callId) {
 async function json(url) {
   const response = await fetch(url);
   return { response, text: await response.text() };
+}
+
+async function jsonPost(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  assert.equal(response.status === 200 || response.status === 201, true, text);
+  return JSON.parse(text);
 }
