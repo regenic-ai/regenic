@@ -125,6 +125,16 @@ export interface RegenicDesktop {
   reportOpenConversation: (input: { threadId: string | null; nav: string }) => void;
   reportPageVisibility: (state: string) => void;
   syncExtensions?: () => Promise<unknown>;
+  localAppHost?: () => Promise<boolean>;
+  localAppPluginState?: () => Promise<Record<string, unknown>>;
+  installLocalAppPlugin?: (id: string, version?: string) => Promise<{
+    id: string;
+    version: string;
+    restart_required: boolean;
+    notes: string[];
+  }>;
+  setLocalAppPluginEnabled?: (id: string, enabled: boolean) => Promise<void>;
+  uninstallLocalAppPlugin?: (id: string, purgeData: boolean) => Promise<void>;
   listExtensions: () => Promise<Array<{
     id: string;
     name: string;

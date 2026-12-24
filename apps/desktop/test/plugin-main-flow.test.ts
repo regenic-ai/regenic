@@ -255,6 +255,44 @@ describe("plugin main flows", () => {
     }
   });
 
+  it("hosts a local dashboard against a remote SQLite kernel origin", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-flow-remote-insights-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+    });
+    const kernel = await listenKernel();
+    try {
+      const source = await insightsPackage(root);
+      await system.installFromDirectory(source, "copy");
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => kernel.origin,
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => dataRoot,
+        getPluginDir: () => pluginDir,
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      const listed = await waitUntilReady("bioby.insights");
+      assert.equal(listed.pages[0]?.id, "main");
+      const pageUrl = extensionPageUrl("bioby.insights", "main");
+      assert.ok(pageUrl);
+      assert.match(pageUrl, /^http:\/\/127\.0\.0\.1:/);
+    } finally {
+      await stopExtensionHost();
+      await kernel.close();
+      system.close();
+    }
+  });
+
   it("keeps an extension outbox when the desktop host restarts on a new port", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-flow-outbox-"));
     const pluginDir = join(root, "plugins");

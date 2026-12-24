@@ -77,6 +77,7 @@ export interface MarketRelease {
   channel: "stable" | "beta";
   permissions: string[];
   plugin_dependencies: string[];
+  integrity?: string | null;
 }
 
 export interface MarketChange {
@@ -917,6 +918,7 @@ function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local")
         channel: release.channel,
         permissions: release.permissions,
         plugin_dependencies: release.plugin_dependencies,
+        integrity: release.integrity,
       };
     }),
     changes: [],

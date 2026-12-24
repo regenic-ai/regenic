@@ -33,6 +33,20 @@ export async function probeKernelMode(
   }
 }
 
+export async function probeKernelSqlite(
+  origin: string,
+  timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
+): Promise<boolean> {
+  try {
+    const body = await getJson<{ authority?: string; sqlite?: string }>(
+      origin, "/health", timeoutMs,
+    );
+    return body.authority === "authority-sqlite" && body.sqlite === "up";
+  } catch {
+    return false;
+  }
+}
+
 export async function probeKernelDatabase(
   origin: string,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,

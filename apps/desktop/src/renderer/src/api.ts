@@ -727,6 +727,7 @@ export interface CatalogPlugin {
     channel?: "stable" | "beta";
     permissions?: string[];
     plugin_dependencies?: string[];
+    integrity?: string | null;
   }>;
   changes: Array<{ commit: string; date: string; subject: string }>;
   behind: number;
@@ -769,11 +770,19 @@ async function pluginRequest<T>(path: string, body?: unknown, signal?: AbortSign
 
 export async function fetchPluginState(signal?: AbortSignal): Promise<ManagedPluginState> {
   const body = await pluginRequest<Partial<ManagedPluginState>>("/v1/me/plugins/state", undefined, signal);
+  const plugins = body.plugins && typeof body.plugins === "object" ? { ...body.plugins } : {};
+  if (await window.regenic?.localAppHost?.()) {
+    const local = await window.regenic.localAppPluginState?.() ?? {};
+    for (const [id, entry] of Object.entries(plugins)) {
+      if (entry?.kind === "app") delete plugins[id];
+    }
+    Object.assign(plugins, local);
+  }
   return {
     available: body.available === true,
     error: typeof body.error === "string" ? body.error : undefined,
     deployment: body.deployment === "server" ? "server" : body.deployment === "local" ? "local" : undefined,
-    plugins: body.plugins && typeof body.plugins === "object" ? body.plugins : {},
+    plugins,
     plugin_dir: typeof body.plugin_dir === "string" ? body.plugin_dir : null,
     restart_required: Array.isArray(body.restart_required) ? body.restart_required : [],
     core_id: body.core_id, boot_id: body.boot_id,
@@ -795,8 +804,14 @@ export async function fetchPluginCatalog(refresh = false, wait = false): Promise
   const body = await pluginRequest<Partial<PluginCatalog>>(
     `/v1/me/plugins/catalog${query ? `?${query}` : ""}`,
   );
+  const localApps = await window.regenic?.localAppHost?.() === true;
+  const plugins = (Array.isArray(body.plugins) ? body.plugins : []).map((plugin) => (
+    localApps && plugin.kind === "app" && plugin.source.type !== "directory"
+      ? { ...plugin, local_only: false, install_blocked: null }
+      : plugin
+  ));
   return {
-    plugins: Array.isArray(body.plugins) ? body.plugins : [],
+    plugins,
     sources: Array.isArray(body.sources) ? body.sources : [],
     freshness: body.freshness,
     stale_ids: Array.isArray(body.stale_ids) ? body.stale_ids.filter((id) => typeof id === "string") : [],
@@ -809,7 +824,15 @@ export function rollbackPlugin(id: string, confirmed = false): Promise<unknown> 
   return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/rollback`, { confirmed });
 }
 
-export function installPlugin(id: string, version?: string): Promise<PluginInstallResult> {
+export async function installPlugin(id: string, version?: string): Promise<PluginInstallResult> {
+  if (await window.regenic?.localAppHost?.()) {
+    const catalog = await fetchPluginCatalog();
+    const plugin = catalog.plugins.find((item) => item.id === id || (item.legacy_ids ?? []).includes(id));
+    if (plugin?.kind === "app") {
+      if (!window.regenic.installLocalAppPlugin) throw new Error("local app install unavailable");
+      return window.regenic.installLocalAppPlugin(id, version);
+    }
+  }
   return pluginRequest("/v1/admin/plugins/install", { id, version });
 }
 
@@ -821,11 +844,25 @@ export function installPluginDirectory(path: string): Promise<unknown> {
   return pluginRequest("/v1/admin/plugins/install-directory", { path, mode: "link" });
 }
 
-export function setPluginEnabled(id: string, enabled: boolean): Promise<unknown> {
+export async function setPluginEnabled(id: string, enabled: boolean): Promise<unknown> {
+  if (await window.regenic?.localAppHost?.()) {
+    const state = await fetchPluginState();
+    if (state.plugins[id]?.kind === "app" || Object.values(state.plugins).some((entry) => entry.kind === "app" && (entry.aliases ?? []).includes(id))) {
+      if (!window.regenic.setLocalAppPluginEnabled) throw new Error("local app toggle unavailable");
+      return window.regenic.setLocalAppPluginEnabled(id, enabled);
+    }
+  }
   return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/enabled`, { enabled });
 }
 
-export function uninstallPlugin(id: string, purgeData: boolean): Promise<unknown> {
+export async function uninstallPlugin(id: string, purgeData: boolean): Promise<unknown> {
+  if (await window.regenic?.localAppHost?.()) {
+    const state = await fetchPluginState();
+    if (state.plugins[id]?.kind === "app" || Object.values(state.plugins).some((entry) => entry.kind === "app" && (entry.aliases ?? []).includes(id))) {
+      if (!window.regenic.uninstallLocalAppPlugin) throw new Error("local app uninstall unavailable");
+      return window.regenic.uninstallLocalAppPlugin(id, purgeData);
+    }
+  }
   return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/uninstall`, { purge_data: purgeData });
 }
 

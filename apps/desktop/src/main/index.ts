@@ -96,7 +96,16 @@ import {
   sidecarRestartDelayMs,
   SIDECAR_STABLE_MS,
 } from "./sidecar-lifecycle";
-import { probeKernelAuthority, probeKernelDatabase, probeKernelMode } from "./kernel-probe";
+import { probeKernelAuthority, probeKernelDatabase, probeKernelMode, probeKernelSqlite } from "./kernel-probe";
+import {
+  closeLocalAppPlugins,
+  installLocalAppPlugin,
+  installLocalAppPlugins,
+  listLocalAppPlugins,
+  openLocalAppPlugins,
+  setLocalAppPluginEnabled,
+  uninstallLocalAppPlugin,
+} from "./local-app-plugins";
 import { isMessageKey, translate } from "../shared/messages.ts";
 import { parseLocale, preferredLocale } from "../shared/locale.ts";
 import {
@@ -505,6 +514,25 @@ async function applyDatabaseSettings(input: DatabaseSettingsInput): Promise<void
     },
   });
   resetHostStatCache();
+}
+
+let remoteSqliteKernel = false;
+
+async function startDesktopAppHosting(): Promise<void> {
+  const preference = loadDesktopPreference(settingsFile());
+  if (preference.mode === "custom" && preference.origin && preference.origin === apiOrigin) {
+    remoteSqliteKernel = await probeKernelSqlite(apiOrigin, 15_000);
+    if (!remoteSqliteKernel) {
+      await stopExtensionHost();
+      await closeLocalAppPlugins();
+      return;
+    }
+    await openLocalAppPlugins();
+    await noteKernelReady();
+    return;
+  }
+  remoteSqliteKernel = false;
+  await closeLocalAppPlugins();
 }
 
 function isUsingCustomKernel(): boolean {
@@ -920,6 +948,7 @@ async function connectSavedKernel(): Promise<void> {
       });
       apiOrigin = connected.origin;
       personalApiKey = connected.key;
+      await startDesktopAppHosting();
       return;
     } catch (error) {
       process.stderr.write(
@@ -937,6 +966,8 @@ async function applyKernelPreference(
   if (semanticJob) throw new Error("semantic.busy");
   resetHostStatCache();
   if (preference.mode === "custom" && preference.origin) {
+    await stopExtensionHost();
+    await closeLocalAppPlugins();
     const connected = await connectCustomKernel(preference.origin, {
       settingsFile: settingsFile(),
       pendingKey,
@@ -947,9 +978,12 @@ async function applyKernelPreference(
     releaseOwnedStoreLock();
     apiOrigin = connected.origin;
     personalApiKey = connected.key;
+    await startDesktopAppHosting();
     broadcastOrigin();
     return;
   }
+  await stopExtensionHost();
+  await closeLocalAppPlugins();
   saveKernelPreference(settingsFile(), { mode: "local" });
   const localPreference = loadDesktopPreference(settingsFile());
   // A missing or stale semantic model must not keep the console on the previous kernel.
@@ -1427,6 +1461,12 @@ app.whenReady().then(async () => {
   setHostLanguage(preferredLocale(app.getPreferredSystemLanguages(), app.getLocale()));
   applyAppIcon();
   installPersonalApiKeyInjection();
+  installLocalAppPlugins({
+    pluginDir: () => join(currentDataPaths().dataRoot, "plugins"),
+    dataRoot: () => currentDataPaths().dataRoot,
+    origin: () => apiOrigin,
+    personalKey: () => personalApiKey,
+  });
   installExtensionHost({
     getWindow: () => mainWindow,
     getOrigin: () => apiOrigin,
@@ -1437,8 +1477,34 @@ app.whenReady().then(async () => {
     nodeBinary,
     localKernel: () => {
       const preference = loadDesktopPreference(settingsFile());
-      return preference.mode !== "custom" && preference.database?.driver !== "postgres";
+      if (preference.mode === "custom") return remoteSqliteKernel;
+      return preference.database?.driver !== "postgres";
     },
+  });
+  ipcMain.handle("regenic:local-app-host", () => remoteSqliteKernel);
+  ipcMain.handle("regenic:local-app-plugins-state", () => listLocalAppPlugins());
+  ipcMain.handle("regenic:local-app-plugin-install", async (_event, input: { id?: string; version?: string }) => {
+    if (!remoteSqliteKernel) throw new Error("local app host unavailable");
+    const id = typeof input?.id === "string" ? input.id.trim() : "";
+    if (!id) throw new Error("invalid plugin id");
+    const result = await installLocalAppPlugin(id, typeof input.version === "string" ? input.version : undefined);
+    if (!result) throw new Error("这个插件不是本机应用");
+    await syncManagedExtensions();
+    return result;
+  });
+  ipcMain.handle("regenic:local-app-plugin-enabled", async (_event, input: { id?: string; enabled?: boolean }) => {
+    if (!remoteSqliteKernel) throw new Error("local app host unavailable");
+    const id = typeof input?.id === "string" ? input.id.trim() : "";
+    if (!id || typeof input.enabled !== "boolean") throw new Error("invalid plugin toggle");
+    if (!await setLocalAppPluginEnabled(id, input.enabled)) throw new Error("这个插件不是本机应用");
+    await syncManagedExtensions();
+  });
+  ipcMain.handle("regenic:local-app-plugin-uninstall", async (_event, input: { id?: string; purgeData?: boolean }) => {
+    if (!remoteSqliteKernel) throw new Error("local app host unavailable");
+    const id = typeof input?.id === "string" ? input.id.trim() : "";
+    if (!id) throw new Error("invalid plugin id");
+    if (!await uninstallLocalAppPlugin(id, input.purgeData === true)) throw new Error("这个插件不是本机应用");
+    await syncManagedExtensions();
   });
   ipcMain.handle("regenic:extensions-list", () => listExtensions());
   ipcMain.handle("regenic:extensions-sync", async () => {
@@ -1696,6 +1762,7 @@ app.whenReady().then(async () => {
       startKernel: () => connectSavedKernel(),
       onSemanticError: reportSemanticStartupError,
     });
+    await startDesktopAppHosting();
   } catch (error) {
     process.stderr.write(`[kernel] ${error instanceof Error ? error.message : error}\n`);
   }

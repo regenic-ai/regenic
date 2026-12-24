@@ -89,6 +89,14 @@ contextBridge.exposeInMainWorld("regenic", {
   reportPageVisibility: (state: string) => {
     ipcRenderer.send("regenic:report-page-visibility", state);
   },
+  localAppHost: () => ipcRenderer.invoke("regenic:local-app-host"),
+  localAppPluginState: () => ipcRenderer.invoke("regenic:local-app-plugins-state"),
+  installLocalAppPlugin: (id: string, version?: string) =>
+    ipcRenderer.invoke("regenic:local-app-plugin-install", { id, version }),
+  setLocalAppPluginEnabled: (id: string, enabled: boolean) =>
+    ipcRenderer.invoke("regenic:local-app-plugin-enabled", { id, enabled }),
+  uninstallLocalAppPlugin: (id: string, purgeData: boolean) =>
+    ipcRenderer.invoke("regenic:local-app-plugin-uninstall", { id, purgeData }),
   listExtensions: () => ipcRenderer.invoke("regenic:extensions-list"),
   syncExtensions: () => ipcRenderer.invoke("regenic:extensions-sync"),
   onExtensionsChanged: (listener: (items: unknown) => void) => {
