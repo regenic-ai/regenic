@@ -298,6 +298,8 @@ describe("application runs", () => {
       assert.equal(replay.status, 201, JSON.stringify(replay.body));
       assert.equal(replay.body.run_id, first.body.run_id);
       assert.equal(started.length, 1);
+      assert.equal(started[0].task_instruction, "Say hello");
+      assert.equal(started[0].evidence_text, `CONTEXT\n${JSON.stringify(context)}`);
     } finally {
       await app.close();
       server.close();

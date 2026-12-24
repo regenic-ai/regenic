@@ -28,6 +28,8 @@ import { PersonalContextService } from "./personal-context.service";
 import { PersonalConversationLabelsService } from "./personal-conversation-labels.service";
 import { ScheduleToolService } from "./schedule-tool.service";
 import { isScheduleToolName, scheduleToolDefinitions } from "./schedule-tools";
+import { ClientToolService } from "./client-tool.service";
+import { clientToolDefinitions } from "./client-tools";
 import { attachmentContentDisposition } from "./attachment-file";
 import { requestLocale } from "./request-locale";
 
@@ -138,6 +140,8 @@ export class PersonalAgentContextController {
     private readonly labels: PersonalConversationLabelsService,
     @Inject(ScheduleToolService)
     private readonly schedules: ScheduleToolService,
+    @Inject(ClientToolService)
+    private readonly clientTools: ClientToolService,
   ) {}
 
   @Get("files/:eventId/:partIndex")
@@ -211,7 +215,7 @@ export class PersonalAgentContextController {
         return rpcResult(id, {});
       case "tools/list":
         if (credential.kind === "agent") this.access.markAgentConnected();
-        return rpcResult(id, { tools: toolList(credential) });
+        return rpcResult(id, { tools: await this.toolsFor(credential) });
       case WORK_CONTEXT_AGENT_STATUS_METHOD:
         return rpcResult(id, {
           agent_connected_at: credential.kind === "agent"
@@ -234,6 +238,13 @@ export class PersonalAgentContextController {
       default:
         return rpcError(id, -32601, "Method not found");
     }
+  }
+
+  private async toolsFor(credential: AgentContextCredential) {
+    const declared = await this.clientTools.listDeclared(
+      credential.kind === "run" ? credential.run_id : undefined,
+    );
+    return [...toolList(credential), ...clientToolDefinitions(declared, credential.kind === "agent")];
   }
 
   private authenticate(request: Request): AgentContextCredential {
@@ -327,6 +338,10 @@ export class PersonalAgentContextController {
         ),
       });
       return result;
+    }
+    const declared = this.clientTools.toolsOf(scope.run);
+    if (declared.some((tool) => tool.name === name)) {
+      return this.clientTools.invoke(scope.run, scope.item, name, args);
     }
     if (isScheduleToolName(name)) {
       const meta = asObject(params._meta);

@@ -62,6 +62,7 @@ import {
 } from "./personal-executor.service";
 import { PersonalWorkService } from "./personal-work.service";
 import { ScheduleToolService } from "./schedule-tool.service";
+import { ClientToolService } from "./client-tool.service";
 import { PersonalEventsService } from "./personal-events.service";
 import { ConnectorMarketService } from "./connector-market.service";
 import { PersonalApiKeyService } from "./personal-api-key.service";
@@ -85,6 +86,8 @@ export class PersonalController {
     private readonly work: PersonalWorkService,
     @Inject(ScheduleToolService)
     private readonly scheduleTools: ScheduleToolService,
+    @Inject(ClientToolService)
+    private readonly clientTools: ClientToolService,
     @Inject(forwardRef(() => PersonalExecutorService))
     private readonly executors: PersonalExecutorService,
     @Inject(PersonalConnectorImportService)
@@ -557,6 +560,11 @@ export class PersonalController {
   @Get("schedule-tools")
   listScheduleTools() {
     return this.guard(async () => this.scheduleTools.capability());
+  }
+
+  @Get("client-tools")
+  listClientTools() {
+    return this.guard(async () => this.clientTools.capability());
   }
 
   @Get("schedule-operations")

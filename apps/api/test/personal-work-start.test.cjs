@@ -16,6 +16,7 @@ const { dshTaskExecutor } = require("@regenicapi/dsh-connector");
 const { PersonalWorkDispatch } = require("../dist/personal-work-dispatch");
 const { PersonalWorkSupervise } = require("../dist/personal-work-supervise");
 const { PersonalWorkService } = require("../dist/personal-work.service");
+const { ClientToolService } = require("../dist/client-tool.service");
 const { PersonalSearchAnswerService } = require("../dist/personal-search-answer.service");
 const { PersonalConnectorError } = require("../dist/personal-errors");
 const { PersonalExecutorService } = require("../dist/personal-executor.service");
@@ -152,7 +153,7 @@ async function fixture(t, maxConcurrent, { initialStatus = "open", withTrigger =
     runtime, channel, supervisor, { attach: () => { calls.attach += 1; } },
   );
   const service = (events = { workUpdated() {}, runUpdated() {} }, inbox = { touchInboxDigest() {} }) => new PersonalWorkService(
-    runtime, {}, { ensureMounted: async () => {} }, inbox, {}, events,
+    runtime, {}, { ensureMounted: async () => {} }, inbox, {}, events, undefined, new ClientToolService(runtime),
   );
   return {
     ports, item: savedItem, recipe, calls, hooks, channel, supervise, dispatch, service, runtime, path, postgresUrl,

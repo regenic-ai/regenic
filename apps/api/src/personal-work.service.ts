@@ -123,6 +123,7 @@ import {
   type SealedRunScope,
 } from "./personal-work-reap";
 import { PersonalAgentContextAccessService } from "./personal-agent-context-access.service";
+import { ClientToolService } from "./client-tool.service";
 import {
   APP_RUN_PURPOSE,
   isAppRunRecipeId,
@@ -331,11 +332,14 @@ export class PersonalWorkService implements OnModuleDestroy {
     private readonly events: PersonalEventsService,
     @Inject(PersonalAgentContextAccessService)
     private readonly contextAccess: PersonalAgentContextAccessService,
+    @Inject(ClientToolService)
+    private readonly clientTools: ClientToolService,
   ) {
     this.channel = new PersonalWorkChannel(runtime, drivers);
     this.supervise = new PersonalWorkSupervise(runtime, this.channel, () => {
       this.inbox.touchInboxDigest();
     }, (workItemId) => this.events.workUpdated(workItemId), (runId) => this.events.runUpdated(runId));
+    this.supervise.bindClientTools((run, handle) => this.clientTools.holdObservation(run, handle));
     this.waits = new PersonalWorkWait(runtime, drivers, connectors, this.supervise);
     this.supervise.bindWaits(this.waits);
     this.dispatch = new PersonalWorkDispatch(
@@ -1511,10 +1515,21 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
+    const priorRuns = await authority.listWorkRuns(orgId, prepared.work_item.id);
+    if (!input.clientTools && input.continue) {
+      const prior = priorRuns
+        .slice()
+        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+        .find((run) => Array.isArray(run.executor_config?.client_tools));
+      const inherited = prior?.executor_config?.client_tools;
+      if (Array.isArray(inherited)) {
+        input.clientTools = inherited as unknown as NonNullable<ParsedAppRunCreate["clientTools"]>;
+      }
+    }
     const continueThreadId = continueAgentThread(
       input.continue,
       executor.capabilities?.continue === true,
-      await authority.listWorkRuns(orgId, prepared.work_item.id),
+      priorRuns,
     );
     try {
       const started = await this.dispatch.startItem(
@@ -1530,6 +1545,7 @@ export class PersonalWorkService implements OnModuleDestroy {
           run_mode: input.mode,
           executor_config: appRunConfig(input, continueThreadId !== undefined),
           ...(continueThreadId ? { continue_thread_id: continueThreadId } : {}),
+          own_context: true,
         },
       );
       if (!started) {
@@ -1540,7 +1556,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         );
       }
       const item = await authority.getWorkItem(orgId, prepared.work_item.id);
-      return appRunView(item ?? prepared.work_item, started);
+      return this.appRunSnapshot(item ?? prepared.work_item, started);
     } catch (error) {
       if (error instanceof PersonalConnectorError && (
         error.code === "execution_start_conflict" || error.code === "command_conflict"
@@ -1561,7 +1577,9 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   async getAppRun(id: string): Promise<AppRunView> {
     const loaded = await this.loadAppRun(id);
-    return appRunView(loaded.item, loaded.run);
+    await this.resumeClientTools(loaded);
+    const latest = await this.loadAppRun(id);
+    return this.appRunSnapshot(latest.item, latest.run);
   }
 
   async listRunItems(id: string, afterRaw: string | undefined): Promise<{
@@ -1899,7 +1917,15 @@ export class PersonalWorkService implements OnModuleDestroy {
     );
   }
 
-  async answerRun(id: string, body: unknown): Promise<RunAnswerView> {
+  async answerRun(id: string, body: unknown): Promise<RunAnswerView | {
+    run_id: string;
+    call_id: string;
+    client_request_id: string;
+    status: "accepted";
+  }> {
+    if (body && typeof body === "object" && !Array.isArray(body) && "call_id" in body) {
+      return this.answerClientCall(id, body);
+    }
     const input = parseRunAnswer(body);
     const loaded = await this.loadOwnedRun(id);
     const authority = this.runtime.requireHost().get("authority");
@@ -2329,6 +2355,72 @@ export class PersonalWorkService implements OnModuleDestroy {
       "Work prompt checkpoint rejected: stale_checkpoint. Refresh the work item.",
       409,
     );
+  }
+
+  private async appRunSnapshot(item: WorkItem, run: WorkRun): Promise<AppRunView> {
+    const view = appRunView(item, run);
+    const pending = await this.clientTools.pending(run.id);
+    if (pending.length === 0) return view;
+    return {
+      ...view,
+      pending_calls: pending.map((call) => ({
+        call_id: call.call_id,
+        run_id: call.run_id,
+        name: call.name,
+        arguments: call.arguments,
+        created_at: call.created_at,
+      })),
+    };
+  }
+
+  private async answerClientCall(id: string, body: unknown) {
+    const loaded = await this.loadOwnedRun(id);
+    const receipt = await this.clientTools.submit(loaded.run, body);
+    if (receipt.resume) {
+      await this.resumeClientTools(loaded);
+    }
+    return {
+      run_id: receipt.run_id,
+      call_id: receipt.call_id,
+      client_request_id: receipt.client_request_id,
+      status: receipt.status,
+    };
+  }
+
+  private async resumeClientTools(
+    loaded: { item: WorkItem; run: WorkRun; recipe?: Recipe },
+  ): Promise<void> {
+    const follow = await this.clientTools.claimResume(loaded.run.id);
+    if (!follow) return;
+    const recipe = loaded.recipe ?? await this.runtime.requireHost().get("authority").getRecipe(
+      loaded.run.org_id,
+      loaded.run.recipe_id,
+    );
+    if (!recipe) {
+      await this.clientTools.releaseResume(loaded.run.id);
+      return;
+    }
+    await this.executors.ensureMounted();
+    const executor = this.runtime.requireHost().get("executors").get(loaded.run.executor_type);
+    if (!executor?.resume) {
+      await this.clientTools.releaseResume(loaded.run.id);
+      return;
+    }
+    const latest = await this.runtime.requireHost().get("authority").getWorkRun(loaded.run.org_id, loaded.run.id);
+    if (!latest || (latest.status !== "running" && latest.status !== "waiting_human")) {
+      await this.clientTools.releaseResume(loaded.run.id);
+      return;
+    }
+    try {
+      const handle = await executor.resume(
+        { run: latest, work_item: loaded.item, recipe, input: follow },
+        this.channel.contextFor(executor),
+      );
+      await this.supervise.applyHandle(loaded.item, recipe, latest, handle);
+    } catch (error) {
+      await this.clientTools.releaseResume(loaded.run.id);
+      throw error;
+    }
   }
 
   private async loadOwnedRun(id: string): Promise<{ item: WorkItem; run: WorkRun; recipe: Recipe }> {

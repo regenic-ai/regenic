@@ -114,6 +114,8 @@ interface RunStartOptions {
   executor?: TaskExecutor;
   /** Reuse this agent session instead of opening a new one. */
   continue_thread_id?: string;
+  /** The caller sends its own conversation context. */
+  own_context?: boolean;
 }
 
 export class PersonalWorkDispatch {
@@ -1041,7 +1043,7 @@ export class PersonalWorkDispatch {
       : { lines: [], overflow: false };
     const runId = `run-${randomUUID()}`;
     const priorRuns = await host.get("authority").listWorkRuns(item.org_id, item.id);
-    const history = options?.continue_thread_id
+    const history = options?.continue_thread_id || options?.own_context
       ? undefined
       : formatWorkRunHistory(priorRuns, runId);
     const composed = composeWorkConversation({
@@ -1212,16 +1214,18 @@ export class PersonalWorkDispatch {
           task_instruction: injectUnattendedRules
             ? withUnattendedReplyRules(instruction)
             : instruction,
-          evidence_text: appendAttributeChangeEvidence(
-            formatWorkEvidence({
-              thread_id: item.thread_id,
-              record_class: item.record_class,
-              thread_facet: item.thread_facet,
-              source: item.thread_id.split(":")[0] ?? "",
-              text: composed.inline_text,
-            }),
-            runningItem.trigger_context,
-          ),
+          evidence_text: options?.own_context
+            ? composed.inline_text ?? ""
+            : appendAttributeChangeEvidence(
+              formatWorkEvidence({
+                thread_id: item.thread_id,
+                record_class: item.record_class,
+                thread_facet: item.thread_facet,
+                source: item.thread_id.split(":")[0] ?? "",
+                text: composed.inline_text,
+              }),
+              runningItem.trigger_context,
+            ),
           ...(runningItem.trigger_context
             ? { attribute_change: runningItem.trigger_context }
             : {}),
@@ -1239,6 +1243,7 @@ export class PersonalWorkDispatch {
                   thread_id: item.thread_id,
                   ...(item.head_event_id ? { event_id: item.head_event_id } : {}),
                 },
+                ...(options?.own_context ? { own_context: true } : {}),
                 ...(workspace && this.contextAccess
                   ? { access: this.contextAccess.accessFor(run.id, { agent_key: true }) }
                   : {}),

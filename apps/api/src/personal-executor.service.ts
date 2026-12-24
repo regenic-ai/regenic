@@ -741,6 +741,7 @@ export class PersonalExecutorService {
         prompts: false,
         continue: false,
         mcp: false,
+        client_tools: false,
       };
     }
     const pin = executorConfigText(row.config, "installation_id");
