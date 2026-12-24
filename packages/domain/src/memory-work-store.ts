@@ -696,6 +696,26 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     this.scheduleToolProposals.set(`${orgId}\0${record.proposal_id}`, structuredClone(record));
   }
 
+  async claimScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+    expectedVersion: number,
+    args: Record<string, unknown>,
+    now: string,
+  ): Promise<ScheduleToolProposalRecord | null> {
+    const key = `${orgId}\0${proposalId}`;
+    const current = this.scheduleToolProposals.get(key);
+    if (!current || current.status !== "open" || current.version !== expectedVersion) return null;
+    const claimed: ScheduleToolProposalRecord = {
+      ...current,
+      args: structuredClone(args),
+      status: "accepted",
+      updated_at: now,
+    };
+    this.scheduleToolProposals.set(key, structuredClone(claimed));
+    return structuredClone(claimed);
+  }
+
   async getScheduleToolVersion(orgId: string, scheduleId: string): Promise<number> {
     return this.scheduleToolVersions.get(`${orgId}\0${scheduleId}`) ?? 1;
   }
@@ -737,12 +757,14 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     return [...byRecipe.values()].map((run) => this.recipeRunHead(run));
   }
 
-  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
-    const capped = Math.max(1, Math.min(20, Math.floor(limit) || 1));
-    return [...this.runs.values()]
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number, cursor?: string): Promise<RecipeRunHead[]> {
+    const capped = Math.max(1, Math.min(51, Math.floor(limit) || 1));
+    const runs = [...this.runs.values()]
       .filter((run) => run.org_id === orgId && run.recipe_id === recipeId)
-      .sort(newestRunFirst)
-      .slice(0, capped)
+      .sort(newestRunFirst);
+    const start = cursor ? runs.findIndex((run) => run.id === cursor) + 1 : 0;
+    return runs
+      .slice(start, start + capped)
       .map((run) => this.recipeRunHead(run));
   }
 

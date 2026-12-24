@@ -1132,7 +1132,7 @@ export async function listWorkRuns(db: PgSql, orgId: string, workItemId?: string
 
 function cappedRunLimit(limit: number): number {
   if (!Number.isFinite(limit)) return 1;
-  return Math.max(1, Math.min(20, Math.floor(limit)));
+  return Math.max(1, Math.min(51, Math.floor(limit)));
 }
 
 function toRecipeRunHead(row: WorkRunRow & { head_thread_id?: string | null }): RecipeRunHead {
@@ -1165,15 +1165,19 @@ export async function listRecipeRuns(
   orgId: string,
   recipeId: string,
   limit: number,
+  cursor?: string,
 ): Promise<RecipeRunHead[]> {
   const rows = await db.query<WorkRunRow & { head_thread_id?: string | null }>(
     `SELECT r.*, i.thread_id AS head_thread_id
      FROM work_runs r
      LEFT JOIN work_items i ON i.org_id = r.org_id AND i.id = r.work_item_id
      WHERE r.org_id = $1 AND r.recipe_id = $2
+       AND ($3::text IS NULL OR (r.updated_at, r.id) < (
+         SELECT updated_at, id FROM work_runs WHERE org_id = $1 AND id = $3
+       ))
      ORDER BY r.updated_at DESC, r.id DESC
-     LIMIT $3`,
-    [orgId, recipeId, cappedRunLimit(limit)],
+     LIMIT $4`,
+    [orgId, recipeId, cursor ?? null, cappedRunLimit(limit)],
   );
   return rows.map(toRecipeRunHead);
 }
@@ -3760,6 +3764,24 @@ export async function putScheduleToolProposal(
       record.updated_at,
     ],
   );
+}
+
+export async function claimScheduleToolProposal(
+  db: PgSql,
+  orgId: string,
+  proposalId: string,
+  expectedVersion: number,
+  args: Record<string, unknown>,
+  now: string,
+): Promise<ScheduleToolProposalRecord | null> {
+  const row = await db.queryOne<ScheduleToolProposalRow>(
+    `UPDATE schedule_tool_proposals
+     SET args_json = $1::jsonb, status = 'accepted', updated_at = $2
+     WHERE org_id = $3 AND proposal_id = $4 AND version = $5 AND status = 'open'
+     RETURNING proposal_id, operation_id, version, tool, run_id, args_json, origin_json, status, updated_at`,
+    [jsonb(args), now, orgId, proposalId, expectedVersion],
+  );
+  return row ? toScheduleToolProposal(row) : null;
 }
 
 export async function getScheduleToolVersion(

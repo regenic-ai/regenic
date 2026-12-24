@@ -104,20 +104,7 @@ export class ScheduleToolService {
       return (await this.operations.recover(stored)).receipt;
     }
     const decision = typeof input.decision === "string" ? input.decision : "";
-    if (decision === "cancel" || decision === "decline") {
-      proposal.status = "declined";
-      await this.operations.writeProposal(proposal);
-      const receipt: ScheduleToolReceipt = {
-        status: "rejected",
-        operation_id: proposal.operation_id,
-        proposal_id: proposal.proposal_id,
-        tool: proposal.tool,
-        message: "The proposal was cancelled. Nothing was created.",
-      };
-      await this.operations.finish(proposal.operation_id, receipt);
-      return receipt;
-    }
-    if (decision !== "create" && decision !== "confirm" && decision !== "keep" && decision !== "resume" && decision !== "edit") {
+    if (decision !== "create" && decision !== "confirm" && decision !== "keep" && decision !== "resume" && decision !== "edit" && decision !== "cancel" && decision !== "decline") {
       return {
         status: "needs_confirmation",
         operation_id: proposal.operation_id,
@@ -127,25 +114,51 @@ export class ScheduleToolService {
         message: "Choose keep, resume, edit, create or cancel.",
       };
     }
-    proposal.status = "accepted";
-    proposal.args = { ...proposal.args, decision };
-    await this.operations.writeProposal(proposal);
+    const claimed = await this.operations.claimProposal(proposal, decision);
+    if (!claimed) {
+      const stored = await this.operations.readOp(proposal.operation_id);
+      if (!stored) {
+        return {
+          status: "rejected",
+          operation_id: proposal.operation_id,
+          proposal_id: proposal.proposal_id,
+          tool: proposal.tool,
+          message: "This proposal is no longer open",
+        };
+      }
+      return (await this.operations.recover(stored)).receipt;
+    }
+    if (decision === "cancel" || decision === "decline") {
+      const receipt: ScheduleToolReceipt = {
+        status: "rejected",
+        operation_id: claimed.operation_id,
+        proposal_id: claimed.proposal_id,
+        tool: claimed.tool,
+        message: "The proposal was cancelled. Nothing was created.",
+      };
+      await this.operations.finish(claimed.operation_id, receipt);
+      await this.operations.settleProposal(claimed, "declined");
+      return receipt;
+    }
     if (decision === "keep") {
-      const receipt = await this.keptScheduleReceipt(proposal);
-      await this.operations.finish(proposal.operation_id, receipt);
+      const receipt = await this.keptScheduleReceipt(claimed);
+      await this.operations.finish(claimed.operation_id, receipt);
+      await this.operations.settleProposal(claimed, "accepted");
       return receipt;
     }
     if (decision === "resume" || decision === "edit") {
-      const receipt = await this.applyExistingChoice(proposal, decision);
-      await this.operations.finish(proposal.operation_id, receipt);
+      const receipt = await this.applyExistingChoice(claimed, decision);
+      await this.operations.finish(claimed.operation_id, receipt);
+      await this.operations.settleProposal(claimed, "accepted");
       return receipt;
     }
-    const receipt = await this.commands.commitCreate(proposal.run_id, proposal.operation_id, {
-      ...proposal.args,
+    const receipt = await this.commands.commitCreate(claimed.run_id, claimed.operation_id, {
+      ...claimed.args,
       confirm_create: true,
-    }, proposal.origin);
-    const finished = { ...receipt, proposal_id: proposal.proposal_id };
-    await this.operations.finish(proposal.operation_id, finished);
+    }, claimed.origin);
+    const finished = { ...receipt, proposal_id: claimed.proposal_id };
+    await this.operations.finish(claimed.operation_id, finished);
+    await this.operations.settleProposal(claimed, "accepted");
     return finished;
   }
 
@@ -166,13 +179,14 @@ export class ScheduleToolService {
     const occurrence = isScheduledOccurrence({
       trigger_kind: scope.run.trigger_kind,
       executor_config: scope.run.executor_config as Record<string, unknown> | undefined,
+      unattended: scope.run.run_mode === "unattended",
     });
     if (occurrence && SCHEDULE_WRITE_TOOLS.has(name)) {
       return {
         status: "unsupported",
         operation_id: newOperationId(),
         tool: name,
-        message: "A scheduled run cannot create or change schedules.",
+        message: "An unattended or scheduled run cannot create or change schedules.",
       };
     }
     if (name === "create_schedule") delete args.confirm_create;
@@ -203,7 +217,9 @@ export class ScheduleToolService {
       if (replay) return replay;
     }
 
-    const operationId = stableCall ? operationIdForCall(scope.run.id, stableCall) : newOperationId();
+    const operationId = stableCall
+      ? operationIdForCall(scope.run.id, stableCall, readTool ? name : "")
+      : newOperationId();
     if (!(readTool && await this.operations.readOp(operationId))) {
       await this.operations.begin(scope.run.id, operationId, name, digest, args);
     }
@@ -247,7 +263,19 @@ export class ScheduleToolService {
         message: "The existing schedule is no longer available.",
       };
     }
-    const version = await this.operations.versionOf(scheduleId);
+    const version = typeof proposal.args.target_version === "number"
+      ? proposal.args.target_version
+      : null;
+    if (version === null) {
+      return {
+        status: "conflict",
+        operation_id: proposal.operation_id,
+        proposal_id: proposal.proposal_id,
+        tool: proposal.tool,
+        schedule_id: scheduleId,
+        message: "The selected schedule version was not captured. Please retry.",
+      };
+    }
     const receipt = decision === "resume"
       ? await this.commands.setEnabled(proposal.operation_id, { ref: scheduleId, version }, true, proposal.origin)
       : await this.commands.update(proposal.operation_id, {

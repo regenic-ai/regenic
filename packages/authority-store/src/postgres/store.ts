@@ -464,6 +464,7 @@ import {
   listScheduleToolOperations,
   getScheduleToolProposal,
   putScheduleToolProposal,
+  claimScheduleToolProposal,
   getScheduleToolVersion,
   putScheduleToolVersion,
   putExecutorInstallation,
@@ -1714,6 +1715,16 @@ export class PostgresAuthorityStore
     await putScheduleToolProposal(this.sql, orgId, record);
   }
 
+  async claimScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+    expectedVersion: number,
+    args: Record<string, unknown>,
+    now: string,
+  ) {
+    return claimScheduleToolProposal(this.sql, orgId, proposalId, expectedVersion, args, now);
+  }
+
   async getScheduleToolVersion(orgId: string, scheduleId: string) {
     return getScheduleToolVersion(this.sql, orgId, scheduleId);
   }
@@ -1730,8 +1741,8 @@ export class PostgresAuthorityStore
     return listLatestRecipeRuns(this.sql, orgId);
   }
 
-  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
-    return listRecipeRuns(this.sql, orgId, recipeId, limit);
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number, cursor?: string): Promise<RecipeRunHead[]> {
+    return listRecipeRuns(this.sql, orgId, recipeId, limit, cursor);
   }
 
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {

@@ -70,6 +70,7 @@ export class ScheduleCommandService {
       const proposal = await this.operations.openProposal(scope.run.id, operationId, "create_schedule", {
         ...args,
         similar_id: existing.id,
+        target_version: await this.operations.versionOf(existing.id),
       }, origin);
       const paused = existing.enabled === false;
       return {

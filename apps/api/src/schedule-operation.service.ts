@@ -188,13 +188,25 @@ export class ScheduleOperationService {
       }
       if (!proposal || proposal.status !== "accepted") return stored;
       const decision = typeof proposal.args.decision === "string" ? proposal.args.decision : "";
+      if (decision === "cancel" || decision === "decline") {
+        return {
+          ...stored,
+          receipt: {
+            ...stored.receipt,
+            status: "rejected",
+            schedule_id: undefined,
+            message: "The proposal was cancelled. Nothing was created.",
+          },
+        };
+      }
       const similarId = typeof proposal.args.similar_id === "string"
         ? proposal.args.similar_id
         : stored.receipt.similar_id ?? stored.receipt.schedule_id;
       if ((decision === "create" || decision === "confirm")
         && (!stored.schedule_id || stored.schedule_id === similarId)) {
-        return stored;
+        return checkingOperation(stored);
       }
+      if (decision === "edit" || decision === "resume") return checkingOperation(stored);
       kept = decision === "keep";
     }
     if (!stored.schedule_id) return stored;
@@ -349,6 +361,27 @@ export class ScheduleOperationService {
       toProposalRecord(proposal),
     );
   }
+
+  async claimProposal(
+    proposal: StoredProposal,
+    decision: string,
+  ): Promise<StoredProposal | null> {
+    const record = await this.runtime.requireHost().get("authority").claimScheduleToolProposal(
+      this.runtime.orgId(),
+      proposal.proposal_id,
+      proposal.version,
+      { ...proposal.args, decision },
+      new Date().toISOString(),
+    );
+    return record ? fromProposalRecord(record) : null;
+  }
+
+  async settleProposal(
+    proposal: StoredProposal,
+    status: "accepted" | "declined",
+  ): Promise<void> {
+    await this.writeProposal({ ...proposal, status });
+  }
 }
 
 function opKey(id: string): string {
@@ -375,6 +408,18 @@ function parseIds(raw: string | null): string[] {
   } catch {
     return [];
   }
+}
+
+function checkingOperation(stored: StoredOperation): StoredOperation {
+  return {
+    ...stored,
+    receipt: {
+      ...stored.receipt,
+      status: "checking",
+      schedule_id: undefined,
+      message: "The confirmed schedule change is still being verified.",
+    },
+  };
 }
 
 function parseJson<T>(raw: string | null): T | null {

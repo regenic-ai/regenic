@@ -575,7 +575,7 @@ export interface WorkStore {
   /** Newest run of each recipe, one row per recipe. */
   listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]>;
   /** Newest runs of one recipe. */
-  listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]>;
+  listRecipeRuns(orgId: string, recipeId: string, limit: number, cursor?: string): Promise<RecipeRunHead[]>;
   getWorkRun(orgId: string, id: string): Promise<WorkRun | null>;
   /** Resolves only current_run_id; NULL historical identity is never guessed from timestamps. */
   getActiveWorkRun(
@@ -739,6 +739,13 @@ export interface WorkStore {
     orgId: string,
     record: ScheduleToolProposalRecord,
   ): Promise<void>;
+  claimScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+    expectedVersion: number,
+    args: Record<string, unknown>,
+    now: string,
+  ): Promise<ScheduleToolProposalRecord | null>;
   getScheduleToolVersion(orgId: string, scheduleId: string): Promise<number>;
   putScheduleToolVersion(
     orgId: string,

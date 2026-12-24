@@ -217,6 +217,7 @@ export const AUTHORITY_WRITE_METHODS = [
   "appendScheduleDeliveryLog",
   "putScheduleToolOperation",
   "putScheduleToolProposal",
+  "claimScheduleToolProposal",
   "putScheduleToolVersion",
   "putAggregateFactCache",
   "deleteSearchAnswer",

@@ -414,6 +414,7 @@ import {
   listScheduleToolOperations,
   getScheduleToolProposal,
   putScheduleToolProposal,
+  claimScheduleToolProposal,
   getScheduleToolVersion,
   putScheduleToolVersion,
   putExecutorInstallation,
@@ -1749,6 +1750,16 @@ export class SqliteAuthorityStore
     putScheduleToolProposal(this.database, orgId, record);
   }
 
+  async claimScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+    expectedVersion: number,
+    args: Record<string, unknown>,
+    now: string,
+  ) {
+    return claimScheduleToolProposal(this.database, orgId, proposalId, expectedVersion, args, now);
+  }
+
   async getScheduleToolVersion(orgId: string, scheduleId: string) {
     return getScheduleToolVersion(this.database, orgId, scheduleId);
   }
@@ -1765,8 +1776,8 @@ export class SqliteAuthorityStore
     return listLatestRecipeRuns(this.database, orgId);
   }
 
-  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
-    return listRecipeRuns(this.database, orgId, recipeId, limit);
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number, cursor?: string): Promise<RecipeRunHead[]> {
+    return listRecipeRuns(this.database, orgId, recipeId, limit, cursor);
   }
 
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {

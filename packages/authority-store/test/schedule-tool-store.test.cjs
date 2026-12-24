@@ -121,6 +121,37 @@ for (const driver of drivers) {
         await env.teardown();
       }
     });
+
+    it("claims an open proposal exactly once", async () => {
+      const env = await driver.setup();
+      try {
+        const opened = await startStore(env);
+        try {
+          const now = "2026-12-24T01:00:00.000Z";
+          await opened.store.putScheduleToolProposal("local-owner", {
+            proposal_id: "prop-claim",
+            operation_id: "op-claim",
+            version: 3,
+            tool: "create_schedule",
+            run_id: "run-open",
+            args: { instruction: "Research" },
+            origin: { app_id: "regenic.agent", session_id: "b-origin" },
+            status: "open",
+            updated_at: now,
+          });
+          const [first, second] = await Promise.all([
+            opened.store.claimScheduleToolProposal("local-owner", "prop-claim", 3, { decision: "create" }, now),
+            opened.store.claimScheduleToolProposal("local-owner", "prop-claim", 3, { decision: "create" }, now),
+          ]);
+          assert.equal([first, second].filter(Boolean).length, 1);
+          assert.equal((first ?? second).status, "accepted");
+        } finally {
+          await opened.close();
+        }
+      } finally {
+        await env.teardown();
+      }
+    });
   });
 }
 

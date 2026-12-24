@@ -1158,7 +1158,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   }
 
   /** Recent runs and stopped conversations for the rule being edited. */
-  async recipeActivity(id: string): Promise<{
+  async recipeActivity(id: string, limit = RECIPE_RECENT_RUN_LIMIT, cursor?: string): Promise<{
     recent_runs: RecipeLastRun[];
     stopped_thread_ids: string[];
   }> {
@@ -1172,8 +1172,14 @@ export class PersonalWorkService implements OnModuleDestroy {
     if (!recipe || isSystemRecipeId(recipe.id)) {
       throw new PersonalConnectorError("not_found", "Flow not found", 404);
     }
+    if (cursor) {
+      const anchor = await authority.getWorkRun(orgId, cursor);
+      if (!anchor || anchor.recipe_id !== id) {
+        throw new PersonalConnectorError("invalid_config", "Invalid history cursor", 400);
+      }
+    }
     const [heads, stops] = await Promise.all([
-      authority.listRecipeRuns(orgId, id, RECIPE_RECENT_RUN_LIMIT),
+      authority.listRecipeRuns(orgId, id, limit, cursor),
       authority.listRecipeStops(orgId),
     ]);
     const deliveries = await authority.listWorkDeliveriesForRuns(

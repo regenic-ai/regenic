@@ -203,8 +203,9 @@ export function newOperationId(): string {
 }
 
 /** Stable operation id for one executor tool call. The model cannot choose it. */
-export function operationIdForCall(runId: string, callId: string): string {
-  const digest = createHash("sha256").update(`${runId}\n${callId}`).digest("hex").slice(0, 32);
+export function operationIdForCall(runId: string, callId: string, tool = ""): string {
+  const identity = tool ? `${runId}\n${tool}\n${callId}` : `${runId}\n${callId}`;
+  const digest = createHash("sha256").update(identity).digest("hex").slice(0, 32);
   return `op-call-${digest}`;
 }
 
@@ -290,6 +291,7 @@ export function isScheduledOccurrence(input: {
   executor_config?: Record<string, unknown>;
   unattended?: boolean;
 }): boolean {
+  if (input.unattended === true) return true;
   if (input.trigger_kind === "pull") return true;
   if (input.executor_config?.schedule_occurrence === true) return true;
   return false;

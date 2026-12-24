@@ -43,7 +43,16 @@ export class ScheduleQueryService {
     }
     schedules.sort((left, right) => left.ref.localeCompare(right.ref));
     const cursor = typeof args.cursor === "string" ? args.cursor.trim() : "";
-    const start = cursor ? schedules.findIndex((row) => row.ref === cursor) + 1 : 0;
+    const cursorIndex = cursor ? schedules.findIndex((row) => row.ref === cursor) : -1;
+    if (cursor && cursorIndex < 0) {
+      return {
+        status: "rejected",
+        operation_id: operationId,
+        tool: "list_schedules",
+        message: "Invalid schedule cursor",
+      };
+    }
+    const start = cursor ? cursorIndex + 1 : 0;
     const limit = pageLimit(args.limit);
     const page = schedules.slice(Math.max(start, 0), Math.max(start, 0) + limit);
     const next = schedules[Math.max(start, 0) + limit];
@@ -59,15 +68,26 @@ export class ScheduleQueryService {
   async history(operationId: string, args: Record<string, unknown>): Promise<ScheduleToolReceipt> {
     const recipe = await this.requireRecipe(args.ref, "get_schedule_history");
     if ("receipt" in recipe) return { ...recipe.receipt, operation_id: operationId, tool: "get_schedule_history" };
-    const history = await this.work.recipeActivity(recipe.recipe.id);
-    const runs = Array.isArray(history.recent_runs) ? history.recent_runs : [];
-    const cursor = typeof args.cursor === "string" ? args.cursor.trim() : "";
-    const start = cursor
-      ? runs.findIndex((row) => historyRunId(row) === cursor) + 1
-      : 0;
     const limit = pageLimit(args.limit, 5);
-    const page = runs.slice(Math.max(start, 0), Math.max(start, 0) + limit);
-    const next = runs[Math.max(start, 0) + limit];
+    const cursor = typeof args.cursor === "string" ? args.cursor.trim() : "";
+    let history;
+    try {
+      history = await this.work.recipeActivity(recipe.recipe.id, limit + 1, cursor || undefined);
+    } catch (error) {
+      if (cursor && error instanceof Error && error.message === "Invalid history cursor") {
+        return {
+          status: "rejected",
+          operation_id: operationId,
+          tool: "get_schedule_history",
+          schedule_id: recipe.recipe.id,
+          message: error.message,
+        };
+      }
+      throw error;
+    }
+    const runs = Array.isArray(history.recent_runs) ? history.recent_runs : [];
+    const page = runs.slice(0, limit);
+    const next = runs[limit];
     return {
       status: "committed",
       operation_id: operationId,

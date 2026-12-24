@@ -54,6 +54,16 @@ describe("schedule MCP tools", () => {
     }, "call-e03");
     assert.equal(sameCall.operation_id, bound.operation_id);
     assert.equal(sameCall.schedule_id, bound.schedule_id);
+    const sameIdRead = await callTool(origin, token, "list_schedules", {}, "call-e03");
+    assert.equal(sameIdRead.status, "committed");
+    assert.equal(sameIdRead.tool, "list_schedules");
+    const replayAfterRead = await callTool(origin, token, "create_schedule", {
+      title: "Call identity",
+      instruction: "E03 call identity",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    }, "call-e03");
+    assert.equal(replayAfterRead.operation_id, bound.operation_id);
+    assert.equal(replayAfterRead.schedule_id, bound.schedule_id);
     const changed = await callTool(origin, token, "create_schedule", {
       title: "Call identity",
       instruction: "E03 call identity",
@@ -81,6 +91,19 @@ describe("schedule MCP tools", () => {
     assert.equal(rejected.status, "unsupported");
     const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
     assert.equal(flows.filter((flow) => flow.name !== "Assistant" && !String(flow.id).startsWith("system:")).length, 0);
+  });
+
+  it("blocks schedule writes from an unattended manual run", async () => {
+    const { origin, token, database } = await startBoundApi();
+    const db = new DatabaseSync(database);
+    db.prepare(`UPDATE work_runs SET run_mode = 'unattended' WHERE id = 'run-open'`).run();
+    db.close();
+    const rejected = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    assert.equal(rejected.status, "unsupported");
+    assert.match(rejected.message, /cannot create or change schedules/);
   });
 
   it("asks for a missing time and does not write a flow", async () => {
@@ -241,6 +264,55 @@ describe("schedule MCP tools", () => {
     assert.equal(stored.schedule_id, confirmed.schedule_id);
     const operations = JSON.parse((await json(`${origin}/v1/me/schedule-operations?run_id=run-open`)).text);
     assert.equal(operations.some((row) => row.operation_id === similar.operation_id && row.status === "committed"), true);
+  });
+
+  it("claims a proposal once and applies edits against the reviewed version", async () => {
+    const { origin, token } = await startBoundApi();
+    const created = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    const beforeConcurrent = await callTool(origin, token, "list_schedules", {}, "call-before-concurrent");
+    const concurrent = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic projects",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    const submissions = await Promise.all([
+      jsonPost(`${origin}/v1/me/schedule-proposals/${concurrent.proposal_id}`, {
+        decision: "create",
+        version: concurrent.version,
+      }),
+      jsonPost(`${origin}/v1/me/schedule-proposals/${concurrent.proposal_id}`, {
+        decision: "create",
+        version: concurrent.version,
+      }),
+    ]);
+    assert.equal(submissions.some((receipt) => receipt.status === "committed"), true);
+    assert.equal(submissions.every((receipt) => receipt.status === "committed" || receipt.status === "checking"), true);
+    const confirmedIds = submissions.map((receipt) => receipt.schedule_id).filter(Boolean);
+    assert.equal(new Set(confirmedIds).size, 1);
+    const afterConcurrent = await callTool(origin, token, "list_schedules", {}, "call-after-concurrent");
+    assert.equal(afterConcurrent.schedules.length, beforeConcurrent.schedules.length + 1);
+
+    const stale = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic with citations",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    });
+    assert.equal(stale.status, "needs_confirmation");
+    const listed = await callTool(origin, token, "list_schedules", {}, "call-stale-list");
+    const reviewed = listed.schedules.find((schedule) => schedule.ref === stale.similar_id);
+    assert.ok(reviewed);
+    const updated = await callTool(origin, token, "update_schedule", {
+      ref: stale.similar_id,
+      version: reviewed.version,
+      title: "Updated independently",
+    }, "call-independent-update");
+    assert.equal(updated.status, "committed", JSON.stringify(updated));
+    const conflict = await jsonPost(`${origin}/v1/me/schedule-proposals/${stale.proposal_id}`, {
+      decision: "edit",
+      version: stale.version,
+    });
+    assert.equal(conflict.status, "conflict", JSON.stringify(conflict));
   });
 
   it("lists the latest schedules after a create in the same run", async () => {

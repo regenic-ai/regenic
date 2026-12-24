@@ -1208,6 +1208,22 @@ export class SqliteSplitAuthorityStore
     await this.writer.call("putScheduleToolProposal", [orgId, record]);
   }
 
+  async claimScheduleToolProposal(
+    orgId: string,
+    proposalId: string,
+    expectedVersion: number,
+    args: Record<string, unknown>,
+    now: string,
+  ): Promise<import("@regenic/domain").ScheduleToolProposalRecord | null> {
+    return this.writer.call("claimScheduleToolProposal", [
+      orgId,
+      proposalId,
+      expectedVersion,
+      args,
+      now,
+    ]);
+  }
+
   async getScheduleToolVersion(orgId: string, scheduleId: string): Promise<number> {
     return this.reader.call("getScheduleToolVersion", [orgId, scheduleId]);
   }
@@ -1229,8 +1245,8 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listLatestRecipeRuns", [orgId]);
   }
 
-  async listRecipeRuns(orgId: string, recipeId: string, limit: number): Promise<RecipeRunHead[]> {
-    return this.reader.call("listRecipeRuns", [orgId, recipeId, limit]);
+  async listRecipeRuns(orgId: string, recipeId: string, limit: number, cursor?: string): Promise<RecipeRunHead[]> {
+    return this.reader.call("listRecipeRuns", [orgId, recipeId, limit, cursor]);
   }
 
   async getWorkRun(orgId: string, id: string): Promise<WorkRun | null> {
