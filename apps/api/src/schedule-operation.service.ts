@@ -10,6 +10,8 @@ import {
   destinationRelation,
   newProposalId,
   originFromRun,
+  proposalTtlMs,
+  scheduleDstFields,
   scheduleFromRecipe,
   type ScheduleOrigin,
   type ScheduleToolName,
@@ -77,8 +79,17 @@ export class ScheduleOperationService {
     operationId: string,
     tool: ScheduleToolName,
   ): Promise<ScheduleToolReceipt | undefined> {
-    if (typeof version !== "number") return undefined;
     const current = await this.versionOf(id);
+    if (typeof version !== "number") {
+      return {
+        status: "needs_input",
+        operation_id: operationId,
+        tool,
+        schedule_id: id,
+        version: current,
+        question: "Pass the schedule version from list_schedules.",
+      };
+    }
     if (version === current) return undefined;
     return {
       status: "conflict",
@@ -162,12 +173,31 @@ export class ScheduleOperationService {
   }
 
   async recover(stored: StoredOperation): Promise<StoredOperation> {
-    const unfinished = stored.receipt.status === "checking"
-      || (stored.receipt.status === "needs_confirmation" && stored.tool === "create_schedule");
-    if (!unfinished || !stored.schedule_id) return stored;
     if (stored.tool === "run_schedule" || stored.tool === "list_schedules" || stored.tool === "get_schedule_history") {
       return stored;
     }
+    const status = stored.receipt.status;
+    if (status !== "checking" && status !== "needs_confirmation" && status !== "needs_input") {
+      return stored;
+    }
+    let kept = false;
+    if (status === "needs_confirmation" || status === "needs_input") {
+      const proposal = stored.proposal_id ? await this.readProposal(stored.proposal_id) : null;
+      if (proposal?.status === "expired") {
+        return (await this.readOp(stored.operation_id)) ?? stored;
+      }
+      if (!proposal || proposal.status !== "accepted") return stored;
+      const decision = typeof proposal.args.decision === "string" ? proposal.args.decision : "";
+      const similarId = typeof proposal.args.similar_id === "string"
+        ? proposal.args.similar_id
+        : stored.receipt.similar_id ?? stored.receipt.schedule_id;
+      if ((decision === "create" || decision === "confirm")
+        && (!stored.schedule_id || stored.schedule_id === similarId)) {
+        return stored;
+      }
+      kept = decision === "keep";
+    }
+    if (!stored.schedule_id) return stored;
     const recipe = await this.recipe(stored.schedule_id);
     if (!recipe) return stored;
     const run = await this.runtime.requireHost().get("authority").getWorkRun(this.runtime.orgId(), stored.run_id);
@@ -185,6 +215,7 @@ export class ScheduleOperationService {
         recipe.next_run_at,
       ),
       ...(stored.proposal_id ? { proposal_id: stored.proposal_id } : {}),
+      ...(kept ? { kept: true, message: "The existing schedule was kept." } : {}),
     };
     await this.finish(stored.operation_id, receipt);
     return { ...stored, receipt };
@@ -213,6 +244,9 @@ export class ScheduleOperationService {
       enabled: recipe.enabled !== false,
       ...(flow.trigger.timezone ? { timezone: flow.trigger.timezone } : {}),
       ...(nextRunAt || recipe.next_run_at ? { next_run_at: nextRunAt || recipe.next_run_at } : {}),
+      ...(schedule && (nextRunAt || recipe.next_run_at)
+        ? scheduleDstFields(schedule, nextRunAt || recipe.next_run_at)
+        : {}),
       destination: destinationRelation(flow.report_to, origin, originalThread),
       report_to: flow.report_to ?? null,
       ...(schedule ? { schedule } : {}),
@@ -232,7 +266,10 @@ export class ScheduleOperationService {
       version: 1,
       tool,
       run_id: runId,
-      args,
+      args: {
+        ...args,
+        expires_at: new Date(Date.now() + proposalTtlMs()).toISOString(),
+      },
       origin,
       status: "open",
     };
@@ -278,13 +315,32 @@ export class ScheduleOperationService {
   async readProposal(id: string): Promise<StoredProposal | null> {
     const authority = this.runtime.requireHost().get("authority");
     const stored = await authority.getScheduleToolProposal(this.runtime.orgId(), id);
-    if (stored) return fromProposalRecord(stored);
+    if (stored) return this.expireIfNeeded(fromProposalRecord(stored));
     const legacy = parseJson<StoredProposal>(
       await authority.getUiPref(this.runtime.orgId(), proposalKey(id)),
     );
     if (!legacy) return null;
     await this.writeProposal(legacy);
-    return legacy;
+    return this.expireIfNeeded(legacy);
+  }
+
+  async expireIfNeeded(proposal: StoredProposal): Promise<StoredProposal> {
+    if (proposal.status !== "open") return proposal;
+    const expires = typeof proposal.args.expires_at === "string" ? Date.parse(proposal.args.expires_at) : NaN;
+    if (!Number.isFinite(expires) || expires > Date.now()) return proposal;
+    const expired = { ...proposal, status: "expired" as const };
+    await this.writeProposal(expired);
+    const stored = await this.readOp(proposal.operation_id);
+    if (stored && (stored.receipt.status === "needs_confirmation" || stored.receipt.status === "needs_input")) {
+      await this.finish(proposal.operation_id, {
+        status: "rejected",
+        operation_id: proposal.operation_id,
+        proposal_id: proposal.proposal_id,
+        tool: proposal.tool,
+        message: "This proposal expired. Nothing was created.",
+      });
+    }
+    return expired;
   }
 
   async writeProposal(proposal: StoredProposal): Promise<void> {

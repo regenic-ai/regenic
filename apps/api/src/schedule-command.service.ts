@@ -60,25 +60,41 @@ export class ScheduleCommandService {
         tool: "create_schedule",
         version: proposal.version,
         question: "What time should this run?",
+        ...(typeof proposal.args.expires_at === "string" ? { expires_at: proposal.args.expires_at } : {}),
       };
     }
     const recipes = await this.queries.listRecipes();
     const similar = similarRecipes(recipes, origin, instruction);
     if (similar.length > 0 && args.confirm_create !== true) {
-      const proposal = await this.operations.openProposal(scope.run.id, operationId, "create_schedule", args, origin);
+      const existing = similar[0]!;
+      const proposal = await this.operations.openProposal(scope.run.id, operationId, "create_schedule", {
+        ...args,
+        similar_id: existing.id,
+      }, origin);
+      const paused = existing.enabled === false;
       return {
         status: "needs_confirmation",
         operation_id: operationId,
         proposal_id: proposal.proposal_id,
         tool: "create_schedule",
         version: proposal.version,
-        question: "A similar schedule already exists.",
+        question: paused ? "A similar paused schedule already exists." : "A similar schedule already exists.",
         choices: [
           { id: "keep", label: "Keep the existing schedule" },
+          ...(paused ? [{ id: "resume", label: "Resume the existing schedule" }] : []),
+          { id: "edit", label: "Update the existing schedule" },
           { id: "create", label: "Create another schedule" },
           { id: "cancel", label: "Cancel" },
         ],
-        schedule_id: similar[0]?.id,
+        schedule_id: existing.id,
+        similar_id: existing.id,
+        changes: {
+          ...(typeof args.title === "string" ? { title: args.title } : {}),
+          instruction,
+          ...(parsed.schedule ? { schedule: parsed.schedule } : {}),
+        },
+        expected_destination: origin,
+        ...(typeof proposal.args.expires_at === "string" ? { expires_at: proposal.args.expires_at } : {}),
       };
     }
     return this.commitCreate(scope.run.id, operationId, args, origin, scope.run.executor_type);

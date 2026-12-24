@@ -88,7 +88,7 @@ sequenceDiagram
   "destination": "current_conversation"
 }
 
-目标关系按当前会话计算：`current_conversation` 当前对话、`original_conversation` 原对话、`other_conversation` 其他对话、`unbound` 尚未绑定。查询类工具每次读取最新状态；写入类工具只按同一次调用身份复用回执。确认提交后，原操作回执必须写成最终 `committed` 结果。工具入口、写入命令、实时查询和操作回执分别由独立服务处理。
+目标关系按当前会话计算：`current_conversation` 当前对话、`original_conversation` 原对话、`other_conversation` 其他对话、`unbound` 尚未绑定。查询类工具每次读取最新状态；写入类工具只按同一次调用身份复用回执。相同参数在任务状态变化后仍是一次新操作。选择保留现有任务时，回执返回该任务的完整快照。确认提交后，原操作回执必须写成最终 `committed` 结果。查询未完成的确认操作时，回执保持 `needs_confirmation`，不能因为带了相似任务 ID 就改写成已提交。修改、暂停、恢复和改投必须带上任务版本。`list_schedules` 和 `get_schedule_history` 支持游标。确认方案过期后不得写入。下次触发若遇到夏令时跳过或重复时刻，回执标出 `dst`。工具入口、写入命令、实时查询和操作回执分别由独立服务处理。
 ```
 
 - 明确、目标唯一且策略允许时直接提交。缺少时间且无偏好则提问；遇到相似或暂停任务，展示保留、恢复、调整、另建等有效选项。确认卡冻结 proposal_id、版本、变更和期望地址，拒绝或过期不得写入。新版本冲突需重新展示差异。

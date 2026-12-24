@@ -5,6 +5,7 @@ import { PersonalWorkService } from "./personal-work.service";
 import { ScheduleOperationService } from "./schedule-operation.service";
 import {
   newOperationId,
+  pageLimit,
   summarizeRecipe,
   type ScheduleOrigin,
   type ScheduleToolName,
@@ -40,24 +41,40 @@ export class ScheduleQueryService {
       if (!recipe) continue;
       schedules.push(summarizeRecipe(recipe, await this.operations.versionOf(recipe.id), origin));
     }
+    schedules.sort((left, right) => left.ref.localeCompare(right.ref));
+    const cursor = typeof args.cursor === "string" ? args.cursor.trim() : "";
+    const start = cursor ? schedules.findIndex((row) => row.ref === cursor) + 1 : 0;
+    const limit = pageLimit(args.limit);
+    const page = schedules.slice(Math.max(start, 0), Math.max(start, 0) + limit);
+    const next = schedules[Math.max(start, 0) + limit];
     return {
       status: "committed",
       operation_id: operationId,
       tool: "list_schedules",
-      schedules,
+      schedules: page,
+      ...(next ? { next_cursor: page[page.length - 1]?.ref } : {}),
     };
   }
 
   async history(operationId: string, args: Record<string, unknown>): Promise<ScheduleToolReceipt> {
-    const recipe = await this.requireRecipe(args.ref);
+    const recipe = await this.requireRecipe(args.ref, "get_schedule_history");
     if ("receipt" in recipe) return { ...recipe.receipt, operation_id: operationId, tool: "get_schedule_history" };
     const history = await this.work.recipeActivity(recipe.recipe.id);
+    const runs = Array.isArray(history.recent_runs) ? history.recent_runs : [];
+    const cursor = typeof args.cursor === "string" ? args.cursor.trim() : "";
+    const start = cursor
+      ? runs.findIndex((row) => historyRunId(row) === cursor) + 1
+      : 0;
+    const limit = pageLimit(args.limit, 5);
+    const page = runs.slice(Math.max(start, 0), Math.max(start, 0) + limit);
+    const next = runs[Math.max(start, 0) + limit];
     return {
       status: "committed",
       operation_id: operationId,
       tool: "get_schedule_history",
       schedule_id: recipe.recipe.id,
-      history,
+      history: { ...history, recent_runs: page },
+      ...(next ? { next_cursor: historyRunId(page[page.length - 1]) } : {}),
     };
   }
 
@@ -92,4 +109,12 @@ export class ScheduleQueryService {
   async listRecipes(): Promise<Recipe[]> {
     return this.runtime.requireHost().get("authority").listRecipes(this.runtime.orgId());
   }
+}
+
+function historyRunId(row: unknown): string {
+  if (!row || typeof row !== "object") return "";
+  const record = row as { id?: unknown; run_id?: unknown; run?: { id?: unknown } };
+  if (typeof record.run_id === "string") return record.run_id;
+  if (typeof record.id === "string") return record.id;
+  return typeof record.run?.id === "string" ? record.run.id : "";
 }

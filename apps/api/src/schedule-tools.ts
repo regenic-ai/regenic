@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FlowConfig, Recipe, ReportTarget } from "@regenic/domain";
-import { flowConfigFromRecipe } from "@regenic/domain";
+import { flowConfigFromRecipe, nextClockAtOrAfter } from "@regenic/domain";
 
 export const SCHEDULE_TOOLS_CAPABILITY = "schedule_tools_v1";
 
@@ -62,6 +62,8 @@ export interface ScheduleToolReceipt {
   enabled?: boolean;
   timezone?: string;
   next_run_at?: string;
+  dst?: "skipped" | "repeated";
+  next_cursor?: string;
   destination?: ScheduleDestination;
   report_to?: ReportTarget | null;
   title?: string;
@@ -76,6 +78,11 @@ export interface ScheduleToolReceipt {
   schedules?: ScheduleSummary[];
   history?: unknown;
   trial?: { run_id?: string; work_item_id?: string };
+  expires_at?: string;
+  kept?: boolean;
+  similar_id?: string;
+  changes?: Record<string, unknown>;
+  expected_destination?: ScheduleOrigin;
   message?: string;
 }
 
@@ -85,6 +92,7 @@ export interface ScheduleSummary {
   enabled: boolean;
   timezone?: string;
   next_run_at?: string;
+  dst?: "skipped" | "repeated";
   destination?: ScheduleDestination;
   report_to?: ReportTarget | null;
   version: number;
@@ -120,6 +128,8 @@ export function scheduleToolDefinitions(includeRunId: boolean) {
       ...run,
       query: str,
       state: { type: "string", enum: ["all", "enabled", "paused"] },
+      cursor: str,
+      limit: { type: "integer", minimum: 1, maximum: 50 },
     }, requiredRun),
     tool("create_schedule", "Create a recurring schedule. Ask for a missing time. Bind the report to the current conversation. Do not invent a destination.", {
       ...run,
@@ -154,18 +164,18 @@ export function scheduleToolDefinitions(includeRunId: boolean) {
         },
       },
       version: { type: "integer", minimum: 1 },
-    }, [...requiredRun, "ref"]),
+    }, [...requiredRun, "ref", "version"]),
     tool("pause_schedule", "Pause a schedule. Queued work stays unless queue is clear.", {
       ...run,
       ref: str,
       queue: { type: "string", enum: ["keep", "clear"] },
       version: { type: "integer", minimum: 1 },
-    }, [...requiredRun, "ref"]),
+    }, [...requiredRun, "ref", "version"]),
     tool("resume_schedule", "Resume a paused schedule.", {
       ...run,
       ref: str,
       version: { type: "integer", minimum: 1 },
-    }, [...requiredRun, "ref"]),
+    }, [...requiredRun, "ref", "version"]),
     tool("run_schedule", "Run a schedule once as a trial. This does not move the next occurrence.", {
       ...run,
       ref: str,
@@ -173,12 +183,14 @@ export function scheduleToolDefinitions(includeRunId: boolean) {
     tool("get_schedule_history", "Read occurrences, runs and delivery status for one schedule.", {
       ...run,
       ref: str,
+      cursor: str,
+      limit: { type: "integer", minimum: 1, maximum: 50 },
     }, [...requiredRun, "ref"]),
     tool("retarget_schedule", "Send future reports for this schedule to the current conversation. Do not pass a destination. Ordinary edits cannot change the destination.", {
       ...run,
       ref: str,
       version: { type: "integer", minimum: 1 },
-    }, [...requiredRun, "ref"]),
+    }, [...requiredRun, "ref", "version"]),
   ];
 }
 
@@ -362,6 +374,7 @@ export function summarizeRecipe(
     enabled: recipe.enabled !== false,
     ...(trigger.timezone ? { timezone: trigger.timezone } : {}),
     ...(recipe.next_run_at ? { next_run_at: recipe.next_run_at } : {}),
+    ...(schedule ? dstPreview(schedule, recipe.next_run_at) : {}),
     destination: destinationRelation(flow.report_to, current, originalThread),
     report_to: flow.report_to ?? null,
     version,
@@ -406,6 +419,148 @@ function tool(
 
 export function defaultScheduleZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+}
+
+export function proposalTtlMs(): number {
+  const raw = Number(process.env.REGENIC_SCHEDULE_PROPOSAL_TTL_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : 24 * 60 * 60 * 1000;
+}
+
+export function pageLimit(value: unknown, fallback = 20): number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? Math.min(value, 50)
+    : fallback;
+}
+
+export function previewScheduleClock(
+  schedule: { time: string; timezone: string; weekdays?: number[] },
+  nowMs = Date.now(),
+): { next_run_at: string; dst?: "skipped" | "repeated" } {
+  const clock = parseClock(schedule.time);
+  if (!clock) throw new Error("Invalid schedule time");
+  const next = nextClockAtOrAfter({
+    at_minute: clock.at_minute,
+    timezone: schedule.timezone,
+    ...(schedule.weekdays?.length ? { weekdays: schedule.weekdays } : {}),
+  }, nowMs);
+  return {
+    next_run_at: new Date(next).toISOString(),
+    ...dstPreview(schedule, new Date(next).toISOString(), nowMs),
+  };
+}
+
+export function scheduleDstFields(
+  schedule: { time: string; timezone: string; weekdays?: number[] },
+  nextRunAt?: string,
+): { dst?: "skipped" | "repeated" } {
+  return dstPreview(schedule, nextRunAt);
+}
+
+function dstPreview(
+  schedule: { time: string; timezone: string; weekdays?: number[] },
+  nextRunAt?: string,
+  nowMs = Date.now(),
+): { dst?: "skipped" | "repeated" } {
+  if (!nextRunAt) return {};
+  const clock = parseClock(schedule.time);
+  if (!clock) return {};
+  const nextMs = Date.parse(nextRunAt);
+  if (!Number.isFinite(nextMs)) return {};
+  if (localTimeRepeated(nextMs, schedule.timezone, clock.time)) return { dst: "repeated" };
+  if (skippedGapBefore(schedule, clock.at_minute, nowMs, nextMs)) return { dst: "skipped" };
+  return {};
+}
+
+function skippedGapBefore(
+  schedule: { timezone: string; weekdays?: number[] },
+  atMinute: number,
+  nowMs: number,
+  nextMs: number,
+): boolean {
+  const start = zonedDate(nowMs, schedule.timezone);
+  const end = zonedDate(nextMs, schedule.timezone);
+  const weekdays = schedule.weekdays?.length ? new Set(schedule.weekdays) : null;
+  for (let offset = 0; offset < 21; offset += 1) {
+    const date = addDays(start.year, start.month, start.day, offset);
+    if (date.year === end.year && date.month === end.month && date.day === end.day) return false;
+    if (weekdays && !weekdays.has(weekday(date.year, date.month, date.day))) continue;
+    if (utcForLocal(date.year, date.month, date.day, atMinute, schedule.timezone) === null) return true;
+  }
+  return false;
+}
+
+function localTimeRepeated(utcMs: number, timeZone: string, time: string): boolean {
+  const parts = zonedDate(utcMs, timeZone);
+  if (`${pad(parts.hour)}:${pad(parts.minute)}` !== time) return false;
+  const earlier = utcMs - 60 * 60 * 1000;
+  const later = utcMs + 60 * 60 * 1000;
+  return sameLocalMinute(earlier, timeZone, time) || sameLocalMinute(later, timeZone, time);
+}
+
+function sameLocalMinute(utcMs: number, timeZone: string, time: string): boolean {
+  const parts = zonedDate(utcMs, timeZone);
+  return `${pad(parts.hour)}:${pad(parts.minute)}` === time;
+}
+
+function utcForLocal(year: number, month: number, day: number, atMinute: number, timeZone: string): number | null {
+  const hour = Math.floor(atMinute / 60);
+  const minute = atMinute % 60;
+  const guess = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  const offset = tzOffset(guess, timeZone);
+  let utc = guess - offset;
+  const offset2 = tzOffset(utc, timeZone);
+  if (offset2 !== offset) utc = guess - offset2;
+  const parts = zonedDate(utc, timeZone);
+  if (parts.year !== year || parts.month !== month || parts.day !== day || parts.hour !== hour || parts.minute !== minute) {
+    return null;
+  }
+  return utc;
+}
+
+function zonedDate(utcMs: number, timeZone: string): { year: number; month: number; day: number; hour: number; minute: number } {
+  const bag: Record<string, string> = {};
+  for (const part of new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).formatToParts(new Date(utcMs))) {
+    if (part.type !== "literal") bag[part.type] = part.value;
+  }
+  let hour = Number(bag.hour);
+  let year = Number(bag.year);
+  let month = Number(bag.month);
+  let day = Number(bag.day);
+  if (hour === 24) {
+    hour = 0;
+    const next = addDays(year, month, day, 1);
+    year = next.year;
+    month = next.month;
+    day = next.day;
+  }
+  return { year, month, day, hour, minute: Number(bag.minute) };
+}
+
+function tzOffset(utcMs: number, timeZone: string): number {
+  const parts = zonedDate(utcMs, timeZone);
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, 0) - utcMs;
+}
+
+function addDays(year: number, month: number, day: number, days: number): { year: number; month: number; day: number } {
+  const utc = new Date(Date.UTC(year, month - 1, day + days));
+  return { year: utc.getUTCFullYear(), month: utc.getUTCMonth() + 1, day: utc.getUTCDate() };
+}
+
+function weekday(year: number, month: number, day: number): number {
+  const sun0 = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return sun0 === 0 ? 7 : sun0;
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
 }
 
 function asOrigin(value: unknown): ScheduleOrigin | undefined {

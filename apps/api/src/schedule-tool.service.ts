@@ -72,7 +72,7 @@ export class ScheduleToolService {
         message: "This proposal is unknown or expired",
       };
     }
-    if (typeof input.version === "number" && input.version !== proposal.version) {
+    if (typeof input.version !== "number" || input.version !== proposal.version) {
       return {
         status: "conflict",
         operation_id: proposal.operation_id,
@@ -80,6 +80,15 @@ export class ScheduleToolService {
         tool: proposal.tool,
         version: proposal.version,
         message: "The proposal changed. Review the new choices.",
+      };
+    }
+    if (proposal.status === "expired") {
+      return {
+        status: "rejected",
+        operation_id: proposal.operation_id,
+        proposal_id: proposal.proposal_id,
+        tool: proposal.tool,
+        message: "This proposal expired. Nothing was created.",
       };
     }
     if (proposal.status !== "open") {
@@ -108,31 +117,29 @@ export class ScheduleToolService {
       await this.operations.finish(proposal.operation_id, receipt);
       return receipt;
     }
-    if (decision !== "create" && decision !== "confirm" && decision !== "keep") {
+    if (decision !== "create" && decision !== "confirm" && decision !== "keep" && decision !== "resume" && decision !== "edit") {
       return {
         status: "needs_confirmation",
         operation_id: proposal.operation_id,
         proposal_id: proposal.proposal_id,
         tool: proposal.tool,
         version: proposal.version,
-        message: "Choose create, keep or cancel.",
+        message: "Choose keep, resume, edit, create or cancel.",
       };
     }
+    proposal.status = "accepted";
+    proposal.args = { ...proposal.args, decision };
+    await this.operations.writeProposal(proposal);
     if (decision === "keep") {
-      proposal.status = "accepted";
-      await this.operations.writeProposal(proposal);
-      const receipt: ScheduleToolReceipt = {
-        status: "committed",
-        operation_id: proposal.operation_id,
-        proposal_id: proposal.proposal_id,
-        tool: proposal.tool,
-        message: "The existing schedule was kept.",
-      };
+      const receipt = await this.keptScheduleReceipt(proposal);
       await this.operations.finish(proposal.operation_id, receipt);
       return receipt;
     }
-    proposal.status = "accepted";
-    await this.operations.writeProposal(proposal);
+    if (decision === "resume" || decision === "edit") {
+      const receipt = await this.applyExistingChoice(proposal, decision);
+      await this.operations.finish(proposal.operation_id, receipt);
+      return receipt;
+    }
     const receipt = await this.commands.commitCreate(proposal.run_id, proposal.operation_id, {
       ...proposal.args,
       confirm_create: true,
@@ -188,21 +195,12 @@ export class ScheduleToolService {
         };
       }
     }
-    if (!readTool) {
+    // A later pause can reuse the same arguments after the task was resumed.
+    // Replay a write only for the same call identity, or for a create retry that
+    // arrived without a call id.
+    if (!readTool && !stableCall && name === "create_schedule") {
       const replay = await this.operations.replay(scope.run.id, digest);
-      if (replay) {
-        if (stableCall) {
-          await this.operations.rememberCall(
-            scope.run.id,
-            operationIdForCall(scope.run.id, stableCall),
-            name,
-            digest,
-            args,
-            replay,
-          );
-        }
-        return replay;
-      }
+      if (replay) return replay;
     }
 
     const operationId = stableCall ? operationIdForCall(scope.run.id, stableCall) : newOperationId();
@@ -224,6 +222,75 @@ export class ScheduleToolService {
       await this.operations.finish(operationId, receipt);
       return receipt;
     }
+  }
+
+  private async applyExistingChoice(
+    proposal: {
+      operation_id: string;
+      proposal_id: string;
+      tool: ScheduleToolName;
+      args: Record<string, unknown>;
+      origin: { app_id: string; session_id: string; request_id?: string };
+    },
+    decision: "resume" | "edit",
+  ): Promise<ScheduleToolReceipt> {
+    const stored = await this.operations.readOp(proposal.operation_id);
+    const scheduleId = typeof proposal.args.similar_id === "string"
+      ? proposal.args.similar_id
+      : stored?.schedule_id ?? stored?.receipt.schedule_id;
+    if (!scheduleId) {
+      return {
+        status: "rejected",
+        operation_id: proposal.operation_id,
+        proposal_id: proposal.proposal_id,
+        tool: proposal.tool,
+        message: "The existing schedule is no longer available.",
+      };
+    }
+    const version = await this.operations.versionOf(scheduleId);
+    const receipt = decision === "resume"
+      ? await this.commands.setEnabled(proposal.operation_id, { ref: scheduleId, version }, true, proposal.origin)
+      : await this.commands.update(proposal.operation_id, {
+        ref: scheduleId,
+        version,
+        ...(typeof proposal.args.title === "string" ? { title: proposal.args.title } : {}),
+        ...(typeof proposal.args.instruction === "string" ? { instruction: proposal.args.instruction } : {}),
+        ...(proposal.args.schedule !== undefined ? { schedule: proposal.args.schedule } : {}),
+      }, proposal.origin);
+    return { ...receipt, proposal_id: proposal.proposal_id };
+  }
+
+  private async keptScheduleReceipt(proposal: {
+    operation_id: string;
+    proposal_id: string;
+    tool: ScheduleToolName;
+    origin: { app_id: string; session_id: string; request_id?: string };
+  }): Promise<ScheduleToolReceipt> {
+    const stored = await this.operations.readOp(proposal.operation_id);
+    const scheduleId = stored?.schedule_id ?? stored?.receipt.schedule_id;
+    const recipe = scheduleId ? await this.operations.recipe(scheduleId) : null;
+    if (!recipe) {
+      return {
+        status: "committed",
+        operation_id: proposal.operation_id,
+        proposal_id: proposal.proposal_id,
+        tool: proposal.tool,
+        kept: true,
+        message: "The existing schedule was kept.",
+      };
+    }
+    return {
+      ...await this.operations.writeReceipt(
+        proposal.operation_id,
+        proposal.tool,
+        recipe,
+        await this.operations.versionOf(recipe.id),
+        proposal.origin,
+      ),
+      proposal_id: proposal.proposal_id,
+      kept: true,
+      message: "The existing schedule was kept.",
+    };
   }
 
   private async dispatch(

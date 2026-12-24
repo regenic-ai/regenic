@@ -133,12 +133,37 @@ describe("schedule MCP tools", () => {
       instruction: "Research Regenic",
       schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
     });
-    const paused = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id });
+    const missing = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id });
+    assert.equal(missing.status, "needs_input");
+    const paused = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id, version: created.version });
     assert.equal(paused.status, "committed");
     assert.equal(paused.enabled, false);
-    const resumed = await callTool(origin, token, "resume_schedule", { ref: created.schedule_id });
+    const resumed = await callTool(origin, token, "resume_schedule", { ref: created.schedule_id, version: paused.version });
     assert.equal(resumed.status, "committed");
     assert.equal(resumed.enabled, true);
+  });
+
+  it("pauses again after a resume even when the pause arguments match", async () => {
+    const { origin, token } = await startBoundApi();
+    const created = await callTool(origin, token, "create_schedule", {
+      instruction: "Research Regenic",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    }, "call-create-pause");
+    const first = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id, version: created.version }, "call-pause-1");
+    assert.equal(first.status, "committed");
+    assert.equal(first.enabled, false);
+    const resumed = await callTool(origin, token, "resume_schedule", { ref: created.schedule_id, version: first.version }, "call-resume-1");
+    assert.equal(resumed.enabled, true);
+    const second = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id, version: resumed.version }, "call-pause-2");
+    assert.equal(second.status, "committed", JSON.stringify(second));
+    assert.equal(second.enabled, false);
+    assert.notEqual(second.operation_id, first.operation_id);
+    const listed = await callTool(origin, token, "list_schedules", {}, "call-list-pause");
+    const row = (listed.schedules ?? []).find((item) => item.ref === created.schedule_id);
+    assert.equal(row.enabled, false);
+    const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
+    const flow = flows.find((item) => item.id === created.schedule_id);
+    assert.equal(flow.config.enabled, false);
   });
 
   it("asks before creating a similar schedule and keeps the receipt after reopen", async () => {
@@ -154,7 +179,24 @@ describe("schedule MCP tools", () => {
       confirm_create: true,
     });
     assert.equal(similar.status, "needs_confirmation");
-    assert.deepEqual(similar.choices.map((choice) => choice.id), ["keep", "create", "cancel"]);
+    assert.deepEqual(similar.choices.map((choice) => choice.id), ["keep", "edit", "create", "cancel"]);
+    assert.equal(similar.expected_destination.session_id, "b-origin");
+    assert.equal(similar.changes.instruction, "Research Regenic projects");
+    const listedOpen = JSON.parse((await json(`${origin}/v1/me/schedule-operations?run_id=run-open`)).text);
+    const open = listedOpen.find((row) => row.operation_id === similar.operation_id);
+    assert.equal(open.status, "needs_confirmation");
+    const kept = await jsonPost(`${origin}/v1/me/schedule-proposals/${similar.proposal_id}`, {
+      decision: "keep",
+      version: similar.version,
+    });
+    assert.equal(kept.status, "committed", JSON.stringify(kept));
+    assert.equal(kept.kept, true);
+    assert.equal(kept.schedule_id, created.schedule_id);
+    assert.equal(kept.title, created.title);
+    assert.equal(kept.enabled, true);
+    assert.equal(kept.destination, "current_conversation");
+    assert.equal(kept.schedule.time, "09:00");
+    assert.ok(kept.report_to);
     const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
     assert.equal(flows.filter((flow) => flow.id === created.schedule_id).length, 1);
 
@@ -177,6 +219,12 @@ describe("schedule MCP tools", () => {
       schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
     });
     assert.equal(similar.status, "needs_confirmation");
+    const listedOpen = JSON.parse((await json(`${origin}/v1/me/schedule-operations/${similar.operation_id}`)).text);
+    assert.equal(listedOpen.status, "needs_confirmation");
+    const missingVersion = await jsonPost(`${origin}/v1/me/schedule-proposals/${similar.proposal_id}`, {
+      decision: "create",
+    });
+    assert.equal(missingVersion.status, "conflict");
     const confirmed = await jsonPost(`${origin}/v1/me/schedule-proposals/${similar.proposal_id}`, {
       decision: "create",
       version: similar.version,
@@ -228,7 +276,7 @@ describe("schedule MCP tools", () => {
       }),
     });
     assert.equal(shifted.status, 200, await shifted.text());
-    const paused = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id });
+    const paused = await callTool(origin, token, "pause_schedule", { ref: created.schedule_id, version: created.version });
     assert.equal(paused.status, "committed", JSON.stringify(paused));
     assert.equal(paused.report_to.session_id, "b-other");
     assert.equal(paused.destination, "other_conversation");
@@ -236,6 +284,81 @@ describe("schedule MCP tools", () => {
     const row = (listed.schedules ?? []).find((item) => item.ref === created.schedule_id);
     assert.equal(row.destination, "other_conversation");
     assert.equal(row.report_to.session_id, "b-other");
+  });
+
+  it("pages schedules and previews daylight-saving gaps", async () => {
+    const { previewScheduleClock } = require("../dist/schedule-tools");
+    const skipped = previewScheduleClock(
+      { time: "02:30", timezone: "America/New_York" },
+      Date.parse("2026-03-08T06:00:00.000Z"),
+    );
+    assert.equal(skipped.dst, "skipped");
+    assert.equal(skipped.next_run_at, "2026-03-09T06:30:00.000Z");
+    const repeated = previewScheduleClock(
+      { time: "01:30", timezone: "America/New_York" },
+      Date.parse("2026-11-01T05:00:00.000Z"),
+    );
+    assert.equal(repeated.dst, "repeated");
+
+    const { origin, token } = await startBoundApi();
+    const first = await callTool(origin, token, "create_schedule", {
+      title: "Alpha research",
+      instruction: "Summarize alpha sources",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    }, "call-page-1");
+    const second = await callTool(origin, token, "create_schedule", {
+      title: "Beta research",
+      instruction: "Summarize beta sources",
+      schedule: { frequency: "daily", time: "10:00", timezone: "Asia/Shanghai" },
+    }, "call-page-2");
+    assert.equal(first.status, "committed");
+    assert.equal(second.status, "committed");
+    const page = await callTool(origin, token, "list_schedules", { limit: 1 }, "call-page-list");
+    assert.equal(page.schedules.length, 1);
+    assert.ok(page.next_cursor);
+    const rest = await callTool(origin, token, "list_schedules", { limit: 1, cursor: page.next_cursor }, "call-page-list-2");
+    assert.equal(rest.schedules.length, 1);
+    assert.notEqual(rest.schedules[0].ref, page.schedules[0].ref);
+  });
+
+  it("rejects an expired confirmation without writing a schedule", async () => {
+    const previous = process.env.REGENIC_SCHEDULE_PROPOSAL_TTL_MS;
+    process.env.REGENIC_SCHEDULE_PROPOSAL_TTL_MS = "1";
+    try {
+      const { origin, token } = await startBoundApi();
+      const asked = await callTool(origin, token, "create_schedule", {
+        instruction: "Research Regenic",
+        schedule: { frequency: "daily" },
+      });
+      assert.equal(asked.status, "needs_input");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const expired = await jsonPost(`${origin}/v1/me/schedule-proposals/${asked.proposal_id}`, {
+        decision: "confirm",
+        version: asked.version,
+      });
+      assert.equal(expired.status, "rejected");
+      const stored = JSON.parse((await json(`${origin}/v1/me/schedule-operations/${asked.operation_id}`)).text);
+      assert.equal(stored.status, "rejected");
+      const flows = JSON.parse((await json(`${origin}/v1/me/flows`)).text);
+      assert.equal(flows.filter((flow) => flow.name !== "Assistant" && !String(flow.id).startsWith("system:")).length, 0);
+    } finally {
+      if (previous === undefined) delete process.env.REGENIC_SCHEDULE_PROPOSAL_TTL_MS;
+      else process.env.REGENIC_SCHEDULE_PROPOSAL_TTL_MS = previous;
+    }
+  });
+
+  it("replays a write when the MCP request id is a stable string", async () => {
+    const { origin, token } = await startBoundApi();
+    const created = await callTool(origin, token, "create_schedule", {
+      instruction: "Research stable rpc identity",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    }, undefined, "rpc-call-1");
+    const replay = await callTool(origin, token, "create_schedule", {
+      instruction: "Research stable rpc identity",
+      schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
+    }, undefined, "rpc-call-1");
+    assert.equal(replay.operation_id, created.operation_id);
+    assert.equal(replay.schedule_id, created.schedule_id);
   });
 
   it("creates one schedule on each independent dataset and writes nothing for advice", async () => {
@@ -374,7 +497,7 @@ async function seedBoundRun(database, blobRoot) {
   authority.close();
 }
 
-async function callTool(origin, token, name, args, callId) {
+async function callTool(origin, token, name, args, callId, rpcId) {
   const response = await fetch(`${origin}/v1/agent/context/mcp`, {
     method: "POST",
     headers: {
@@ -383,7 +506,7 @@ async function callTool(origin, token, name, args, callId) {
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
-      id: 1,
+      id: rpcId ?? 1,
       method: "tools/call",
       params: {
         name,

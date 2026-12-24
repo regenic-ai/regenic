@@ -40,7 +40,7 @@ export interface ParsedAppRunCreate {
   deliver: AppRunDeliver;
   clientRequestId?: string;
   continue: boolean;
-  origin?: { app_id: string; session_id: string; request_id?: string };
+  origin?: { app_id: string; session_id: string; request_id?: string; schedule_ref?: string };
 }
 
 export interface AppRunView {
@@ -118,7 +118,7 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
 function parseOrigin(
   value: unknown,
   appId: string,
-): { app_id: string; session_id: string; request_id?: string } | undefined {
+): { app_id: string; session_id: string; request_id?: string; schedule_ref?: string } | undefined {
   if (value === undefined || value === null) return undefined;
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw invalid("origin must be an object");
@@ -128,7 +128,15 @@ function parseOrigin(
   const requestId = record.request_id === undefined || record.request_id === null
     ? sessionId
     : requiredId(record.request_id, "origin.request_id", REQUEST_ID);
-  return { app_id: appId, session_id: sessionId, request_id: requestId };
+  const scheduleRef = typeof record.schedule_ref === "string" && record.schedule_ref.trim()
+    ? requiredId(record.schedule_ref, "origin.schedule_ref", REQUEST_ID)
+    : undefined;
+  return {
+    app_id: appId,
+    session_id: sessionId,
+    request_id: requestId,
+    ...(scheduleRef ? { schedule_ref: scheduleRef } : {}),
+  };
 }
 
 export function continueAgentThread(

@@ -220,7 +220,7 @@ export class PersonalAgentContextController {
         });
       case "tools/call":
         try {
-          const result = await this.call(credential, params);
+          const result = await this.call(credential, params, id);
           return rpcResult(id, {
             content: [{ type: "text", text: JSON.stringify(result) }],
             structuredContent: result,
@@ -266,6 +266,7 @@ export class PersonalAgentContextController {
   private async call(
     credential: AgentContextCredential,
     params: Record<string, unknown>,
+    rpcId?: string | number | null,
   ): Promise<unknown> {
     const name = typeof params.name === "string" ? params.name : "";
     const args = { ...(asObject(params.arguments) ?? {}) };
@@ -331,7 +332,10 @@ export class PersonalAgentContextController {
       const meta = asObject(params._meta);
       const callId = typeof meta?.callId === "string"
         ? meta.callId
-        : typeof meta?.call_id === "string" ? meta.call_id : undefined;
+        : typeof meta?.call_id === "string" ? meta.call_id
+          : typeof meta?.progressToken === "string" ? meta.progressToken
+            : typeof rpcId === "string" && rpcId.trim() ? rpcId.trim()
+              : undefined;
       return this.schedules.call(scope, name, args, callId);
     }
     throw new Error(`Unknown tool: ${name}`);
