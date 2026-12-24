@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
 const { mkdtemp, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -236,7 +237,43 @@ describe("work tick queries", () => {
     const summary = await store.summarizeInbox("local-owner");
     assert.equal(summary.count, 1);
     assert.equal(summary.hidden_count, 0);
+    const directory = await store.searchConversationDirectory("local-owner");
+    assert.equal(directory.some((row) => row.thread_id === "cursor:agent-1"), false);
+    assert.equal(directory.some((row) => row.thread_id === "slack:chat"), true);
     store.close();
+    for (const relative of ["../src/sqlite/inbox.ts", "../src/postgres/inbox.ts"]) {
+      const source = readFileSync(join(__dirname, relative), "utf8");
+      const predicate = source.slice(source.indexOf("function userConversationSql"));
+      assert.match(predicate, /r\.agent_thread_id IS NOT NULL/);
+      assert.match(predicate, /r\.agent_thread_id <> ''/);
+    }
+    const planDb = new Database(path);
+    const plan = planDb
+      .prepare(
+        `
+          EXPLAIN QUERY PLAN
+          SELECT COUNT(*) AS count
+          FROM thread_heads th
+          WHERE th.org_id = ?
+            AND NOT EXISTS (
+              SELECT 1 FROM work_runs r
+              WHERE r.org_id = th.org_id
+                AND r.agent_thread_id IS NOT NULL
+                AND r.agent_thread_id <> ''
+                AND r.agent_thread_id = th.thread_id
+                AND NOT EXISTS (
+                  SELECT 1 FROM work_items i
+                  WHERE i.org_id = r.org_id AND i.thread_id = r.agent_thread_id
+                )
+            )
+        `,
+      )
+      .all("local-owner")
+      .map((row) => row.detail)
+      .join("\n");
+    planDb.close();
+    assert.match(plan, /work_runs_agent_thread_idx/);
+    assert.doesNotMatch(plan, /work_runs_org_id_idx/);
   });
 });
 

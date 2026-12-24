@@ -1458,11 +1458,15 @@ function hiddenHeadsSql(db: Database.Database, orgId: string, query?: InboxQuery
     };
   }
 
-/** A session an Agent opened to do work is not one of the user's conversations. */
+/** A session an Agent opened to do work is not one of the user's conversations.
+ *  `work_runs_agent_thread_idx` is partial: SQLite uses it only when the lookup
+ *  repeats `agent_thread_id IS NOT NULL AND agent_thread_id <> ''`. */
 function userConversationSql(head: string): string {
   return `NOT EXISTS (
     SELECT 1 FROM work_runs r
     WHERE r.org_id = ${head}.org_id
+      AND r.agent_thread_id IS NOT NULL
+      AND r.agent_thread_id <> ''
       AND r.agent_thread_id = ${head}.thread_id
       AND NOT EXISTS (
         SELECT 1 FROM work_items i
