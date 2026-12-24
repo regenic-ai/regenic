@@ -135,6 +135,7 @@ export interface RegenicDesktop {
   }>;
   setLocalAppPluginEnabled?: (id: string, enabled: boolean) => Promise<void>;
   uninstallLocalAppPlugin?: (id: string, purgeData: boolean) => Promise<void>;
+  rollbackLocalAppPlugin?: (id: string, confirmed: boolean) => Promise<void>;
   listExtensions: () => Promise<Array<{
     id: string;
     name: string;

@@ -4,11 +4,15 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginSystem, resolvePluginDataRoot, type PluginEntry } from "@regenic/plugin-manager";
+import { x as extractTar } from "tar";
 
 const PUBLIC_REGISTRY = "https://registry.npmjs.org/";
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
 const SHA512 = /^sha512-[A-Za-z0-9+/]+={0,2}$/u;
+const MAX_TARBALL_BYTES = 50 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES = 20_000;
+const MAX_EXTRACTED_BYTES = 200 * 1024 * 1024;
 
 export interface LocalAppCatalogPlugin {
   id: string;
@@ -50,6 +54,13 @@ export async function openLocalAppPlugins(): Promise<void> {
     databasePath: join(options.dataRoot(), "plugin-data-versions.sqlite"),
     deployment: "local",
   });
+  try {
+    await system.start("offline");
+  } catch (error) {
+    await system.close();
+    system = null;
+    throw error;
+  }
 }
 
 export async function closeLocalAppPlugins(): Promise<void> {
@@ -97,9 +108,11 @@ export async function installLocalAppPlugin(id: string, version?: string): Promi
       registry: PUBLIC_REGISTRY,
       integrity: release.integrity,
     });
+    await requireSystem().noteStable();
+    const current = (await requireSystem().list())[plugin.id] ?? installed;
     return {
       id: plugin.id,
-      version: installed.pending?.to ?? installed.version,
+      version: current.pending?.to ?? current.version,
       restart_required: false,
       notes: [],
     };
@@ -119,6 +132,14 @@ export async function uninstallLocalAppPlugin(id: string, purgeData: boolean): P
   const entry = await localAppEntry(id);
   if (!entry) return false;
   await requireSystem().uninstall(entry.id, purgeData);
+  return true;
+}
+
+export async function rollbackLocalAppPlugin(id: string, confirmed: boolean): Promise<boolean> {
+  const entry = await localAppEntry(id);
+  if (!entry) return false;
+  await requireSystem().rollback(entry.id, confirmed);
+  await requireSystem().noteStable();
   return true;
 }
 
@@ -188,6 +209,9 @@ async function stageAppPackage(name: string, version: string, integrity: string)
     const download = await fetch(tarball, { redirect: "error", signal: AbortSignal.timeout(60_000) });
     if (!download.ok) throw new Error(`npm registry returned HTTP ${download.status} for the tarball`);
     const archive = Buffer.from(await download.arrayBuffer());
+    if (archive.byteLength > MAX_TARBALL_BYTES) {
+      throw new Error("应用插件包超过大小限制");
+    }
     if (`sha512-${createHash("sha512").update(archive).digest("base64")}` !== integrity) {
       throw new Error("Downloaded package integrity does not match the market JSON");
     }
@@ -195,7 +219,7 @@ async function stageAppPackage(name: string, version: string, integrity: string)
     const packageDir = join(staging, "package");
     await mkdir(packageDir);
     await writeFile(archivePath, archive);
-    await extractPackage(archivePath, packageDir);
+    await extractAppPackage(archivePath, packageDir);
     const manifest = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8")) as {
       name?: string;
       version?: string;
@@ -214,23 +238,39 @@ async function stageAppPackage(name: string, version: string, integrity: string)
   }
 }
 
-function extractPackage(archivePath: string, packageDir: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("tar", ["-xzf", archivePath, "-C", packageDir, "--strip-components", "1"], {
-      stdio: "ignore",
-    });
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error("无法解开应用插件包"));
-    });
+export async function extractAppPackage(archivePath: string, packageDir: string): Promise<void> {
+  let unsafe = false;
+  let entries = 0;
+  let bytes = 0;
+  await extractTar({
+    file: archivePath,
+    cwd: packageDir,
+    strip: 1,
+    preservePaths: false,
+    filter: (entryPath, entry) => {
+      entries += 1;
+      bytes += entry.size ?? 0;
+      const parts = entryPath.split("/");
+      const safePath = parts[0] === "package" && parts.every((part) => part !== "." && part !== ".." && !part.includes("\\"));
+      const safeType = "type" in entry && (entry.type === "File" || entry.type === "Directory");
+      if (!safePath || !safeType || entries > MAX_ARCHIVE_ENTRIES || bytes > MAX_EXTRACTED_BYTES) {
+        unsafe = true;
+        return false;
+      }
+      return true;
+    },
   });
+  if (unsafe) {
+    throw new Error("应用插件包包含越界路径、链接或过大的内容");
+  }
 }
 
 function installDependencies(packageDir: string): Promise<void> {
+  const command = process.platform === "win32" ? "npm.cmd" : "npm";
   return new Promise((resolve, reject) => {
-    const child = spawn("npm", ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], {
+    const child = spawn(command, ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], {
       cwd: packageDir,
+      shell: process.platform === "win32",
       stdio: "ignore",
     });
     child.on("error", reject);

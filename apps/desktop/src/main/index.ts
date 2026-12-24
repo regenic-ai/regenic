@@ -96,13 +96,14 @@ import {
   sidecarRestartDelayMs,
   SIDECAR_STABLE_MS,
 } from "./sidecar-lifecycle";
-import { probeKernelAuthority, probeKernelDatabase, probeKernelMode, probeKernelSqlite } from "./kernel-probe";
+import { probeKernelAppHost, probeKernelAuthority, probeKernelDatabase, probeKernelMode, probeKernelSqlite } from "./kernel-probe";
 import {
   closeLocalAppPlugins,
   installLocalAppPlugin,
   installLocalAppPlugins,
   listLocalAppPlugins,
   openLocalAppPlugins,
+  rollbackLocalAppPlugin,
   setLocalAppPluginEnabled,
   uninstallLocalAppPlugin,
 } from "./local-app-plugins";
@@ -516,21 +517,27 @@ async function applyDatabaseSettings(input: DatabaseSettingsInput): Promise<void
   resetHostStatCache();
 }
 
+let customSqliteKernel = false;
 let remoteSqliteKernel = false;
 
 async function startDesktopAppHosting(): Promise<void> {
   const preference = loadDesktopPreference(settingsFile());
   if (preference.mode === "custom" && preference.origin && preference.origin === apiOrigin) {
-    remoteSqliteKernel = await probeKernelSqlite(apiOrigin, 15_000);
-    if (!remoteSqliteKernel) {
+    customSqliteKernel = await probeKernelSqlite(apiOrigin, 15_000);
+    if (!customSqliteKernel) {
+      remoteSqliteKernel = false;
       await stopExtensionHost();
       await closeLocalAppPlugins();
       return;
     }
-    await openLocalAppPlugins();
+    const host = await probeKernelAppHost(apiOrigin, personalApiKey, 15_000);
+    remoteSqliteKernel = host === "none";
+    if (remoteSqliteKernel) await openLocalAppPlugins();
+    else await closeLocalAppPlugins();
     await noteKernelReady();
     return;
   }
+  customSqliteKernel = false;
   remoteSqliteKernel = false;
   await closeLocalAppPlugins();
 }
@@ -1477,7 +1484,7 @@ app.whenReady().then(async () => {
     nodeBinary,
     localKernel: () => {
       const preference = loadDesktopPreference(settingsFile());
-      if (preference.mode === "custom") return remoteSqliteKernel;
+      if (preference.mode === "custom") return customSqliteKernel;
       return preference.database?.driver !== "postgres";
     },
   });
@@ -1504,6 +1511,13 @@ app.whenReady().then(async () => {
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id) throw new Error("invalid plugin id");
     if (!await uninstallLocalAppPlugin(id, input.purgeData === true)) throw new Error("这个插件不是本机应用");
+    await syncManagedExtensions();
+  });
+  ipcMain.handle("regenic:local-app-plugin-rollback", async (_event, input: { id?: string; confirmed?: boolean }) => {
+    if (!remoteSqliteKernel) throw new Error("local app host unavailable");
+    const id = typeof input?.id === "string" ? input.id.trim() : "";
+    if (!id) throw new Error("invalid plugin id");
+    if (!await rollbackLocalAppPlugin(id, input.confirmed === true)) throw new Error("这个插件不是本机应用");
     await syncManagedExtensions();
   });
   ipcMain.handle("regenic:extensions-list", () => listExtensions());

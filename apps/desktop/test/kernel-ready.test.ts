@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import {
+  probeKernelAppHost,
   probeKernelDatabase,
   probeKernelMode,
+  probeKernelSqlite,
 } from "../src/main/kernel-probe.ts";
 import { waitForPersonalKernel } from "../src/shared/kernel-ready.ts";
 
@@ -129,6 +131,47 @@ describe("kernel ready wait", () => {
         await probeKernelDatabase(`http://127.0.0.1:${address.port}`),
         "/data/regenic.db",
       );
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
+  it("reads whether a SQLite kernel hosts app plugins", async () => {
+    let host: "kernel" | "none" = "none";
+    const server = createServer((request, response) => {
+      if (request.url === "/health") {
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ authority: "authority-sqlite", sqlite: "up" }));
+        return;
+      }
+      if (request.url === "/v1/me/extensions") {
+        if (request.headers["x-regenic-personal-key"] !== "test-key") {
+          response.statusCode = 401;
+          response.end();
+          return;
+        }
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ host, apps: [] }));
+        return;
+      }
+      response.statusCode = 404;
+      response.end();
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const origin = `http://127.0.0.1:${address.port}`;
+    try {
+      assert.equal(await probeKernelSqlite(origin), true);
+      assert.equal(await probeKernelAppHost(origin, "test-key"), "none");
+      host = "kernel";
+      assert.equal(await probeKernelAppHost(origin, "test-key"), "kernel");
+      assert.equal(await probeKernelAppHost(origin, null), null);
+      assert.equal(await probeKernelAppHost(origin, "wrong-key"), null);
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

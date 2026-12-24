@@ -2,6 +2,7 @@ import http from "node:http";
 import https from "node:https";
 import type { IncomingMessage } from "node:http";
 import { bootingProgress, type KernelBooting, type KernelProbe } from "../shared/kernel-ready.ts";
+import { PERSONAL_API_KEY_HEADER } from "./personal-api-key.ts";
 
 const DEFAULT_PROBE_TIMEOUT_MS = 1_500;
 
@@ -47,6 +48,26 @@ export async function probeKernelSqlite(
   }
 }
 
+/** `none` means the kernel does not host app plugins, so the desktop can. */
+export async function probeKernelAppHost(
+  origin: string,
+  key: string | null,
+  timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
+): Promise<"kernel" | "none" | null> {
+  if (!key) return null;
+  try {
+    const body = await getJson<{ host?: string }>(
+      origin,
+      "/v1/me/extensions",
+      timeoutMs,
+      { [PERSONAL_API_KEY_HEADER]: key },
+    );
+    return body.host === "kernel" || body.host === "none" ? body.host : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function probeKernelDatabase(
   origin: string,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
@@ -76,6 +97,7 @@ function getJson<T>(
   origin: string,
   path: string,
   timeoutMs: number,
+  headers?: Record<string, string>,
 ): Promise<T> {
   const url = new URL(path, origin);
   const transport = url.protocol === "https:" ? https : http;
@@ -88,6 +110,7 @@ function getJson<T>(
         method: "GET",
         timeout: timeoutMs,
         family: url.hostname === "127.0.0.1" ? 4 : undefined,
+        headers,
       },
       (response: IncomingMessage) => {
         const chunks: Buffer[] = [];

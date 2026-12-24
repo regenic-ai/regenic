@@ -19,7 +19,8 @@
   "dependencies": {
     "@regenic/connector-contract": "workspace:*",
     "@regenic/plugin-manager": "workspace:*",
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "tar": "^7.4.3"
   },
   "devDependencies": {
     "@types/react": "^19.1.8",

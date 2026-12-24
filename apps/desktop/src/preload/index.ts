@@ -97,6 +97,8 @@ contextBridge.exposeInMainWorld("regenic", {
     ipcRenderer.invoke("regenic:local-app-plugin-enabled", { id, enabled }),
   uninstallLocalAppPlugin: (id: string, purgeData: boolean) =>
     ipcRenderer.invoke("regenic:local-app-plugin-uninstall", { id, purgeData }),
+  rollbackLocalAppPlugin: (id: string, confirmed: boolean) =>
+    ipcRenderer.invoke("regenic:local-app-plugin-rollback", { id, confirmed }),
   listExtensions: () => ipcRenderer.invoke("regenic:extensions-list"),
   syncExtensions: () => ipcRenderer.invoke("regenic:extensions-sync"),
   onExtensionsChanged: (listener: (items: unknown) => void) => {

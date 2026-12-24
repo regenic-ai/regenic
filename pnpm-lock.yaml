@@ -277,6 +277,9 @@ importers:
       pg:
         specifier: ^8.13.1
         version: 8.22.0
+      tar:
+        specifier: ^7.4.3
+        version: 7.5.22
     devDependencies:
       '@types/pg':
         specifier: ^8.11.10

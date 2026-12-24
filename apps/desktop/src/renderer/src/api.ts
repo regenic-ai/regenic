@@ -820,7 +820,14 @@ export async function fetchPluginCatalog(refresh = false, wait = false): Promise
   };
 }
 
-export function rollbackPlugin(id: string, confirmed = false): Promise<unknown> {
+export async function rollbackPlugin(id: string, confirmed = false): Promise<unknown> {
+  if (await window.regenic?.localAppHost?.()) {
+    const state = await fetchPluginState();
+    if (state.plugins[id]?.kind === "app" || Object.values(state.plugins).some((entry) => entry.kind === "app" && (entry.aliases ?? []).includes(id))) {
+      if (!window.regenic.rollbackLocalAppPlugin) throw new Error("local app rollback unavailable");
+      return window.regenic.rollbackLocalAppPlugin(id, confirmed);
+    }
+  }
   return pluginRequest(`/v1/admin/plugins/${encodeURIComponent(id)}/rollback`, { confirmed });
 }
 
