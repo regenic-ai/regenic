@@ -514,6 +514,7 @@ describe("agent context MCP", () => {
         "resume_schedule",
         "run_schedule",
         "get_schedule_history",
+        "retarget_schedule",
       ],
     );
     const searchTool = listed.body.result.tools.find((tool) => tool.name === "search_conversations");

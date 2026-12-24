@@ -3805,7 +3805,7 @@ describe("durable executor start", () => {
     assert.match(sent, /refund order 42/);
   });
 
-  it("hands local executors run-scoped context access only when context is on", async (t) => {
+  it("hands local executors run-scoped MCP access even when packed chat context is off", async (t) => {
     const f = await fixture(t);
     const seen = [];
     f.setExecutor({
@@ -3828,8 +3828,12 @@ describe("durable executor start", () => {
     const dispatch = new PersonalWorkDispatch(
       f.runtime, f.channel, f.supervise(), { attach() {} }, { accessFor },
     );
-    await dispatch.startItem(f.item, f.recipe, "evidence");
-    assert.equal(seen[0], undefined);
+    const first = await dispatch.startItem(f.item, f.recipe, "evidence");
+    assert.equal(seen[0].current, "evidence");
+    assert.equal(seen[0].background, undefined);
+    assert.deepEqual(seen[0].task, { thread_id: f.item.thread_id });
+    assert.equal(seen[0].access.run_id, first.id);
+    assert.equal(seen[0].access.agent_key, "rgk1.sig");
     const settled = await f.ports.authority.getWorkItem(ORG, f.item.id);
     await f.ports.authority.putRecipe({ ...f.recipe, include_context: true });
     const recipe = await f.ports.authority.getRecipe(ORG, f.recipe.id);
