@@ -185,7 +185,7 @@ export function projectExecutorCapabilities(
     prompts: options?.prompts ?? declared.prompts === true,
     continue: declared.continue === true,
     mcp: declared.mcp === true,
-    client_tools: declared.client_tools === true || declared.mcp === true,
+    client_tools: declared.client_tools === true,
   };
 }
 

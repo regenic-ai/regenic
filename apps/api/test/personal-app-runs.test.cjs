@@ -23,6 +23,13 @@ describe("application runs", () => {
     assert.equal(silent.steer, false);
     assert.equal(silent.continue, false);
     assert.equal(session.mcp, false);
+    assert.equal(session.client_tools, false);
+    assert.equal(projectExecutorCapabilities({
+      capabilities: () => ({ start: true, resume: true, status: true, mcp: true }),
+    }).client_tools, false);
+    assert.equal(projectExecutorCapabilities({
+      capabilities: () => ({ start: true, resume: true, status: true, client_tools: true }),
+    }).client_tools, true);
     const finished = {
       agent_thread_id: "sess-1",
       status: "completed",

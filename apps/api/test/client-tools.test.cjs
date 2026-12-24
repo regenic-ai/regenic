@@ -71,6 +71,15 @@ describe("client tools", () => {
       const listed = await mcp(origin, token, "tools/list");
       assert.equal(listed.body.result.tools.some((tool) => tool.name === "send_message"), true);
 
+      const incomplete = await mcp(origin, token, "tools/call", {
+        name: "send_message",
+        arguments: { thread_id: "demo:room" },
+      });
+      assert.equal(incomplete.body.result.isError, true);
+      assert.match(JSON.stringify(incomplete.body), /send_message needs text/);
+      const stillRunning = await (await fetch(`${origin}/v1/me/runs/${runId}`)).json();
+      assert.equal(stillRunning.pending_calls, undefined);
+
       const waiting = await callTool(origin, token, "send_message", {
         thread_id: "demo:room",
         text: "本周报销合计 200 元",

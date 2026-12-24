@@ -75,10 +75,12 @@ export class ClientToolService {
     name: string,
     args: Record<string, unknown>,
   ): Promise<{ status: "waiting"; call_id: string }> {
-    const tools = this.toolsOf(run);
-    if (!tools.some((tool) => tool.name === name)) {
+    const tool = this.toolsOf(run).find((item) => item.name === name);
+    if (!tool) {
       throw new Error(`Unknown tool: ${name}`);
     }
+    const missing = missingRequired(tool, args);
+    if (missing) throw new Error(`${name} needs ${missing}`);
     if (run.status !== "running" && run.status !== "waiting_human") {
       throw new Error("This run is finished or unknown; context is no longer available");
     }
@@ -218,6 +220,16 @@ export class ClientToolService {
       new Date().toISOString(),
     );
   }
+}
+
+function missingRequired(tool: ClientToolDefinition, args: Record<string, unknown>): string | undefined {
+  const required = Array.isArray(tool.input_schema.required)
+    ? tool.input_schema.required.filter((item): item is string => typeof item === "string")
+    : [];
+  return required.find((key) => {
+    const value = args[key];
+    return value === undefined || value === null || value === "";
+  });
 }
 
 function parseCallAnswer(body: unknown): { callId: string; clientRequestId: string; result?: unknown; error?: string } {
