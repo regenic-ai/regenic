@@ -6,6 +6,7 @@ export type PrimaryAction =
   | "adding"
   | "setup"
   | "open"
+  | "accounts"
   | "fix"
   | "restart"
   | "restart_remote"
@@ -303,6 +304,7 @@ function compareMarketVersions(left: string, right: string): number {
 }
 
 export function primaryAction(input: {
+  kind?: string;
   added: boolean;
   enabled: boolean;
   compatible: boolean;
@@ -330,7 +332,7 @@ export function primaryAction(input: {
   }
   if (!input.enabled || input.runtimeFailed || input.needsAttention) return "fix";
   if (input.needsSetup) return "setup";
-  return "open";
+  return input.kind && input.kind !== "app" ? "accounts" : "open";
 }
 
 export type FixKind = "enable" | "reload" | "setup" | "retry" | "restart";
