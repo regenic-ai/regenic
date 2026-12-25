@@ -51,6 +51,8 @@ export class PersonalPluginService implements OnModuleDestroy {
   private watcher: FSWatcher | undefined;
   private debounce: ReturnType<typeof setTimeout> | undefined;
   private started = false;
+  private stopping = false;
+  private starting: Promise<void> | undefined;
   private managed: PluginSystem | undefined;
   private managedError: string | undefined;
 
@@ -69,8 +71,9 @@ export class PersonalPluginService implements OnModuleDestroy {
       return;
     }
     this.started = true;
+    this.stopping = false;
     this.watchPluginDir(env);
-    void this.startManaged(env);
+    this.starting = this.startManaged(env);
   }
 
   cliToken(): Promise<string | null> {
@@ -168,6 +171,9 @@ export class PersonalPluginService implements OnModuleDestroy {
       }
       const booted = bootedPluginSystem();
       if (booted.system) {
+        if (this.stopping) {
+          return;
+        }
         this.managed = booted.system;
         this.managedError = undefined;
         await this.rememberInstanceTypes();
@@ -186,12 +192,16 @@ export class PersonalPluginService implements OnModuleDestroy {
       });
       try {
         await system.start("kernel");
+        if (this.stopping) {
+          await this.stopManaged(system);
+          return;
+        }
         this.managed = system;
         this.managedError = undefined;
         await this.rememberInstanceTypes();
         await this.appHost?.sync();
       } catch (error) {
-        system.close();
+        await system.close();
         this.managedError = error instanceof Error ? error.message : String(error);
         console.warn("regenic plugins: manager did not start", this.managedError);
       }
@@ -355,7 +365,10 @@ export class PersonalPluginService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
     this.stopBackground();
+    await this.starting?.catch(() => undefined);
+    this.starting = undefined;
     const managed = this.managed;
     this.managed = undefined;
     if (managed) {
@@ -364,6 +377,14 @@ export class PersonalPluginService implements OnModuleDestroy {
       } finally {
         await managed.close();
       }
+    }
+  }
+
+  private async stopManaged(system: PluginSystem): Promise<void> {
+    try {
+      await system.requestStop("ready");
+    } finally {
+      await system.close();
     }
   }
 

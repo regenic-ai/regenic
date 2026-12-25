@@ -16,10 +16,16 @@ const { FsBlobStore } = require("@regenic/blob-store");
 const { INGEST_SCHEMA_VERSION, IngestionService, setKeychainStoreForTests } = require("@regenic/domain");
 
 const roots = [];
+const closers = [];
 const previousEnv = {};
 const PERSONAL_API_KEY = "test-personal-api-key";
 
 afterEach(async () => {
+  // Node runs afterEach hooks in registration order. Harness cleanup is
+  // registered when the file is required, before a test file can close its
+  // servers, so close tracked resources here before deleting their roots.
+  const pending = closers.splice(0);
+  const closed = await Promise.allSettled(pending.map((close) => close()));
   restoreEnv();
   setKeychainStoreForTests();
   await Promise.all(roots.splice(0).map((root) => rm(root, {
@@ -28,6 +34,10 @@ afterEach(async () => {
     maxRetries: 5,
     retryDelay: 40,
   })));
+  const failed = closed.find((result) => result.status === "rejected");
+  if (failed) {
+    throw failed.reason;
+  }
 });
 
 async function waitForSyncRun(origin, runId, timeoutMs = 8_000) {
@@ -279,6 +289,22 @@ async function startDshWebStub(options = {}) {
     server.listen(0, "127.0.0.1", resolve);
   });
   const address = server.address();
+  let closed = false;
+  const close = () => {
+    if (closed) {
+      return Promise.resolve();
+    }
+    closed = true;
+    return new Promise((resolve, reject) => {
+      for (const client of mux.clients) {
+        client.terminate();
+      }
+      mux.close();
+      server.closeAllConnections?.();
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  };
+  closers.push(close);
   return {
     origin: `http://127.0.0.1:${address.port}`,
     prompts,
@@ -289,14 +315,7 @@ async function startDshWebStub(options = {}) {
       current.push(event);
       extras.set(sessionId, current);
     },
-    close: () =>
-      new Promise((resolve, reject) => {
-        for (const client of mux.clients) {
-          client.terminate();
-        }
-        mux.close();
-        server.close((error) => (error ? reject(error) : resolve()));
-      }),
+    close,
   };
 }
 
@@ -467,6 +486,16 @@ async function startPersonalApi(database, blobRoot, extraEnv = {}) {
   const app = await createHttpApp({ logger: false });
   enablePersonalCors(app);
   await listenHttpApp(app, 0, "127.0.0.1");
+  let closed = false;
+  const close = async () => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    await app.close();
+  };
+  app.close = close;
+  closers.push(close);
   return { app, origin: await app.getUrl() };
 }
 
