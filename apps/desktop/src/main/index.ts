@@ -124,7 +124,7 @@ import {
   saveDesktopPreference,
   type KernelPreference,
 } from "./kernel-settings";
-import { connectCustomKernel } from "./kernel-connect";
+import { connectCustomKernel, kernelOriginIsLoopback } from "./kernel-connect";
 import {
   databaseEnvironment,
   postgresConnection,
@@ -537,7 +537,8 @@ async function startDesktopAppHosting(): Promise<void> {
       return;
     }
     const host = await probeKernelAppHostWithRetry();
-    if (host === "none") {
+    const adoptKernelHost = host === "kernel" && kernelOriginIsLoopback(apiOrigin);
+    if (host === "none" || (host === "kernel" && !adoptKernelHost)) {
       customSqliteKernel = true;
       remoteSqliteKernel = false;
       await openLocalAppPlugins();
@@ -545,7 +546,7 @@ async function startDesktopAppHosting(): Promise<void> {
       await noteKernelReady();
       return;
     }
-    if (host === "kernel") {
+    if (adoptKernelHost) {
       customSqliteKernel = true;
       remoteSqliteKernel = false;
       await closeLocalAppPlugins();
@@ -1051,6 +1052,10 @@ async function applyKernelPreference(
       });
       if (stoppedLocalRuntime && previousPreference.mode !== "custom") {
         try {
+          customSqliteKernel = false;
+          remoteSqliteKernel = false;
+          await stopExtensionHost();
+          await closeLocalAppPlugins();
           await startDatabaseRuntime({
             database: previousPreference.database,
             semanticEnabled: previousPreference.semanticEnabled,

@@ -345,13 +345,19 @@ describe("local app plugins", () => {
       origin: () => "http://127.0.0.1:9",
       personalKey: () => "test-key",
     });
+    const kernel = new PluginSystem({
+      pluginDir,
+      dataRoot: join(dataRoot, "extensions"),
+      databasePath: join(dataRoot, "plugin-data-versions.sqlite"),
+      deployment: "local",
+    });
+    await kernel.start("kernel");
+    await kernel.requestStop("ready");
+    await kernel.close();
+    const before = await readFile(join(pluginDir, "boot.json"), "utf8");
     await openLocalAppPlugins();
     await closeLocalAppPlugins();
-    const boot = JSON.parse(await readFile(join(pluginDir, "boot.json"), "utf8")) as {
-      stop?: { phase?: string };
-      consecutive_failures?: number;
-    };
-    assert.equal(boot.stop?.phase, "ready");
+    assert.equal(await readFile(join(pluginDir, "boot.json"), "utf8"), before);
     const next = new PluginSystem({
       pluginDir,
       dataRoot: join(dataRoot, "extensions"),

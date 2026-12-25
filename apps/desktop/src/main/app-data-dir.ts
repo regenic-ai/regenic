@@ -97,8 +97,12 @@ function pluginManagerOwns(pluginDir: string, dataRoot: string, directory: strin
   try {
     const state = JSON.parse(
       readFileSync(join(pluginDir, "state.json"), "utf8"),
-    ) as { plugins?: Record<string, { data_id?: string; aliases?: string[] }> };
+    ) as { plugins?: Record<string, { kind?: string; data_id?: string; aliases?: string[] }> };
     for (const [id, entry] of Object.entries(state.plugins ?? {})) {
+      // App runtime data lives under `{pluginDataRoot}/extensions/{extensionId}`.
+      // Alias and data_id directories such as `bioby.insights` are leftover app data,
+      // not connector plugin-manager directories.
+      if (entry.kind === "app") continue;
       const dataId = entry.data_id ?? id;
       if (join(pluginDataRoot, encodePluginId(dataId)) === directory) return true;
       if (join(pluginDataRoot, encodePluginId(id)) === directory) return true;

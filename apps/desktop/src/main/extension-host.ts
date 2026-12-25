@@ -10,6 +10,7 @@ import { extensionPageNav, type ExtensionPageNav } from "../shared/extension-nav
 import type { ExtensionPage, ExtensionPageTheme } from "./extension-page.ts";
 import { rememberOutgoing } from "./extension-outbox.ts";
 import { extensionLoopbackUrl, extensionProtocolSupported } from "./extension-protocol.ts";
+import { kernelOriginIsLoopback } from "./kernel-connect.ts";
 
 export interface ExtensionPageView {
   id: string;
@@ -255,6 +256,7 @@ async function readKernelApps(): Promise<{ host?: string; settled?: boolean; app
 }
 
 async function adoptKernelApps(): Promise<boolean> {
+  if (!deps || !kernelOriginIsLoopback(deps.getOrigin())) return false;
   let body = await readKernelApps();
   if (body?.host !== "kernel") return false;
   kernelHostsApps = true;

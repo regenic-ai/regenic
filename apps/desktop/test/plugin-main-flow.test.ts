@@ -493,4 +493,49 @@ describe("plugin main flows", () => {
     }
   });
 
+  it("does not adopt kernel-hosted app ports from a non-loopback kernel origin", async () => {
+    const server = createServer((request, response) => {
+      if (request.method === "GET" && request.url === "/v1/me/extensions") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({
+          host: "kernel",
+          apps: [{
+            id: "bioby.insights",
+            name: "观测统计",
+            status: "ready",
+            protocol: "1",
+            port: 54321,
+            page_secret: "secret",
+            directory: "/tmp/insights",
+            managed: true,
+            subscribe: ["recipe"],
+          }],
+        }));
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    try {
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => "https://kernel.example.com",
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => "/tmp",
+        getPluginDir: () => "/tmp",
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      assert.equal(listExtensions().some((item) => item.id === "bioby.insights"), false);
+    } finally {
+      await stopExtensionHost();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+    }
+  });
+
 });

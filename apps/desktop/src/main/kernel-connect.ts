@@ -50,23 +50,19 @@ type ProbeResult =
   | { kind: "unauthorized" }
   | { kind: "unreachable" };
 
+/** Kernel-hosted app pages bind to the kernel machine's loopback address. */
+export function kernelOriginIsLoopback(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 /** Loopback Apply stays on the short budget. A remote kernel gets one longer budget. */
 export function customKernelProbeBudget(origin: string): number {
-  let host = "";
-  try {
-    host = new URL(origin).hostname.toLowerCase();
-  } catch {
-    return REMOTE_APPLY_TIMEOUT_MS;
-  }
-  if (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "[::1]"
-  ) {
-    return LOOPBACK_APPLY_TIMEOUT_MS;
-  }
-  return REMOTE_APPLY_TIMEOUT_MS;
+  return kernelOriginIsLoopback(origin) ? LOOPBACK_APPLY_TIMEOUT_MS : REMOTE_APPLY_TIMEOUT_MS;
 }
 
 export async function connectCustomKernel(

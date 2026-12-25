@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import {
   connectCustomKernel,
   customKernelProbeBudget,
+  kernelOriginIsLoopback,
 } from "../src/main/kernel-connect.ts";
 import { PERSONAL_API_KEY_HEADER } from "../src/main/personal-api-key.ts";
 
@@ -18,6 +19,13 @@ describe("custom kernel apply budget", () => {
     assert.equal(customKernelProbeBudget("http://localhost:4370"), 4_000);
     assert.equal(customKernelProbeBudget("http://[::1]:4370"), 4_000);
     assert.equal(customKernelProbeBudget("https://kernel.example.com"), 15_000);
+  });
+
+  it("treats only loopback kernel origins as able to serve kernel-hosted app pages", () => {
+    assert.equal(kernelOriginIsLoopback("http://127.0.0.1:4370"), true);
+    assert.equal(kernelOriginIsLoopback("http://localhost:4370"), true);
+    assert.equal(kernelOriginIsLoopback("http://[::1]:4370"), true);
+    assert.equal(kernelOriginIsLoopback("https://kernel.example.com"), false);
   });
 });
 

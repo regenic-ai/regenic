@@ -55,6 +55,51 @@ describe("hosted app data dirs", () => {
     assert.equal(existsSync(legacy), false);
   });
 
+  it("still migrates leftover app data after the plugin records the extension alias", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-app-data-alias-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    const legacy = legacyDesktopAppDataDir(dataRoot, "bioby.insights");
+    await mkdir(pluginDir);
+    await mkdir(legacy, { recursive: true });
+    await writeFile(join(legacy, "boards.json"), "{\"kept\":true}");
+    await writeFile(join(pluginDir, "state.json"), JSON.stringify({
+      plugins: {
+        "@regenicapi/regenic-insights": {
+          kind: "app",
+          aliases: ["bioby.insights"],
+          data_id: "bioby.insights",
+        },
+      },
+    }));
+    const dataDir = adoptLegacyDesktopAppData(pluginDir, dataRoot, "bioby.insights");
+    assert.equal(dataDir, hostedAppDataDir(pluginDir, dataRoot, "bioby.insights"));
+    assert.equal(await readFile(join(dataDir, "boards.json"), "utf8"), "{\"kept\":true}");
+    assert.equal(existsSync(legacy), false);
+  });
+
+  it("does not migrate a connector data directory that shares the leftover name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-app-data-connector-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    const legacy = legacyDesktopAppDataDir(dataRoot, "bioby.insights");
+    await mkdir(pluginDir);
+    await mkdir(legacy, { recursive: true });
+    await writeFile(join(legacy, "cursor.json"), "{\"kept\":true}");
+    await writeFile(join(pluginDir, "state.json"), JSON.stringify({
+      plugins: {
+        "@acme/demo": {
+          kind: "connector",
+          data_id: "bioby.insights",
+        },
+      },
+    }));
+    const dataDir = adoptLegacyDesktopAppData(pluginDir, dataRoot, "bioby.insights");
+    assert.equal(dataDir, hostedAppDataDir(pluginDir, dataRoot, "bioby.insights"));
+    assert.equal(existsSync(join(dataDir, "cursor.json")), false);
+    assert.equal(await readFile(join(legacy, "cursor.json"), "utf8"), "{\"kept\":true}");
+  });
+
   it("purges both the kernel path and leftover desktop data", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-app-data-purge-"));
     const pluginDir = join(root, "plugins");
@@ -66,6 +111,30 @@ describe("hosted app data dirs", () => {
     await mkdir(legacy, { recursive: true });
     await writeFile(join(canonical, "insights.sqlite"), "db");
     await writeFile(join(legacy, "boards.json"), "{}");
+    purgeHostedAppData(pluginDir, dataRoot, ["bioby.insights"]);
+    assert.equal(existsSync(canonical), false);
+    assert.equal(existsSync(legacy), false);
+  });
+
+  it("purges leftover app data even when the installed app lists the extension alias", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-app-data-purge-alias-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    const canonical = hostedAppDataDir(pluginDir, dataRoot, "bioby.insights");
+    const legacy = legacyDesktopAppDataDir(dataRoot, "bioby.insights");
+    await mkdir(pluginDir);
+    await mkdir(canonical, { recursive: true });
+    await mkdir(legacy, { recursive: true });
+    await writeFile(join(canonical, "insights.sqlite"), "db");
+    await writeFile(join(legacy, "boards.json"), "{}");
+    await writeFile(join(pluginDir, "state.json"), JSON.stringify({
+      plugins: {
+        "@regenicapi/regenic-insights": {
+          kind: "app",
+          aliases: ["bioby.insights"],
+        },
+      },
+    }));
     purgeHostedAppData(pluginDir, dataRoot, ["bioby.insights"]);
     assert.equal(existsSync(canonical), false);
     assert.equal(existsSync(legacy), false);

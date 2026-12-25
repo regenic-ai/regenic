@@ -141,9 +141,9 @@ export class PluginSystem {
     await this.dropUninstalledDirectoryLinks();
     await this.migrateLegacyLayout();
     this.runLock = await acquireLock(lockKey(this.pluginDir, "kernel"), role);
-    this.boot = await this.readBoot();
+    this.boot = this.ownsKernelBoot() ? await this.readBoot() : EMPTY_BOOT();
     await this.recoverJournals();
-    if (this.countsAsFailure(this.boot)) {
+    if (this.ownsKernelBoot() && this.countsAsFailure(this.boot)) {
       this.boot.consecutive_failures += 1;
       await this.applyFailurePolicy(this.boot);
     }
@@ -152,7 +152,9 @@ export class PluginSystem {
       this.claimConnectorTypes(state);
       await this.writeState(state);
     }
-    const pending = Object.entries(state.plugins).filter(([, entry]) => entry.pending);
+    const pending = Object.entries(state.plugins).filter(([, entry]) => (
+      entry.pending && this.managesKind(entry.kind)
+    ));
     this.boot.stop = null;
     this.boot.stuck = null;
     this.boot.loading = null;
@@ -213,8 +215,10 @@ export class PluginSystem {
       await this.restoreOpenSnapshots();
     }
     await this.writeBoot(this.boot);
-    await rm(join(this.pluginDir, ".cli-token"), { force: true });
-    await rm(join(this.pluginDir, ".kernel.lock"), { force: true });
+    if (this.ownsKernelBoot()) {
+      await rm(join(this.pluginDir, ".cli-token"), { force: true });
+      await rm(join(this.pluginDir, ".kernel.lock"), { force: true });
+    }
     await this.runLock?.release();
     this.runLock = null;
   }
@@ -263,8 +267,10 @@ export class PluginSystem {
       await this.removeJournal(id);
     }
     await this.writeState(state);
-    this.boot = EMPTY_BOOT();
-    await this.writeBoot(this.boot);
+    if (this.ownsKernelBoot()) {
+      this.boot = EMPTY_BOOT();
+      await this.writeBoot(this.boot);
+    }
   }
 
   async installFromDirectory(
@@ -1095,7 +1101,7 @@ export class PluginSystem {
       await this.safeMode();
       return;
     }
-    if (attributed) {
+    if (attributed && this.managesKind((await this.readState()).plugins[attributed]?.kind)) {
       await this.handleOne(attributed);
       return;
     }
@@ -1138,7 +1144,7 @@ export class PluginSystem {
   private async handleOne(id: string): Promise<void> {
     const state = await this.readState();
     const entry = state.plugins[id];
-    if (!entry) {
+    if (!entry || !this.managesKind(entry.kind)) {
       return;
     }
     const journal = await this.readJournal(id);
@@ -1159,7 +1165,7 @@ export class PluginSystem {
     ]);
     for (const id of ids) {
       const entry = state.plugins[id];
-      if (!entry) {
+      if (!entry || !this.managesKind(entry.kind)) {
         continue;
       }
       const recent = prev.recent.find((item) => item.id === id);
@@ -1214,7 +1220,7 @@ export class PluginSystem {
   private async safeMode(): Promise<void> {
     const state = await this.readState();
     for (const entry of Object.values(state.plugins)) {
-      if (entry.source.type === "builtin") {
+      if (!this.managesKind(entry.kind) || entry.source.type === "builtin") {
         continue;
       }
       entry.enabled = false;
@@ -1226,6 +1232,7 @@ export class PluginSystem {
   private async disableLinkedAndEnv(): Promise<void> {
     const state = await this.readState();
     for (const entry of Object.values(state.plugins)) {
+      if (!this.managesKind(entry.kind)) continue;
       if (entry.source.mode === "link" || entry.source.type === "env") {
         entry.enabled = false;
         entry.status = "已停用（连续启动失败）";
@@ -1674,6 +1681,11 @@ export class PluginSystem {
     return !this.managedKinds || (typeof kind === "string" && this.managedKinds.has(kind));
   }
 
+  /** Kernel boot protection belongs to the process that loads every plugin kind. */
+  private ownsKernelBoot(): boolean {
+    return !this.managedKinds;
+  }
+
   private pluginCodeDir(id: string): string {
     return join(this.pluginDir, encodePluginId(id));
   }
@@ -1707,6 +1719,7 @@ export class PluginSystem {
 
   private async writeBoot(boot: BootFile): Promise<void> {
     this.boot = boot;
+    if (!this.ownsKernelBoot()) return;
     await writeJson(join(this.pluginDir, "boot.json"), boot);
   }
 
