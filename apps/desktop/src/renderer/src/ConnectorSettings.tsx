@@ -261,9 +261,9 @@ function SetupStepList({
   const [copied, setCopied] = useState<string | null>(null);
   const visible = visibleSetupSteps(steps, values, prerequisites);
   const needsHelp = visible.some((step) => step.when_phase === "missing" || step.when_phase === "signed_out")
-    || prerequisites.some((item) => item.required && !item.ready);
+    || prerequisites.some((item) => (item.required && !item.ready) || item.phase === "wrong_target" || item.phase === "outdated");
   const [stepsOpen, setStepsOpen] = useState(needsHelp);
-  if (visible.length === 0 && !extra) {
+  if (visible.length === 0 && !extra && !prerequisites.some((item) => item.phase === "wrong_target")) {
     return null;
   }
   const script = setupTerminalScript(visible, t("connector.terminalDone"));
@@ -350,7 +350,12 @@ export function PrerequisiteList({ items }: { items: ConnectorCatalogItem["prere
   }
   return (
     <ul className="prereq-list">
-      {items.map((item) => {
+      {items.map((item, index) => {
+        const wrongTarget = item.phase === "wrong_target";
+        // The service and its credential can share one port warning.
+        if (wrongTarget && items.slice(0, index).some((other) =>
+          other.phase === "wrong_target" && other.hint === item.hint,
+        )) return null;
         const version = helperVersionFact(item);
         const versionText = version
           ? version.found
@@ -359,12 +364,12 @@ export function PrerequisiteList({ items }: { items: ConnectorCatalogItem["prere
           : "";
         return (
           <li key={`${item.kind}:${item.key}`}>
-            <span className={`chip ${item.ready ? "running" : (item.required || item.phase === "outdated") ? "stopped" : ""}`.trim()}>
+            <span className={`chip ${item.ready ? "running" : (item.required || wrongTarget || item.phase === "outdated") ? "stopped" : ""}`.trim()}>
               {item.phase === "outdated"
                 ? t("connector.outdated")
                 : item.ready
                   ? t("connector.ready")
-                  : item.required
+                  : item.required || wrongTarget
                     ? t("connector.needed")
                     : t("connector.optional")}
             </span>

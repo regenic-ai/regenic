@@ -1,6 +1,8 @@
 import {
   READINESS_GAP_PARK_MS,
   READINESS_GAP_RECHECK_MS,
+  matchesCatalogFieldWhen,
+  type DriverCatalogPrerequisite,
   type ConnectorCatalogServiceState,
   type ConnectorInstallation,
   type ConnectorRuntimeStore,
@@ -9,8 +11,15 @@ import type { ConnectorDueWorkState as ConnectorState } from "./personal-connect
 
 export function catalogHasOutdatedHelper(
   services: Record<string, ConnectorCatalogServiceState> | undefined,
+  prerequisites: readonly DriverCatalogPrerequisite[] = [],
+  config: Record<string, unknown> = {},
 ): boolean {
-  return Object.values(services ?? {}).some((service) => service.phase === "outdated");
+  return Object.entries(services ?? {}).some(([key, service]) => {
+    if (service.phase !== "outdated") return false;
+    const when = prerequisites.find((item) => item.key === key)?.visible_when;
+    // Only exclude a helper when the saved configuration explicitly selects another transport.
+    return !when || config[when.field] == null || matchesCatalogFieldWhen(when, config);
+  });
 }
 
 export function readinessParkUntil(now: string): string {
@@ -67,7 +76,7 @@ export async function refreshReadinessPauses(
       state.readinessPaused.delete(installationId);
       continue;
     }
-    const ready = await helperReadyAfterUpgrade(state, installation, installations);
+    const ready = await helperReadyAfterUpgrade(state, installation);
     state.readinessPaused.set(installationId, { probedAt: now });
     if (ready) {
       await resumeInstallationReadiness(
@@ -83,7 +92,6 @@ export async function refreshReadinessPauses(
 async function helperReadyAfterUpgrade(
   state: ConnectorState,
   installation: ConnectorInstallation,
-  installations: readonly ConnectorInstallation[],
 ): Promise<boolean> {
   const driver = state.drivers.get(installation.connector_type);
   if (!driver?.probeCatalog) {
@@ -92,11 +100,10 @@ async function helperReadyAfterUpgrade(
   try {
     const probe = await driver.probeCatalog({
       env: process.env,
-      installations: installations.filter(
-        (item) => item.connector_type === installation.connector_type,
-      ),
+      installations: [installation],
     });
-    return !catalogHasOutdatedHelper(probe.services);
+    const catalog = driver.installCatalog?.({ env: process.env });
+    return !catalogHasOutdatedHelper(probe.services, catalog?.prerequisites, installation.config);
   } catch {
     return false;
   }

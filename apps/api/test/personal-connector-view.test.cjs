@@ -186,6 +186,32 @@ describe("connector catalog hints", () => {
     assert.equal(dsh.prerequisites[0].required, false);
   });
 
+  it("keeps the bundled DSH listener diagnosis and version facts on the catalog card", async () => {
+    const { probeDshCatalog, resetDshProbeCache } = require("@regenicapi/dsh-connector");
+    resetDshProbeCache();
+    try {
+      const probe = await probeDshCatalog({
+        env: {},
+        installations: [{ status: "enabled", config: { transport: "web", base_url: "http://127.0.0.1:4080" } }],
+        inspectListener: async () => "foreign",
+        probeCommand: async () => true,
+        probeVersion: async () => "0.0.1",
+        fetch: async () => { throw new Error("unexpected connection"); },
+      });
+      const dsh = catalogOf({ services: probe.services, locale: "zh" })
+        .find((item) => item.connector_type === "dsh-session");
+      const [web, cli, token] = dsh.prerequisites;
+      assert.equal(web.phase, "wrong_target");
+      assert.match(web.hint, /4080/);
+      assert.equal(token.phase, "wrong_target");
+      assert.equal(cli.phase, "outdated");
+      assert.equal(cli.found_version, "0.0.1");
+      assert.ok(cli.required_version);
+    } finally {
+      resetDshProbeCache();
+    }
+  });
+
   it("does not block a DSH web install when dsh web is down", () => {
     const dsh = catalogOf({
       env: {},

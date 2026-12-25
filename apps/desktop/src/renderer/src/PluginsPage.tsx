@@ -1831,7 +1831,7 @@ function ConnectionPanel({
                     {!editing && enabled ? (
                       <PrerequisiteList items={visiblePrerequisites(kind,
                         initialConnectorValues(kind.fields, installation.settings),
-                      ).filter((item) => item.phase === "outdated")} />
+                      ).filter((item) => item.phase === "outdated" || item.phase === "wrong_target")} />
                     ) : null}
                     {pairing[installation.id] ? (
                       <div className="plugins-config-pairing">
