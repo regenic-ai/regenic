@@ -100,10 +100,15 @@ export function noteKernelLost(): void {
 
 export async function stopExtensionHost(): Promise<void> {
   kernelUp = false;
-  kernelHostsApps = false;
-  await Promise.all([...extensions.values()].map((extension) => retire(extension, false)));
-  extensions.clear();
-  publish();
+  try {
+    // Keep kernelHostsApps until retire finishes. Clearing it first would
+    // DELETE registrations the kernel App Host still owns.
+    await Promise.all([...extensions.values()].map((extension) => retire(extension, false)));
+  } finally {
+    kernelHostsApps = false;
+    extensions.clear();
+    publish();
+  }
 }
 
 export function listExtensions(): ExtensionStatus[] {
@@ -544,6 +549,7 @@ async function retire(extension: RunningExtension, deleteData: boolean): Promise
     await fetch(`${deps!.getOrigin()}/v1/me/extensions/${encodeURIComponent(extension.manifest.id)}`, {
       method: "DELETE",
       headers: { "x-regenic-personal-key": key },
+      signal: AbortSignal.timeout(KERNEL_APPS_TIMEOUT_MS),
     }).catch(() => undefined);
   }
   if (!kernelHostsApps) {
