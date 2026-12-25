@@ -63,11 +63,17 @@ export function parseRunText(summary: string | undefined): RunText {
   return { ...(marker ? { marker } : {}), conclusion: message || note, note: message ? note : "" };
 }
 
-/** What a run card shows. A failure reason is plain text, never reply protocol. */
+/**
+ * What a run card shows. Protocol words never survive, including on a failure
+ * whose stored text was an older reply.
+ */
 export function runText(run: Pick<RecipeLastRun, "summary" | "failure_reason">): RunText {
-  const failure = stripConversationIds(run.failure_reason ?? "").trim();
-  if (failure) return { conclusion: failure, note: "" };
-  return parseRunText(run.summary);
+  const failure = run.failure_reason?.trim();
+  if (!failure) return parseRunText(run.summary);
+  const parsed = parseRunText(failure);
+  // A reason that is only a protocol word still has to stay readable.
+  if (!parsed.conclusion) return { conclusion: stripConversationIds(failure).trim(), note: "" };
+  return { conclusion: parsed.conclusion, note: parsed.note };
 }
 
 /** One line of plain text: no Markdown, no ids, no line breaks. */
@@ -89,9 +95,11 @@ export function runAction(
   run: Pick<RecipeLastRun, "status" | "summary" | "failure_reason" | "delivery">,
 ): RunAction | null {
   const parsed = runText(run);
-  if (run.status === "waiting_human" || parsed.marker === "HOLD") return "decide";
+  // A failure is not a reply, even when its text begins with a protocol word.
+  const failed = Boolean(run.failure_reason?.trim()) || run.status === "failed";
+  if (!failed && (run.status === "waiting_human" || parsed.marker === "HOLD")) return "decide";
   if (!parsed.conclusion) return null;
-  if (parsed.marker === "QUIET" || parsed.marker === "NO_REPLY") return "quiet";
+  if (!failed && (parsed.marker === "QUIET" || parsed.marker === "NO_REPLY")) return "quiet";
   const delivery = run.delivery;
   if (!delivery) {
     return run.status === "completed" ? "record_only" : null;

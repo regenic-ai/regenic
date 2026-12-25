@@ -754,6 +754,19 @@ describe("thread activity", () => {
       ),
       "请今天补交。",
     );
+    assert.equal(
+      listPreview(
+        thread(chat.messages, {
+          work: {
+            id: "work-1",
+            status: "failed",
+            failure_reason: "REPLY 请今天补交。\n\nNOTE\n内部口径",
+          },
+        }),
+        "Ada",
+      ),
+      "请今天补交。",
+    );
     assert.match(workNextStepCopy({ record_class: "task" }) ?? "", /Create an automation/);
     assert.match(
       workNextStepCopy({ work: { status: "running" } }) ?? "",

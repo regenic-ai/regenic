@@ -45,12 +45,18 @@ describe("run text", () => {
     assert.equal(parsed.note, "");
   });
 
-  it("shows a failure reason as plain text, never as reply protocol", () => {
-    assert.deepEqual(runText(run({ status: "failed", failure_reason: "QUIET 凭据已过期" })), {
-      conclusion: "QUIET 凭据已过期",
-      note: "",
+  it("keeps protocol words off a failure reason", () => {
+    assert.deepEqual(runText(run({
+      status: "failed",
+      failure_reason: "REPLY 必琪，工资表已经交了。\nNOTE\n本次会话中，最近一条消息是 21:20",
+    })), {
+      conclusion: "必琪，工资表已经交了。",
+      note: "本次会话中，最近一条消息是 21:20",
     });
+    assert.equal(runText(run({ status: "failed", failure_reason: "QUIET" })).conclusion, "QUIET");
+    assert.equal(runText(run({ status: "failed", failure_reason: "凭据已过期" })).conclusion, "凭据已过期");
     assert.equal(runText(run({ status: "failed", summary: "旧版接口的错误" })).conclusion, "旧版接口的错误");
+    assert.equal(runAction(run({ status: "failed", failure_reason: "QUIET 凭据已过期" })), null);
     assert.equal(runText(run({ summary: "REPLY 好的" })).conclusion, "好的");
   });
 

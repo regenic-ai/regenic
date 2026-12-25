@@ -474,7 +474,9 @@ export const ThreadPane = memo(function ThreadPane({
     );
   };
   const resultSummary = workOperatorText(thread.work?.result_summary);
-  const failureReason = thread.work?.failure_reason?.trim() ?? "";
+  const failureReason = workOperatorText(thread.work?.failure_reason)
+    || thread.work?.failure_reason?.trim()
+    || "";
   const awaitingPrompt = prompts.length > 0;
   const conversationClosed = !awaitingPrompt && !thread.can_send;
   const needsDeliveryRetry = deliveryNeedsYou(thread.work?.delivery);
@@ -484,7 +486,7 @@ export const ThreadPane = memo(function ThreadPane({
   const workHint =
     awaitingPrompt && !needsDeliveryRetry && !startNeedsConfirmation
       ? null
-      : startNeedsConfirmation || needsDeliveryRetry || !resultSummary
+      : startNeedsConfirmation || needsDeliveryRetry || !(resultSummary || failureReason)
         ? workNextStepCopy(thread)
         : null;
   const heading = threadTitle(thread);
