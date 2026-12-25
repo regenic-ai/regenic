@@ -102,6 +102,7 @@ import {
   installLocalAppPlugin,
   installLocalAppPlugins,
   listLocalAppPlugins,
+  localAppPluginsOpen,
   openLocalAppPlugins,
   purgeUninstalledAppData,
   rollbackLocalAppPlugin,
@@ -520,6 +521,7 @@ async function applyDatabaseSettings(input: DatabaseSettingsInput): Promise<void
 
 let customSqliteKernel = false;
 let remoteSqliteKernel = false;
+let desktopHostsApps = false;
 
 async function startDesktopAppHosting(): Promise<void> {
   const preference = loadDesktopPreference(settingsFile());
@@ -527,11 +529,15 @@ async function startDesktopAppHosting(): Promise<void> {
     const sqlite = await probeKernelSqliteWithRetry();
     if (!sqlite) {
       if (customSqliteKernel) {
+        if (desktopHostsApps && !remoteSqliteKernel) {
+          remoteSqliteKernel = await openLocalAppPlugins();
+        }
         await noteKernelReady();
         return;
       }
       customSqliteKernel = false;
       remoteSqliteKernel = false;
+      desktopHostsApps = false;
       await stopExtensionHost();
       await closeLocalAppPlugins();
       return;
@@ -539,15 +545,15 @@ async function startDesktopAppHosting(): Promise<void> {
     const host = await probeKernelAppHostWithRetry();
     if (host === "none") {
       customSqliteKernel = true;
-      remoteSqliteKernel = false;
-      await openLocalAppPlugins();
-      remoteSqliteKernel = true;
+      desktopHostsApps = true;
+      remoteSqliteKernel = await openLocalAppPlugins();
       await noteKernelReady();
       return;
     }
     if (host === "kernel" && kernelOriginIsLoopback(apiOrigin)) {
       customSqliteKernel = true;
       remoteSqliteKernel = false;
+      desktopHostsApps = false;
       await closeLocalAppPlugins();
       await noteKernelReady();
       return;
@@ -558,23 +564,36 @@ async function startDesktopAppHosting(): Promise<void> {
       // the kernel host for the same extension registration.
       customSqliteKernel = false;
       remoteSqliteKernel = false;
+      desktopHostsApps = false;
       await stopExtensionHost();
       await closeLocalAppPlugins();
       return;
     }
     if (customSqliteKernel) {
+      if (desktopHostsApps && !remoteSqliteKernel) {
+        remoteSqliteKernel = await openLocalAppPlugins();
+      }
       await noteKernelReady();
       return;
     }
     customSqliteKernel = false;
     remoteSqliteKernel = false;
+    desktopHostsApps = false;
     await stopExtensionHost();
     await closeLocalAppPlugins();
     return;
   }
   customSqliteKernel = false;
   remoteSqliteKernel = false;
+  desktopHostsApps = false;
   await closeLocalAppPlugins();
+}
+
+async function ensureDesktopAppPluginHost(): Promise<boolean> {
+  if (remoteSqliteKernel && localAppPluginsOpen()) return true;
+  if (!desktopHostsApps) return false;
+  remoteSqliteKernel = await openLocalAppPlugins();
+  return remoteSqliteKernel;
 }
 
 async function probeKernelSqliteWithRetry(): Promise<boolean> {
@@ -1015,6 +1034,7 @@ async function connectSavedKernel(): Promise<void> {
       );
       customSqliteKernel = false;
       remoteSqliteKernel = false;
+      desktopHostsApps = false;
       await stopExtensionHost();
       await closeLocalAppPlugins();
     }
@@ -1035,6 +1055,7 @@ async function applyKernelPreference(
     let stoppedLocalRuntime = false;
     customSqliteKernel = false;
     remoteSqliteKernel = false;
+    desktopHostsApps = false;
     await stopExtensionHost();
     await closeLocalAppPlugins();
     try {
@@ -1063,6 +1084,7 @@ async function applyKernelPreference(
         try {
           customSqliteKernel = false;
           remoteSqliteKernel = false;
+          desktopHostsApps = false;
           await stopExtensionHost();
           await closeLocalAppPlugins();
           await startDatabaseRuntime({
@@ -1086,6 +1108,7 @@ async function applyKernelPreference(
   }
   customSqliteKernel = false;
   remoteSqliteKernel = false;
+  desktopHostsApps = false;
   await stopExtensionHost();
   await closeLocalAppPlugins();
   saveKernelPreference(settingsFile(), { mode: "local" });
@@ -1585,10 +1608,13 @@ app.whenReady().then(async () => {
       return preference.database?.driver !== "postgres";
     },
   });
-  ipcMain.handle("regenic:local-app-host", () => remoteSqliteKernel);
-  ipcMain.handle("regenic:local-app-plugins-state", () => listLocalAppPlugins());
+  ipcMain.handle("regenic:local-app-host", () => ensureDesktopAppPluginHost());
+  ipcMain.handle("regenic:local-app-plugins-state", async () => {
+    await ensureDesktopAppPluginHost();
+    return listLocalAppPlugins();
+  });
   ipcMain.handle("regenic:local-app-plugin-install", async (_event, input: { id?: string; version?: string }) => {
-    if (!remoteSqliteKernel) throw new Error("local app host unavailable");
+    if (!await ensureDesktopAppPluginHost()) throw new Error("local app host unavailable");
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id) throw new Error("invalid plugin id");
     const result = await installLocalAppPlugin(id, typeof input.version === "string" ? input.version : undefined);
@@ -1597,14 +1623,14 @@ app.whenReady().then(async () => {
     return result;
   });
   ipcMain.handle("regenic:local-app-plugin-enabled", async (_event, input: { id?: string; enabled?: boolean }) => {
-    if (!remoteSqliteKernel) throw new Error("local app host unavailable");
+    if (!await ensureDesktopAppPluginHost()) throw new Error("local app host unavailable");
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id || typeof input.enabled !== "boolean") throw new Error("invalid plugin toggle");
     if (!await setLocalAppPluginEnabled(id, input.enabled)) throw new Error("这个插件不是本机应用");
     await syncManagedExtensions();
   });
   ipcMain.handle("regenic:local-app-plugin-uninstall", async (_event, input: { id?: string; purgeData?: boolean }) => {
-    if (!remoteSqliteKernel) throw new Error("local app host unavailable");
+    if (!await ensureDesktopAppPluginHost()) throw new Error("local app host unavailable");
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id) throw new Error("invalid plugin id");
     const purgeData = input.purgeData === true;
@@ -1614,7 +1640,7 @@ app.whenReady().then(async () => {
     if (purgeData) purgeUninstalledAppData(extensionIds);
   });
   ipcMain.handle("regenic:local-app-plugin-rollback", async (_event, input: { id?: string; confirmed?: boolean }) => {
-    if (!remoteSqliteKernel) throw new Error("local app host unavailable");
+    if (!await ensureDesktopAppPluginHost()) throw new Error("local app host unavailable");
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id) throw new Error("invalid plugin id");
     if (!await rollbackLocalAppPlugin(id, input.confirmed === true)) throw new Error("这个插件不是本机应用");

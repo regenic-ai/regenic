@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PluginSystem, installedPackageDirectory, resolvePluginDataRoot, type PluginEntry } from "@regenic/plugin-manager";
+import { LockHeldError, PluginSystem, installedPackageDirectory, resolvePluginDataRoot, type PluginEntry } from "@regenic/plugin-manager";
 import { purgeHostedAppData } from "./app-data-dir.ts";
 import { x as extractTar } from "tar";
 
@@ -51,9 +51,14 @@ export function installLocalAppPlugins(next: LocalAppPluginOptions): void {
   options = next;
 }
 
-export async function openLocalAppPlugins(): Promise<void> {
+export async function openLocalAppPlugins(): Promise<boolean> {
   hostWanted = true;
   await enqueueHost(openLocked);
+  return system != null;
+}
+
+export function localAppPluginsOpen(): boolean {
+  return system != null;
 }
 
 export async function closeLocalAppPlugins(): Promise<void> {
@@ -192,6 +197,10 @@ async function openLocked(): Promise<void> {
     await next.start("offline");
   } catch (error) {
     await stopPluginSystem(next);
+    if (error instanceof LockHeldError) {
+      process.stderr.write(`[plugins] local app host skipped: ${error.message}\n`);
+      return;
+    }
     throw error;
   }
   if (!hostWanted) {

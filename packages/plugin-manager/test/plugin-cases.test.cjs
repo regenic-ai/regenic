@@ -519,6 +519,7 @@ describe("plugin cases", () => {
     const { root, pluginDir, dataRoot, system } = await open();
     await system.installFromDirectory(await tree(root, "@acme/demo", "1.0.0"), "copy");
     await system.start();
+    const before = await readFile(join(pluginDir, "state.json"), "utf8");
     const second = new PluginSystem({
       pluginDir,
       dataRoot,
@@ -526,6 +527,7 @@ describe("plugin cases", () => {
     });
     await assert.rejects(second.start(), (error) => error instanceof LockHeldError);
     assert.equal((await system.list())["@acme/demo"].version, "1.0.0");
+    assert.equal(await readFile(join(pluginDir, "state.json"), "utf8"), before);
     second.close();
     system.close();
   });

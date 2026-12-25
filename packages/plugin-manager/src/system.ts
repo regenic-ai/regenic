@@ -137,10 +137,10 @@ export class PluginSystem {
 
   async start(role: "kernel" | "offline" = "kernel"): Promise<void> {
     await mkdir(this.pluginDir, { recursive: true });
+    this.runLock = await acquireLock(lockKey(this.pluginDir, "kernel"), role);
     await this.finishPendingUninstalls(await this.readState());
     await this.dropUninstalledDirectoryLinks();
     await this.migrateLegacyLayout();
-    this.runLock = await acquireLock(lockKey(this.pluginDir, "kernel"), role);
     this.boot = this.ownsKernelBoot() ? await this.readBoot() : EMPTY_BOOT();
     await this.recoverJournals();
     if (this.ownsKernelBoot() && this.countsAsFailure(this.boot)) {

@@ -126,6 +126,43 @@ describe("local app plugins", () => {
     }
   });
 
+  it("keeps going when another kernel already holds the plugin lock", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-local-app-lock-held-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const kernel = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "kernel.sqlite"),
+      deployment: "local",
+    });
+    await kernel.start("kernel");
+    const before = existsSync(join(pluginDir, "state.json"))
+      ? await readFile(join(pluginDir, "state.json"), "utf8")
+      : null;
+    installLocalAppPlugins({
+      pluginDir: () => pluginDir,
+      dataRoot: () => dataRoot,
+      origin: () => "http://127.0.0.1:9",
+      personalKey: () => "test-key",
+    });
+    let kernelOpen = true;
+    try {
+      assert.equal(await openLocalAppPlugins(), false);
+      if (before != null) {
+        assert.equal(await readFile(join(pluginDir, "state.json"), "utf8"), before);
+      }
+      await kernel.close();
+      kernelOpen = false;
+      assert.equal(await openLocalAppPlugins(), true);
+    } finally {
+      await closeLocalAppPlugins();
+      if (kernelOpen) await kernel.close();
+    }
+  });
+
   it("activates an app update after the host starts", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-local-app-update-"));
     const pluginDir = join(root, "plugins");
