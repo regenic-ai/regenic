@@ -51,6 +51,8 @@ export class PersonalPluginService implements OnModuleDestroy {
   private watcher: FSWatcher | undefined;
   private debounce: ReturnType<typeof setTimeout> | undefined;
   private started = false;
+  private stopping = false;
+  private starting: Promise<void> | undefined;
   private managed: PluginSystem | undefined;
   private managedError: string | undefined;
 
@@ -69,8 +71,9 @@ export class PersonalPluginService implements OnModuleDestroy {
       return;
     }
     this.started = true;
+    this.stopping = false;
     this.watchPluginDir(env);
-    void this.startManaged(env);
+    this.starting = this.startManaged(env);
   }
 
   cliToken(): Promise<string | null> {
@@ -170,6 +173,9 @@ export class PersonalPluginService implements OnModuleDestroy {
       if (booted.system) {
         this.managed = booted.system;
         this.managedError = undefined;
+        if (this.stopping) {
+          return;
+        }
         await this.rememberInstanceTypes();
         await this.appHost?.sync();
         return;
@@ -188,10 +194,16 @@ export class PersonalPluginService implements OnModuleDestroy {
         await system.start("kernel");
         this.managed = system;
         this.managedError = undefined;
+        if (this.stopping) {
+          return;
+        }
         await this.rememberInstanceTypes();
         await this.appHost?.sync();
       } catch (error) {
-        system.close();
+        if (this.managed === system) {
+          this.managed = undefined;
+        }
+        await system.close();
         this.managedError = error instanceof Error ? error.message : String(error);
         console.warn("regenic plugins: manager did not start", this.managedError);
       }
@@ -355,7 +367,10 @@ export class PersonalPluginService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
     this.stopBackground();
+    await this.starting?.catch(() => undefined);
+    this.starting = undefined;
     const managed = this.managed;
     this.managed = undefined;
     if (managed) {
