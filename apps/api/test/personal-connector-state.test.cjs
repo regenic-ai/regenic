@@ -606,7 +606,9 @@ describe("owned connector coordination state", () => {
     let probes = 0;
     let discovers = 0;
     const store = {
-      async listInstallations() { return [installation]; },
+      async listInstallations() {
+        return [installation, { ...installation, id: "another", config: { transport: "cli" } }];
+      },
       async findInstallation() { return installation; },
       async getSyncCatalogHead() { return { member_count: 1, has_cursor: true, complete: true, generation: 1 }; },
       async settleSyncWork(input) { settled.push(input); },
@@ -624,12 +626,22 @@ describe("owned connector coordination state", () => {
         discovers += 1;
         throw Object.assign(new Error("Update DSH"), { code: "helper_outdated" });
       },
-      async probeCatalog() {
+      installCatalog() {
+        return { prerequisites: [
+          { key: "dsh-web", visible_when: { field: "transport", value: "web" } },
+          { key: "dsh-cli", visible_when: { field: "transport", value: "cli" } },
+        ] };
+      },
+      async probeCatalog({ installations }) {
+        assert.deepEqual(installations, [installation]);
         probes += 1;
         return {
           services: probes === 1
             ? { "dsh-web": { ready: false, phase: "outdated" } }
-            : { "dsh-web": { ready: true, phase: "ready" } },
+            : {
+                "dsh-web": { ready: true, phase: "ready" },
+                "dsh-cli": { ready: false, phase: "outdated" },
+              },
         };
       },
     });

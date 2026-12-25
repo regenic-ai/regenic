@@ -64,8 +64,8 @@ export interface ConnectorPrerequisite {
   required: boolean;
   hint?: string;
   ready: boolean;
-  /** Local helper: missing, signed out, ready, or older than this kernel. */
-  phase?: "missing" | "signed_out" | "ready" | "outdated";
+  /** Local helper readiness, including an unexpected listener on the configured port. */
+  phase?: "missing" | "signed_out" | "ready" | "outdated" | "wrong_target";
   required_version?: string;
   found_version?: string;
   visible_when?: ConnectorFieldWhen;
@@ -739,6 +739,7 @@ function servicePhase(
     return service.phase;
   }
   const key = copyKey(service?.hint);
+  if (key === "probe.wrongTarget") return "wrong_target";
   if (
     key === "probe.notInstalled" ||
     key === "probe.cliMissing" ||

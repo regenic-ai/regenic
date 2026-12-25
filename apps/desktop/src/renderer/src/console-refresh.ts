@@ -67,7 +67,9 @@ export function engineRevision(
         item.credential_hint,
         (item.setup_steps ?? []).map((step) => step.title).join("/"),
         (item.fields ?? []).map((field) => field.label).join("/"),
-        (item.prerequisites ?? []).map((row) => `${row.label}:${row.hint ?? ""}`).join("/"),
+        (item.prerequisites ?? []).map((row) =>
+          [row.label, row.hint, row.ready, row.phase, row.required_version, row.found_version].join(":"),
+        ).join("/"),
       ].join(":"),
     )
     .join(",");

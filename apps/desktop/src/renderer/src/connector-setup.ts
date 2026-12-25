@@ -23,7 +23,7 @@ export function connectionSetupPlan(kind: ConnectorCatalogItem): ConnectionSetup
   const invalid = visibleFields.some((field) => connectorFieldInvalid(field, values[field.key]));
   const blocked = (kind.prerequisites ?? [])
     .filter((item) => matchesCatalogFieldWhen(item.visible_when, values))
-    .some((item) => item.required && !item.ready);
+    .some((item) => (item.required && !item.ready) || item.phase === "wrong_target" || item.phase === "outdated");
   const needsAck = catalogInstallConfirm(kind, values) !== undefined;
   const steps = visibleSetupSteps(kind.setup_steps ?? [], values, kind.prerequisites ?? []);
   const waiting = steps.some((step) =>
@@ -58,7 +58,7 @@ export function visibleSetupSteps(
     if (!matchesCatalogFieldWhen(step.visible_when, values)) return false;
     if (step.when_service) {
       const item = prerequisites.find((entry) => entry.key === step.when_service);
-      if (!item) return false;
+      if (!item || item.phase === "wrong_target") return false;
       if (!step.when_phase) {
         // A start step tied to a service stays hidden once that service is up,
         // including when it is up but still waiting for a token.

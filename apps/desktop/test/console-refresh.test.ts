@@ -309,3 +309,13 @@ describe("engineRevision", () => {
     );
   });
 });
+
+it("refreshes the helper card even when only the installed version changes", () => {
+  const engine = engineWithCatalog("Helper", "Update");
+  const item = { kind: "local_service", key: "cli", label: "CLI", ready: false,
+    required: true, phase: "outdated", required_version: "3", found_version: "1" } as const;
+  engine.catalog[0].prerequisites = [item];
+  const previous = engineRevision(engine, false);
+  engine.catalog[0].prerequisites = [{ ...item, found_version: "2" }];
+  assert.notEqual(engineRevision(engine, false), previous);
+});

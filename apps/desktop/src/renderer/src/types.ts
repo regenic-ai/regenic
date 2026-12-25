@@ -864,7 +864,7 @@ export interface ConnectorPrerequisite {
   required: boolean;
   hint?: string;
   ready: boolean;
-  phase?: "missing" | "signed_out" | "ready" | "outdated";
+  phase?: "missing" | "signed_out" | "ready" | "outdated" | "wrong_target";
   required_version?: string;
   found_version?: string;
   visible_when?: ConnectorFieldWhen;

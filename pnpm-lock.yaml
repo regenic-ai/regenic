@@ -263,8 +263,8 @@ importers:
         version: 8.22.1
     optionalDependencies:
       '@regenicapi/dsh-connector':
-        specifier: ^0.1.4
-        version: 0.1.4
+        specifier: ^0.1.8
+        version: 0.1.8(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)
 
   apps/desktop:
     dependencies:
@@ -481,8 +481,8 @@ importers:
         specifier: ^0.1.2
         version: 0.1.2(zod@4.6.7)
       '@regenicapi/dsh-connector':
-        specifier: ^0.1.4
-        version: 0.1.4
+        specifier: ^0.1.8
+        version: 0.1.8(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)
       '@regenicapi/feishu-connector':
         specifier: ^0.1.3
         version: 0.1.3
@@ -636,8 +636,8 @@ importers:
         specifier: workspace:*
         version: link:../vector-index
       '@regenicapi/dsh-connector':
-        specifier: ^0.1.4
-        version: 0.1.4
+        specifier: ^0.1.8
+        version: 0.1.8(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)
     devDependencies:
       '@types/node':
         specifier: ^22.10.2
@@ -1357,12 +1357,13 @@ packages:
       - '@regenic/plugin-host'
       - zod
 
-  '@regenicapi/dsh-connector@0.1.4':
-    resolution: {integrity: sha512-Yq/f+ID/Aqey+8f0PmLrQly21+dWIKUkfuexTg9BcpS0gs/C9FKYjSJMcHp8nOzf5xQSaSBvrAU5+cfLqJ3GwQ==}
+  '@regenicapi/dsh-connector@0.1.8':
+    resolution: {integrity: sha512-z/wHUEbP1DiBl4VBVIHoeBxi7JoJK7rcNnxeLyWnX823xZW7+O+m4RCYufZntqRMnlEuPmjdYrdkW/idYKOlOw==}
     engines: {node: '>=20'}
+    peerDependencies:
+      '@regenic/connector-contract': workspace:*
+      '@regenic/plugin-host': workspace:*
     bundledDependencies:
-      - '@regenic/connector-contract'
-      - '@regenic/plugin-host'
       - ws
 
   '@regenicapi/feishu-connector@0.1.3':
@@ -3074,7 +3075,10 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
-  '@regenicapi/dsh-connector@0.1.4': {}
+  '@regenicapi/dsh-connector@0.1.8(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)':
+    dependencies:
+      '@regenic/connector-contract': link:packages/connector-contract
+      '@regenic/plugin-host': link:packages/plugin-host
 
   '@regenicapi/feishu-connector@0.1.3': {}
 

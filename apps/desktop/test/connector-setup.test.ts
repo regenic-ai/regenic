@@ -133,6 +133,20 @@ describe("connection setup", () => {
     assert.deepEqual(plan.steps.map((step) => step.title), ["Install dsh"]);
   });
 
+  it("shows a port warning without suggesting a start, upgrade or token change", () => {
+    const plan = connectionSetupPlan(kind({
+      prerequisites: ["web", "token"].map((key) => ({
+        kind: "local_service", key, label: key, required: false, ready: false, phase: "wrong_target",
+      })),
+      setup_steps: [
+        { title: "Start", when_service: "web", command: "dsh web" },
+        { title: "Update", when_service: "web", when_phase: "outdated" },
+        { title: "Token", when_service: "token", when_phase: "signed_out" },
+      ],
+    }));
+    assert.deepEqual(plan, { action: "guide", steps: [] });
+  });
+
   it("opens the form when DSH still needs a token", () => {
     const plan = connectionSetupPlan(kind({
       fields: [
