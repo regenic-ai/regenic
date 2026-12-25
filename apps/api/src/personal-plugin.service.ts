@@ -171,11 +171,11 @@ export class PersonalPluginService implements OnModuleDestroy {
       }
       const booted = bootedPluginSystem();
       if (booted.system) {
+        this.managed = booted.system;
+        this.managedError = undefined;
         if (this.stopping) {
           return;
         }
-        this.managed = booted.system;
-        this.managedError = undefined;
         await this.rememberInstanceTypes();
         await this.appHost?.sync();
         return;
@@ -192,15 +192,17 @@ export class PersonalPluginService implements OnModuleDestroy {
       });
       try {
         await system.start("kernel");
-        if (this.stopping) {
-          await this.stopManaged(system);
-          return;
-        }
         this.managed = system;
         this.managedError = undefined;
+        if (this.stopping) {
+          return;
+        }
         await this.rememberInstanceTypes();
         await this.appHost?.sync();
       } catch (error) {
+        if (this.managed === system) {
+          this.managed = undefined;
+        }
         await system.close();
         this.managedError = error instanceof Error ? error.message : String(error);
         console.warn("regenic plugins: manager did not start", this.managedError);
@@ -377,14 +379,6 @@ export class PersonalPluginService implements OnModuleDestroy {
       } finally {
         await managed.close();
       }
-    }
-  }
-
-  private async stopManaged(system: PluginSystem): Promise<void> {
-    try {
-      await system.requestStop("ready");
-    } finally {
-      await system.close();
     }
   }
 
