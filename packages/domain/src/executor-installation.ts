@@ -14,6 +14,9 @@ export type ExecutorInstallStatus = (typeof EXECUTOR_INSTALL_STATUSES)[number];
 /** Seeded local DSH binding. Existing recipes keep `executor_type: "dsh"`. */
 export const DEFAULT_LOCAL_EXECUTOR_ID = "dsh";
 
+/** Connector source of the seeded row. Plugin load order must not decide it. */
+export const DEFAULT_LOCAL_EXECUTOR_SOURCE = "dsh";
+
 export const EXECUTOR_DEFAULTS_SEEDED_PREF = "executor_defaults_seeded";
 
 export interface ExecutorInstallation {
@@ -82,6 +85,19 @@ export function defaultLocalExecutorInstallation(
     created_at: now,
     updated_at: now,
   };
+}
+
+/**
+ * The source an unpinned local executor runs on. Only the seeded row may be
+ * unpinned; any other unpinned row has no runtime rather than borrowing one.
+ */
+export function unpinnedExecutorSource(
+  row: Pick<ExecutorInstallation, "id" | "kind" | "config">,
+): string | undefined {
+  if (row.kind !== "local_connector" || executorConfigText(row.config, "installation_id")) {
+    return undefined;
+  }
+  return row.id === DEFAULT_LOCAL_EXECUTOR_ID ? DEFAULT_LOCAL_EXECUTOR_SOURCE : undefined;
 }
 
 export function normalizeExecutorInstallConfig(

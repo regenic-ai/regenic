@@ -289,11 +289,16 @@ test("runtime mounting wires pinned managed executors to the same installation f
   assert.throws(() => next.start({}, f.ctx), /stopped/);
 });
 
-test("unpinned legacy selection and disabled executor rows retain their mounting behavior", async () => {
+test("an unpinned row other than the seeded one does not borrow a registered plugin", async () => {
   const f = fixture({ pinned: false });
   await f.mounts.ensureMounted();
-  await f.executors.get("executor").start({}, f.ctx);
-  assert.deepEqual(f.calls, ["start"]);
+  assert.equal(f.executors.get("executor"), undefined);
+  assert.equal((await f.mounts.listViews()).some((entry) => entry.id === "executor"), false);
+  assert.deepEqual(f.calls, []);
+});
+
+test("disabled executor rows are not mounted", async () => {
+  const f = fixture();
   f.row.status = "disabled";
   await f.mounts.ensureMounted();
   assert.equal(f.executors.get("executor"), undefined);
@@ -743,6 +748,107 @@ test("the unbound default stays hidden until its source can create a session", a
   assert.equal(registry.get("dsh"), undefined);
   assert.equal((await mounts.listCatalog()).some((entry) => entry.executor_type === "dsh"), false);
   assert.equal((await mounts.listViews()).some((entry) => entry.id === "dsh"), false);
+});
+
+function twoAgentFixture({ withDsh = true } = {}) {
+  const calls = [];
+  const cursor = {
+    id: "cursor-1", org_id: "org", connector_type: "cursor",
+    status: "enabled", config: {}, updated_at: "1",
+  };
+  const dsh = {
+    id: "dsh-1", org_id: "org", connector_type: "dsh-session",
+    status: "enabled", config: {}, updated_at: "1",
+  };
+  const installations = withDsh ? [cursor, dsh] : [cursor];
+  const rows = [{
+    id: "dsh", org_id: "org", kind: "local_connector", name: "DSH",
+    status: "enabled", config: {},
+  }];
+  const store = {
+    getUiPref: async () => "1",
+    listExecutorInstallations: async () => rows,
+    putExecutorInstallation: async (value) => upsertExecutor(rows, value),
+    findInstallation: async (id) => installations.find((item) => item.id === id) ?? null,
+    listInstallations: async () => installations,
+  };
+  const registry = new MemoryExecutorRegistry();
+  const host = { get: (name) => name === "authority" ? store : registry };
+  const runtime = {
+    isReady: () => true, orgId: () => "org", requireHost: () => host, getOptions: () => ({}),
+  };
+  const sessionDriver = (connector_type, source) => ({
+    connector_type,
+    source,
+    capabilities: () => ({ create: true, create_with_task: true, sync: true }),
+    createThread: async (installation) => {
+      calls.push(["create", installation.id]);
+      return { source, target: "agent-1" };
+    },
+  });
+  const drivers = new ChannelDriverRegistry()
+    .register(sessionDriver("cursor", "cursor"))
+    .register(sessionDriver("dsh-session", "dsh"));
+  // Market plugins load in install order, so another Agent can register first.
+  const plugins = new LocalExecutorPluginRegistry()
+    .register(createSessionTaskExecutor({ source: "cursor", executor_type: "cursor", label: "Cursor" }))
+    .register(createSessionTaskExecutor({ source: "dsh", executor_type: "dsh", label: "DSH" }));
+  const mounts = new PersonalExecutorService(runtime, drivers, plugins);
+  const channel = new PersonalWorkChannel(runtime, drivers);
+  channel.sendText = async () => ({ accepted: true });
+  return { calls, rows, registry, mounts, channel };
+}
+
+const agentTask = {
+  run_id: "run",
+  work_item: {
+    id: "work", thread_id: "app-chain:regenic.agent:front-1",
+    record_class: "utterance", thread_facet: "agent",
+  },
+  recipe: { id: "recipe", executor_config: { prompt: "Hello" } },
+  task_instruction: "Hello",
+  evidence_text: "",
+};
+
+test("the seeded DSH row runs DSH even when another Agent's plugin loads first", async () => {
+  const f = twoAgentFixture();
+  await f.mounts.ensureMounted();
+  const catalog = await f.mounts.listCatalog();
+  const seeded = catalog.find((entry) => entry.executor_type === "dsh");
+  assert.equal(seeded?.source, "dsh");
+  const view = (await f.mounts.listViews()).find((entry) => entry.id === "dsh");
+  assert.equal(view?.runs_on, "dsh-1");
+
+  const executor = f.registry.get("dsh");
+  const handle = await executor.start(agentTask, f.channel.contextFor(executor));
+  assert.equal(handle.agent_thread_id, "dsh:agent-1");
+  assert.deepEqual(f.calls, [["create", "dsh-1"]]);
+});
+
+test("each Agent app gets its own executor so conversations can pick different ones", async () => {
+  const f = twoAgentFixture();
+  await f.mounts.ensureMounted();
+  assert.deepEqual(
+    f.rows.map((row) => row.config.installation_id ?? row.id).sort(),
+    ["cursor-1", "dsh"],
+  );
+  const agents = (await f.mounts.listCatalog()).filter((entry) => entry.agent === true);
+  assert.deepEqual(agents.map((entry) => entry.source).sort(), ["cursor", "dsh"]);
+
+  const cursorAgent = agents.find((entry) => entry.source === "cursor");
+  const executor = f.registry.get(cursorAgent.executor_type);
+  const handle = await executor.start(agentTask, f.channel.contextFor(executor));
+  assert.equal(handle.agent_thread_id, "cursor:agent-1");
+  assert.deepEqual(f.calls, [["create", "cursor-1"]]);
+});
+
+test("the seeded DSH row is not mounted on another Agent when DSH is missing", async () => {
+  const f = twoAgentFixture({ withDsh: false });
+  await f.mounts.ensureMounted();
+  assert.equal(f.registry.get("dsh"), undefined);
+  assert.equal((await f.mounts.listCatalog()).some((entry) => entry.executor_type === "dsh"), false);
+  assert.equal((await f.mounts.listViews()).some((entry) => entry.id === "dsh"), false);
+  assert.equal(f.rows.some((row) => row.config.installation_id === "cursor-1"), true);
 });
 
 test("catalog reads the install record and a mid-refresh write is mounted", async () => {

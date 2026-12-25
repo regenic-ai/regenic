@@ -38,6 +38,10 @@ describe("application runs", () => {
     assert.equal(continueAgentThread(true, false, [finished]), undefined);
     assert.equal(continueAgentThread(true, true, [{ ...finished, status: "running" }]), undefined);
     assert.equal(continueAgentThread(true, true, [finished]), "sess-1");
+    const older = { agent_thread_id: "dsh:a", status: "completed", updated_at: "2026-12-15T00:00:00.000Z" };
+    const foreign = { agent_thread_id: "cursor:b", status: "failed", updated_at: "2026-12-16T00:00:00.000Z" };
+    assert.equal(continueAgentThread(true, true, [older, foreign], "dsh"), "dsh:a");
+    assert.equal(continueAgentThread(true, true, [foreign], "dsh"), undefined);
   });
 
   it("starts, replays, and stops interactive runs without unattended rules", async () => {
