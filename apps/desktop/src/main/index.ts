@@ -537,8 +537,7 @@ async function startDesktopAppHosting(): Promise<void> {
       return;
     }
     const host = await probeKernelAppHostWithRetry();
-    const adoptKernelHost = host === "kernel" && kernelOriginIsLoopback(apiOrigin);
-    if (host === "none" || (host === "kernel" && !adoptKernelHost)) {
+    if (host === "none") {
       customSqliteKernel = true;
       remoteSqliteKernel = false;
       await openLocalAppPlugins();
@@ -546,11 +545,21 @@ async function startDesktopAppHosting(): Promise<void> {
       await noteKernelReady();
       return;
     }
-    if (adoptKernelHost) {
+    if (host === "kernel" && kernelOriginIsLoopback(apiOrigin)) {
       customSqliteKernel = true;
       remoteSqliteKernel = false;
       await closeLocalAppPlugins();
       await noteKernelReady();
+      return;
+    }
+    if (host === "kernel") {
+      // The remote kernel is hosting apps on its own loopback. This desktop
+      // cannot open those ports, and starting a second local copy would race
+      // the kernel host for the same extension registration.
+      customSqliteKernel = false;
+      remoteSqliteKernel = false;
+      await stopExtensionHost();
+      await closeLocalAppPlugins();
       return;
     }
     if (customSqliteKernel) {

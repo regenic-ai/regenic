@@ -83,8 +83,8 @@ export async function noteKernelReady(): Promise<void> {
   kernelUp = true;
   const run = registration.then(async () => {
     if (!kernelUp) return;
-    if (await adoptKernelApps()) return;
-    if (kernelHostsApps) return;
+    const adopted = await adoptKernelApps();
+    if (adopted !== "desktop") return;
     loadRemoved();
     await discover();
     if (!kernelUp) return;
@@ -214,8 +214,8 @@ export async function syncManagedExtensions(): Promise<void> {
   if (!deps?.localKernel() || !kernelUp) return;
   const run = registration.then(async () => {
     if (!kernelUp) return;
-    if (await adoptKernelApps()) return;
-    if (kernelHostsApps) return;
+    const adopted = await adoptKernelApps();
+    if (adopted !== "desktop") return;
     const wanted = new Set(managedAppDirectoriesSync(deps!.getPluginDir()).map((item) => item.directory));
     for (const [id, extension] of extensions) {
       if (!extension.managed || wanted.has(extension.directory)) continue;
@@ -262,17 +262,29 @@ async function readKernelApps(): Promise<{ host?: string; settled?: boolean; app
   }
 }
 
-async function adoptKernelApps(): Promise<boolean> {
-  if (!deps) return false;
+async function readKernelAppsWithRetry(): Promise<{ host?: string; settled?: boolean; apps?: KernelApp[] } | null> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const started = Date.now();
+    const body = await readKernelApps();
+    if (body) return body;
+    // A full timeout already waited long enough; retrying would stall startup again.
+    if (Date.now() - started >= KERNEL_APPS_TIMEOUT_MS - 250) return null;
+    if (attempt < 2) await delay(400);
+  }
+  return null;
+}
+
+async function adoptKernelApps(): Promise<"kernel" | "desktop" | "unknown"> {
+  if (!deps) return "unknown";
   if (!kernelOriginIsLoopback(deps.getOrigin())) {
     kernelHostsApps = false;
-    return false;
+    return "desktop";
   }
-  let body = await readKernelApps();
-  if (!body) return false;
+  let body = await readKernelAppsWithRetry();
+  if (!body) return "unknown";
   if (body.host !== "kernel") {
     kernelHostsApps = false;
-    return false;
+    return "desktop";
   }
   kernelHostsApps = true;
   await applyKernelApps(body.apps ?? []);
@@ -288,7 +300,7 @@ async function adoptKernelApps(): Promise<boolean> {
     if (body?.host !== "kernel") break;
     await applyKernelApps(body.apps ?? []);
   }
-  return true;
+  return "kernel";
 }
 
 async function applyKernelApps(apps: KernelApp[]): Promise<void> {
@@ -484,19 +496,24 @@ async function waitUntilHealthy(extension: RunningExtension): Promise<void> {
 async function register(extension: RunningExtension): Promise<boolean> {
   const key = deps?.getPersonalKey();
   if (!key) return false;
-  const response = await fetch(`${deps!.getOrigin()}/v1/me/extensions/${encodeURIComponent(extension.manifest.id)}`, {
-    method: "PUT",
-    headers: {
-      "content-type": "application/json",
-      "x-regenic-personal-key": key,
-    },
-    body: JSON.stringify({
-      id: extension.manifest.id,
-      subscribe: extension.manifest.subscribe ?? [],
-      token: extension.token,
-    }),
-  }).catch(() => null);
-  return Boolean(response?.ok);
+  try {
+    const response = await fetch(`${deps!.getOrigin()}/v1/me/extensions/${encodeURIComponent(extension.manifest.id)}`, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        "x-regenic-personal-key": key,
+      },
+      body: JSON.stringify({
+        id: extension.manifest.id,
+        subscribe: extension.manifest.subscribe ?? [],
+        token: extension.token,
+      }),
+      signal: AbortSignal.timeout(KERNEL_APPS_TIMEOUT_MS),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 async function attachAll(): Promise<void> {

@@ -76,6 +76,11 @@ async function listenKernel(): Promise<{ origin: string; close: () => Promise<vo
       response.end("{}");
       return;
     }
+    if (request.method === "GET" && request.url === "/v1/me/extensions") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ host: "none", apps: [] }));
+      return;
+    }
     response.writeHead(404);
     response.end();
   });
@@ -520,8 +525,170 @@ describe("plugin main flows", () => {
       });
       await noteKernelReady();
       assert.ok(Date.now() - started < 20_000);
+      assert.equal(listExtensions().length, 0);
     } finally {
       await stopExtensionHost();
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+    }
+  });
+
+  it("does not start a second local app copy when the first loopback host probe fails", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-flow-probe-fail-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot: join(dataRoot, "extensions"),
+      databasePath: join(root, "versions.sqlite"),
+    });
+    const server = createServer((request, response) => {
+      if (request.method === "GET" && request.url === "/v1/me/extensions") {
+        response.writeHead(500);
+        response.end();
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      await system.installFromDirectory(await insightsPackage(root), "copy");
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => `http://127.0.0.1:${port}`,
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => dataRoot,
+        getPluginDir: () => pluginDir,
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      assert.equal(listExtensions().some((item) => item.id === "bioby.insights"), false);
+    } finally {
+      await stopExtensionHost();
+      system.close();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+    }
+  });
+
+  it("retries a failed loopback host probe and still starts the local app", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-flow-probe-retry-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot: join(dataRoot, "extensions"),
+      databasePath: join(root, "versions.sqlite"),
+    });
+    let gets = 0;
+    const server = createServer((request, response) => {
+      if (request.method === "GET" && request.url === "/v1/me/extensions") {
+        gets += 1;
+        if (gets === 1) {
+          response.writeHead(500);
+          response.end();
+          return;
+        }
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ host: "none", apps: [] }));
+        return;
+      }
+      if (
+        (request.method === "PUT" || request.method === "DELETE")
+        && request.url?.startsWith("/v1/me/extensions/")
+      ) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("{}");
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      await system.installFromDirectory(await insightsPackage(root), "copy");
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => `http://127.0.0.1:${port}`,
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => dataRoot,
+        getPluginDir: () => pluginDir,
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      await waitUntilReady("bioby.insights");
+      assert.equal(gets >= 2, true);
+    } finally {
+      await stopExtensionHost();
+      system.close();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+    }
+  });
+
+  it("does not hang noteKernelReady when extension registration never answers", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-flow-register-hang-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot: join(dataRoot, "extensions"),
+      databasePath: join(root, "versions.sqlite"),
+    });
+    const server = createServer((request, response) => {
+      if (request.method === "GET" && request.url === "/v1/me/extensions") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ host: "none", apps: [] }));
+        return;
+      }
+      if (request.method === "DELETE" && request.url?.startsWith("/v1/me/extensions/")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("{}");
+        return;
+      }
+      // Leave PUT open so a missing timeout would stall kernel startup.
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const started = Date.now();
+    try {
+      await system.installFromDirectory(await insightsPackage(root), "copy");
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => `http://127.0.0.1:${port}`,
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => dataRoot,
+        getPluginDir: () => pluginDir,
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      assert.ok(Date.now() - started < 20_000);
+      assert.equal(listExtensions().find((item) => item.id === "bioby.insights")?.status, "unavailable");
+    } finally {
+      await stopExtensionHost();
+      system.close();
       server.closeAllConnections?.();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => error ? reject(error) : resolve())
