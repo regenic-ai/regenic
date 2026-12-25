@@ -186,15 +186,16 @@ async function openLocked(): Promise<void> {
     dataRoot: resolvePluginDataRoot(process.env, pluginDir),
     databasePath: join(options.dataRoot(), "plugin-data-versions.sqlite"),
     deployment: "local",
+    managedKinds: ["app"],
   });
   try {
     await next.start("offline");
   } catch (error) {
-    await next.close();
+    await stopPluginSystem(next);
     throw error;
   }
   if (!hostWanted) {
-    await next.close();
+    await stopPluginSystem(next);
     return;
   }
   system = next;
@@ -203,7 +204,15 @@ async function openLocked(): Promise<void> {
 async function closeLocked(): Promise<void> {
   const current = system;
   system = null;
-  if (current) await current.close();
+  if (current) await stopPluginSystem(current);
+}
+
+async function stopPluginSystem(current: PluginSystem): Promise<void> {
+  try {
+    await current.requestStop("ready");
+  } finally {
+    await current.close();
+  }
 }
 
 function enqueueHost<T>(fn: () => Promise<T>): Promise<T> {

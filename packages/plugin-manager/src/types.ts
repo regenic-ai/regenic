@@ -97,4 +97,6 @@ export interface OpenOptions {
   deleteCredentials?: (id: string) => void;
   loadTimeoutMs?: number;
   deployment?: DeploymentMode;
+  /** When set, start/recover/commit only touch these plugin kinds. */
+  managedKinds?: string[];
 }

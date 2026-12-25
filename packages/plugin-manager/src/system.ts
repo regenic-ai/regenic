@@ -107,6 +107,7 @@ export class PluginSystem {
   private readonly deleteCredentials?: (id: string) => void;
   private readonly loadTimeoutMs: number;
   private readonly deployment: DeploymentMode;
+  private readonly managedKinds: Set<string> | null;
   private readonly dataIds = new Map<string, string>();
   private runLock: HeldLock | null = null;
   private readonly deferredPending = new Set<string>();
@@ -131,6 +132,7 @@ export class PluginSystem {
     this.deleteCredentials = options.deleteCredentials;
     this.loadTimeoutMs = options.loadTimeoutMs ?? 60_000;
     this.deployment = options.deployment ?? "local";
+    this.managedKinds = options.managedKinds?.length ? new Set(options.managedKinds) : null;
   }
 
   async start(role: "kernel" | "offline" = "kernel"): Promise<void> {
@@ -146,8 +148,10 @@ export class PluginSystem {
       await this.applyFailurePolicy(this.boot);
     }
     const state = await this.readState();
-    this.claimConnectorTypes(state);
-    await this.writeState(state);
+    if (this.managesKind("connector") || this.managesKind("executor")) {
+      this.claimConnectorTypes(state);
+      await this.writeState(state);
+    }
     const pending = Object.entries(state.plugins).filter(([, entry]) => entry.pending);
     this.boot.stop = null;
     this.boot.stuck = null;
@@ -246,6 +250,7 @@ export class PluginSystem {
   private async noteStableLocked(): Promise<void> {
     const state = await this.readState();
     for (const [id, entry] of Object.entries(state.plugins)) {
+      if (!this.managesKind(entry.kind)) continue;
       const journal = await this.readJournal(id);
       if (!journal || journal.phase !== "loaded") {
         continue;
@@ -270,6 +275,9 @@ export class PluginSystem {
     const manifest = await readManifest(source);
     if (manifest.kind === "bundle") {
       throw new PluginError("bundle", "选择要安装的子插件");
+    }
+    if (!this.managesKind(manifest.kind)) {
+      throw new PluginError("unmanaged_kind", "这个插件不由当前宿主管理");
     }
     const blocked = appPluginInstallError(manifest.kind, this.deployment);
     if (blocked) {
@@ -817,6 +825,7 @@ export class PluginSystem {
 
   private async activatePending(state: StateFile): Promise<void> {
     for (const [id, entry] of Object.entries(state.plugins)) {
+      if (!this.managesKind(entry.kind)) continue;
       if (!entry.enabled && entry.status === UNLOAD_ON_RESTART) {
         delete entry.status;
         await this.writeState(state);
@@ -1040,6 +1049,7 @@ export class PluginSystem {
   private async recoverJournals(): Promise<void> {
     await mkdir(join(this.pluginDir, "journal"), { recursive: true });
     const names = await readdir(join(this.pluginDir, "journal")).catch(() => [] as string[]);
+    const state = this.managedKinds ? await this.readState() : null;
     for (const name of names) {
       if (!name.endsWith(".json")) {
         continue;
@@ -1047,6 +1057,9 @@ export class PluginSystem {
       const id = decodeURIComponent(name.slice(0, -5));
       const journal = await this.readJournal(id);
       if (!journal) {
+        continue;
+      }
+      if (state && !this.managesKind(state.plugins[id]?.kind ?? state.plugins[journal.plugin_id]?.kind)) {
         continue;
       }
       if (journal.phase === "staged") {
@@ -1629,6 +1642,7 @@ export class PluginSystem {
 
   private async finishPendingUninstalls(state: StateFile): Promise<void> {
     for (const [id, entry] of Object.entries(state.plugins)) {
+      if (!this.managesKind(entry.kind)) continue;
       if (entry.pending?.action !== "uninstall") continue;
       await rm(this.pluginCodeDir(id), { recursive: true, force: true });
       entry.uninstalled = true;
@@ -1654,6 +1668,10 @@ export class PluginSystem {
         }
       }
     }
+  }
+
+  private managesKind(kind: string | undefined): boolean {
+    return !this.managedKinds || (typeof kind === "string" && this.managedKinds.has(kind));
   }
 
   private pluginCodeDir(id: string): string {

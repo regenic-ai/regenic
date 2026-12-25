@@ -23,6 +23,25 @@ import {
 } from "../src/main/local-app-plugins.ts";
 import { hostedAppDataDir, legacyDesktopAppDataDir } from "../src/main/app-data-dir.ts";
 
+async function writeConnectorPackage(root: string, version: string): Promise<string> {
+  const dir = join(root, `connector-${version}`);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "package.json"), JSON.stringify({
+    name: "@acme/demo",
+    version,
+    main: "index.js",
+    regenic: {
+      manifest_version: 2,
+      kind: "connector",
+      data_version: 1,
+      rollback: "safe",
+      contributes: { drivers: ["demo"] },
+    },
+  }));
+  await writeFile(join(dir, "index.js"), "module.exports = {}\n");
+  return dir;
+}
+
 async function writeAppPackage(root: string, version: string): Promise<string> {
   const dir = join(root, `insights-${version}`);
   await mkdir(dir, { recursive: true });
@@ -309,6 +328,83 @@ describe("local app plugins", () => {
       purgeUninstalledAppData(extensionIds ?? []);
       assert.equal(existsSync(canonical), false);
       assert.equal(existsSync(legacy), false);
+    } finally {
+      await closeLocalAppPlugins();
+    }
+  });
+
+  it("records a clean plugin stop when the local app host closes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-local-app-stop-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    installLocalAppPlugins({
+      pluginDir: () => pluginDir,
+      dataRoot: () => dataRoot,
+      origin: () => "http://127.0.0.1:9",
+      personalKey: () => "test-key",
+    });
+    await openLocalAppPlugins();
+    await closeLocalAppPlugins();
+    const boot = JSON.parse(await readFile(join(pluginDir, "boot.json"), "utf8")) as {
+      stop?: { phase?: string };
+      consecutive_failures?: number;
+    };
+    assert.equal(boot.stop?.phase, "ready");
+    const next = new PluginSystem({
+      pluginDir,
+      dataRoot: join(dataRoot, "extensions"),
+      databasePath: join(dataRoot, "plugin-data-versions.sqlite"),
+      deployment: "local",
+    });
+    try {
+      await next.start("kernel");
+      const after = JSON.parse(await readFile(join(pluginDir, "boot.json"), "utf8")) as {
+        consecutive_failures?: number;
+      };
+      assert.equal(after.consecutive_failures, 0);
+    } finally {
+      await next.requestStop("ready");
+      await next.close();
+    }
+  });
+
+  it("does not commit a pending connector update while hosting apps", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-local-app-connector-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const kernel = new PluginSystem({
+      pluginDir,
+      dataRoot: join(dataRoot, "extensions"),
+      databasePath: join(dataRoot, "plugin-data-versions.sqlite"),
+      deployment: "local",
+      load: async () => undefined,
+    });
+    try {
+      await kernel.start("kernel");
+      await kernel.installFromDirectory(await writeConnectorPackage(root, "1.0.0"), "copy");
+      await kernel.installFromDirectory(await writeConnectorPackage(root, "1.0.1"), "copy");
+      assert.equal((await kernel.list())["@acme/demo"]?.pending?.to, "1.0.1");
+    } finally {
+      await kernel.requestStop("ready");
+      await kernel.close();
+    }
+    installLocalAppPlugins({
+      pluginDir: () => pluginDir,
+      dataRoot: () => dataRoot,
+      origin: () => "http://127.0.0.1:9",
+      personalKey: () => "test-key",
+    });
+    try {
+      await openLocalAppPlugins();
+      const state = JSON.parse(await readFile(join(pluginDir, "state.json"), "utf8")) as {
+        plugins: Record<string, { version?: string; pending?: { to?: string } }>;
+      };
+      assert.equal(state.plugins["@acme/demo"]?.version, "1.0.0");
+      assert.equal(state.plugins["@acme/demo"]?.pending?.to, "1.0.1");
     } finally {
       await closeLocalAppPlugins();
     }

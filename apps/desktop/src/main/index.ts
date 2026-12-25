@@ -1038,13 +1038,17 @@ async function applyKernelPreference(
       stoppedLocalRuntime = true;
       apiOrigin = connected.origin;
       personalApiKey = connected.key;
-      await startDesktopAppHosting();
       saveKernelPreference(settingsFile(), preference);
+      await startDesktopAppHosting();
       broadcastOrigin();
       return;
     } catch (error) {
       apiOrigin = previousOrigin;
       personalApiKey = previousKey;
+      saveKernelPreference(settingsFile(), {
+        mode: previousPreference.mode,
+        origin: previousPreference.origin,
+      });
       if (stoppedLocalRuntime && previousPreference.mode !== "custom") {
         try {
           await startDatabaseRuntime({
@@ -1888,6 +1892,8 @@ app.on("before-quit", (event) => {
     conversationPresence.stop();
     personalApiKey = null;
     semanticRuntime?.shutdown();
+    await stopExtensionHost();
+    await closeLocalAppPlugins();
     if (await stopOwnedSidecarForRelease(2_000)) releaseOwnedStoreLock();
     app.quit();
   })();

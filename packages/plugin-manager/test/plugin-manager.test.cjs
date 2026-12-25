@@ -263,6 +263,41 @@ describe("plugin manager", () => {
     assert.throws(() => deploymentMode({ REGENIC_KERNEL_MODE: "local" }, "0.0.0.0"), /non-loopback/);
   });
 
+  it("managedKinds leaves connector updates pending", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-managed-kinds-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const kernel = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+      load: async () => undefined,
+    });
+    await kernel.start("kernel");
+    await kernel.installFromDirectory(await fixture(root, "@acme/demo", "1.0.0"), "copy");
+    await kernel.installFromDirectory(await fixture(root, "@acme/demo", "1.0.1"), "copy");
+    await kernel.requestStop("ready");
+    await kernel.close();
+    const apps = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "versions.sqlite"),
+      managedKinds: ["app"],
+    });
+    try {
+      await apps.start("offline");
+      await apps.noteStable();
+      const listed = await apps.list();
+      assert.equal(listed["@acme/demo"]?.version, "1.0.0");
+      assert.equal(listed["@acme/demo"]?.pending?.to, "1.0.1");
+    } finally {
+      await apps.requestStop("ready");
+      await apps.close();
+    }
+  });
+
   it("第二个内核拿不到运行锁", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-lock-"));
     const key = lockKey(root, "kernel");
