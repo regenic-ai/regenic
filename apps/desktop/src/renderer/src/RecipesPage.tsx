@@ -170,6 +170,7 @@ export function RecipesPage({
     seed ? applySeed(emptyDraft(), seed, "") : emptyDraft(),
   );
   const [listQueryDraft, setListQueryDraft] = useState(EMPTY_RECIPE_LIST_QUERY);
+  const [exportIds, setExportIds] = useState<Set<string> | null>(null);
   const [listPage, setListPage] = useState(1);
   const [listPageQuery, setListPageQuery] = useState<string | null>(null);
   openRecipeId.current = draft.id || undefined;
@@ -500,6 +501,7 @@ export function RecipesPage({
     if (listPageQuery !== null) {
       pinVisitOrder();
       setListPage(1);
+      if (exportIds) setExportIds(new Set());
     }
     setListPageQuery(listQueryKey);
   }
@@ -720,13 +722,16 @@ export function RecipesPage({
     }
   };
 
+  const selectedRecipes = exportIds
+    ? visibleRecipes.filter((recipe) => exportIds.has(recipe.id))
+    : [];
+
   const exportRules = () => {
-    if (recipes.length === 0) {
-      return;
-    }
-    downloadRecipeBundle(buildRecipeBundle(recipes));
+    if (!selectedRecipes.length) return;
+    downloadRecipeBundle(buildRecipeBundle(selectedRecipes));
+    setExportIds(null);
     setError(null);
-    setNotice(t("recipes.exportDone", { count: recipes.length }));
+    setNotice(t("recipes.exportDone", { count: selectedRecipes.length }));
   };
 
   const importRules = async (file: File) => {
@@ -993,32 +998,51 @@ export function RecipesPage({
       <section className="card recipe-saved" ref={savedListRef}>
         <div className="card-head">
           <h2>{t("recipes.yours")}</h2>
-          <div className="recipe-head-actions">
-            <button
-              type="button"
-              className="ghost"
-              disabled={busy}
-              onClick={exportRules}
-            >
-              {t("recipes.export")}
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              disabled={busy || executors.length === 0}
-              onClick={() => importRef.current?.click()}
-            >
-              {t("recipes.import")}
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={busy || executors.length === 0}
-              onClick={openBlank}
-            >
-              {t("recipes.new")}
-            </button>
-          </div>
+          {exportIds ? (
+            <div className="recipe-head-actions">
+              <button type="button" className="ghost" onClick={() => setExportIds(null)}>
+                {t("recipes.cancel")}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || !selectedRecipes.length}
+                onClick={exportRules}
+              >
+                {t("recipes.exportSelected", { count: selectedRecipes.length })}
+              </button>
+            </div>
+          ) : (
+            <div className="recipe-head-actions">
+              <button
+                type="button"
+                className="ghost"
+                disabled={busy || !visibleRecipes.length}
+                onClick={() => {
+                  setNotice(null);
+                  setExportIds(new Set());
+                }}
+              >
+                {t("recipes.export")}
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                disabled={busy || executors.length === 0}
+                onClick={() => importRef.current?.click()}
+              >
+                {t("recipes.import")}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || executors.length === 0}
+                onClick={openBlank}
+              >
+                {t("recipes.new")}
+              </button>
+            </div>
+          )}
         </div>
         <RecipeListFind
           query={listQuery}
@@ -1030,6 +1054,26 @@ export function RecipesPage({
           shown={visibleRecipes.length}
           total={recipes.length}
         />
+        {exportIds && visibleRecipes.length > 0 ? (
+          <div className="recipe-export-actions">
+            <button
+              type="button"
+              className="ghost"
+              disabled={selectedRecipes.length === visibleRecipes.length}
+              onClick={() => setExportIds(new Set(visibleRecipes.map((recipe) => recipe.id)))}
+            >
+              {t("recipes.selectAll", { count: visibleRecipes.length })}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={!selectedRecipes.length}
+              onClick={() => setExportIds(new Set())}
+            >
+              {t("recipes.clearSelection")}
+            </button>
+          </div>
+        ) : null}
         {visibleRecipes.length === 0 ? (
           <p className="recipe-find-empty" role="status">
             {t("recipes.findNone")}
@@ -1063,6 +1107,30 @@ export function RecipesPage({
               recipe.last_run?.thread_id?.trim() ||
               recipe.match.thread_id?.trim() ||
               "";
+            if (exportIds) {
+              return (
+                <li key={recipe.id} className="recipe-card">
+                  <label className="recipe-export-row">
+                    <input
+                      type="checkbox"
+                      checked={exportIds.has(recipe.id)}
+                      onChange={() => {
+                        const nextIds = new Set(exportIds);
+                        if (!nextIds.delete(recipe.id)) nextIds.add(recipe.id);
+                        setExportIds(nextIds);
+                      }}
+                    />
+                    <span className="recipe-card-title">
+                      <strong title={recipe.name}>{recipe.name}</strong>
+                      <span className={`recipe-pill${recipe.enabled ? " is-on" : ""}`}>
+                        {recipe.enabled ? t("recipes.on") : t("recipes.off")}
+                      </span>
+                    </span>
+                    <span className="recipe-card-summary" title={summary}>{summary}</span>
+                  </label>
+                </li>
+              );
+            }
             const isOpen = draft.id === recipe.id;
             const priority = overlappingPriorityGroup(recipe, recipes);
             const selfRank = priority.find((row) => row.is_self);

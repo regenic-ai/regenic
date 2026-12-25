@@ -147,6 +147,7 @@ const ACTION_KEYS: Record<PrimaryAction, MessageKey> = {
   adding: "plugins.installing",
   setup: "plugins.addConnection",
   open: "plugins.openPage",
+  accounts: "plugins.accounts",
   fix: "plugins.actionFix",
   restart: "plugins.applyNow",
   restart_remote: "plugins.remoteRestartPending",
@@ -490,6 +491,7 @@ export function PluginsPage({
     const own = installationsFor(row);
     const compatible = !row.catalog || row.catalog.releases.some((release) => release.compatible);
     return primaryAction({
+      kind: row.kind,
       added: row.added,
       enabled: Boolean(row.entry?.enabled),
       compatible,
@@ -857,6 +859,13 @@ export function PluginsPage({
     setAddFlow(null);
   }
 
+  function openAccounts(row: Row): void {
+    setMenuId(null);
+    setDetailId(null);
+    setConfigMode(null);
+    setAccountsTarget({ pluginId: row.id });
+  }
+
   function runPrimary(row: Row): void {
     const action = actionFor(row);
     if (action === "add") {
@@ -867,17 +876,17 @@ export function PluginsPage({
       openSetup(row);
       return;
     }
+    if (action === "accounts") {
+      openAccounts(row);
+      return;
+    }
     if (action === "open") {
-      if (row.kind === "app") {
-        void (async () => {
-          await window.regenic?.syncExtensions?.();
-          const page = matchingAppPage(row, await window.regenic?.listExtensions?.() ?? []);
-          if (page) onOpenExtension?.(page);
-          else setNotice({ tone: "error", text: t("extension.unavailable") });
-        })();
-        return;
-      }
-      onOpenInbox?.();
+      void (async () => {
+        await window.regenic?.syncExtensions?.();
+        const page = matchingAppPage(row, await window.regenic?.listExtensions?.() ?? []);
+        if (page) onOpenExtension?.(page);
+        else setNotice({ tone: "error", text: t("extension.unavailable") });
+      })();
       return;
     }
     if (action === "fix") {
@@ -1132,6 +1141,7 @@ export function PluginsPage({
           <div className="plugins-grid">
             {group.rows.map((row) => {
               const action = actionFor(row);
+              const showUpdate = row.hasUpdate && (action === "open" || action === "accounts") && !row.catalog?.install_blocked;
               return (
                 <article key={row.id} className={`plugins-card${detail?.id === row.id ? " active" : ""}`}>
                   <button type="button" className="plugins-card-main" onClick={() => { setAccountsTarget(null); setDetailId(row.id); }}>
@@ -1153,14 +1163,14 @@ export function PluginsPage({
                   <div className="plugins-card-foot">
                     <button
                       type="button"
-                      className={action === "open" && row.hasUpdate ? "ghost" : "primary"}
+                      className={showUpdate ? "ghost" : "primary"}
                       disabled={applying || action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote"}
                       title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : action === "restart_remote" ? t(applyStatusKey) : undefined}
                       onClick={() => runPrimary(row)}
                     >
                       {actionLabel(action, row, t)}
                     </button>
-                    {row.hasUpdate && action === "open" && !row.catalog?.install_blocked ? (
+                    {showUpdate ? (
                       <button
                         type="button"
                         className="ghost"
@@ -1174,11 +1184,7 @@ export function PluginsPage({
                       <button
                         type="button"
                         className="ghost"
-                        onClick={() => {
-                          setDetailId(null);
-                          setAccountsTarget({ pluginId: row.id });
-                          setConfigMode(null);
-                        }}
+                        onClick={() => openAccounts(row)}
                       >
                         {t("plugins.accounts")}
                       </button>
@@ -1203,7 +1209,7 @@ export function PluginsPage({
                               </button>
                             ) : null}
                             {row.kind !== "app" && (row.entry?.runtime?.connector_types.length ?? 0) > 0 ? (
-                              <button type="button" role="menuitem" onClick={() => { setMenuId(null); setDetailId(null); setAccountsTarget({ pluginId: row.id }); setConfigMode(null); }}>
+                              <button type="button" role="menuitem" onClick={() => openAccounts(row)}>
                                 {t("plugins.accounts")}
                               </button>
                             ) : null}

@@ -112,11 +112,43 @@ async function rendererSmoke() {
             await new Promise((resolve) => setTimeout(resolve, 50));
           }
         };
+        const click = (selector) => window.webContents.executeJavaScript(
+          `document.querySelector(${JSON.stringify(selector)}).click()`,
+        );
+        await click(".recipe-head-actions button");
+        await waitFor('document.querySelector(".recipe-head-actions .primary")?.disabled && document.querySelectorAll(".recipe-export-row").length === 2', "Export must wait for selection");
+        await click(".recipe-export-row input");
+        await waitFor('document.querySelectorAll(".recipe-export-row input:checked").length === 1', "Cannot select one automation");
+        await click(".recipe-export-actions button");
+        await waitFor('document.querySelectorAll(".recipe-export-row input:checked").length === 2', "Select all missed a rule");
+        await click(".recipe-export-actions button:last-child");
+        await waitFor('document.querySelector(".recipe-head-actions .primary").disabled', "Clear should disable export");
+        await click(".recipe-export-actions button");
         await setFind("weekly brief");
         await waitFor(
           '[...document.querySelectorAll(".recipe-card-title strong")].map((node) => node.textContent).join("\\n").includes("Weekly creator") && document.querySelectorAll(".recipe-card").length === 1',
           "Search did not keep the matching automation",
         );
+        await waitFor('document.querySelector(".recipe-head-actions .primary").disabled', "Filtering should reset selection");
+        await click(".recipe-export-actions button");
+        await waitFor('document.querySelector(".recipe-head-actions .primary").textContent.includes("(1)")', "Filtered selection count is wrong");
+        const names = await window.webContents.executeJavaScript(`(async () => {
+          const createURL = URL.createObjectURL;
+          const clickAnchor = HTMLAnchorElement.prototype.click;
+          let download;
+          try {
+            URL.createObjectURL = (blob) => { download = blob; return createURL(blob); };
+            HTMLAnchorElement.prototype.click = () => {};
+            document.querySelector(".recipe-head-actions .primary").click();
+            const bundle = JSON.parse(await download.text());
+            return bundle.flows.map((flow) => flow.name);
+          } finally {
+            URL.createObjectURL = createURL;
+            HTMLAnchorElement.prototype.click = clickAnchor;
+          }
+        })()`);
+        assert.equal(names.length, 1);
+        assert.match(names[0], /^Weekly creator/);
         const searched = await window.webContents.executeJavaScript(`({
           count: document.querySelector(".recipe-find-count")?.textContent ?? "",
           schedule: [...document.querySelectorAll(".recipe-find .filter-chip")].some((button) => button.textContent.trim() === "Schedule"),

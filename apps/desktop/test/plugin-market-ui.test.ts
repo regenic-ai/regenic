@@ -186,6 +186,14 @@ describe("connection readiness", () => {
 });
 
 describe("primaryAction", () => {
+  it("opens accounts only for ready connectors and preserves app navigation", () => {
+    const ready = { added: true, enabled: true, compatible: true, kind: "connector" };
+    assert.equal(primaryAction(ready), "accounts");
+    assert.equal(primaryAction({ ...ready, kind: "app" }), "open");
+    assert.equal(primaryAction({ ...ready, needsSetup: true }), "setup");
+    assert.equal(primaryAction({ ...ready, needsAttention: true }), "fix");
+  });
+
   it("is add until the app is present", () => {
     assert.equal(primaryAction({ added: false, enabled: false, compatible: true }), "add");
   });
