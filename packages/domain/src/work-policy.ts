@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { workOutboundReply, type ExecutorRunHandle } from "./executor";
+import {
+  resultText,
+  runResultFace,
+  workOutboundReply,
+  type ExecutorRunHandle,
+} from "./executor";
 import {
   recipeAllowsBind,
   recipeAllowsPushDispatch,
@@ -231,7 +236,7 @@ export function failedWorkStart(input: {
     recipe_id: input.recipe.id,
     executor_type: input.recipe.executor_type,
     status: "failed",
-    result: { summary: input.error },
+    result: { summary: input.error, kind: "error", reason: input.error },
     created_at: input.now,
     updated_at: input.now,
   };
@@ -324,7 +329,7 @@ export function automaticWorkCompletionReady(
     || !run.external_run_id || item.status !== "done"
     || item.current_run_id !== run.id || item.org_id !== run.org_id
     || item.id !== run.work_item_id || item.recipe_id !== run.recipe_id) return false;
-  const reply = workOutboundReply(run.result?.summary, {
+  const reply = workOutboundReply(resultText(run.result), {
     protocol: run.reply_protocol !== false,
   });
   if (reply.kind === "hold") return false;
@@ -360,7 +365,8 @@ export function workFaceOf(
   run?: WorkRun | null,
   delivery?: WorkDelivery | null,
 ): WorkFace {
-  const result_summary = run?.result?.summary?.trim();
+  const outcome = run ? runResultFace(run) : {};
+  const result_summary = outcome.text;
   const delivery_face = deliveryFaceOf(delivery);
   const needsOperator = workOutboundReply(result_summary, {
     protocol: run?.reply_protocol !== false,
@@ -379,9 +385,11 @@ export function workFaceOf(
     agent_thread_id: run?.agent_thread_id,
     head_event_id: item.head_event_id,
     can_write_back: run?.write_back_required ?? (recipe ? recipeWantsWriteBack(recipe) : undefined),
-    has_result: Boolean(result_summary),
+    has_result: Boolean(result_summary || outcome.failure_reason),
     ...(needsOperator ? { needs_operator: true } : {}),
+    ...(outcome.kind ? { result_kind: outcome.kind } : {}),
     ...(result_summary ? { result_summary } : {}),
+    ...(outcome.failure_reason ? { failure_reason: outcome.failure_reason } : {}),
     ...(delivery_face ? { delivery: delivery_face } : {}),
     updated_at: item.updated_at,
   };

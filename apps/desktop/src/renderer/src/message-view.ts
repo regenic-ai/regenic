@@ -618,7 +618,10 @@ export function workOperatorText(summary: string | undefined): string {
 }
 
 export function listPreview(thread: InboxThread, title: string): string | null {
-  const resultLine = firstLine(workOperatorText(thread.work?.result_summary), 88);
+  const resultLine = firstLine(
+    workOperatorText(thread.work?.result_summary) || thread.work?.failure_reason?.trim() || "",
+    88,
+  );
   if (resultLine && !sameListLine(title, resultLine)) {
     return resultLine;
   }

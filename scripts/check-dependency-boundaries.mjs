@@ -138,6 +138,32 @@ for (const entry of readdirSync(path.join(root, "packages"), { withFileTypes: tr
   }
 }
 
+// The summary of a result means different things per kind. Read it through
+// answerSummary, failureReason, or resultText so error text is never an answer.
+const RESULT_READERS = new Set([
+  path.join("packages", "connector-contract", "src", "executor.ts"),
+]);
+const DIRECT_SUMMARY_READ = /\.result\??\.summary\b/;
+for (const folder of ["apps", "packages"]) {
+  for (const entry of readdirSync(path.join(root, folder), { withFileTypes: true })) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    scan(path.join(folder, entry.name, "src"), (file, source) => {
+      if (RESULT_READERS.has(relativePath(file))) {
+        return;
+      }
+      source.split("\n").forEach((line, index) => {
+        if (DIRECT_SUMMARY_READ.test(line)) {
+          violations.push(
+            `${relativePath(file)}:${index + 1}: Reads result.summary directly; use answerSummary, failureReason, or resultText`,
+          );
+        }
+      });
+    });
+  }
+}
+
 if (violations.length > 0) {
   console.error("Dependency boundary violations:");
   for (const violation of violations) {

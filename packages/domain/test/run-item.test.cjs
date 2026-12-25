@@ -57,6 +57,12 @@ describe("run items", () => {
       kind: "result",
       body: { summary: "合计 200", evidence_event_ids: ["e1"] },
     }]);
+    const failed = runItemsFromHandle({
+      result: { summary: "provider down", kind: "error", reason: "provider down" },
+    });
+    assert.deepEqual(failed, []);
+    const quiet = runItemsFromHandle({ result: { summary: "QUIET", kind: "quiet" } });
+    assert.deepEqual(quiet, []);
   });
 
   it("marks only a claimed finish as an unproven source", () => {

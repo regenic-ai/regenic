@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { canonicalContextJson, openRunQuestions } from "@regenic/domain";
+import { canonicalContextJson, normalizeResult, openRunQuestions } from "@regenic/domain";
 import type {
   ExecutorCatalogEntry,
   ExecutorRunMode,
@@ -53,6 +53,8 @@ export interface AppRunView {
   mode: ExecutorRunMode;
   status: WorkRunStatus;
   work_status: WorkItemStatus;
+  /** Present while the start is pending, submitted, or unconfirmed. */
+  start_state?: "pending" | "submitted" | "uncertain";
   reply_protocol: boolean;
   continued: boolean;
   remote_stop?: "requested" | "unsupported" | "not_running";
@@ -241,6 +243,7 @@ export function appRunView(
   if (mode !== "interactive" && mode !== "unattended") {
     throw new PersonalConnectorError("not_found", "Run not found", 404);
   }
+  const result = normalizeResult(run.result, run.status);
   return {
     run_id: run.id,
     chain_id: parsed.chainId,
@@ -249,13 +252,14 @@ export function appRunView(
     mode,
     status: run.status,
     work_status: item.status,
+    ...(run.start_state ? { start_state: run.start_state } : {}),
     reply_protocol: run.reply_protocol === true,
     continued: run.executor_config?.continued === true,
     ...(remoteStop ? { remote_stop: remoteStop } : {}),
-    ...(run.result ? { result: {
-      summary: run.result.summary ?? "",
-      ...(run.result.kind ? { kind: run.result.kind } : {}),
-      ...(run.result.reason ? { reason: run.result.reason } : {}),
+    ...(result ? { result: {
+      summary: result.summary,
+      kind: result.kind,
+      ...(result.reason ? { reason: result.reason } : {}),
     } } : {}),
     ...(run.agent_thread_id ? { source: { thread_id: run.agent_thread_id } } : {}),
     ...(run.prompts?.length ? { prompts: run.prompts } : {}),

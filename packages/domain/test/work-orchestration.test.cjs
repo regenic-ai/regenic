@@ -1139,6 +1139,7 @@ describe("session job face and wait status", () => {
     });
     assert.equal(failed.state, "exited");
     assert.equal(failed.ok, false);
+    assert.deepEqual(failed.result, { summary: "provider down", kind: "error", reason: "provider down" });
 
     const onlyOurAsk = waitFromAbsentee({
       prompts: [],

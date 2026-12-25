@@ -8,7 +8,7 @@ import {
   formatRunWhenFull,
   isLiveRun,
   newerMessages,
-  parseRunText,
+  runText,
   plainPreview,
   runAction,
   runDurationText,
@@ -36,7 +36,9 @@ function runFromFace(work: WorkFace): RecipeLastRun | null {
     run_id: work.run_id,
     status,
     at: work.updated_at ?? "",
+    ...(work.result_kind ? { result_kind: work.result_kind } : {}),
     ...(work.result_summary ? { summary: work.result_summary } : {}),
+    ...(work.failure_reason ? { failure_reason: work.failure_reason } : {}),
     ...(work.executor_type ? { executor_type: work.executor_type } : {}),
     ...(work.delivery
       ? { delivery: { status: work.delivery.status, write_back: work.delivery.write_back, ...(work.delivery.last_error ? { last_error: work.delivery.last_error } : {}) } }
@@ -105,7 +107,7 @@ function EarlierRow({
 }) {
   const { t } = useLocale();
   const now = useRunClock(run);
-  const text = parseRunText(run.summary);
+  const text = runText(run);
   return (
     <button
       type="button"
@@ -199,7 +201,7 @@ function RunBar({
 }) {
   const { t } = useLocale();
   const now = useRunClock(run);
-  const conclusion = parseRunText(run.summary).conclusion;
+  const conclusion = runText(run).conclusion;
   const live = isLiveRun(run.status);
   const { reads } = useRunReads(live ? run.run_id : undefined, undefined, live);
   const latest = reads?.at(-1);
@@ -251,7 +253,7 @@ export function ThreadRunCard({
   const { current, earlier, all } = useWorkRuns(work);
   const newer = useMemo(() => {
     if (!current || isLiveRun(current.status) || !current.at) return [];
-    const conclusion = parseRunText(current.summary).conclusion;
+    const conclusion = runText(current).conclusion;
     return newerMessages(
       current.at,
       conclusion,

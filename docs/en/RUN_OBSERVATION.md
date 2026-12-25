@@ -259,8 +259,10 @@ The rail is navigation. Durations there are noise.
 | `trigger_kind` | `WorkRun.trigger_kind` |
 | `executor_type` | `WorkRun.executor_type` |
 | `delivery` | This run’s delivery state (status, write-back, `last_error`); omitted when none |
+| `result_kind` | `result.kind` after normalization; omitted when the run has no result |
+| `failure_reason` | Why the run failed (`result.reason`); present only for an `error` result |
 
-`at` remains `updated_at` and `summary` remains the full `result.summary`. Cleaning and truncation happen only on the desktop.
+`at` remains `updated_at`. `summary` is the full `result.summary` of a run that did not fail. A failed run has no `summary`; its text is in `failure_reason` and is never shown as an answer. Cleaning and truncation happen only on the desktop.
 
 The run detail panel also needs the frozen task text and the first line of the trigger message. Both load by `run_id` when the panel opens, not on the list payload.
 

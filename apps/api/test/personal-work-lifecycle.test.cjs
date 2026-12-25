@@ -667,7 +667,7 @@ describe("work observation transaction boundaries", () => {
     );
     const next = await f.authority.getWorkRun(ORG, run.id);
     assert.equal(next.agent_thread_id, run.agent_thread_id);
-    assert.deepEqual(next.result, run.result);
+    assert.deepEqual(next.result, { summary: "Earlier result", kind: "message" });
   });
 
   it("does not notify again for an unchanged terminal observation", async () => {

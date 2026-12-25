@@ -13,6 +13,7 @@ import {
   sendException,
   runHealth,
   runHealthLine,
+  runText,
   slowerThanUsual,
 } from "../src/renderer/src/run-observation.ts";
 import type { RecipeLastRun } from "../src/renderer/src/types.ts";
@@ -42,6 +43,15 @@ describe("run text", () => {
     assert.equal(parsed.marker, "QUIET");
     assert.equal(parsed.conclusion, "已经提交了，不需要催。");
     assert.equal(parsed.note, "");
+  });
+
+  it("shows a failure reason as plain text, never as reply protocol", () => {
+    assert.deepEqual(runText(run({ status: "failed", failure_reason: "QUIET 凭据已过期" })), {
+      conclusion: "QUIET 凭据已过期",
+      note: "",
+    });
+    assert.equal(runText(run({ status: "failed", summary: "旧版接口的错误" })).conclusion, "旧版接口的错误");
+    assert.equal(runText(run({ summary: "REPLY 好的" })).conclusion, "好的");
   });
 
   it("keeps plain summaries whole", () => {

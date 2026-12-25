@@ -3,6 +3,8 @@ import { forwardRef, HttpStatus, Inject, Injectable } from "@nestjs/common";
 import {
   AGGREGATE_FACT_CACHE_TTL_MS,
   aggregateSpecHash,
+  answerSummary,
+  resultText,
   aggregateSpecSummary,
   canonicalAggregateId,
   normalizeAggregateSpec,
@@ -323,10 +325,11 @@ export class PersonalSearchAnswerService {
     if (state.run?.status === "cancelled" || state.work_item.status === "skipped") {
       return this.finishTerminal(record, "cancelled");
     }
-    if (state.run?.status === "completed" && state.run.result?.summary) {
+    const planned = state.run?.status === "completed" ? resultText(state.run.result) : undefined;
+    if (planned) {
       let spec: AggregateSpec | undefined;
       try {
-        spec = parseAggregatePlan(state.run.result.summary);
+        spec = parseAggregatePlan(planned);
       } catch {
         // Invalid planner output follows the bounded safe retry below.
       }
@@ -452,7 +455,8 @@ export class PersonalSearchAnswerService {
         observedCancellation = true;
         continue;
       }
-      if (run?.status === "completed" && run.result?.summary) {
+      const mapped = run?.status === "completed" ? resultText(run.result) : undefined;
+      if (mapped) {
         try {
           const batchRefs = batch.map_event_ids
             ?? searchAnswerMapBatchRefs(record.event_ids, map, batch.index);
@@ -464,7 +468,7 @@ export class PersonalSearchAnswerService {
                 .map(mapInputProof);
           }
           const mappedFacts = parseMapFacts(
-            run.result.summary,
+            mapped,
             batchRefs,
             map.spec,
             inputs?.map(mapInputMetadata),
@@ -1519,7 +1523,7 @@ function view(
   run: WorkRun | undefined,
   itemStatus?: string,
 ): SearchAnswerView {
-  const answer = run?.result?.summary?.trim().slice(0, SEARCH_ANSWER_TEXT_MAX);
+  const answer = answerSummary(run?.result)?.slice(0, SEARCH_ANSWER_TEXT_MAX);
   const status: SearchAnswerStatus = record.outcome === "timed_out"
     ? "timed_out"
     : itemStatus === "skipped"

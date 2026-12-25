@@ -758,6 +758,8 @@ describe("durable executor start", () => {
     assert.deepEqual(digestChanges, [true]);
     const run = await f.ports.authority.getActiveWorkRun(ORG, item.id);
     assert.equal(run.start_state, "uncertain");
+    assert.equal(run.result.kind, "error");
+    assert.equal(run.result.reason, run.result.summary);
   });
 
   it("captures the source visibility version and rejects a preference change racing reservation", async (t) => {
@@ -2570,6 +2572,40 @@ describe("durable executor start", () => {
     assert.equal(run.start_state, undefined);
     assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "failed");
     assert.equal(f.calls.stdin, 0);
+  });
+
+  it("fails a driver refusal before any session identity and releases the chain", async (t) => {
+    const f = await fixture(t);
+    f.setExecutor({
+      executor_type: "session",
+      capabilities: () => ({ start: true }),
+      catalog: () => ({ executor_type: "session", label: { literal: "S" }, fields: [] }),
+      async start() {
+        throw new ChannelDriverError("missing_credentials", "The executor refused this start.");
+      },
+    });
+    await assert.rejects(
+      f.dispatch().startItem(f.item, f.recipe, "evidence", "manual"),
+      (error) => {
+        assert.equal(error.code, "missing_credentials");
+        assert.equal(error.httpStatus, 409);
+        assert.equal(error.message, "The executor refused this start.");
+        assert.doesNotMatch(error.message, /could not be confirmed/);
+        return true;
+      },
+    );
+    const run = (await f.ports.authority.listWorkRuns(ORG, f.item.id))[0];
+    assert.equal(run.status, "failed");
+    assert.equal(run.start_state, undefined);
+    assert.equal(run.external_run_id, undefined);
+    assert.equal(run.agent_thread_id, undefined);
+    assert.deepEqual(run.result, {
+      summary: "The executor refused this start.",
+      kind: "error",
+      reason: "The executor refused this start.",
+    });
+    assert.equal(await f.ports.authority.getActiveWorkRun(ORG, f.item.id), null);
+    assert.equal(f.calls.spawn, 0);
   });
 
   it("fails a start that crashes before opening a session and releases the chain", async (t) => {

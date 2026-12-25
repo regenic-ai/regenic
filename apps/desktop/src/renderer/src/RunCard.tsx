@@ -8,7 +8,7 @@ import {
   formatRunWhen,
   formatRunWhenFull,
   isLiveRun,
-  parseRunText,
+  runText,
   runAction,
   runClockCopy,
   sendException,
@@ -352,7 +352,7 @@ export function RunCard({
   const [copied, setCopied] = useState(false);
   const live = isLiveRun(run.status);
   const { reads, failed, retry } = useRunReads(run.run_id, revision ?? `${run.status}:${run.at}`, live);
-  const text = parseRunText(run.summary);
+  const text = runText(run);
   const action = runAction(run);
   const actionLink = action ? actionLinkCopy(action, t) : null;
   const exception = compact ? null : sendException(run);

@@ -7,7 +7,7 @@ import {
   formatRunWhen,
   formatRunWhenFull,
   isLiveRun,
-  parseRunText,
+  runText,
   plainPreview,
   runAction,
   runDurationText,
@@ -34,7 +34,7 @@ function HistoryRow({
   const live = isLiveRun(run.status);
   const { reads } = useRunReads(live ? run.run_id : undefined, undefined, live);
   const latest = reads?.at(-1);
-  const conclusion = parseRunText(run.summary).conclusion;
+  const conclusion = runText(run).conclusion;
   const when = run.started_at && live ? run.started_at : run.at;
   const status = runStatusLabel(run.status, t);
   const preview = plainPreview(conclusion, 160)

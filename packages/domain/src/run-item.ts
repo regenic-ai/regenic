@@ -1,8 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
-import type {
-  ResultEnvelope,
-  ThreadPrompt,
-  Transcript,
+import {
+  answerSummary,
+  normalizeResult,
+  type ResultEnvelope,
+  type ThreadPrompt,
+  type Transcript,
+  type WorkRunStatus,
 } from "@regenic/connector-contract";
 
 /** What an executor reported. Not a channel message and not a chat bubble. */
@@ -29,13 +32,14 @@ export function runItemsFromHandle(handle: {
   prompts?: readonly ThreadPrompt[];
   prompt_updates?: readonly ThreadPrompt[];
   result?: ResultEnvelope;
+  status?: WorkRunStatus;
 }): PlannedRunItem[] {
   const items: PlannedRunItem[] = [];
   const transcript = transcriptBody(handle.transcript);
   if (transcript) items.push({ kind: "transcript", body: transcript });
   const prompt = promptBody(handle);
   if (prompt) items.push({ kind: "prompt", body: prompt });
-  const result = resultBody(handle.result);
+  const result = resultBody(normalizeResult(handle.result, handle.status));
   if (result) items.push({ kind: "result", body: result });
   return items;
 }
@@ -160,7 +164,7 @@ function promptBodyOf(prompt: ThreadPrompt): Record<string, unknown> {
 }
 
 function resultBody(result: ResultEnvelope | undefined): Record<string, unknown> | undefined {
-  const summary = result?.summary?.trim();
+  const summary = answerSummary(result);
   if (!summary) return undefined;
   const evidence = result?.evidence_event_ids?.filter((id) => id.trim());
   return {

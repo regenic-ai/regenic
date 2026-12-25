@@ -19,7 +19,12 @@ import {
 } from "./work";
 import type { WorkDeliveryPayload } from "./work-delivery";
 import { planWorkDeliveryCommand, enqueueWriteBack } from "./work-delivery";
-import { workOutboundReply } from "./executor";
+import {
+  failureReason,
+  normalizeResult,
+  resultText,
+  workOutboundReply,
+} from "./executor";
 import { cancelWorkRun, workStatusFromRun } from "./work-policy";
 import type { ConversationReadCursorPatch } from "./ingestion";
 
@@ -343,15 +348,15 @@ export function prepareWorkAcknowledgment(input: WorkAcknowledgment, facts: {
     return { outcome: "conflict", reason: "stale_result" };
   }
   const completed = run?.status === "completed" && item.status === "done"
-    && Boolean(run.result?.summary?.trim());
+    && Boolean(resultText(run.result));
   const failed = run?.status === "failed" && item.status === "failed"
-    && Boolean(run.result?.summary?.trim());
+    && Boolean(resultText(run.result));
   if (!run || run.org_id !== item.org_id || run.work_item_id !== item.id || run.id !== input.run_id
     || (run.version ?? 0) !== input.expected_run_version || (!completed && !failed)
     || item.acknowledged_run_id === run.id) {
     return { outcome: "conflict", reason: "not_acknowledgeable" };
   }
-  const reply = workOutboundReply(run.result?.summary, {
+  const reply = workOutboundReply(resultText(run.result), {
     protocol: run.reply_protocol !== false,
   });
   if (completed && run.write_back_required === true
@@ -830,17 +835,19 @@ export function prepareWorkRunStartFailure(input: WorkRunStartFailure, facts: {
   active_run: boolean;
   unresolved_delivery: boolean;
 }): WorkRunStartFailureResult {
-  const { run, expected_item: expected, mode } = input;
+  const { expected_item: expected, mode } = input;
   if (mode !== "automatic" && mode !== "manual" && mode !== "auxiliary") {
     throw new Error("Unknown work start failure mode");
   }
-  assertWorkRunSnapshot(run);
-  if (typeof run.id !== "string" || !run.id.trim()
+  assertWorkRunSnapshot(input.run);
+  const described = Boolean(resultText(input.run.result) || failureReason(input.run.result));
+  const run: WorkRun = { ...input.run, result: normalizeResult(input.run.result, input.run.status) };
+  if (!described || typeof run.id !== "string" || !run.id.trim()
     || typeof run.executor_type !== "string" || !run.executor_type.trim()
     || run.status !== "failed" || run.start_state !== undefined
     || run.external_run_id !== undefined || run.agent_thread_id !== undefined
     || run.write_back_required !== false
-    || typeof run.result?.summary !== "string" || !run.result.summary.trim()
+    || !failureReason(run.result)
     || !Number.isFinite(Date.parse(run.updated_at)) || run.created_at !== run.updated_at
     || (run.version ?? 0) !== 0) {
     throw new Error("Work start failure must describe a fresh, definitely unstarted attempt");
@@ -977,7 +984,7 @@ export function prepareWorkRunStartCheckpoint(
       start_state: "submitted",
       updated_at: input.now,
       ...(input.kind === "submitted"
-        ? { result: input.result ?? run.result }
+        ? { result: normalizeResult(input.result ?? run.result, run.status) }
         : {}),
       ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
     };
@@ -1015,7 +1022,7 @@ export function prepareWorkRunStartCheckpoint(
     nextRun.agent_thread_id = input.agent_thread_id ?? run.agent_thread_id;
     if (input.kind === "submitted") {
       nextRun.start_state = "submitted";
-      nextRun.result = input.result ?? run.result;
+      nextRun.result = normalizeResult(input.result ?? run.result, nextRun.status);
     }
     if (input.checkpoint) nextRun.checkpoint = input.checkpoint;
   } else {
@@ -1024,7 +1031,7 @@ export function prepareWorkRunStartCheckpoint(
     }
     nextRun.status = input.kind === "failed" ? "failed" : "waiting_human";
     nextRun.start_state = input.kind === "failed" ? undefined : "uncertain";
-    nextRun.result = { summary: input.error };
+    nextRun.result = { summary: input.error, kind: "error", reason: input.error };
   }
   assertWorkRunWrite(nextRun, run);
   assertWorkRunExecutionIdentityWrite(nextRun, run);
@@ -1347,7 +1354,7 @@ export function prepareCancellationJobObservation(
       : current.external_run_id ?? handle.external_run_id,
     agent_thread_id: handle.agent_thread_id ?? current.agent_thread_id,
     status: handle.status,
-    result: handle.result ?? current.result,
+    result: normalizeResult(handle.result ?? current.result, handle.status),
     updated_at: input.now,
   };
   assertWorkRunWrite(next, current);
@@ -1378,7 +1385,7 @@ function sameJson(current: unknown, expected: unknown): boolean {
 function completedResultChanged(run: WorkRun, handle: ExecutorRunHandle): boolean {
   return run.status === "completed"
     && handle.result !== undefined
-    && !sameJson(run.result, handle.result);
+    && !sameJson(normalizeResult(run.result, run.status), normalizeResult(handle.result, run.status));
 }
 
 export function planWorkObservation(input: {
@@ -1408,7 +1415,9 @@ export function planWorkObservation(input: {
     external_run_id: handle.external_run_id,
     agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
     status: handle.status,
-    result: run.status === "completed" ? run.result : handle.result ?? run.result,
+    result: run.status === "completed"
+      ? run.result
+      : normalizeResult(handle.result ?? run.result, handle.status),
     updated_at: now,
     ...(handle.checkpoint ? { checkpoint: handle.checkpoint } : {}),
   };
@@ -1426,7 +1435,7 @@ export function planWorkObservation(input: {
   const nextItem = item.status === "skipped" || item.status === status
     ? item
     : { ...item, status, version: (item.version ?? 0) + 1, updated_at: now };
-  const outbound = workOutboundReply(nextRun.result?.summary, {
+  const outbound = workOutboundReply(resultText(nextRun.result), {
     protocol: nextRun.reply_protocol !== false,
   });
   const writeBack = run.write_back_required ?? input.can_write_back;

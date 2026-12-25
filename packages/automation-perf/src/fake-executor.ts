@@ -38,7 +38,7 @@ export function immediateExecutor(): FakeExecutor {
   return countableExecutor(async () => ({
     external_run_id: randomUUID(),
     status: "completed",
-    result: { summary: "ok" },
+    result: { summary: "ok", kind: "message" },
   }));
 }
 
@@ -50,7 +50,7 @@ export function delayedExecutor(delayMs: number): FakeExecutor {
     return {
       external_run_id: randomUUID(),
       status: "completed",
-      result: { summary: "ok" },
+      result: { summary: "ok", kind: "message" },
     };
   });
 }
@@ -99,7 +99,7 @@ function countableExecutor(
       return {
         external_run_id: input.run.external_run_id ?? input.run.id,
         status: "completed",
-        result: { summary: "ok" },
+        result: { summary: "ok", kind: "message" },
       };
     },
     async status(run) {

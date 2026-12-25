@@ -8,6 +8,7 @@
  * is the executor summary; the assistant protocol module decides which lines
  * are visible.
  */
+import { failureReason, normalizeResult, resultText } from "@regenic/domain";
 import type { ScheduleDeliveryAppend, ScheduleDeliveryRecord } from "@regenic/domain";
 
 export interface ScheduleDeliveryFact {
@@ -447,17 +448,18 @@ function deliveryDecisions(
   if (run.status === "cancelled") {
     return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", slot: "occurrence", body: null, disposition: "cancelled" }];
   }
-  const kind = run.result?.kind;
+  const result = normalizeResult(run.result, run.status);
+  const kind = result?.kind;
   if (run.status === "failed" || kind === "error") {
-    const reason = run.result?.reason?.trim() || run.result?.summary?.trim() || "failed";
+    const reason = failureReason(result) ?? resultText(result) ?? "failed";
     return [{ ...shared, messageId: run.id, revision: 0, scope: "message", slot: "message", body: reason, disposition: "failed", resultKind: "error" }];
   }
-  const summary = run.result?.summary ?? "";
+  const summary = resultText(result) ?? "";
   const normalized = summary.replace(/\r\n/g, "\n").trim();
   if (kind === "quiet") {
     return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", slot: "occurrence", body: null, disposition: "quiet", resultKind: "quiet" }];
   }
-  if (kind === "empty" || kind === "truncated" && !normalized) return [];
+  if (kind === "truncated" && !normalized) return [];
   if (kind === "truncated") {
     return [{ ...shared, messageId: null, revision: 0, scope: "message", slot: "summary", body: summary, disposition: "notify", resultKind: "truncated" }];
   }
@@ -470,7 +472,7 @@ function deliveryDecisions(
     body: message.text,
     disposition: "notify" as const,
   }));
-  if (!normalized) return linked;
+  if (kind === "empty" || !normalized) return linked;
   const summaryKey = `${scheduleId}/${run.work_item_id}`;
   const saved = [...prior].reverse().find((row) => row.key === summaryKey && row.disposition === "notify");
   const matched = matchedMessageIds(run.id, evidence, normalized);

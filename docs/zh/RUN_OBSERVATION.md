@@ -259,8 +259,10 @@
 | `trigger_kind` | `WorkRun.trigger_kind` |
 | `executor_type` | `WorkRun.executor_type` |
 | `delivery` | 这次运行的写回状态（状态、写回、`last_error`），没有就省略 |
+| `result_kind` | 规整后的 `result.kind`；没有结果就省略 |
+| `failure_reason` | 失败原因（`result.reason`），只在结果为 `error` 时出现 |
 
-`at` 仍是 `updated_at`，`summary` 仍是完整的 `result.summary`。清洗和截断只发生在桌面端。
+`at` 仍是 `updated_at`。没有失败的运行，`summary` 是完整的 `result.summary`。失败的运行没有 `summary`，文字在 `failure_reason` 里，不会当作答案显示。清洗和截断只发生在桌面端。
 
 运行详情面板还要冻住的任务正文，以及触发消息的第一行。两者都在打开面板时按 `run_id` 取，不放进列表载荷。
 

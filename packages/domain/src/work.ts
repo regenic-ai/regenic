@@ -1,5 +1,6 @@
 import type {
   ResultEnvelope,
+  ResultKind,
   ExecutorRunHandle,
   WorkRun,
   WorkRunStatus,
@@ -390,7 +391,11 @@ export interface WorkFace {
   source_thread_id?: string;
   /** The agent finished but a person must choose. Nothing was sent. */
   needs_operator?: boolean;
+  result_kind?: ResultKind;
+  /** Outcome text of a run that did not fail. The reply protocol may still apply. */
   result_summary?: string;
+  /** Why the run failed. Never shown as an answer. */
+  failure_reason?: string;
   delivery?: WorkDeliveryFace;
   updated_at?: string;
 }

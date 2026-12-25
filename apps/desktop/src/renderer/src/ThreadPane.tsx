@@ -474,6 +474,7 @@ export const ThreadPane = memo(function ThreadPane({
     );
   };
   const resultSummary = workOperatorText(thread.work?.result_summary);
+  const failureReason = thread.work?.failure_reason?.trim() ?? "";
   const awaitingPrompt = prompts.length > 0;
   const conversationClosed = !awaitingPrompt && !thread.can_send;
   const needsDeliveryRetry = deliveryNeedsYou(thread.work?.delivery);
@@ -533,7 +534,7 @@ export const ThreadPane = memo(function ThreadPane({
     && Boolean(resultSummary)
     && workCanAcknowledge(thread.work, "done");
   const canAcknowledgeFailure = Boolean(onAcknowledgeWork)
-    && Boolean(resultSummary)
+    && Boolean(resultSummary || failureReason)
     && workCanAcknowledge(thread.work, "failed");
   const canBind = Boolean(onBindRecipe) && !thread.work?.recipe_id;
   const canForwardConversation = merged.some(canForwardItem);

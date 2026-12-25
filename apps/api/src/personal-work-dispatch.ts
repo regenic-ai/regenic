@@ -56,6 +56,7 @@ import { resolveInboxBodies, resolveInboxBody } from "./inbox-body";
 import { forEachInboxSweepPage } from "./inbox-sweep-page";
 import { loadRememberedTaskStamps } from "./personal-task-stamp";
 import {
+  definiteDriverStartRefusal,
   isDiskFullError,
   localProgramStartError,
   localWorkspaceStartError,
@@ -1711,7 +1712,10 @@ function definiteLocalStartFailure(
   // The work folder is created before any executor identity is saved.
   // A filesystem refusal there means the run never started. So does a
   // programming error that fires before any session identity exists.
-  return localWorkspaceStartError(error) ?? localProgramStartError(error);
+  // A driver refusal with a definite code is the same kind of fact.
+  return definiteDriverStartRefusal(error)
+    ?? localWorkspaceStartError(error)
+    ?? localProgramStartError(error);
 }
 
 function failedRunCount(runs: WorkRun[]): number {

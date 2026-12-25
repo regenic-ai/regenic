@@ -152,12 +152,18 @@ interface Recipe {
   enabled: boolean;
 }
 
-interface ResultEnvelope {
+type ResultEnvelope = {
   summary: string;
   content?: ContentPart[];
   evidence_event_ids?: string[];
-}
+  usage?: RunUsage;
+} & (
+  | { kind: "message" | "quiet" | "empty" | "truncated"; reason?: string }
+  | { kind: "error"; reason: string }
+);
 ```
+
+`kind` decides what `summary` means. Only a `message` summary is an answer. An `error` carries the failure in `reason`, and its summary is never shown or delivered. Results from executors built against the older contract, and rows stored before kinds existed, are normalized on read: a failed run becomes `error` with the old summary as its reason; otherwise a non-empty summary is `message` and an empty one is `empty`. Core reads results through `answerSummary`, `failureReason`, and `resultText`, never `result.summary` directly.
 
 Identity is three objects (POSIX session / job / inferior):
 

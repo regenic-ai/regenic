@@ -1,4 +1,4 @@
-export const PG_SCHEMA_VERSION = 115;
+export const PG_SCHEMA_VERSION = 116;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1383,6 +1383,53 @@ ON CONFLICT DO NOTHING;
         updated_at TIMESTAMPTZ NOT NULL,
         PRIMARY KEY (org_id, schedule_id)
       );
+    `,
+  },
+  {
+    // Same rules as normalizeResult. A completed result must match what reads return,
+    // or the completed-result guard rejects the next write of that run.
+    version: 116,
+    sql: `
+      UPDATE work_runs SET result_json = result_json || jsonb_build_object(
+          'summary', CASE WHEN jsonb_typeof(result_json->'summary') = 'string'
+            THEN result_json->'summary' ELSE to_jsonb(''::text) END,
+          'kind', CASE
+            WHEN jsonb_typeof(result_json->'kind') = 'string'
+              AND result_json->>'kind' IN ('message', 'quiet', 'empty', 'truncated')
+              THEN result_json->>'kind'
+            WHEN jsonb_typeof(result_json->'summary') = 'string' AND result_json->>'summary' ~ '\\S'
+              THEN 'message'
+            ELSE 'empty' END)
+        WHERE jsonb_typeof(result_json) = 'object'
+          AND NOT (jsonb_typeof(result_json->'kind') = 'string' AND result_json->>'kind' = 'error')
+          AND NOT (status = 'failed' AND (
+            jsonb_typeof(result_json->'kind') IS DISTINCT FROM 'string'
+            OR result_json->>'kind' NOT IN ('quiet', 'error', 'truncated')))
+          AND (jsonb_typeof(result_json->'summary') IS DISTINCT FROM 'string'
+            OR jsonb_typeof(result_json->'kind') IS DISTINCT FROM 'string'
+            OR result_json->>'kind' NOT IN ('message', 'quiet', 'empty', 'truncated'));
+      UPDATE work_runs SET result_json = result_json || jsonb_build_object(
+          'summary', CASE
+            WHEN jsonb_typeof(result_json->'summary') = 'string' AND result_json->>'summary' ~ '\\S'
+              THEN result_json->'summary'
+            WHEN jsonb_typeof(result_json->'reason') = 'string' AND result_json->>'reason' ~ '\\S'
+              THEN result_json->'reason'
+            ELSE to_jsonb('failed'::text) END,
+          'kind', 'error',
+          'reason', CASE
+            WHEN jsonb_typeof(result_json->'reason') = 'string' AND result_json->>'reason' ~ '\\S'
+              THEN result_json->'reason'
+            WHEN jsonb_typeof(result_json->'summary') = 'string' AND result_json->>'summary' ~ '\\S'
+              THEN result_json->'summary'
+            ELSE to_jsonb('failed'::text) END)
+        WHERE jsonb_typeof(result_json) = 'object'
+          AND ((jsonb_typeof(result_json->'kind') = 'string' AND result_json->>'kind' = 'error')
+            OR (status = 'failed' AND (
+              jsonb_typeof(result_json->'kind') IS DISTINCT FROM 'string'
+              OR result_json->>'kind' NOT IN ('quiet', 'error', 'truncated'))))
+          AND NOT (jsonb_typeof(result_json->'kind') = 'string' AND result_json->>'kind' = 'error'
+            AND jsonb_typeof(result_json->'summary') = 'string'
+            AND jsonb_typeof(result_json->'reason') = 'string' AND result_json->>'reason' ~ '\\S');
     `,
   },
 ] as const;

@@ -14,6 +14,9 @@ import {
   flowConfigFromRecipe,
   parseFlowConfig,
   parseReportTarget,
+  resultText,
+  runResultFace,
+  type ResultKind,
   recipeFieldsFromFlow,
   diagnoseWorkItemRunIdentity,
   isActiveWorkStatus,
@@ -199,7 +202,11 @@ export interface RecipeLastRun {
   status: WorkRunStatus;
   started_at: string;
   at: string;
+  result_kind?: ResultKind;
+  /** Outcome text of a run that did not fail. The reply protocol may still apply. */
   summary?: string;
+  /** Why the run failed. Never shown as an answer. */
+  failure_reason?: string;
   thread_id?: string;
   executor_type: string;
   trigger_kind?: WorkRun["trigger_kind"];
@@ -1825,7 +1832,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       }
       marked.push({
         ...run,
-        result: { summary: run.result?.summary ?? "", ...run.result, kind: "quiet" },
+        result: { ...run.result, summary: resultText(run.result) ?? "", kind: "quiet" },
       });
     }
     return marked;
@@ -3917,7 +3924,7 @@ export function runObservation(
   delivery: WorkDelivery | undefined,
   workItemVersion?: number,
 ): RecipeLastRun {
-  const summary = run.result?.summary?.trim();
+  const outcome = runResultFace(run);
   const thread_id = threadId?.trim();
   return {
     run_id: run.id,
@@ -3926,7 +3933,9 @@ export function runObservation(
     status: run.status,
     started_at: run.created_at,
     at: run.updated_at,
-    ...(summary ? { summary } : {}),
+    ...(outcome.kind ? { result_kind: outcome.kind } : {}),
+    ...(outcome.text ? { summary: outcome.text } : {}),
+    ...(outcome.failure_reason ? { failure_reason: outcome.failure_reason } : {}),
     ...(thread_id ? { thread_id } : {}),
     executor_type: run.executor_type,
     ...(run.trigger_kind ? { trigger_kind: run.trigger_kind } : {}),

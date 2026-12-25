@@ -152,12 +152,18 @@ interface Recipe {
   enabled: boolean;
 }
 
-interface ResultEnvelope {
+type ResultEnvelope = {
   summary: string;
   content?: ContentPart[];
   evidence_event_ids?: string[];
-}
+  usage?: RunUsage;
+} & (
+  | { kind: "message" | "quiet" | "empty" | "truncated"; reason?: string }
+  | { kind: "error"; reason: string }
+);
 ```
+
+`summary` 的含义由 `kind` 决定，只有 `message` 的摘要是答案。`error` 的失败原因放在 `reason` 里，它的摘要不会被显示或写回。按旧契约实现的执行器上报的结果，以及有 `kind` 之前存下的记录，读出时会先规整：失败的运行变成 `error`，原摘要作为原因；其余情况下，摘要非空是 `message`，为空是 `empty`。内核读结果只用 `answerSummary`、`failureReason` 和 `resultText`，不直接读 `result.summary`。
 
 身份拆成三个对象（POSIX session / job / inferior）：
 

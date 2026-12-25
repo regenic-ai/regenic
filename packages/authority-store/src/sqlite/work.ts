@@ -9,6 +9,8 @@ import {
   sameRunInputBody,
   dropCitedEvidence,
   evidenceIdsOf,
+  normalizeResult,
+  resultText,
   unseenRunItems,
 } from "@regenic/domain";
 import type {
@@ -1550,7 +1552,7 @@ function finishSuccessfulWorkWithinTransaction(
         disposition_version: trigger.version + 1,
         disposition: "outside_current_work", reason: "work_completed" }), now, now);
   // A quiet answer does not send. Record it finished or the thread can never hide.
-  if (workOutboundReply(run.result?.summary, {
+  if (workOutboundReply(resultText(run.result), {
     protocol: run.reply_protocol !== false,
   }).kind === "silent") {
     db.prepare(`UPDATE work_items SET acknowledged_run_id = ?, version = version + 1, updated_at = ?
@@ -2663,7 +2665,7 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     status: row.status,
     start_state: row.start_state ?? undefined,
     result: row.result_json
-      ? (JSON.parse(row.result_json) as WorkRun["result"])
+      ? normalizeResult(JSON.parse(row.result_json), row.status)
       : undefined,
     ...(row.checkpoint_json
       ? { checkpoint: JSON.parse(row.checkpoint_json) as WorkRun["checkpoint"] }

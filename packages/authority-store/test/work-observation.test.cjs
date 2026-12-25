@@ -3321,7 +3321,8 @@ for (const driver of drivers) {
       });
       assert.equal(result.outcome, "applied");
       assert.deepEqual((await f.store.getWorkRun(ORG, f.run.id)).result, run.result);
-      assert.deepEqual((await f.store.getWorkDeliveryByItem(ORG, f.item.id)).payload, run.result);
+      assert.deepEqual(run.result, { summary: "Known result", kind: "message" });
+      assert.deepEqual((await f.store.getWorkDeliveryByItem(ORG, f.item.id)).payload, { summary: "Known result" });
     });
 
     it("ignores locally skipped work without fabricating a remote cancellation", async (t) => {
