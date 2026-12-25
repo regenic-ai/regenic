@@ -232,6 +232,33 @@ describe("plugin main flows", () => {
     }
   });
 
+  it("does not hang when the kernel accepts outgoing messages and never answers", async () => {
+    const server = createServer(() => {
+      // Leave the request open so a missing timeout would stall the app page.
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      const started = Date.now();
+      await assert.rejects(
+        () => saveExtensionOutgoing("", {
+          id: "regenic.agent",
+          origin: `http://127.0.0.1:${port}`,
+          key: "test-key",
+        }, [{ client_id: "c4", text: "核心不回" }]),
+        /没有可以保存消息的应用目录/,
+      );
+      assert.ok(Date.now() - started >= 10_000);
+      assert.ok(Date.now() - started < 20_000);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+    }
+  });
+
   after(async () => {
     await stopExtensionHost();
   });

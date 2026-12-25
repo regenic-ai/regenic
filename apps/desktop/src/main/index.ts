@@ -1619,7 +1619,12 @@ app.whenReady().then(async () => {
       if (preference.mode === "custom") {
         if (customSqliteKernel) return true;
         // Saved custom kernel was unreachable, so this window fell back to the sidecar it started.
-        return sidecar != null && sidecar.exitCode == null && kernelOriginIsLoopback(apiOrigin) && !isUsingCustomKernel();
+        // PostgreSQL has no extension feed, same as a local PostgreSQL kernel.
+        return sidecar != null
+          && sidecar.exitCode == null
+          && kernelOriginIsLoopback(apiOrigin)
+          && !isUsingCustomKernel()
+          && preference.database?.driver !== "postgres";
       }
       return preference.database?.driver !== "postgres";
     },
@@ -1950,9 +1955,9 @@ app.on("before-quit", (event) => {
   finishingQuit = true;
   void (async () => {
     conversationPresence.stop();
-    personalApiKey = null;
     semanticRuntime?.shutdown();
     await stopExtensionHost();
+    personalApiKey = null;
     await closeLocalAppPlugins();
     if (await stopOwnedSidecarForRelease(2_000)) releaseOwnedStoreLock();
     app.quit();

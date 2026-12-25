@@ -600,6 +600,7 @@ export async function saveExtensionOutgoing(
       method: "POST",
       headers,
       body: JSON.stringify({ messages: entries }),
+      signal: AbortSignal.timeout(KERNEL_APPS_TIMEOUT_MS),
     },
   ).catch(() => null);
   if (!response?.ok) throw new Error("没有可以保存消息的应用目录");
