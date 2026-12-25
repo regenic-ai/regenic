@@ -132,6 +132,11 @@ Each executor must:
   `cache_write_tokens`, `output_tokens`. An omitted count stays absent. The
   conversation face does not carry usage. Do not report an amount, a currency
   or a model. Regenic does not price a run.
+- Set `result.kind` on every result: `message`, `quiet`, `empty`,
+  `truncated`, or `error`. Only a `message` summary is an answer. An `error`
+  must carry a non-empty `reason`, which the failure face shows; its summary
+  may be empty. A result without a kind is read as `error` on a failed run,
+  otherwise as `message` or `empty` by whether the summary has text.
 - Put notes that must survive until the next status call on `checkpoint`.
   The kernel stores that object and returns it. It does not interpret the
   keys or publish them.

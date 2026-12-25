@@ -50,16 +50,103 @@ export type WorkRunStatus =
 
 export type ResultKind = "message" | "quiet" | "empty" | "error" | "truncated";
 
-export interface ResultEnvelope {
+interface ResultFields {
+  /**
+   * Executor text for this outcome. The kind decides what it means.
+   * Read it through `answerSummary`, `failureReason`, or `resultText`.
+   */
   summary: string;
-  /** Structured outcome. Absent on an older executor; consumers then use the legacy summary rules. */
-  kind?: ResultKind;
-  /** Native end reason. Not a localized status sentence. */
-  reason?: string;
   content?: ContentPart[];
   evidence_event_ids?: string[];
   /** Reported by the executor. Regenic does not price a run that omits this. */
   usage?: RunUsage;
+}
+
+/** One outcome. The face is the kind. Only a message summary is an answer. */
+export type ResultEnvelope =
+  | (ResultFields & {
+      kind: Exclude<ResultKind, "error">;
+      /** Native end reason, such as why an answer was cut short. */
+      reason?: string;
+    })
+  | (ResultFields & {
+      kind: "error";
+      /** Native end reason. The failure face shows this text. */
+      reason: string;
+    });
+
+const RESULT_KINDS = new Set<ResultKind>(["message", "quiet", "empty", "error", "truncated"]);
+
+export function resultKindOf(value: unknown): ResultKind | undefined {
+  return typeof value === "string" && RESULT_KINDS.has(value as ResultKind) ? value as ResultKind : undefined;
+}
+
+/**
+ * Bring a reported or stored result to the current contract.
+ * An executor built against an older contract, and a row written before kinds
+ * existed, may omit the kind. A failed run has no answer.
+ * A result that already fits is returned unchanged, so normalizing is idempotent
+ * and leaves completed results byte-for-byte equal.
+ */
+export function normalizeResult(
+  value: unknown,
+  status?: WorkRunStatus,
+): ResultEnvelope | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const summary = typeof record.summary === "string" ? record.summary : undefined;
+  const reason = typeof record.reason === "string" && record.reason.trim() ? record.reason : undefined;
+  const declared = resultKindOf(record.kind);
+  const answerless = status === "failed" && (declared === undefined || declared === "message" || declared === "empty");
+  const kind: ResultKind = answerless ? "error" : declared ?? (summary?.trim() ? "message" : "empty");
+  if (kind !== "error") {
+    if (declared === kind && summary !== undefined) return value as ResultEnvelope;
+    return { ...record, summary: summary ?? "", kind } as ResultEnvelope;
+  }
+  if (declared === "error" && summary !== undefined && reason) return value as ResultEnvelope;
+  const text = reason ?? (summary?.trim() ? summary : undefined) ?? "failed";
+  return { ...record, summary: summary?.trim() ? summary : text, kind, reason: text } as ResultEnvelope;
+}
+
+/** Text that may be shown or delivered as an answer. */
+export function answerSummary(result: Pick<ResultEnvelope, "summary" | "kind"> | undefined): string | undefined {
+  if (result?.kind && result.kind !== "message") return undefined;
+  return trimmedText(result?.summary);
+}
+
+/** Why the run failed. Absent unless the outcome is an error. */
+export function failureReason(result: ResultEnvelope | undefined): string | undefined {
+  if (result?.kind !== "error") return undefined;
+  return trimmedText(result.reason) ?? trimmedText(result.summary);
+}
+
+/**
+ * The executor's raw outcome text, for the reply protocol and for records.
+ * Not a face: use `answerSummary` or `failureReason` to show it.
+ */
+export function resultText(result: Pick<ResultEnvelope, "summary"> | undefined): string | undefined {
+  return trimmedText(result?.summary);
+}
+
+function trimmedText(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
+
+/** What a person sees for a run's outcome. Error text is never the answer. */
+export interface RunResultFace {
+  kind?: ResultKind;
+  /** Outcome text other than a failure; the reply protocol may still apply. */
+  text?: string;
+  failure_reason?: string;
+}
+
+export function runResultFace(run: Pick<WorkRun, "status" | "result">): RunResultFace {
+  const result = normalizeResult(run.result, run.status);
+  if (!result) return {};
+  const failure = failureReason(result);
+  if (failure) return { kind: result.kind, failure_reason: failure };
+  const text = resultText(result);
+  return { kind: result.kind, ...(text ? { text } : {}) };
 }
 
 /**
@@ -442,11 +529,12 @@ export function handleFromWait(
     };
   }
   if (wait.state === "exited") {
+    const status = wait.ok ? "completed" : "failed";
     return {
       external_run_id: ref.external_run_id,
       agent_thread_id: ref.sysout_id,
-      status: wait.ok ? "completed" : "failed",
-      result: wait.result,
+      status,
+      result: normalizeResult(wait.result, status),
       transcript,
     };
   }
@@ -520,11 +608,20 @@ function exitedFromTranscript(
   transcript: Transcript | undefined,
   ok: boolean,
 ): WaitStatus {
-  const summary = transcript?.text?.trim();
+  const text = transcript?.text?.trim() ?? "";
+  if (!ok) {
+    const reason = text || transcript?.turn?.reason?.trim() || "";
+    return {
+      state: "exited",
+      ok: false,
+      ...(reason ? { result: { summary: reason, kind: "error", reason } } : {}),
+      transcript,
+    };
+  }
   return {
     state: "exited",
-    ok,
-    ...(summary ? { result: { summary } } : {}),
+    ok: true,
+    ...(text ? { result: { summary: text, kind: "message" } } : {}),
     transcript,
   };
 }

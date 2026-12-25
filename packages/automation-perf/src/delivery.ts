@@ -64,7 +64,7 @@ function deliverAll(itemCount: number): {
   let skipped = 0;
   let retried = 0;
   let dead = 0;
-  if (!shouldWriteBackHandle({ status: "completed", result: { summary: "ok" } }, false)) {
+  if (!shouldWriteBackHandle({ status: "completed", result: { summary: "ok", kind: "message" } }, false)) {
     skipped += itemCount;
   }
   for (let index = 0; index < itemCount; index += 1) {

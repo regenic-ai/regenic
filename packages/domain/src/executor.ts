@@ -7,6 +7,7 @@ import {
   WORK_EVIDENCE_GAP,
   WORK_EVIDENCE_OMITTED,
   WORK_EVIDENCE_SPLIT_HINT,
+  resultText,
   taskInstructionOf,
   wrapEvidenceSection,
 } from "@regenic/connector-contract";
@@ -37,7 +38,13 @@ export type {
   WorkSelfServe,
   WorkTaskRef,
 } from "@regenic/connector-contract";
+export type { ResultKind, RunResultFace } from "@regenic/connector-contract";
 export {
+  answerSummary,
+  failureReason,
+  normalizeResult,
+  resultText,
+  runResultFace,
   WORK_CONTEXT_AGENT_STATUS_METHOD,
   WORK_CONTEXT_MCP_SERVER,
   WORK_HISTORY_FILENAME,
@@ -542,7 +549,7 @@ export function formatWorkRunHistory(
   if (earlier.length === 0) return undefined;
   return earlier
     .map((run) => {
-      const summary = run.result?.summary?.trim();
+      const summary = resultText(run.result);
       const body = summary
         ? summary.length > WORK_RUN_HISTORY_SUMMARY_LIMIT
           ? `${summary.slice(0, WORK_RUN_HISTORY_SUMMARY_LIMIT).trimEnd()}…`

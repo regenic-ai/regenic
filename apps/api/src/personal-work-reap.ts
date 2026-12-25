@@ -1,5 +1,11 @@
-import { conversationId } from "@regenic/domain";
-import type { ExecutorRunHandle, Transcript, WorkRun, WorkRunStatus } from "@regenic/domain";
+import { conversationId, normalizeResult, resultText } from "@regenic/domain";
+import type {
+  ExecutorRunHandle,
+  ResultEnvelope,
+  Transcript,
+  WorkRun,
+  WorkRunStatus,
+} from "@regenic/domain";
 
 export const DEFAULT_WORK_REAP_STALE_MS = 3 * 60 * 1000;
 export const WORK_REAP_LOG_EVERY_MS = 60 * 1000;
@@ -267,8 +273,7 @@ export function sealedEmptySourceItem(
   holdsUnproven: boolean,
 ): { kind: "source"; body: Record<string, unknown> } | null {
   if (run.status !== "completed" && run.status !== "failed") return null;
-  const summary = run.result?.summary;
-  if (typeof summary === "string" && summary.trim()) return null;
+  if (resultText(run.result)) return null;
   const thread = run.agent_thread_id?.trim();
   if (!thread) return null;
   const requestId = promptRequestIdOf(run.checkpoint);
@@ -534,14 +539,21 @@ export function handleFromInboxEnd(
   const summary =
     scan.endedSummary?.trim() ||
     transcript?.text?.trim() ||
-    run.result?.summary?.trim() ||
+    resultText(run.result) ||
     "";
   const ok = scan.endedOk !== false;
+  const status = ok ? "completed" : "failed";
+  const reason = scan.endedReason?.trim() || summary;
+  const result: ResultEnvelope | undefined = !summary
+    ? normalizeResult(run.result ?? (reason ? { summary: reason } : undefined), status)
+    : ok
+      ? { summary, kind: "message" }
+      : { summary, kind: "error", reason };
   return {
     external_run_id: run.external_run_id ?? run.id,
     agent_thread_id: run.agent_thread_id,
-    status: ok ? "completed" : "failed",
-    result: summary ? { summary } : run.result,
+    status,
+    result,
     transcript: transcript ?? {
       kind: "system",
       text: summary || undefined,
@@ -634,6 +646,6 @@ export function answerFromInboxEnd(
   transcript?: Transcript | null,
 ): ExecutorRunHandle | undefined {
   const closed = handleFromInboxEnd(run, scan, transcript);
-  if (!closed.result?.summary?.trim()) return undefined;
+  if (!resultText(closed.result)) return undefined;
   return closed;
 }

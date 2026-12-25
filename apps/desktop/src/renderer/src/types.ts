@@ -225,7 +225,11 @@ export interface WorkFace {
   output_state?: "unresolved";
   source_thread_id?: string;
   needs_operator?: boolean;
+  result_kind?: RunResultKind;
+  /** Outcome text of a run that did not fail. The reply protocol may still apply. */
   result_summary?: string;
+  /** Why the run failed. Never shown as an answer. */
+  failure_reason?: string;
   delivery?: WorkDeliveryFace;
   updated_at?: string;
 }
@@ -437,6 +441,8 @@ export interface RecipeTrigger {
   coalesce?: boolean;
 }
 
+export type RunResultKind = "message" | "quiet" | "empty" | "error" | "truncated";
+
 export interface RecipeLastRun {
   /** Optional for compatibility with older API responses. */
   run_id?: string;
@@ -445,7 +451,11 @@ export interface RecipeLastRun {
   status: string;
   started_at?: string;
   at: string;
+  result_kind?: RunResultKind;
+  /** Outcome text of a run that did not fail. Older API responses also put failures here. */
   summary?: string;
+  /** Why the run failed. Never shown as an answer. */
+  failure_reason?: string;
   thread_id?: string;
   executor_type?: string;
   trigger_kind?: "push" | "pull" | "manual";

@@ -1,3 +1,5 @@
+import { ChannelDriverError } from "@regenic/domain";
+
 export class PersonalConnectorError extends Error {
   constructor(
     readonly code: string,
@@ -54,6 +56,34 @@ export function localProgramStartError(error: unknown): PersonalConnectorError |
     "This run did not start. The executor failed before opening a session.",
     409,
   );
+}
+
+const DEFINITE_DRIVER_START_CODES = new Set([
+  "missing_credentials",
+  "invalid_config",
+  "unsupported_channel",
+  "no_sender",
+]);
+
+/**
+ * A driver refusal that happens before any session identity exists.
+ * The code decides this, not the message text.
+ */
+export function definiteDriverStartRefusal(error: unknown): PersonalConnectorError | undefined {
+  if (!error || typeof error !== "object") {
+    return undefined;
+  }
+  const record = error as { name?: unknown; code?: unknown; message?: unknown };
+  if (!(error instanceof ChannelDriverError) && record.name !== "ChannelDriverError") {
+    return undefined;
+  }
+  if (typeof record.code !== "string" || !DEFINITE_DRIVER_START_CODES.has(record.code)) {
+    return undefined;
+  }
+  if (typeof record.message !== "string" || !record.message.trim()) {
+    return undefined;
+  }
+  return new PersonalConnectorError(record.code, record.message, 409);
 }
 
 export function isDiskFullError(error: unknown): boolean {

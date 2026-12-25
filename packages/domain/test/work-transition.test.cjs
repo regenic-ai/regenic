@@ -588,7 +588,7 @@ describe("work preflight failure transitions", () => {
       run: {
         id: "failed-start", org_id: item.org_id, work_item_id: item.id,
         recipe_id: item.recipe_id, executor_type: "test", status: "failed",
-        result: { summary: "Unknown executor" }, write_back_required: false,
+        result: { summary: "Unknown executor", kind: "error", reason: "Unknown executor" }, write_back_required: false,
         trigger_kind: "push", created_at: NOW, updated_at: NOW,
       },
     };
@@ -744,6 +744,7 @@ describe("work start checkpoint planning", () => {
     assert.equal(result.outcome, "applied");
     assert.equal(result.run.start_state, "uncertain");
     assert.equal(result.run.status, "waiting_human");
+    assert.deepEqual(result.run.result, { summary: "Unknown", kind: "error", reason: "Unknown" });
     assert.equal(result.item.status, "waiting_human");
     assert.equal(result.run.version, 1);
     assert.equal(result.item.version, 1);
@@ -1017,7 +1018,7 @@ describe("work observation transitions", () => {
   it("retains known context and clears the acknowledged startup marker", () => {
     const input = fixture();
     input.run.start_state = "submitted";
-    input.run.result = { summary: "Previous result" };
+    input.run.result = { summary: "Previous result", kind: "message" };
     input.handle = { status: "running", external_run_id: input.run.external_run_id };
     const plan = planWorkObservation(input);
     assert.equal(plan.run.external_run_id, input.run.external_run_id);
@@ -1085,7 +1086,7 @@ describe("work observation transitions", () => {
   it("uses the retained result when completion does not repeat the result envelope", () => {
     const input = fixture();
     delete input.handle.result;
-    input.run.result = { summary: "Previous result" };
+    input.run.result = { summary: "Previous result", kind: "message" };
     const plan = planWorkObservation(input);
     assert.deepEqual(plan.run.result, input.run.result);
     assert.deepEqual(plan.delivery, {

@@ -6,7 +6,8 @@ import {
   type ExecutorResumeInput,
   type ExecutorRunHandle,
   type ExecutorStartInput,
-  type ResultEnvelope,
+  normalizeResult,
+  resultKindOf,
   type TaskExecutor,
   type Transcript,
   type WorkRun,
@@ -182,7 +183,7 @@ export function handleFromHttp(
     external_run_id: external,
     agent_thread_id: agent,
     status,
-    result: parseHttpResult(record.result),
+    result: normalizeResult(parseHttpResult(record.result), status),
     prompts: parseHttpPrompts(record.prompts),
     transcript: parseHttpTranscript(record.transcript),
   };
@@ -261,13 +262,19 @@ function parseHttpRunStatus(value: unknown): WorkRunStatus {
   throw new Error("HTTP executor returned an invalid run status");
 }
 
-function parseHttpResult(value: unknown): ResultEnvelope | undefined {
+/** A result with no text and no declared kind is no result. An error may carry only a reason. */
+function parseHttpResult(value: unknown): Record<string, unknown> | undefined {
   const record = asRecord(value);
-  if (typeof record.summary !== "string" || !record.summary.trim()) {
+  const summary = typeof record.summary === "string" ? record.summary.trim() : "";
+  const kind = resultKindOf(record.kind);
+  const reason = typeof record.reason === "string" && record.reason.trim() ? record.reason.trim() : undefined;
+  if (!summary && !kind && !reason) {
     return undefined;
   }
   return {
-    summary: record.summary.trim(),
+    summary,
+    ...(kind ? { kind } : {}),
+    ...(reason ? { reason } : {}),
     evidence_event_ids: Array.isArray(record.evidence_event_ids)
       ? record.evidence_event_ids.filter(
           (item): item is string => typeof item === "string",

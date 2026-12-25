@@ -63,6 +63,19 @@ export function parseRunText(summary: string | undefined): RunText {
   return { ...(marker ? { marker } : {}), conclusion: message || note, note: message ? note : "" };
 }
 
+/**
+ * What a run card shows. Protocol words never survive, including on a failure
+ * whose stored text was an older reply.
+ */
+export function runText(run: Pick<RecipeLastRun, "summary" | "failure_reason">): RunText {
+  const failure = run.failure_reason?.trim();
+  if (!failure) return parseRunText(run.summary);
+  const parsed = parseRunText(failure);
+  // A reason that is only a protocol word still has to stay readable.
+  if (!parsed.conclusion) return { conclusion: stripConversationIds(failure).trim(), note: "" };
+  return { conclusion: parsed.conclusion, note: parsed.note };
+}
+
 /** One line of plain text: no Markdown, no ids, no line breaks. */
 export function plainPreview(text: string | undefined, max = 120): string {
   const flat = stripConversationIds(text ?? "")
@@ -79,12 +92,14 @@ export function plainPreview(text: string | undefined, max = 120): string {
 }
 
 export function runAction(
-  run: Pick<RecipeLastRun, "status" | "summary" | "delivery">,
+  run: Pick<RecipeLastRun, "status" | "summary" | "failure_reason" | "delivery">,
 ): RunAction | null {
-  const parsed = parseRunText(run.summary);
-  if (run.status === "waiting_human" || parsed.marker === "HOLD") return "decide";
+  const parsed = runText(run);
+  // A failure is not a reply, even when its text begins with a protocol word.
+  const failed = Boolean(run.failure_reason?.trim()) || run.status === "failed";
+  if (!failed && (run.status === "waiting_human" || parsed.marker === "HOLD")) return "decide";
   if (!parsed.conclusion) return null;
-  if (parsed.marker === "QUIET" || parsed.marker === "NO_REPLY") return "quiet";
+  if (!failed && (parsed.marker === "QUIET" || parsed.marker === "NO_REPLY")) return "quiet";
   const delivery = run.delivery;
   if (!delivery) {
     return run.status === "completed" ? "record_only" : null;
@@ -103,7 +118,7 @@ const SEND_EXCEPTION_LIMIT = 280;
 
 /** Channel rejection for a send that did not land. Empty when delivery is settled. */
 export function sendException(
-  run: Pick<RecipeLastRun, "status" | "summary" | "delivery">,
+  run: Pick<RecipeLastRun, "status" | "summary" | "failure_reason" | "delivery">,
 ): string | null {
   const action = runAction(run);
   if (action !== "uncertain" && action !== "send_failed") return null;

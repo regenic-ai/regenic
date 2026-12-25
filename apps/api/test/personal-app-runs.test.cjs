@@ -130,6 +130,7 @@ describe("application runs", () => {
       assert.equal(first.body.chain_id, "front");
       assert.equal(first.body.executor_id, executorId);
       assert.equal(first.body.status, "running");
+      assert.notEqual(first.body.start_state, "uncertain");
       assert.equal(started.length, 1);
       assert.equal(started[0].task_instruction, "Say hello");
       assert.equal(started[0].task_instruction.includes("## Unattended"), false);

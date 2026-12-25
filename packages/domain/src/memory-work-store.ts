@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutorInstallation, ExecutorStore } from "./executor-installation";
+import { normalizeResult } from "./executor";
 import { currentJobOnSession } from "./job-control";
 import { recipeWithReportTarget, sameReportTarget } from "./work";
 import { sameRecipeSnapshot } from "./recipe-trigger";
@@ -1845,7 +1846,7 @@ function newestRunFirst(left: WorkRun, right: WorkRun): number {
 function cloneRun(run: WorkRun): WorkRun {
   return {
     ...run,
-    result: run.result ? structuredClone(run.result) : undefined,
+    result: normalizeResult(run.result ? structuredClone(run.result) : undefined, run.status),
     ...(run.write_back_target ? { write_back_target: { ...run.write_back_target } } : {}),
   };
 }

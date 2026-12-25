@@ -9,6 +9,7 @@ import {
   sameRunInputBody,
   dropCitedEvidence,
   evidenceIdsOf,
+  normalizeResult,
   unseenRunItems,
 } from "@regenic/domain";
 import type {
@@ -3177,7 +3178,7 @@ function toWorkRun(row: WorkRunRow): WorkRun {
     status: row.status,
     start_state: row.start_state ?? undefined,
     result: row.result_json
-      ? asJson<WorkRun["result"]>(row.result_json)
+      ? normalizeResult(asJson<unknown>(row.result_json), row.status)
       : undefined,
     ...(row.checkpoint_json
       ? { checkpoint: asJson<NonNullable<WorkRun["checkpoint"]>>(row.checkpoint_json) }
