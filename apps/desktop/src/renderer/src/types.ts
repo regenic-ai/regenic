@@ -146,6 +146,8 @@ export interface PromptQuestion {
   options?: PromptOption[];
   multi_select?: boolean;
   allow_custom?: boolean;
+  detail?: string;
+  allow_skip?: boolean;
 }
 
 export interface ThreadPrompt {

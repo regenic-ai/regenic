@@ -159,6 +159,8 @@ function promptBodyOf(prompt: ThreadPrompt): Record<string, unknown> {
       } : {}),
       ...(question.multi_select === true ? { multi_select: true } : {}),
       ...(question.allow_custom === true ? { allow_custom: true } : {}),
+      ...(question.detail ? { detail: question.detail } : {}),
+      ...(question.allow_skip === true ? { allow_skip: true } : {}),
     })),
   };
 }
