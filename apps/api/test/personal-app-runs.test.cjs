@@ -23,6 +23,13 @@ describe("application runs", () => {
     assert.equal(silent.steer, false);
     assert.equal(silent.continue, false);
     assert.equal(session.mcp, false);
+    assert.equal(session.client_tools, false);
+    assert.equal(projectExecutorCapabilities({
+      capabilities: () => ({ start: true, resume: true, status: true, mcp: true }),
+    }).client_tools, false);
+    assert.equal(projectExecutorCapabilities({
+      capabilities: () => ({ start: true, resume: true, status: true, client_tools: true }),
+    }).client_tools, true);
     const finished = {
       agent_thread_id: "sess-1",
       status: "completed",
@@ -298,6 +305,8 @@ describe("application runs", () => {
       assert.equal(replay.status, 201, JSON.stringify(replay.body));
       assert.equal(replay.body.run_id, first.body.run_id);
       assert.equal(started.length, 1);
+      assert.equal(started[0].task_instruction, "Say hello");
+      assert.equal(started[0].evidence_text, `CONTEXT\n${JSON.stringify(context)}`);
     } finally {
       await app.close();
       server.close();

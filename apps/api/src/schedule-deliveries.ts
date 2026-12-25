@@ -454,7 +454,7 @@ function deliveryDecisions(
   }
   const summary = run.result?.summary ?? "";
   const normalized = summary.replace(/\r\n/g, "\n").trim();
-  if (kind === "quiet" || (!kind && normalized === "QUIET")) {
+  if (kind === "quiet") {
     return [{ ...shared, messageId: null, revision: 0, scope: "occurrence", slot: "occurrence", body: null, disposition: "quiet", resultKind: "quiet" }];
   }
   if (kind === "empty" || kind === "truncated" && !normalized) return [];

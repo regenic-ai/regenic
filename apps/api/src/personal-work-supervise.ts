@@ -34,6 +34,7 @@ import { PersonalConnectorError } from "./personal-errors";
 
 export class PersonalWorkSupervise {
   private waits?: PersonalWorkWait;
+  private holdClientTools?: (run: WorkRun, handle: ExecutorRunHandle) => Promise<ExecutorRunHandle>;
   private readonly lastReapLog = new Map<string, number>();
   private readonly lastFollow = new Map<string, number>();
   /** Per-work-item override for try-once / dry write-back. */
@@ -49,6 +50,10 @@ export class PersonalWorkSupervise {
 
   bindWaits(waits: PersonalWorkWait): void {
     this.waits = waits;
+  }
+
+  bindClientTools(hold: (run: WorkRun, handle: ExecutorRunHandle) => Promise<ExecutorRunHandle>): void {
+    this.holdClientTools = hold;
   }
 
   setWriteBackOverride(workItemId: string, value: boolean): void {
@@ -398,7 +403,8 @@ export class PersonalWorkSupervise {
     run: WorkRun,
     handle: ExecutorRunHandle,
   ): Promise<void> {
-    const observed = await this.correlateCommittedHandle(run, handle);
+    const held = this.holdClientTools ? await this.holdClientTools(run, handle) : handle;
+    const observed = await this.correlateCommittedHandle(run, held);
     const host = this.runtime.requireHost();
     const authority = host.get("authority");
     const now = new Date().toISOString();

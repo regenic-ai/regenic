@@ -11,6 +11,7 @@ import type {
   WorkRunStatus,
 } from "@regenic/domain";
 import { PersonalConnectorError } from "./personal-errors";
+import { parseClientTools, type ClientToolDefinition } from "./client-tools";
 
 const APP_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const CHAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -40,6 +41,7 @@ export interface ParsedAppRunCreate {
   deliver: AppRunDeliver;
   clientRequestId?: string;
   continue: boolean;
+  clientTools?: ClientToolDefinition[];
   origin?: { app_id: string; session_id: string; request_id?: string; schedule_ref?: string };
 }
 
@@ -59,6 +61,13 @@ export interface AppRunView {
   source?: { thread_id: string };
   prompts?: ThreadPrompt[];
   questions?: ReturnType<typeof openRunQuestions>;
+  pending_calls?: Array<{
+    call_id: string;
+    run_id: string;
+    name: string;
+    arguments: Record<string, unknown>;
+    created_at: string;
+  }>;
   created_at: string;
   updated_at: string;
 }
@@ -100,6 +109,7 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
   if (record.continue !== undefined && record.continue !== null && typeof record.continue !== "boolean") {
     throw invalid("continue must be a boolean");
   }
+  const clientTools = parseClientTools(record.client_tools);
   return {
     appId,
     chainId,
@@ -111,6 +121,7 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     deliver,
     ...(clientRequestId ? { clientRequestId } : {}),
     continue: record.continue === true,
+    ...(clientTools ? { clientTools } : {}),
     ...(origin ? { origin } : {}),
   };
 }
@@ -173,6 +184,7 @@ export function appRunConfig(
     deliver_kind: input.deliver.kind,
     ...(input.deliver.kind === "thread" ? { deliver_thread_id: input.deliver.thread_id } : {}),
     ...(input.context !== undefined ? { context: input.context } : {}),
+    ...(input.clientTools ? { client_tools: input.clientTools as unknown as JsonValue } : {}),
   };
 }
 
@@ -189,11 +201,9 @@ function originFromRequest(input: ParsedAppRunCreate): {
   return undefined;
 }
 
+/** The task travels as the prompt. Evidence carries only the caller's context. */
 export function appRunEvidence(input: ParsedAppRunCreate): string {
-  if (input.context === undefined) {
-    return input.task;
-  }
-  return `${input.task}\n\nCONTEXT\n${JSON.stringify(input.context)}`;
+  return input.context === undefined ? "" : `CONTEXT\n${JSON.stringify(input.context)}`;
 }
 
 export function replayedAppRun(
@@ -292,6 +302,7 @@ function sameAppRunRequest(run: WorkRun, input: ParsedAppRunCreate): boolean {
     && config.deliver_kind === input.deliver.kind
     && config.deliver_thread_id === deliverThread
     && canonicalContextJson(config.context ?? null) === canonicalContextJson(input.context ?? null)
+    && canonicalContextJson(config.client_tools ?? null) === canonicalContextJson(input.clientTools ?? null)
     && (input.executorId === undefined || run.executor_type === input.executorId);
 }
 

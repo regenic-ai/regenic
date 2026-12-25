@@ -137,6 +137,8 @@ export interface ExecutorCapabilities {
   continue?: boolean;
   /** Accept caller MCP servers for this run. */
   mcp?: boolean;
+  /** Call client tools declared on the run and wait for the caller to return a result. */
+  client_tools?: boolean;
   /**
    * Same-machine absentee agents can read a workspace file. The kernel may
    * pack a longer background and let the executor point at it instead of
@@ -165,6 +167,7 @@ export interface PublicExecutorCapabilities {
   prompts: boolean;
   continue: boolean;
   mcp: boolean;
+  client_tools: boolean;
 }
 
 export function projectExecutorCapabilities(
@@ -182,6 +185,7 @@ export function projectExecutorCapabilities(
     prompts: options?.prompts ?? declared.prompts === true,
     continue: declared.continue === true,
     mcp: declared.mcp === true,
+    client_tools: declared.client_tools === true,
   };
 }
 
@@ -277,6 +281,8 @@ export interface WorkConversationEvidence {
   task?: WorkTaskRef;
   /** Context tools a local agent may call during this run. */
   access?: WorkContextAccess;
+  /** The caller sends its own context, so no source chat is staged. */
+  own_context?: boolean;
 }
 
 export interface WorkTaskRef {
@@ -773,7 +779,7 @@ export async function stageConversationWorkspace(
   if (!ctx.writeWorkFiles || !conversation) {
     return undefined;
   }
-  const selfServe = options?.self_serve && conversation.task
+  const selfServe = options?.self_serve && conversation.task && !conversation.own_context
     ? options.self_serve
     : undefined;
   const background = conversation.background?.trim();
