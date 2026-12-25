@@ -22,7 +22,7 @@ export function composeSessionStdin(input: {
   if (!prompt) {
     return input.evidence_text;
   }
-  return [prompt, "", "WORK", input.evidence_text].join("\n");
+  return input.evidence_text.trim() ? [prompt, "", "WORK", input.evidence_text].join("\n") : prompt;
 }
 
 /** Absentee session runner. Uses ExecutorContext only; no private HTTP. */

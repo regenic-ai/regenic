@@ -24,6 +24,7 @@ import { ScheduleCommandService } from "./schedule-command.service";
 import { ScheduleOperationService } from "./schedule-operation.service";
 import { ScheduleQueryService } from "./schedule-query.service";
 import { ScheduleToolService } from "./schedule-tool.service";
+import { ClientToolService } from "./client-tool.service";
 import { PersonalContextService } from "./personal-context.service";
 import { PersonalSearchAnswerService } from "./personal-search-answer.service";
 import { PersonalConversationLabelsService } from "./personal-conversation-labels.service";
@@ -82,6 +83,7 @@ import { PluginMarketService } from "./plugin-market.service";
     ScheduleQueryService,
     ScheduleCommandService,
     ScheduleToolService,
+    ClientToolService,
     PersonalSearchAnswerService,
     PersonalConversationLabelsService,
     PersonalConversationContextService,

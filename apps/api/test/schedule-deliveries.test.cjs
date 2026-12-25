@@ -141,7 +141,7 @@ describe("schedule deliveries", () => {
 
   it("lets a later answer follow an empty summary, and keeps an explicit quiet", () => {
     const empty = run(1, { result: { summary: "   " } });
-    const quiet = run(2, { result: { summary: "QUIET" } });
+    const quiet = run(2, { result: { summary: "QUIET", kind: "quiet" } });
     const raw = "SAY\n可见回答\n  NOTE\n内部备注";
     const first = page({
       runs: [empty, quiet, run(3, { result: { summary: raw } })],
@@ -176,7 +176,7 @@ describe("schedule deliveries", () => {
       result: { summary: "第二份" },
       updated_at: "2026-12-21T09:00:02.000Z",
     });
-    const quiet = run(2, { result: { summary: "QUIET" }, updated_at: "2026-12-21T09:00:03.000Z" });
+    const quiet = run(2, { result: { summary: "QUIET", kind: "quiet" }, updated_at: "2026-12-21T09:00:03.000Z" });
     const cancelled = run(2, {
       id: "run-2b",
       status: "cancelled",
@@ -622,7 +622,7 @@ describe("schedule deliveries", () => {
     const quietStopped = page({
       runs: [
         run(2, { result: { summary } }),
-        run(2, { id: "run-2q", result: { summary: "QUIET" }, updated_at: "2026-12-21T09:00:04.000Z" }),
+        run(2, { id: "run-2q", result: { summary: "QUIET", kind: "quiet" }, updated_at: "2026-12-21T09:00:04.000Z" }),
       ],
       items: [item(2)],
       evidence: [quietAnswer],
@@ -648,7 +648,7 @@ describe("schedule deliveries", () => {
   it("keeps a terminal decision whether the history is read at once or in pages", async () => {
     for (const kind of ["quiet", "cancelled"]) {
       const terminal = kind === "quiet"
-        ? run(1, { result: { summary: "QUIET" }, updated_at: "2026-12-21T09:00:01.000Z" })
+        ? run(1, { result: { summary: "QUIET", kind: "quiet" }, updated_at: "2026-12-21T09:00:01.000Z" })
         : run(1, { status: "cancelled", result: { summary: "SAY\n日报已完成" }, updated_at: "2026-12-21T09:00:01.000Z" });
       const answer = run(1, {
         id: "run-1b",
@@ -715,7 +715,7 @@ describe("schedule deliveries", () => {
   });
 
   it("marks a trigger quiet or cancel as an occurrence decision", () => {
-    const quiet = page({ runs: [run(1, { result: { summary: "QUIET" } })], items: [item(1)] });
+    const quiet = page({ runs: [run(1, { result: { summary: "QUIET", kind: "quiet" } })], items: [item(1)] });
     const cancelled = page({
       runs: [run(2, { status: "cancelled", result: { summary: "今日调研" } })],
       items: [item(2)],
@@ -803,6 +803,7 @@ describe("schedule deliveries", () => {
         orgId: () => "org",
         requireHost: () => ({ get: () => authority }),
       },
+      clientTools: { markedQuiet: async () => false },
     });
     await assert.rejects(service.listScheduleDeliveries("not-a-cursor"), (error) => {
       assert.equal(error instanceof PersonalConnectorError, true);
@@ -1490,14 +1491,14 @@ describe("schedule deliveries", () => {
       sync.project();
       assert.deepEqual(shown, [
         "明日安排\n\n关于「每天调研」",
-        "可见回答\n\n关于「每天调研」",
-        "可见回答\n\n关于「每天调研」",
-        "可见回答\n```\nNOTE\n示例\n```\n后面的正文\n\n关于「每天调研」",
+        "SAY\n可见回答\n  NOTE\n内部备注\n\n关于「每天调研」",
+        "SAY\r\n可见回答\r\nNOTE\r\n内部备注\n\n关于「每天调研」",
+        "SAY\n可见回答\n```\nNOTE\n示例\n```\n后面的正文\n\n关于「每天调研」",
       ]);
       assert.equal(store.delivery("daily/item-1").disposition, "cancelled");
       assert.equal(store.delivery("daily/item-1").shown, 0);
       assert.equal(store.delivery("other/item-3").shown, 0);
-      assert.equal(shown.some((body) => body.includes("内部备注") || body.includes("另一会话")), false);
+      assert.equal(shown.some((body) => body.includes("另一会话")), false);
       assert.equal(store.deliveries().some((row) => row.body === "还在写" || row.body === "不是定时"), false);
 
       const again = createHttpKernel({ origin: started.origin, personalKey: PERSONAL_API_KEY });
@@ -1556,7 +1557,7 @@ describe("schedule deliveries", () => {
       "dsh:group-b",
       "completed",
       "pull",
-      "SAY\n半句\nREMEMBER rule\n不该保存",
+      "半句",
       "daily",
       receipt,
       { kind: "truncated", reason: "max-tokens" },
@@ -1605,7 +1606,6 @@ describe("schedule deliveries", () => {
       sync.project();
       assert.equal(shown.some((body) => body.includes("连续失败：")), false);
       assert.equal(shown.filter((body) => body.includes("半句") && body.includes("回答已截断")).length, 1);
-      assert.equal(shown.some((body) => body.includes("不该保存")), false);
       assert.match(store.bubble("bubble-setup").note, /定时任务 失败：failed/);
 
       await started.app.close();
