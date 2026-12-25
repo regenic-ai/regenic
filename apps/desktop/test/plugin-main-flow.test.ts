@@ -485,8 +485,44 @@ describe("plugin main flows", () => {
       failNext = true;
       await syncManagedExtensions();
       assert.equal(listExtensions().some((item) => item.id === "bioby.insights"), true);
+
+      failNext = true;
+      await noteKernelReady();
+      const kept = listExtensions().find((item) => item.id === "bioby.insights");
+      assert.equal(kept?.status, "ready");
+      assert.equal(kept?.pages[0]?.id, "main");
     } finally {
       await stopExtensionHost();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+    }
+  });
+
+  it("does not hang noteKernelReady when the kernel accepts the extensions request and never answers", async () => {
+    const server = createServer((_request, _response) => {
+      // Leave the request open so a missing timeout would stall kernel startup.
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const started = Date.now();
+    try {
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => `http://127.0.0.1:${port}`,
+        getPersonalKey: () => "test-key",
+        getDataRoot: () => "/tmp",
+        getPluginDir: () => "/tmp",
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      assert.ok(Date.now() - started < 20_000);
+    } finally {
+      await stopExtensionHost();
+      server.closeAllConnections?.();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => error ? reject(error) : resolve())
       );

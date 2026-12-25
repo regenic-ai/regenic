@@ -84,6 +84,7 @@ export async function noteKernelReady(): Promise<void> {
   const run = registration.then(async () => {
     if (!kernelUp) return;
     if (await adoptKernelApps()) return;
+    if (kernelHostsApps) return;
     loadRemoved();
     await discover();
     if (!kernelUp) return;
@@ -95,7 +96,6 @@ export async function noteKernelReady(): Promise<void> {
 
 export function noteKernelLost(): void {
   kernelUp = false;
-  kernelHostsApps = false;
 }
 
 export async function stopExtensionHost(): Promise<void> {
@@ -245,20 +245,35 @@ type KernelApp = {
   summaries?: Manifest["summaries"];
 };
 
+const KERNEL_APPS_TIMEOUT_MS = 15_000;
+
 async function readKernelApps(): Promise<{ host?: string; settled?: boolean; apps?: KernelApp[] } | null> {
   const key = deps?.getPersonalKey();
   if (!deps || !key) return null;
-  const response = await fetch(`${deps.getOrigin()}/v1/me/extensions`, {
-    headers: { "x-regenic-personal-key": key },
-  }).catch(() => null);
-  if (!response?.ok) return null;
-  return await response.json() as { host?: string; settled?: boolean; apps?: KernelApp[] };
+  try {
+    const response = await fetch(`${deps.getOrigin()}/v1/me/extensions`, {
+      headers: { "x-regenic-personal-key": key },
+      signal: AbortSignal.timeout(KERNEL_APPS_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    return await response.json() as { host?: string; settled?: boolean; apps?: KernelApp[] };
+  } catch {
+    return null;
+  }
 }
 
 async function adoptKernelApps(): Promise<boolean> {
-  if (!deps || !kernelOriginIsLoopback(deps.getOrigin())) return false;
+  if (!deps) return false;
+  if (!kernelOriginIsLoopback(deps.getOrigin())) {
+    kernelHostsApps = false;
+    return false;
+  }
   let body = await readKernelApps();
-  if (body?.host !== "kernel") return false;
+  if (!body) return false;
+  if (body.host !== "kernel") {
+    kernelHostsApps = false;
+    return false;
+  }
   kernelHostsApps = true;
   await applyKernelApps(body.apps ?? []);
   const deadline = Date.now() + 8_000;
