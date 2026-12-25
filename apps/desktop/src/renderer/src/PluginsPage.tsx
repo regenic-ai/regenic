@@ -163,6 +163,13 @@ const CONFIRM_BODY_KEYS: Record<AppPurpose, MessageKey> = {
   tools: "plugins.confirmBodyTools",
 };
 
+const REMOTE_CONFIRM_BODY_KEYS: Record<AppPurpose, MessageKey> = {
+  chat: "plugins.confirmBodyChatRemote",
+  tasks: "plugins.confirmBodyTasksRemote",
+  board: "plugins.confirmBodyBoardRemote",
+  tools: "plugins.confirmBodyToolsRemote",
+};
+
 const FIX_HINT_KEYS: Record<FixKind, MessageKey> = {
   enable: "plugins.fixEnable",
   reload: "plugins.fixReload",
@@ -1289,7 +1296,7 @@ export function PluginsPage({
       {confirmRow && confirming ? (
         <Dialog
           title={confirming === "install"
-            ? t("plugins.confirmTitle", { name: confirmRow.name })
+            ? t(confirmRow.hasUpdate ? "plugins.confirmUpdateTitle" : "plugins.confirmTitle", { name: confirmRow.name })
             : confirming === "disable"
               ? t("plugins.disable")
               : confirming === "rollback"
@@ -1337,7 +1344,7 @@ export function PluginsPage({
         >
           <p className="dialog-lead">
             {confirming === "install"
-              ? confirmRow.dataUse || t(CONFIRM_BODY_KEYS[confirmRow.purpose])
+              ? confirmRow.dataUse || t((state?.deployment === "server" ? REMOTE_CONFIRM_BODY_KEYS : CONFIRM_BODY_KEYS)[confirmRow.purpose])
               : null}
             {confirming === "disable" ? t("plugins.confirmDisable", { name: confirmRow.name, count: confirmConnections }) : null}
             {confirming === "rollback" ? t("plugins.confirmRollback", { name: confirmRow.name }) : null}
