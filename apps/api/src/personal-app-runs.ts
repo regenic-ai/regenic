@@ -156,12 +156,16 @@ export function continueAgentThread(
   requested: boolean,
   capable: boolean,
   runs: readonly { agent_thread_id?: string; status: string; updated_at: string }[],
+  /** A thread from another Agent is never continued, so a chain stays on its Agent. */
+  source?: string,
 ): string | undefined {
   if (!requested || !capable) return undefined;
+  const prefix = source?.trim() ? `${source.trim()}:` : undefined;
   const prior = runs
     .filter((run) => {
-      const thread = run.agent_thread_id?.trim();
-      return Boolean(thread)
+      const thread = run.agent_thread_id?.trim() ?? "";
+      return thread.length > 0
+        && (!prefix || thread.startsWith(prefix))
         && run.status !== "running"
         && run.status !== "waiting_human";
     })

@@ -11,6 +11,7 @@ const {
   handleFromHttp,
   normalizeExecutorHttpUrl,
   normalizeExecutorInstallConfig,
+  unpinnedExecutorSource,
 } = require("../dist");
 
 describe("normalizeExecutorHttpUrl", () => {
@@ -72,6 +73,21 @@ describe("default local executor", () => {
     );
     assert.equal(seeded.id, "dsh");
     assert.equal(seeded.kind, "local_connector");
+  });
+
+  it("binds only the seeded unpinned row to the dsh source", () => {
+    assert.equal(unpinnedExecutorSource({
+      id: "dsh", kind: "local_connector", config: {},
+    }), "dsh");
+    assert.equal(unpinnedExecutorSource({
+      id: "other", kind: "local_connector", config: {},
+    }), undefined);
+    assert.equal(unpinnedExecutorSource({
+      id: "dsh", kind: "local_connector", config: { installation_id: "dsh-1" },
+    }), undefined);
+    assert.equal(unpinnedExecutorSource({
+      id: "http", kind: "http", config: {},
+    }), undefined);
   });
 });
 

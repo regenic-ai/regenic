@@ -1549,6 +1549,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       input.continue,
       executor.capabilities?.continue === true,
       priorRuns,
+      executor.source,
     );
     try {
       const started = await this.dispatch.startItem(

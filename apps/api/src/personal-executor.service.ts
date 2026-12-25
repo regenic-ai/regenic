@@ -21,6 +21,7 @@ import {
   isExecutorInstallStatus,
   normalizeExecutorInstallConfig,
   resolveCopyText,
+  unpinnedExecutorSource,
   type ConnectorInstallation,
   type ExecutorCatalogEntry,
   type ExecutorInstallation,
@@ -558,7 +559,7 @@ export class PersonalExecutorService {
         rows[rows.indexOf(row)] = renamed;
       }
     }
-    const coveredId = this.unboundCoveredInstallationId(rows, installations);
+    const covered = this.unpinnedCoveredInstallationIds(rows, installations);
     for (const installation of installations) {
       if (installation.status !== "enabled" || installation.org_id !== orgId) {
         continue;
@@ -572,7 +573,7 @@ export class PersonalExecutorService {
           row.kind === "local_connector" &&
           executorConfigText(row.config, "installation_id") === installation.id,
       );
-      if (pinned || installation.id === coveredId) {
+      if (pinned || covered.has(installation.id)) {
         continue;
       }
       const now = new Date().toISOString();
@@ -632,62 +633,66 @@ export class PersonalExecutorService {
     if (executorConfigText(row.config, "installation_id")) {
       return true;
     }
-    return this.defaultSourceHasCreatable(installations);
+    return Boolean(this.unpinnedBinding(row, installations));
   }
 
-  private defaultSourceHasCreatable(
+  /**
+   * An unpinned row runs its own source's plugin on that source's first
+   * creatable connector. It never borrows another Agent's plugin: picking
+   * "DSH" must not start Cursor because Cursor happened to load first.
+   */
+  private unpinnedBinding(
+    row: ExecutorInstallation,
     installations: ConnectorInstallation[],
-  ): boolean {
-    return Boolean(this.defaultCreatableId(installations));
-  }
-
-  private defaultCreatableId(
-    installations: ConnectorInstallation[],
-  ): string | undefined {
-    const source = this.localPlugins.default()?.catalog().source?.trim();
-    return source
-      ? this.drivers.findCreatable(installations, source)?.installation.id
+  ): { source: string; plugin: TaskExecutor; installationId: string } | undefined {
+    const source = unpinnedExecutorSource(row);
+    const plugin = source ? this.localPlugins.forSource(source) : undefined;
+    if (!source || !plugin) {
+      return undefined;
+    }
+    const creatable = this.drivers.findCreatable(installations, source);
+    return creatable
+      ? { source, plugin, installationId: creatable.installation.id }
       : undefined;
   }
 
-  private async unboundDefaultRuntime(row: ExecutorInstallation) {
-    const plugin = this.localPlugins.default();
-    const source = plugin?.catalog().source?.trim();
-    if (!plugin || !source) {
-      return undefined;
-    }
-    const installations = await this.runtime
-      .requireHost()
-      .get("authority")
-      .listInstallations(row.org_id);
-    if (!this.drivers.findCreatable(installations, source)) {
+  private unpinnedExecutor(
+    row: ExecutorInstallation,
+    installations: ConnectorInstallation[],
+  ): TaskExecutor | undefined {
+    const binding = this.unpinnedBinding(row, installations);
+    if (!binding) {
       return undefined;
     }
     return createLocalConnectorExecutor({
       executor_type: row.id,
       label: row.name,
-      source,
-      agent: plugin.catalog().agent === true,
-      plugin,
+      source: binding.source,
+      agent: binding.plugin.catalog().agent === true,
+      plugin: binding.plugin,
     });
   }
 
-  private unboundCoveredInstallationId(
+  private async unpinnedRuntime(row: ExecutorInstallation) {
+    const installations = await this.runtime
+      .requireHost()
+      .get("authority")
+      .listInstallations(row.org_id);
+    return this.unpinnedExecutor(row, installations);
+  }
+
+  /** Connectors an enabled unpinned row already runs, so they get no second Agent. */
+  private unpinnedCoveredInstallationIds(
     rows: ExecutorInstallation[],
     installations: ConnectorInstallation[],
-  ): string | undefined {
-    const unbound = rows.some(
-      (row) =>
-        row.kind === "local_connector" &&
-        row.status === "enabled" &&
-        !executorConfigText(row.config, "installation_id"),
-    );
-    if (!unbound) {
-      return undefined;
+  ): Set<string> {
+    const covered = new Set<string>();
+    for (const row of rows) {
+      if (row.status !== "enabled") continue;
+      const binding = this.unpinnedBinding(row, installations);
+      if (binding) covered.add(binding.installationId);
     }
-    const source =
-      this.localPlugins.default()?.catalog().source?.trim() || undefined;
-    return this.drivers.findCreatable(installations, source)?.installation.id;
+    return covered;
   }
 
   private async mountStamp(): Promise<string> {
@@ -745,9 +750,7 @@ export class PersonalExecutorService {
       };
     }
     const pin = executorConfigText(row.config, "installation_id");
-    const runsOn = pin || (
-      row.kind === "local_connector" ? this.defaultCreatableId(connectors) : undefined
-    );
+    const runsOn = pin || this.unpinnedBinding(row, connectors)?.installationId;
     const selected = runsOn
       ? connectors.find((item) => item.id === runsOn)
       : undefined;
@@ -777,18 +780,7 @@ export class PersonalExecutorService {
     }
     const pin = executorConfigText(row.config, "installation_id");
     if (!pin) {
-      const plugin = this.localPlugins.default();
-      const source = plugin?.catalog().source?.trim();
-      if (!plugin || !source || !this.drivers.findCreatable(installations, source)) {
-        return undefined;
-      }
-      return createLocalConnectorExecutor({
-        executor_type: row.id,
-        label: row.name,
-        source,
-        agent: plugin.catalog().agent === true,
-        plugin,
-      });
+      return this.unpinnedExecutor(row, installations);
     }
     const connector = installations.find((item) => item.id === pin);
     const binding = connector ? this.localBinding(connector) : undefined;
@@ -836,7 +828,7 @@ export class PersonalExecutorService {
     }
     const pin = executorConfigText(row.config, "installation_id");
     if (!pin) {
-      return this.unboundDefaultRuntime(row);
+      return this.unpinnedRuntime(row);
     }
     const connector = await this.runtime
       .requireHost()
@@ -1013,8 +1005,7 @@ export class PersonalExecutorService {
       detail = "Connector missing";
     }
     const executor = this.runtime.requireHost().get("executors").get(row.id);
-    const runsOn = connector?.id ??
-      (row.kind === "local_connector" && !pin ? this.defaultCreatableId(connectors) : undefined);
+    const runsOn = connector?.id ?? (pin ? undefined : this.unpinnedBinding(row, connectors)?.installationId);
     return {
       id: row.id,
       kind: row.kind,
