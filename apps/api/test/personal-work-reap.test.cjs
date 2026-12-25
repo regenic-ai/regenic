@@ -102,6 +102,21 @@ describe("work reap helpers", () => {
     assert.equal(scan.endedSummary, undefined);
   });
 
+  it("uses the end reason when a failed turn only has the user prompt", () => {
+    const handle = handleFromInboxEnd(
+      { id: "run-1", agent_thread_id: "cursor:agent-1" },
+      {
+        inboxEnded: true,
+        endedOk: false,
+        endedReason: "the stall detector cut the stream: no activity for 90000 ms",
+      },
+      { kind: "user", text: "帮我跟进下研发群", turn: { state: "ended", ok: false } },
+    );
+    assert.equal(handle.status, "failed");
+    assert.equal(handle.result?.summary, "the stall detector cut the stream: no activity for 90000 ms");
+    assert.equal(handle.result?.reason, "the stall detector cut the stream: no activity for 90000 ms");
+  });
+
   it("builds a completed handle from the ended inbox row", () => {
     const handle = handleFromInboxEnd(
       { id: "run-1", agent_thread_id: "dsh:session:abc" },

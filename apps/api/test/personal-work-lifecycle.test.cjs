@@ -1247,6 +1247,43 @@ describe("finished agent thread selection", () => {
     assert.equal(kept.result.summary, "这一轮失败：failed");
   });
 
+  it("fails a stalled run even when cancel does not return", async () => {
+    const f = await fixture();
+    const previous = process.env.REGENIC_WORK_CANCEL_MS;
+    process.env.REGENIC_WORK_CANCEL_MS = "200";
+    let cancelled = 0;
+    try {
+      const supervisor = new PersonalWorkSupervise({
+        requireHost: () => ({ get: (name) => ({
+          authority: f.authority,
+          executors: { get: () => ({
+            status: async () => f.handle("running", {
+              progress: {
+                current_tool: "search_conversations",
+                tool_started_at: "2020-01-01T00:00:00.000Z",
+                last_progress_at: "2020-01-01T00:00:00.000Z",
+              },
+            }),
+            cancel: async () => {
+              cancelled += 1;
+              await new Promise(() => {});
+            },
+          }) },
+        })[name] }),
+      }, { contextFor: () => ({ org_id: ORG }) });
+      const started = Date.now();
+      await supervisor.refreshOne(f.item, f.recipe, f.run);
+      assert.ok(Date.now() - started < 2000);
+      assert.equal(cancelled, 1);
+      const run = await f.authority.getWorkRun(ORG, f.run.id);
+      assert.equal(run.status, "failed");
+      assert.match(String(run.result?.reason ?? run.result?.summary ?? ""), /search_conversations/);
+    } finally {
+      if (previous === undefined) delete process.env.REGENIC_WORK_CANCEL_MS;
+      else process.env.REGENIC_WORK_CANCEL_MS = previous;
+    }
+  });
+
   it("clears only the preferred executor conversation", async (t) => {
     t.after(() => preferThread(null));
     const f = await fixture();

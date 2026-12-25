@@ -1160,6 +1160,18 @@ describe("session job face and wait status", () => {
     });
     assert.equal(dead.state, "exited");
     assert.equal(dead.ok, false);
+    assert.equal(dead.result, undefined);
+
+    const promptAsFailure = waitFromAbsentee({
+      prompts: [],
+      transcript: {
+        kind: "user",
+        text: "帮我跟进下研发群",
+        turn: { state: "ended", ok: false, reason: "the stall detector cut the stream: no activity for 90000 ms" },
+      },
+    });
+    assert.equal(promptAsFailure.result.reason, "the stall detector cut the stream: no activity for 90000 ms");
+    assert.equal(promptAsFailure.result.summary, "the stall detector cut the stream: no activity for 90000 ms");
   });
 
   it("hides bound absentee sysout that is not the source session", () => {

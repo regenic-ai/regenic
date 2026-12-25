@@ -11,6 +11,11 @@ import {
   type TaskExecutor,
   type WorkItem,
   type WorkRun,
+  finishWithin,
+  workCancelMs,
+  workIdleStallMs,
+  workStallDecision,
+  workToolStallMs,
 } from "@regenic/domain";
 import { PersonalWorkChannel } from "./personal-work-channel";
 import { releaseFinishedAgentThread } from "./personal-work-lifecycle";
@@ -147,6 +152,9 @@ export class PersonalWorkSupervise {
     let handle = await executor.status(run, ctx);
     this.requireMatchingHandle(run, handle);
     const now = Date.now();
+    if (item.status !== "skipped" && handle.status === "running") {
+      handle = await this.stopIfStalled(item, run, handle, executor, ctx, now);
+    }
     const requestId = promptRequestIdOf(run.checkpoint);
     const stale = item.status !== "skipped" && isStaleWork(run.created_at, now, workReapStaleMs());
     // A stored request id is not a session watermark. Do not reap it from inbox text.
@@ -264,6 +272,68 @@ export class PersonalWorkSupervise {
       );
     }
     await this.applyHandle(confirmed.item, recipe, confirmed.run, handle);
+  }
+
+  /**
+   * A synthetic working heartbeat is not progress. When the executor reports
+   * real progress and that progress has stopped, cancel the run and fail it.
+   * Executors that omit progress keep the inbox-end reap.
+   */
+  private async stopIfStalled(
+    item: WorkItem,
+    run: WorkRun,
+    handle: ExecutorRunHandle,
+    executor: TaskExecutor,
+    ctx: ExecutorContext,
+    now: number,
+  ): Promise<ExecutorRunHandle> {
+    const decision = workStallDecision({
+      now,
+      progress: handle.progress,
+      idleMs: workIdleStallMs(),
+      toolMs: workToolStallMs(),
+    });
+    if (!decision.stalled || !decision.reason) return handle;
+    console.error("personal work progress stalled", {
+      org_id: item.org_id,
+      work_item_id: item.id,
+      run_id: run.id,
+      executor_type: run.executor_type,
+      reason: decision.reason,
+      current_tool: handle.progress?.current_tool,
+      last_progress_at: handle.progress?.last_progress_at,
+      owner_alive: handle.progress?.owner_alive,
+    });
+    if (executor.cancel) {
+      try {
+        const cancelled = await finishWithin(executor.cancel(run, ctx), workCancelMs());
+        if (!cancelled.done) {
+          console.error("personal work stall cancel timed out", {
+            work_item_id: item.id,
+            run_id: run.id,
+            executor_type: run.executor_type,
+          });
+        }
+      } catch (error) {
+        console.error("personal work stall cancel failed", {
+          work_item_id: item.id,
+          run_id: run.id,
+        }, error);
+      }
+    }
+    return {
+      external_run_id: handle.external_run_id,
+      agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
+      status: "failed",
+      request_closed: true,
+      result: { summary: decision.reason, kind: "error", reason: decision.reason },
+      transcript: {
+        kind: "system",
+        text: decision.reason,
+        turn: { state: "ended", ok: false, reason: decision.reason },
+      },
+      ...(handle.progress ? { progress: handle.progress } : {}),
+    };
   }
 
   private async reapIfInboxEnded(
