@@ -51,20 +51,20 @@ export function useWorkRuns(work: WorkFace | undefined): {
   earlier: RecipeLastRun[];
   all: RecipeLastRun[];
 } {
-  const [runs, setRuns] = useState<RecipeLastRun[]>([]);
+  const [loaded, setLoaded] = useState<{ workId: string; runs: RecipeLastRun[] } | null>(null);
   const key = work ? `${work.id}:${work.run_id ?? ""}:${work.status}:${work.updated_at ?? ""}:${work.delivery?.status ?? ""}` : "";
   useEffect(() => {
     if (!work?.id) {
-      setRuns([]);
+      setLoaded(null);
       return;
     }
     let live = true;
     fetchWorkItemRuns(work.id)
       .then((next) => {
-        if (live) setRuns(next);
+        if (live) setLoaded({ workId: work.id, runs: next });
       })
       .catch(() => {
-        if (live) setRuns([]);
+        if (live) setLoaded({ workId: work.id, runs: [] });
       });
     return () => {
       live = false;
@@ -72,6 +72,7 @@ export function useWorkRuns(work: WorkFace | undefined): {
   }, [key]);
   return useMemo(() => {
     if (!work) return { current: null, earlier: [], all: [] };
+    const runs = loaded?.workId === work.id ? loaded.runs : [];
     const face = runFromFace(work);
     const fetched = work.run_id ? runs.find((run) => run.run_id === work.run_id) : undefined;
     const current = fetched
@@ -93,7 +94,7 @@ export function useWorkRuns(work: WorkFace | undefined): {
       earlier: runs.filter((run) => run.run_id !== current?.run_id),
       all: runs,
     };
-  }, [work, runs]);
+  }, [work, loaded]);
 }
 
 function EarlierRow({
@@ -268,7 +269,7 @@ export function ThreadRunCard({
   const [open, setOpen] = useCardOpen();
   if (!current) return null;
   const first = newer[0];
-  if (compact || !open) {
+  if (!open) {
     return (
       <RunBar
         run={current}

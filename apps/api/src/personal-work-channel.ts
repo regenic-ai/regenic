@@ -433,7 +433,7 @@ export class PersonalWorkChannel {
       for (const row of newest) {
         if (isThreadStatus(row)) {
           batch.push(row);
-        } else if (!visible) {
+        } else if (!visible && isSpeech(row)) {
           visible = row;
           batch.push(row);
         }
@@ -539,7 +539,7 @@ export class PersonalWorkChannel {
     const speech: InboxItem[] = [];
     for (const row of newestLiveRows(await this.listSysoutPage(threadId, cursor))) {
       if (isThreadStatus(row) || speech.length >= BESIDE_CAP) break;
-      speech.push(row);
+      if (isSpeech(row)) speech.push(row);
     }
     return speech;
   }
@@ -569,7 +569,7 @@ export class PersonalWorkChannel {
         live = newest.find((row) => isThreadStatus(row));
       }
       if (!visible) {
-        visible = newest.find((row) => !isThreadStatus(row));
+        visible = newest.find(isSpeech);
       }
       if ((live && visible) || items.length < INBOX_PAGE_MAX) {
         break;
@@ -579,7 +579,7 @@ export class PersonalWorkChannel {
         break;
       }
     }
-    return { live: live ?? newestRow, visible };
+    return { live: live ?? (newestRow && isSpeech(newestRow) ? newestRow : visible), visible };
   }
 
   private async listSysoutPage(
@@ -825,8 +825,8 @@ export class PersonalWorkChannel {
       const bodies = await this.bodiesFor(newest);
       for (const row of newest) {
         if (!live && isThreadStatus(row)) live = row;
-        if (!visible && !isThreadStatus(row)) visible = row;
-        rows.push(scanFromBody(isThreadStatus(row), bodyOf(row, bodies)));
+        if (!visible && isSpeech(row)) visible = row;
+        if (isThreadStatus(row) || isSpeech(row)) rows.push(scanFromBody(isThreadStatus(row), bodyOf(row, bodies)));
       }
       const exhausted = items.length < INBOX_PAGE_MAX;
       if (boundPromptLocated(rows, requestId) || exhausted) {
@@ -862,6 +862,10 @@ function isThreadStatus(row: InboxItem): boolean {
   return row.decision.reason_codes.includes("thread_status");
 }
 
+function isSpeech(row: InboxItem): boolean {
+  return !isThreadStatus(row) && !row.decision.reason_codes.includes("activity") && row.event.record_class !== "activity";
+}
+
 function statusScan(body: InboxBody): InboxTurnRow {
   return scanFromBody(true, body);
 }
@@ -890,7 +894,7 @@ function cappedBeside(rows: readonly InboxItem[], index: number, step: -1 | 1): 
   const beside: InboxItem[] = [];
   for (let i = index + step; i >= 0 && i < rows.length && beside.length < BESIDE_CAP; i += step) {
     if (isThreadStatus(rows[i])) break;
-    beside.push(rows[i]);
+    if (isSpeech(rows[i])) beside.push(rows[i]);
   }
   return beside;
 }
@@ -900,7 +904,7 @@ function openEdge(rows: readonly InboxItem[]): InboxItem[] {
   const edge: InboxItem[] = [];
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     if (isThreadStatus(rows[i])) break;
-    edge.push(rows[i]);
+    if (isSpeech(rows[i])) edge.push(rows[i]);
   }
   return edge.reverse();
 }
