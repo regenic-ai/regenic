@@ -1037,8 +1037,6 @@ async function connectSavedKernel(): Promise<void> {
       });
       apiOrigin = connected.origin;
       personalApiKey = connected.key;
-      await startDesktopAppHosting();
-      return;
     } catch (error) {
       process.stderr.write(
         `[kernel] ${error instanceof Error ? error.message : error}\n`,
@@ -1048,7 +1046,19 @@ async function connectSavedKernel(): Promise<void> {
       desktopHostsApps = false;
       await stopExtensionHost();
       await closeLocalAppPlugins();
+      await startLocalKernel();
+      return;
     }
+    try {
+      await startDesktopAppHosting();
+    } catch (error) {
+      // The custom kernel is already connected. A hosting failure must not
+      // replace it with the local sidecar and show this machine's data.
+      process.stderr.write(
+        `[kernel] app hosting failed ${error instanceof Error ? error.message : error}\n`,
+      );
+    }
+    return;
   }
   await startLocalKernel();
 }
