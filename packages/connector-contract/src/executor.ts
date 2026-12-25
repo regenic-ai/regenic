@@ -16,6 +16,21 @@ export interface Transcript {
 }
 
 /**
+ * Real executor progress. A poll, a synthetic heartbeat, or a fresh
+ * observation time is not progress. Absent when the executor cannot say.
+ */
+export interface WorkProgress {
+  /** Time of the latest real executor event. */
+  last_progress_at?: string;
+  /** Tool currently in flight. */
+  current_tool?: string;
+  /** When that tool call started. */
+  tool_started_at?: string;
+  /** False when the process that owned the run is gone. */
+  owner_alive?: boolean;
+}
+
+/**
  * wait(2) / sd_notify.
  * The words in a bubble are not exit. Public DSH notify is turn/end, or a
  * dead session. An open turn or working bit stays running. Humans dismiss
@@ -499,6 +514,8 @@ export interface ExecutorRunHandle {
   /** Observed questions that do not replace other pending questions. */
   prompt_updates?: ThreadPrompt[];
   transcript?: Transcript;
+  /** Latest real progress. The kernel watchdog reads this; it does not invent it. */
+  progress?: WorkProgress;
   /**
    * This observation is the proven final output of the stored request.
    * Absent means the kernel must not treat session text or a session-level
@@ -610,7 +627,10 @@ function exitedFromTranscript(
 ): WaitStatus {
   const text = transcript?.text?.trim() ?? "";
   if (!ok) {
-    const reason = text || transcript?.turn?.reason?.trim() || "";
+    // Only the assistant's own words explain a failure. A user prompt or a
+    // status line is not that explanation; the turn reason is.
+    const spoken = transcript?.kind === "assistant" ? text : "";
+    const reason = spoken || transcript?.turn?.reason?.trim() || "";
     return {
       state: "exited",
       ok: false,

@@ -536,14 +536,17 @@ export function handleFromInboxEnd(
   scan: InboxTurnScan,
   transcript?: Transcript | null,
 ): ExecutorRunHandle {
-  const summary =
-    scan.endedSummary?.trim() ||
-    transcript?.text?.trim() ||
-    resultText(run.result) ||
-    "";
   const ok = scan.endedOk !== false;
+  const endedReason = scan.endedReason?.trim() || "";
+  const spoken = scan.endedSummary?.trim() || "";
+  const visible = transcript?.kind === "assistant" ? transcript.text?.trim() || "" : "";
+  // A failed turn's visible text may be the user's prompt. The end reason is
+  // the failure, unless the assistant already said what went wrong.
+  const summary = ok
+    ? spoken || transcript?.text?.trim() || resultText(run.result) || ""
+    : spoken || visible || endedReason || resultText(run.result) || "";
   const status = ok ? "completed" : "failed";
-  const reason = scan.endedReason?.trim() || summary;
+  const reason = endedReason || summary;
   const result: ResultEnvelope | undefined = !summary
     ? normalizeResult(run.result ?? (reason ? { summary: reason } : undefined), status)
     : ok
