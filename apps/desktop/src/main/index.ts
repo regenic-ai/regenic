@@ -1616,7 +1616,11 @@ app.whenReady().then(async () => {
     nodeBinary,
     localKernel: () => {
       const preference = loadDesktopPreference(settingsFile());
-      if (preference.mode === "custom") return customSqliteKernel;
+      if (preference.mode === "custom") {
+        if (customSqliteKernel) return true;
+        // Saved custom kernel was unreachable, so this window fell back to the sidecar it started.
+        return sidecar != null && sidecar.exitCode == null && kernelOriginIsLoopback(apiOrigin) && !isUsingCustomKernel();
+      }
       return preference.database?.driver !== "postgres";
     },
   });

@@ -179,14 +179,17 @@ describe("plugin main flows", () => {
 
   it("asks the kernel to store outgoing messages without a data directory", async () => {
     let body = "";
+    let personalKey: string | undefined;
     const server = createServer((request, response) => {
       const chunks: Buffer[] = [];
       request.on("data", (chunk) => chunks.push(chunk));
       request.on("end", () => {
         body = Buffer.concat(chunks).toString();
+        personalKey = typeof request.headers["x-regenic-personal-key"] === "string"
+          ? request.headers["x-regenic-personal-key"]
+          : undefined;
         assert.equal(request.method, "POST");
         assert.equal(request.url, "/v1/me/extensions/regenic.agent/outgoing");
-        assert.equal(request.headers["x-regenic-personal-key"], "test-key");
         response.writeHead(204);
         response.end();
       });
@@ -203,13 +206,23 @@ describe("plugin main flows", () => {
       assert.deepEqual(JSON.parse(body), {
         messages: [{ client_id: "c1", text: "交给内核" }],
       });
+      assert.equal(personalKey, "test-key");
       assert.equal(body.includes("data_dir"), false);
+      await saveExtensionOutgoing("", {
+        id: "regenic.agent",
+        origin: `http://127.0.0.1:${port}`,
+        key: null,
+      }, [{ client_id: "c2", text: "回环可以不带钥匙" }]);
+      assert.equal(personalKey, undefined);
+      assert.deepEqual(JSON.parse(body), {
+        messages: [{ client_id: "c2", text: "回环可以不带钥匙" }],
+      });
       await assert.rejects(
         () => saveExtensionOutgoing("", {
           id: "regenic.agent",
-          origin: `http://127.0.0.1:${port}`,
+          origin: "https://kernel.example.com",
           key: null,
-        }, [{ client_id: "c2", text: "没有钥匙" }]),
+        }, [{ client_id: "c3", text: "远程必须带钥匙" }]),
         /没有可以保存消息的应用目录/,
       );
     } finally {

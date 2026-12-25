@@ -208,6 +208,41 @@ describe("local app plugins", () => {
     }
   });
 
+  it("does not copy a live version database while another kernel holds the plugin lock", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-local-app-lock-versions-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    const database = join(root, "store", "regenic.db");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    await mkdir(join(root, "store"));
+    const legacy = join(dataRoot, "plugin-data-versions.sqlite");
+    const seed = new DatabaseSync(legacy);
+    seed.exec("create table adopted_marker (id integer primary key)");
+    seed.close();
+    const kernel = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "kernel.sqlite"),
+      deployment: "local",
+    });
+    await kernel.start("kernel");
+    installLocalAppPlugins({
+      pluginDir: () => pluginDir,
+      dataRoot: () => dataRoot,
+      database: () => database,
+      origin: () => "http://127.0.0.1:9",
+      personalKey: () => "test-key",
+    });
+    try {
+      assert.equal(await openLocalAppPlugins(), false);
+      assert.equal(existsSync(join(root, "store", "plugin-data-versions.sqlite")), false);
+    } finally {
+      await closeLocalAppPlugins();
+      await kernel.close();
+    }
+  });
+
   it("keeps the plugin data-version database beside the kernel database", async () => {
     const root = await mkdtemp(join(tmpdir(), "regenic-local-app-versions-"));
     const pluginDir = join(root, "plugins");

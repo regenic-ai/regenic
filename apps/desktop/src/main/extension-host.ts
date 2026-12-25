@@ -592,15 +592,13 @@ export async function saveExtensionOutgoing(
     rememberOutgoing(dataDir, entries);
     return;
   }
-  if (!target.key) throw new Error("没有可以保存消息的应用目录");
+  const headers = outgoingAuthHeaders(target);
+  if (!headers) throw new Error("没有可以保存消息的应用目录");
   const response = await fetch(
     `${target.origin}/v1/me/extensions/${encodeURIComponent(target.id)}/outgoing`,
     {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-regenic-personal-key": target.key,
-      },
+      headers,
       body: JSON.stringify({ messages: entries }),
     },
   ).catch(() => null);
@@ -609,11 +607,11 @@ export async function saveExtensionOutgoing(
 
 export async function openExtensionRecord(payload: { target?: string; record_id?: string }): Promise<void> {
   const window = deps?.getWindow();
-  const key = deps?.getPersonalKey();
-  if (!window || !key || !payload.target || !payload.record_id) return;
+  const headers = kernelAuthHeaders();
+  if (!window || !headers || !payload.target || !payload.record_id) return;
   const response = await fetch(
     `${deps!.getOrigin()}/v1/me/extensions/resolve?target=${encodeURIComponent(payload.target)}&record_id=${encodeURIComponent(payload.record_id)}`,
-    { headers: { "x-regenic-personal-key": key } },
+    { headers },
   ).catch(() => null);
   if (!response?.ok) {
     window.webContents.send("regenic:extension-open-failed");
@@ -716,9 +714,20 @@ function delay(ms: number): Promise<void> {
 
 function kernelAuthHeaders(extra?: Record<string, string>): Record<string, string> | null {
   if (!deps) return null;
-  const key = deps.getPersonalKey();
+  return originAuthHeaders(deps.getOrigin(), deps.getPersonalKey(), extra);
+}
+
+function outgoingAuthHeaders(target: { origin: string; key: string | null }): Record<string, string> | null {
+  return originAuthHeaders(target.origin, target.key, { "content-type": "application/json" });
+}
+
+function originAuthHeaders(
+  origin: string,
+  key: string | null,
+  extra?: Record<string, string>,
+): Record<string, string> | null {
   if (key) return { ...extra, "x-regenic-personal-key": key };
-  if (kernelOriginIsLoopback(deps.getOrigin())) return { ...extra };
+  if (kernelOriginIsLoopback(origin)) return { ...extra };
   return null;
 }
 

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { LockHeldError, PluginSystem, installedPackageDirectory, resolvePluginDataRoot, type PluginEntry } from "@regenic/plugin-manager";
+import { LockHeldError, PluginSystem, acquireLock, installedPackageDirectory, lockKey, resolvePluginDataRoot, type HeldLock, type PluginEntry } from "@regenic/plugin-manager";
 import { purgeHostedAppData } from "./app-data-dir.ts";
 import { x as extractTar } from "tar";
 
@@ -182,14 +182,31 @@ async function openLocked(): Promise<void> {
   const pluginDir = options.pluginDir();
   await mkdir(pluginDir, { recursive: true });
   if (!hostWanted) return;
+  // Copy the version database only while this process holds the plugin lock.
+  // PluginSystem opens that file in its constructor, before start() takes the lock.
+  let held: HeldLock;
+  try {
+    held = await acquireLock(lockKey(pluginDir, "kernel"), "offline");
+  } catch (error) {
+    if (error instanceof LockHeldError) {
+      process.stderr.write(`[plugins] local app host skipped: ${error.message}\n`);
+      return;
+    }
+    throw error;
+  }
   const databasePath = localAppDataVersionsPath(
     options.database?.() ?? join(options.dataRoot(), "regenic.db"),
     pluginDir,
   );
-  await adoptPluginDataVersions(databasePath, [
-    join(options.dataRoot(), "plugin-data-versions.sqlite"),
-    join(pluginDir, "plugin-data-versions.sqlite"),
-  ]);
+  try {
+    await adoptPluginDataVersions(databasePath, [
+      join(options.dataRoot(), "plugin-data-versions.sqlite"),
+      join(pluginDir, "plugin-data-versions.sqlite"),
+    ]);
+  } finally {
+    await held.release();
+  }
+  if (!hostWanted) return;
   const next = new PluginSystem({
     pluginDir,
     dataRoot: resolvePluginDataRoot(process.env, pluginDir),
