@@ -253,11 +253,11 @@ type KernelApp = {
 const KERNEL_APPS_TIMEOUT_MS = 15_000;
 
 async function readKernelApps(): Promise<{ host?: string; settled?: boolean; apps?: KernelApp[] } | null> {
-  const key = deps?.getPersonalKey();
-  if (!deps || !key) return null;
+  const headers = kernelAuthHeaders();
+  if (!deps || !headers) return null;
   try {
     const response = await fetch(`${deps.getOrigin()}/v1/me/extensions`, {
-      headers: { "x-regenic-personal-key": key },
+      headers,
       signal: AbortSignal.timeout(KERNEL_APPS_TIMEOUT_MS),
     });
     if (!response.ok) return null;
@@ -499,15 +499,12 @@ async function waitUntilHealthy(extension: RunningExtension): Promise<void> {
 }
 
 async function register(extension: RunningExtension): Promise<boolean> {
-  const key = deps?.getPersonalKey();
-  if (!key) return false;
+  const headers = kernelAuthHeaders({ "content-type": "application/json" });
+  if (!headers) return false;
   try {
     const response = await fetch(`${deps!.getOrigin()}/v1/me/extensions/${encodeURIComponent(extension.manifest.id)}`, {
       method: "PUT",
-      headers: {
-        "content-type": "application/json",
-        "x-regenic-personal-key": key,
-      },
+      headers,
       body: JSON.stringify({
         id: extension.manifest.id,
         subscribe: extension.manifest.subscribe ?? [],
@@ -544,11 +541,11 @@ async function attachAll(): Promise<void> {
 }
 
 async function retire(extension: RunningExtension, deleteData: boolean): Promise<void> {
-  const key = deps?.getPersonalKey();
-  if (key && !kernelHostsApps) {
+  const headers = kernelAuthHeaders();
+  if (headers && !kernelHostsApps) {
     await fetch(`${deps!.getOrigin()}/v1/me/extensions/${encodeURIComponent(extension.manifest.id)}`, {
       method: "DELETE",
-      headers: { "x-regenic-personal-key": key },
+      headers,
       signal: AbortSignal.timeout(KERNEL_APPS_TIMEOUT_MS),
     }).catch(() => undefined);
   }
@@ -715,6 +712,14 @@ async function freePort(): Promise<number> {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function kernelAuthHeaders(extra?: Record<string, string>): Record<string, string> | null {
+  if (!deps) return null;
+  const key = deps.getPersonalKey();
+  if (key) return { ...extra, "x-regenic-personal-key": key };
+  if (kernelOriginIsLoopback(deps.getOrigin())) return { ...extra };
+  return null;
 }
 
 export function extensionNodeBinary(): string {

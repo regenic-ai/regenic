@@ -590,10 +590,21 @@ async function startDesktopAppHosting(): Promise<void> {
 }
 
 async function ensureDesktopAppPluginHost(): Promise<boolean> {
-  if (remoteSqliteKernel && localAppPluginsOpen()) return true;
   if (!desktopHostsApps) return false;
-  remoteSqliteKernel = await openLocalAppPlugins();
-  return remoteSqliteKernel;
+  if (!localAppPluginsOpen()) {
+    remoteSqliteKernel = await openLocalAppPlugins();
+  } else {
+    remoteSqliteKernel = true;
+  }
+  // Desktop still owns app plugins for this connection when the lock is held.
+  // Writes stay unavailable until the local host actually opens.
+  return true;
+}
+
+function assertLocalAppPluginWritable(): void {
+  if (!localAppPluginsOpen()) {
+    throw new Error("插件目录正被其他程序占用，暂时不能更改应用。");
+  }
 }
 
 async function probeKernelSqliteWithRetry(): Promise<boolean> {
@@ -1591,6 +1602,7 @@ app.whenReady().then(async () => {
   installLocalAppPlugins({
     pluginDir: () => join(currentDataPaths().dataRoot, "plugins"),
     dataRoot: () => currentDataPaths().dataRoot,
+    database: () => currentDataPaths().database,
     origin: () => apiOrigin,
     personalKey: () => personalApiKey,
   });
@@ -1615,6 +1627,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("regenic:local-app-plugin-install", async (_event, input: { id?: string; version?: string }) => {
     if (!await ensureDesktopAppPluginHost()) throw new Error("local app host unavailable");
+    assertLocalAppPluginWritable();
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id) throw new Error("invalid plugin id");
     const result = await installLocalAppPlugin(id, typeof input.version === "string" ? input.version : undefined);
@@ -1624,6 +1637,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("regenic:local-app-plugin-enabled", async (_event, input: { id?: string; enabled?: boolean }) => {
     if (!await ensureDesktopAppPluginHost()) throw new Error("local app host unavailable");
+    assertLocalAppPluginWritable();
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id || typeof input.enabled !== "boolean") throw new Error("invalid plugin toggle");
     if (!await setLocalAppPluginEnabled(id, input.enabled)) throw new Error("这个插件不是本机应用");
@@ -1631,6 +1645,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("regenic:local-app-plugin-uninstall", async (_event, input: { id?: string; purgeData?: boolean }) => {
     if (!await ensureDesktopAppPluginHost()) throw new Error("local app host unavailable");
+    assertLocalAppPluginWritable();
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id) throw new Error("invalid plugin id");
     const purgeData = input.purgeData === true;
@@ -1641,6 +1656,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("regenic:local-app-plugin-rollback", async (_event, input: { id?: string; confirmed?: boolean }) => {
     if (!await ensureDesktopAppPluginHost()) throw new Error("local app host unavailable");
+    assertLocalAppPluginWritable();
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     if (!id) throw new Error("invalid plugin id");
     if (!await rollbackLocalAppPlugin(id, input.confirmed === true)) throw new Error("这个插件不是本机应用");

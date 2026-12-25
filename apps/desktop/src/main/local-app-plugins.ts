@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { LockHeldError, PluginSystem, installedPackageDirectory, resolvePluginDataRoot, type PluginEntry } from "@regenic/plugin-manager";
 import { purgeHostedAppData } from "./app-data-dir.ts";
 import { x as extractTar } from "tar";
@@ -37,8 +38,13 @@ export interface LocalAppInstallResult {
 interface LocalAppPluginOptions {
   pluginDir: () => string;
   dataRoot: () => string;
+  database?: () => string;
   origin: () => string;
   personalKey: () => string | null;
+}
+
+interface ListedAppPlugin extends PluginEntry {
+  runtime: { status: string; error: string | null; connector_types: string[]; executors: string[] };
 }
 
 let options: LocalAppPluginOptions | null = null;
@@ -67,27 +73,17 @@ export async function closeLocalAppPlugins(): Promise<void> {
   await enqueueHost(closeLocked);
 }
 
-export async function listLocalAppPlugins(): Promise<Record<string, PluginEntry & {
-  runtime: { status: string; error: string | null; connector_types: string[]; executors: string[] };
-}>> {
-  if (!system) return {};
-  const plugins = await system.list();
-  const listed: Record<string, PluginEntry & {
-    runtime: { status: string; error: string | null; connector_types: string[]; executors: string[] };
-  }> = {};
-  for (const [id, entry] of Object.entries(plugins)) {
-    if (entry.kind !== "app") continue;
-    listed[id] = {
-      ...entry,
-      runtime: {
-        status: entry.enabled && !entry.uninstalled ? "running" : "stopped",
-        error: null,
-        connector_types: [],
-        executors: [],
-      },
-    };
-  }
-  return listed;
+export async function listLocalAppPlugins(): Promise<Record<string, ListedAppPlugin>> {
+  if (system) return listedApps(await system.list());
+  if (!options) return {};
+  return listedApps(await readPluginState(options.pluginDir()));
+}
+
+export function localAppDataVersionsPath(database: string, pluginDir: string): string {
+  const trimmed = database.trim();
+  return trimmed && !trimmed.includes("://")
+    ? join(dirname(trimmed), "plugin-data-versions.sqlite")
+    : join(pluginDir, "plugin-data-versions.sqlite");
 }
 
 export async function installLocalAppPlugin(id: string, version?: string): Promise<LocalAppInstallResult | null> {
@@ -186,10 +182,18 @@ async function openLocked(): Promise<void> {
   const pluginDir = options.pluginDir();
   await mkdir(pluginDir, { recursive: true });
   if (!hostWanted) return;
+  const databasePath = localAppDataVersionsPath(
+    options.database?.() ?? join(options.dataRoot(), "regenic.db"),
+    pluginDir,
+  );
+  await adoptPluginDataVersions(databasePath, [
+    join(options.dataRoot(), "plugin-data-versions.sqlite"),
+    join(pluginDir, "plugin-data-versions.sqlite"),
+  ]);
   const next = new PluginSystem({
     pluginDir,
     dataRoot: resolvePluginDataRoot(process.env, pluginDir),
-    databasePath: join(options.dataRoot(), "plugin-data-versions.sqlite"),
+    databasePath,
     deployment: "local",
     managedKinds: ["app"],
   });
@@ -266,6 +270,47 @@ async function localAppEntry(id: string): Promise<{ id: string; entry: PluginEnt
 function requireSystem(): PluginSystem {
   if (!system) throw new Error("本机应用插件还没准备好");
   return system;
+}
+
+function listedApps(plugins: Record<string, PluginEntry>): Record<string, ListedAppPlugin> {
+  const listed: Record<string, ListedAppPlugin> = {};
+  for (const [id, entry] of Object.entries(plugins)) {
+    if (entry.kind !== "app" || entry.uninstalled) continue;
+    listed[id] = {
+      ...entry,
+      runtime: {
+        status: entry.enabled ? "running" : "stopped",
+        error: null,
+        connector_types: [],
+        executors: [],
+      },
+    };
+  }
+  return listed;
+}
+
+async function readPluginState(pluginDir: string): Promise<Record<string, PluginEntry>> {
+  try {
+    const state = JSON.parse(await readFile(join(pluginDir, "state.json"), "utf8")) as {
+      plugins?: Record<string, PluginEntry>;
+    };
+    return state.plugins && typeof state.plugins === "object" ? state.plugins : {};
+  } catch {
+    return {};
+  }
+}
+
+async function adoptPluginDataVersions(canonical: string, candidates: string[]): Promise<void> {
+  if (existsSync(canonical)) return;
+  for (const candidate of candidates) {
+    if (candidate === canonical || !existsSync(candidate)) continue;
+    await mkdir(dirname(canonical), { recursive: true });
+    await copyFile(candidate, canonical);
+    for (const suffix of ["-wal", "-shm"]) {
+      if (existsSync(candidate + suffix)) await copyFile(candidate + suffix, canonical + suffix);
+    }
+    return;
+  }
 }
 
 async function readRemoteCatalog(): Promise<LocalAppCatalogPlugin[]> {

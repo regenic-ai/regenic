@@ -172,6 +172,32 @@ describe("kernel ready wait", () => {
       assert.equal(await probeKernelAppHost(origin, "test-key"), "kernel");
       assert.equal(await probeKernelAppHost(origin, null), null);
       assert.equal(await probeKernelAppHost(origin, "wrong-key"), null);
+      assert.equal(await probeKernelAppHost("https://kernel.example.com", null), null);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
+  it("reads the app host from a loopback kernel that allows requests without a personal key", async () => {
+    const server = createServer((request, response) => {
+      if (request.url === "/v1/me/extensions") {
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ host: "none", apps: [] }));
+        return;
+      }
+      response.statusCode = 404;
+      response.end();
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const origin = `http://127.0.0.1:${address.port}`;
+    try {
+      assert.equal(await probeKernelAppHost(origin, null), "none");
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

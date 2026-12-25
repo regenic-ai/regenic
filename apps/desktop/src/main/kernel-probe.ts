@@ -2,6 +2,7 @@ import http from "node:http";
 import https from "node:https";
 import type { IncomingMessage } from "node:http";
 import { bootingProgress, type KernelBooting, type KernelProbe } from "../shared/kernel-ready.ts";
+import { kernelOriginIsLoopback } from "./kernel-connect.ts";
 import { PERSONAL_API_KEY_HEADER } from "./personal-api-key.ts";
 
 const DEFAULT_PROBE_TIMEOUT_MS = 1_500;
@@ -55,13 +56,13 @@ export async function probeKernelAppHost(
   key: string | null,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
 ): Promise<"kernel" | "none" | null> {
-  if (!key) return null;
+  if (!key && !kernelOriginIsLoopback(origin)) return null;
   try {
     const body = await getJson<{ host?: string }>(
       origin,
       "/v1/me/extensions",
       timeoutMs,
-      { [PERSONAL_API_KEY_HEADER]: key },
+      key ? { [PERSONAL_API_KEY_HEADER]: key } : undefined,
     );
     return body.host === "kernel" || body.host === "none" ? body.host : null;
   } catch {

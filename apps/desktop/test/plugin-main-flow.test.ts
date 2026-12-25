@@ -813,6 +813,65 @@ describe("plugin main flows", () => {
     }
   });
 
+  it("registers a local app with a loopback kernel that allows requests without a personal key", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-flow-loopback-nokey-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const system = new PluginSystem({
+      pluginDir,
+      dataRoot: join(dataRoot, "extensions"),
+      databasePath: join(root, "versions.sqlite"),
+    });
+    let registered = false;
+    const server = createServer((request, response) => {
+      if (request.method === "GET" && request.url === "/v1/me/extensions") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ host: "none", apps: [] }));
+        return;
+      }
+      if (request.method === "PUT" && request.url === "/v1/me/extensions/bioby.insights") {
+        registered = request.headers["x-regenic-personal-key"] == null;
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("{}");
+        return;
+      }
+      if (request.method === "DELETE" && request.url?.startsWith("/v1/me/extensions/")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("{}");
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      await system.installFromDirectory(await insightsPackage(root), "copy");
+      installExtensionHost({
+        getWindow: () => null,
+        getOrigin: () => `http://127.0.0.1:${port}`,
+        getPersonalKey: () => null,
+        getDataRoot: () => dataRoot,
+        getPluginDir: () => pluginDir,
+        getLocale: () => "zh",
+        nodeBinary: () => process.execPath,
+        localKernel: () => true,
+      });
+      await noteKernelReady();
+      await waitUntilReady("bioby.insights");
+      assert.equal(registered, true);
+    } finally {
+      await stopExtensionHost();
+      system.close();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => error ? reject(error) : resolve())
+      );
+    }
+  });
+
   it("does not adopt kernel-hosted app ports from a non-loopback kernel origin", async () => {
     const server = createServer((request, response) => {
       if (request.method === "GET" && request.url === "/v1/me/extensions") {

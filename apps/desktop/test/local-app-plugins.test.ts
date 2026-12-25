@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -15,6 +16,8 @@ import {
   extractAppPackage,
   installLocalAppPlugin,
   installLocalAppPlugins,
+  listLocalAppPlugins,
+  localAppDataVersionsPath,
   openLocalAppPlugins,
   pickRelease,
   purgeUninstalledAppData,
@@ -160,6 +163,89 @@ describe("local app plugins", () => {
     } finally {
       await closeLocalAppPlugins();
       if (kernelOpen) await kernel.close();
+    }
+  });
+
+  it("still lists installed apps while another kernel holds the plugin lock", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-local-app-lock-list-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const installer = new PluginSystem({
+      pluginDir,
+      dataRoot: join(dataRoot, "extensions"),
+      databasePath: join(dataRoot, "plugin-data-versions.sqlite"),
+      deployment: "local",
+    });
+    try {
+      await installer.start("offline");
+      await installer.installFromDirectory(await writeAppPackage(root, "1.0.0"), "copy");
+    } finally {
+      await installer.close();
+    }
+    const kernel = new PluginSystem({
+      pluginDir,
+      dataRoot,
+      databasePath: join(root, "kernel.sqlite"),
+      deployment: "local",
+    });
+    await kernel.start("kernel");
+    installLocalAppPlugins({
+      pluginDir: () => pluginDir,
+      dataRoot: () => dataRoot,
+      origin: () => "http://127.0.0.1:9",
+      personalKey: () => "test-key",
+    });
+    try {
+      assert.equal(await openLocalAppPlugins(), false);
+      const listed = await listLocalAppPlugins();
+      assert.equal(listed["@regenicapi/regenic-insights"]?.kind, "app");
+      assert.equal(listed["@regenicapi/regenic-insights"]?.version, "1.0.0");
+    } finally {
+      await closeLocalAppPlugins();
+      await kernel.close();
+    }
+  });
+
+  it("keeps the plugin data-version database beside the kernel database", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-local-app-versions-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    const database = join(root, "store", "regenic.db");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    await mkdir(join(root, "store"));
+    const legacy = join(dataRoot, "plugin-data-versions.sqlite");
+    const seed = new DatabaseSync(legacy);
+    seed.exec("create table adopted_marker (id integer primary key)");
+    seed.close();
+    assert.equal(
+      localAppDataVersionsPath(database, pluginDir),
+      join(root, "store", "plugin-data-versions.sqlite"),
+    );
+    installLocalAppPlugins({
+      pluginDir: () => pluginDir,
+      dataRoot: () => dataRoot,
+      database: () => database,
+      origin: () => "http://127.0.0.1:9",
+      personalKey: () => "test-key",
+    });
+    try {
+      assert.equal(await openLocalAppPlugins(), true);
+      const canonical = join(root, "store", "plugin-data-versions.sqlite");
+      assert.equal(existsSync(canonical), true);
+      const copied = new DatabaseSync(canonical);
+      try {
+        assert.equal(
+          copied.prepare("select name from sqlite_master where name = 'adopted_marker'").get() != null,
+          true,
+        );
+      } finally {
+        copied.close();
+      }
+    } finally {
+      await closeLocalAppPlugins();
     }
   });
 
