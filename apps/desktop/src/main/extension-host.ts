@@ -6,9 +6,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { basename, join } from "node:path";
 import type { BrowserWindow } from "electron";
 import { extensionPageNav, type ExtensionPageNav } from "../shared/extension-nav.ts";
-import type { ExtensionPage, ExtensionPageTheme } from "./extension-page.ts";
+import type { ExtensionPage, ExtensionPageSource, ExtensionPageTheme } from "./extension-page.ts";
 import { rememberOutgoing } from "./extension-outbox.ts";
-import { extensionLoopbackUrl, extensionProtocolSupported } from "./extension-protocol.ts";
+import { extensionLoopbackUrl, extensionProtocolSupported, extensionSchemeUrl } from "./extension-protocol.ts";
+import { fetchKernelPage, forwardKernelPage, type KernelPageTarget } from "./extension-proxy.ts";
 
 export interface ExtensionPageView {
   id: string;
@@ -51,6 +52,8 @@ interface RunningExtension {
   page: ExtensionPage | null;
   partition: string;
   managed: boolean;
+  /** Set when a remote kernel hosts the app; its pages are reachable only through this proxy prefix. */
+  pageProxy: string | null;
 }
 
 export interface ExtensionHostDeps {
@@ -77,11 +80,12 @@ export function installExtensionHost(next: ExtensionHostDeps): void {
 }
 
 export async function noteKernelReady(): Promise<void> {
-  if (!deps?.localKernel()) return;
+  if (!deps) return;
   kernelUp = true;
   const run = registration.then(async () => {
     if (!kernelUp) return;
     if (await adoptKernelApps()) return;
+    if (!deps?.localKernel()) return;
     loadRemoved();
     await discover();
     if (!kernelUp) return;
@@ -116,6 +120,8 @@ export async function openExtensionPage(
   const extension = extensions.get(extensionId);
   const url = extensionPageUrl(extensionId, pageId);
   if (!extension || !url) return null;
+  const kernel = kernelPageTarget(extension);
+  if (kernel) return fetchKernelPage(kernel, pagePath(url));
   return forwardExtensionRequest(url, {
     pluginId: extension.manifest.id,
     targetPluginId: extension.manifest.id,
@@ -129,7 +135,37 @@ export function extensionPageUrl(extensionId: string, pageId: string, query?: st
   const extension = extensions.get(extensionId);
   const page = extension?.manifest.pages?.find((item) => item.id === pageId);
   if (!extension || !page || extension.status !== "ready") return null;
+  if (extension.pageProxy) return extensionSchemeUrl(extension.manifest.id, page.path, query);
   return extensionLoopbackUrl(extension.port, page.path, query);
+}
+
+function kernelPageTarget(extension: RunningExtension): KernelPageTarget | null {
+  if (!extension.pageProxy || !deps) return null;
+  return {
+    origin: deps.getOrigin(),
+    pageProxy: extension.pageProxy,
+    id: extension.manifest.id,
+    key: deps.getPersonalKey(),
+  };
+}
+
+function pagePath(url: string): string {
+  const parsed = new URL(url);
+  return `${parsed.pathname}${parsed.search}`;
+}
+
+function pageSource(extension: RunningExtension): ExtensionPageSource {
+  if (!extension.pageProxy) {
+    return { kind: "loopback", port: extension.port, pageSecret: extension.pageSecret };
+  }
+  return {
+    kind: "kernel",
+    id: extension.manifest.id,
+    forward: (request) => {
+      const target = kernelPageTarget(extension);
+      return target ? forwardKernelPage(request, target) : Promise.resolve(new Response(null, { status: 503 }));
+    },
+  };
 }
 
 export async function showExtension(extensionId: string, pageId: string, query?: string): Promise<void> {
@@ -139,7 +175,7 @@ export async function showExtension(extensionId: string, pageId: string, query?:
   if (!extension || !window || extension.status !== "ready" || !pageUrl) return;
   if (!extension.page) {
     const { ExtensionPage } = await import("./extension-page.ts");
-    extension.page = new ExtensionPage(extension.partition, extension.port, extension.pageSecret);
+    extension.page = new ExtensionPage(extension.partition, pageSource(extension));
   }
   await extension.page.show(window, pageUrl, extensionTheme());
 }
@@ -169,19 +205,21 @@ export async function extensionSummary(recipeId: string): Promise<{
   const summary = extension?.manifest.summaries?.find((item) => item.slot === "recipe");
   if (!extension || !summary) return null;
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const url = extensionLoopbackUrl(
-    extension.port,
-    summary.path,
-    new URLSearchParams({ recipe_id: recipeId, timezone }).toString(),
-  );
+  const query = new URLSearchParams({ recipe_id: recipeId, timezone }).toString();
+  const kernel = kernelPageTarget(extension);
+  const url = kernel
+    ? extensionSchemeUrl(extension.manifest.id, summary.path, query)
+    : extensionLoopbackUrl(extension.port, summary.path, query);
   if (!url) return null;
-  const response = await forwardExtensionRequest(url, {
-    pluginId: extension.manifest.id,
-    targetPluginId: extension.manifest.id,
-    extensionProtocol: extension.manifest.protocol,
-    pageSecret: extension.pageSecret,
-    signal: AbortSignal.timeout(2000),
-  }).catch(() => null);
+  const response = kernel
+    ? await fetchKernelPage(kernel, pagePath(url), { signal: AbortSignal.timeout(5000) }).catch(() => null)
+    : await forwardExtensionRequest(url, {
+      pluginId: extension.manifest.id,
+      targetPluginId: extension.manifest.id,
+      extensionProtocol: extension.manifest.protocol,
+      pageSecret: extension.pageSecret,
+      signal: AbortSignal.timeout(2000),
+    }).catch(() => null);
   if (!response || response.status !== 200) return null;
   const body = JSON.parse(response.body) as {
     items: Array<{ label: string; value: string; hint?: string }>;
@@ -209,11 +247,11 @@ export async function removeExtension(id: string): Promise<void> {
 
 /** Pick up app plugins installed, enabled, disabled, or removed through the plugin manager. */
 export async function syncManagedExtensions(): Promise<void> {
-  if (!deps?.localKernel() || !kernelUp) return;
+  if (!deps || !kernelUp) return;
   const run = registration.then(async () => {
     if (!kernelUp) return;
     if (await adoptKernelApps()) return;
-    if (kernelHostsApps) return;
+    if (kernelHostsApps || !deps?.localKernel()) return;
     const wanted = new Set(managedAppDirectoriesSync(deps!.getPluginDir()).map((item) => item.directory));
     for (const [id, extension] of extensions) {
       if (!extension.managed || wanted.has(extension.directory)) continue;
@@ -243,21 +281,30 @@ type KernelApp = {
   summaries?: Manifest["summaries"];
 };
 
-async function readKernelApps(): Promise<{ host?: string; settled?: boolean; apps?: KernelApp[] } | null> {
+type KernelApps = { host?: string; settled?: boolean; page_proxy?: string; apps?: KernelApp[] };
+
+async function readKernelApps(): Promise<KernelApps | null> {
   const key = deps?.getPersonalKey();
-  if (!deps || !key) return null;
+  if (!deps || (!key && deps.localKernel())) return null;
   const response = await fetch(`${deps.getOrigin()}/v1/me/extensions`, {
-    headers: { "x-regenic-personal-key": key },
+    headers: key ? { "x-regenic-personal-key": key } : {},
   }).catch(() => null);
   if (!response?.ok) return null;
-  return await response.json() as { host?: string; settled?: boolean; apps?: KernelApp[] };
+  return await response.json() as KernelApps;
+}
+
+/** A remote kernel's loopback ports are not reachable from here; its pages need the proxy. */
+function kernelPageProxy(body: KernelApps): string | null {
+  if (deps?.localKernel()) return null;
+  return typeof body.page_proxy === "string" && body.page_proxy.startsWith("/") ? body.page_proxy : null;
 }
 
 async function adoptKernelApps(): Promise<boolean> {
   let body = await readKernelApps();
   if (body?.host !== "kernel") return false;
+  if (!deps?.localKernel() && !kernelPageProxy(body)) return false;
   kernelHostsApps = true;
-  await applyKernelApps(body.apps ?? []);
+  await applyKernelApps(body.apps ?? [], kernelPageProxy(body));
   const deadline = Date.now() + 8_000;
   while (
     kernelUp
@@ -268,12 +315,12 @@ async function adoptKernelApps(): Promise<boolean> {
     await delay(150);
     body = await readKernelApps();
     if (body?.host !== "kernel") break;
-    await applyKernelApps(body.apps ?? []);
+    await applyKernelApps(body.apps ?? [], kernelPageProxy(body));
   }
   return true;
 }
 
-async function applyKernelApps(apps: KernelApp[]): Promise<void> {
+async function applyKernelApps(apps: KernelApp[], pageProxy: string | null): Promise<void> {
   const seen = new Set<string>();
   for (const app of apps) {
     seen.add(app.id);
@@ -281,7 +328,8 @@ async function applyKernelApps(apps: KernelApp[]): Promise<void> {
     const same = existing
       && existing.port === app.port
       && existing.pageSecret === app.page_secret
-      && existing.directory === app.directory;
+      && existing.directory === app.directory
+      && existing.pageProxy === pageProxy;
     if (same && existing) {
       existing.status = app.status;
       existing.reason = app.reason;
@@ -319,6 +367,7 @@ async function applyKernelApps(apps: KernelApp[]): Promise<void> {
       page: existing?.page ?? null,
       partition: `extension-${app.id}`,
       managed: app.managed,
+      pageProxy,
     });
   }
   for (const [id, extension] of extensions) {
@@ -382,6 +431,7 @@ async function discover(): Promise<void> {
       page: null,
       partition: `extension-${manifest.id}`,
       managed,
+      pageProxy: null,
     });
   }
 }
@@ -624,6 +674,7 @@ function failed(manifest: Manifest, directory: string, reason: string, managed: 
     failures: 0,
     page: null,
     partition: `extension-${manifest.id}`,
+    pageProxy: null,
   };
 }
 

@@ -39,16 +39,27 @@ export function pluginAccessError(
   return message ? { status: 403, message } : null;
 }
 
-export const APP_PLUGIN_LOCAL_ONLY =
-  "应用插件只能安装在本机内核上。远程内核没有应用宿主，装上之后也无法打开页面。";
+export const APP_HOST_DISABLED =
+  "这台内核关闭了应用宿主（REGENIC_APP_HOST=0），应用插件装上之后也无法打开页面。";
 
-/** App plugins run in the local kernel App Host; a server kernel has no host and would never start the page. */
+/**
+ * Whether the kernel starts `app` plugin processes. A local kernel always does.
+ * A server kernel does unless REGENIC_APP_HOST=0; its pages reach desktops
+ * through the kernel page proxy, and the processes stay on server loopback.
+ */
+export function appHostEnabled(mode: DeploymentMode, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (mode === "local") return true;
+  return env.REGENIC_APP_HOST?.trim() !== "0";
+}
+
+/** An app package needs a kernel App Host; without one it would never start a page. */
 export function appPluginInstallError(
   kind: string,
   mode: DeploymentMode,
-): { code: "app_plugin_local_only"; message: string } | null {
-  if (kind === "app" && mode === "server") {
-    return { code: "app_plugin_local_only", message: APP_PLUGIN_LOCAL_ONLY };
+  env: NodeJS.ProcessEnv = process.env,
+): { code: "app_host_disabled"; message: string } | null {
+  if (kind === "app" && !appHostEnabled(mode, env)) {
+    return { code: "app_host_disabled", message: APP_HOST_DISABLED };
   }
   return null;
 }

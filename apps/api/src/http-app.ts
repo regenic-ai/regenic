@@ -27,13 +27,11 @@ export async function createHttpApp(
     logger: options.logger,
     bodyParser: false,
   });
-  app.useBodyParser("json", {
-    limit: JSON_BODY_LIMIT,
-    verify: (req: { rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
-      req.rawBody = buf;
-    },
-  });
-  app.useBodyParser("urlencoded", { limit: JSON_BODY_LIMIT, extended: true });
+  const keepRawBody = (req: { rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+    req.rawBody = buf;
+  };
+  app.useBodyParser("json", { limit: JSON_BODY_LIMIT, verify: keepRawBody });
+  app.useBodyParser("urlencoded", { limit: JSON_BODY_LIMIT, extended: true, verify: keepRawBody });
   app.use(pluginApplyMiddleware(app.get(PluginApplyRequestGate)));
   return app;
 }

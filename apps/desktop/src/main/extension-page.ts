@@ -1,7 +1,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { session, shell, WebContentsView, type BrowserWindow } from "electron";
-import { extensionBrowserLink, extensionOriginAllowed } from "./extension-protocol";
+import { protocol, session, shell, WebContentsView, type BrowserWindow } from "electron";
+import {
+  EXTENSION_SCHEME,
+  extensionBrowserLink,
+  extensionOriginAllowed,
+  extensionSchemeOriginAllowed,
+} from "./extension-protocol";
 
 export interface ExtensionPageTheme {
   mode: "light" | "dark";
@@ -10,22 +15,38 @@ export interface ExtensionPageTheme {
 }
 
 /**
- * The extension's mounted page. The page secret is installed once for the
+ * Where the page comes from. A loopback page is the app process on this computer.
+ * A kernel page is served by the kernel page proxy; `forward` answers every request
+ * the partition makes on the app scheme.
+ */
+export type ExtensionPageSource =
+  | { kind: "loopback"; port: number; pageSecret: string }
+  | { kind: "kernel"; id: string; forward: (request: Request) => Promise<Response> };
+
+/** Must run before the app is ready; Chromium reads scheme privileges once. */
+export function registerExtensionScheme(): void {
+  protocol.registerSchemesAsPrivileged([{
+    scheme: EXTENSION_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+  }]);
+}
+
+/**
+ * The extension's mounted page. The request hook is installed once for the
  * partition. The web view exists only while the page is on screen, and leaving
  * closes that page process.
  */
 export class ExtensionPage {
   private view: WebContentsView | null = null;
-  private secretInstalled = false;
+  private hookInstalled = false;
 
   constructor(
     private readonly partition: string,
-    private readonly port: number,
-    private readonly pageSecret: string,
+    private readonly source: ExtensionPageSource,
   ) {}
 
   async show(window: BrowserWindow, url: string, theme: ExtensionPageTheme): Promise<void> {
-    this.installSecret();
+    this.installHook();
     const view = this.ensureView(window);
     const target = new URL(url);
     target.searchParams.set("theme", theme.mode);
@@ -55,7 +76,7 @@ export class ExtensionPage {
     contents.send("regenic:theme", theme);
   }
 
-  /** Take the page off screen and close its renderer. The secret hook stays. */
+  /** Take the page off screen and close its renderer. The request hook stays. */
   unmount(window: BrowserWindow | null): void {
     const view = this.view;
     if (!view) return;
@@ -71,10 +92,16 @@ export class ExtensionPage {
     return this.view?.webContents.id === contents.id;
   }
 
-  /** Drop the page and the partition's secret hook. Used when the extension stops. */
+  /** Drop the page and the partition's request hook. Used when the extension stops. */
   dispose(window: BrowserWindow | null): void {
     this.unmount(window);
-    this.removeSecret();
+    this.removeHook();
+  }
+
+  private allowed(url: string): boolean {
+    return this.source.kind === "loopback"
+      ? extensionOriginAllowed(this.source.port, url)
+      : extensionSchemeOriginAllowed(this.source.id, url);
   }
 
   private ensureView(window: BrowserWindow): WebContentsView {
@@ -94,21 +121,28 @@ export class ExtensionPage {
       return { action: "deny" };
     });
     view.webContents.on("will-navigate", (event, url) => {
-      if (!extensionOriginAllowed(this.port, url)) event.preventDefault();
+      if (!this.allowed(url)) event.preventDefault();
     });
     view.webContents.on("will-redirect", (event, url) => {
-      if (!extensionOriginAllowed(this.port, url)) event.preventDefault();
+      if (!this.allowed(url)) event.preventDefault();
     });
     window.contentView.addChildView(view);
     this.view = view;
     return view;
   }
 
-  private installSecret(): void {
-    if (this.secretInstalled) return;
-    this.secretInstalled = true;
-    session.fromPartition(this.partition).webRequest.onBeforeSendHeaders(
-      { urls: [`http://127.0.0.1:${this.port}/*`] },
+  private installHook(): void {
+    if (this.hookInstalled) return;
+    this.hookInstalled = true;
+    const target = session.fromPartition(this.partition);
+    const source = this.source;
+    if (source.kind === "kernel") {
+      if (target.protocol.isProtocolHandled(EXTENSION_SCHEME)) target.protocol.unhandle(EXTENSION_SCHEME);
+      target.protocol.handle(EXTENSION_SCHEME, (request) => source.forward(request));
+      return;
+    }
+    target.webRequest.onBeforeSendHeaders(
+      { urls: [`http://127.0.0.1:${source.port}/*`] },
       (details, callback) => {
         const requestHeaders = { ...details.requestHeaders };
         for (const key of Object.keys(requestHeaders)) {
@@ -117,17 +151,22 @@ export class ExtensionPage {
             delete requestHeaders[key];
           }
         }
-        requestHeaders["X-Regenic-Page-Secret"] = this.pageSecret;
+        requestHeaders["X-Regenic-Page-Secret"] = source.pageSecret;
         callback({ requestHeaders });
       },
     );
   }
 
-  private removeSecret(): void {
-    if (!this.secretInstalled) return;
-    this.secretInstalled = false;
-    session.fromPartition(this.partition).webRequest.onBeforeSendHeaders(
-      { urls: [`http://127.0.0.1:${this.port}/*`] },
+  private removeHook(): void {
+    if (!this.hookInstalled) return;
+    this.hookInstalled = false;
+    const target = session.fromPartition(this.partition);
+    if (this.source.kind === "kernel") {
+      if (target.protocol.isProtocolHandled(EXTENSION_SCHEME)) target.protocol.unhandle(EXTENSION_SCHEME);
+      return;
+    }
+    target.webRequest.onBeforeSendHeaders(
+      { urls: [`http://127.0.0.1:${this.source.port}/*`] },
       null,
     );
   }

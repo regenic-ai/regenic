@@ -3,6 +3,7 @@ import type { INestApplication } from "@nestjs/common";
 import { loadEnv } from "@regenic/config";
 import {
   AppProcessHost,
+  appHostEnabled,
   resolvePluginDataRoot,
   type AppHostApp,
   type OutgoingEntry,
@@ -11,8 +12,11 @@ import { resolvePluginDirectory } from "./channel-plugins";
 import { ExtensionRegistry } from "./extension-registry";
 import { PersonalPluginService } from "./personal-plugin.service";
 
+/** Pages of a kernel-hosted app are served under `${APP_PAGE_PROXY}/<id>/page/<path>`. */
+export const APP_PAGE_PROXY = "/v1/me/apps";
+
 export type KernelAppHostSnapshot =
-  | { host: "kernel"; settled: boolean; apps: AppHostApp[] }
+  | { host: "kernel"; settled: boolean; page_proxy: string; apps: AppHostApp[] }
   | { host: "none"; apps: [] };
 
 @Injectable()
@@ -28,7 +32,7 @@ export class AppHostService implements OnModuleDestroy {
   ) {}
 
   startAfterListen(app: INestApplication, env: NodeJS.ProcessEnv = process.env): void {
-    if (this.host || this.plugins.deployment(env) !== "local") {
+    if (this.host || !appHostEnabled(this.plugins.deployment(env), env)) {
       return;
     }
     const pluginDir = resolvePluginDirectory(env);
@@ -56,7 +60,11 @@ export class AppHostService implements OnModuleDestroy {
     if (!this.host) {
       return { host: "none", apps: [] };
     }
-    return { host: "kernel", settled: this.settled, apps: this.host.list() };
+    return { host: "kernel", settled: this.settled, page_proxy: APP_PAGE_PROXY, apps: this.host.list() };
+  }
+
+  app(id: string): AppHostApp | null {
+    return this.host?.get(id) ?? null;
   }
 
   sync(): Promise<void> {
