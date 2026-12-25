@@ -152,6 +152,8 @@ function canonicalPrompt(prompt: ThreadPrompt): unknown {
       })) ?? null,
       multi_select: question.multi_select === true,
       allow_custom: question.allow_custom === true,
+      detail: question.detail ?? null,
+      allow_skip: question.allow_skip === true,
     })),
   };
 }

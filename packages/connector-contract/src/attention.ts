@@ -17,6 +17,10 @@ export interface PromptQuestion {
   options?: PromptOption[];
   multi_select?: boolean;
   allow_custom?: boolean;
+  /** Supporting text shown with this question, such as a reviewed plan. */
+  detail?: string;
+  /** The host accepts this question left unanswered: empty `selected` and no `custom`. */
+  allow_skip?: boolean;
   /** Shown, not submitted. A missing or repeated host id stays on the question. */
   read_only?: boolean;
 }

@@ -84,9 +84,7 @@ function parseAnswerItem(value: unknown, seen: Set<string>): PromptAnswerItem {
   if (custom && custom.length > 8_000) {
     throw invalid("Answer custom text is too long");
   }
-  if (selected.length < 1 && !custom) {
-    throw invalid("An answer needs a selection or custom text");
-  }
+  // An empty answer is a skip; assertAnswerFitsPrompt checks the question allows it.
   return { id: record.id, selected, ...(custom ? { custom } : {}) };
 }
 
@@ -98,6 +96,9 @@ export function assertAnswerFitsPrompt(prompt: ThreadPrompt, answers: PromptAnsw
     const question = prompt.questions.find((item) => item.id === answer.id);
     if (!question) {
       throw invalid("Answer does not match this question");
+    }
+    if (answer.selected.length === 0 && !answer.custom && question.allow_skip !== true) {
+      throw invalid("An answer needs a selection or custom text");
     }
     if (!question.options?.length) continue;
     const labels = new Set(question.options.map((option) => option.label));

@@ -231,12 +231,13 @@ function ChoicePrompt({
   error: string | null;
   onAnswer: (prompt: ThreadPrompt, answers: PromptAnswerItem[]) => Promise<void>;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const initial = useMemo(() => emptyAnswers(prompt.questions), [prompt]);
   const [answers, setAnswers] = useState(initial);
   const ready = prompt.questions.every((question) => {
     const current = answers[question.id];
-    return Boolean(current?.selected.length || current?.custom?.trim());
+    return question.allow_skip === true
+      || Boolean(current?.selected.length || current?.custom?.trim());
   });
   const summary = selectedOptionSummary(prompt, answers, t);
   const submit = () => {
@@ -339,6 +340,9 @@ function ChoicePrompt({
         return (
           <fieldset key={question.id} className="prompt-question">
             <legend className={showLegend ? undefined : "sr-only"}>{legendText}</legend>
+            {question.detail?.trim() && question.detail.trim() !== prompt.detail?.trim() ? (
+              <PromptDetail text={humanizePromptProse(question.detail, locale)} />
+            ) : null}
             {question.options?.length ? (
               <div className="prompt-options">
                 {question.options.map((option) => {
@@ -385,6 +389,9 @@ function ChoicePrompt({
                   )
                 }
               />
+            ) : null}
+            {question.allow_skip === true ? (
+              <small className="prompt-skip-hint">{t("prompt.optional")}</small>
             ) : null}
           </fieldset>
         );
