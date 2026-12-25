@@ -21,6 +21,7 @@ import {
   type MessageDirection,
   type MessageKind,
   type MessageSurface,
+  type MessageTurn,
   type MessageReceipt,
   type RecordClass,
   type SyncStore,
@@ -68,6 +69,7 @@ export interface InboxViewItem {
   actor_label: string | null;
   activity?: ThreadActivity;
   native_type?: string;
+  turn?: MessageTurn;
   purpose?: MessageSurface["purpose"];
   request_id?: string;
   question_ids?: string[];
@@ -150,6 +152,7 @@ export function decorateInboxItem(
     actor_label: surface.actor_label ?? null,
     activity: surface.activity,
     ...(surface.native_type ? { native_type: surface.native_type } : {}),
+    ...(surface.turn ? { turn: surface.turn } : {}),
     ...(surface.purpose ? { purpose: surface.purpose } : {}),
     ...(surface.request_id ? { request_id: surface.request_id } : {}),
     ...(surface.question_ids ? { question_ids: surface.question_ids } : {}),

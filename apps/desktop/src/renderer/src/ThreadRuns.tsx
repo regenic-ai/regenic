@@ -267,14 +267,16 @@ export function ThreadRunCard({
     );
   }, [current, messages]);
   const [open, setOpen] = useCardOpen();
+  const [compactOpen, setCompactOpen] = useState(false);
   if (!current) return null;
   const first = newer[0];
-  if (!open) {
+  const expanded = compact ? compactOpen : open;
+  if (!expanded) {
     return (
       <RunBar
         run={current}
         staleCount={compact ? 0 : newer.length}
-        onExpand={() => setOpen(true)}
+        onExpand={() => (compact ? setCompactOpen(true) : setOpen(true))}
         className={className}
       />
     );
@@ -287,7 +289,7 @@ export function ThreadRunCard({
       staleCount={newer.length}
       onRevealStale={first && onRevealEvent ? () => onRevealEvent(first.id) : undefined}
       onAction={onAction}
-      onCollapse={() => setOpen(false)}
+      onCollapse={() => (compact ? setCompactOpen(false) : setOpen(false))}
       revision={work.updated_at}
       className={`is-thread${className ? ` ${className}` : ""}`}
       footer={<EarlierRuns runs={earlier} history={all} />}

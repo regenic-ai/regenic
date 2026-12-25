@@ -15,27 +15,41 @@ import {
 export type { AttachMode, InferiorRef, Transcript, WaitStatus };
 export { waitFromAbsentee } from "@regenic/connector-contract";
 
+type InboxSpeechRow = {
+  event: { operation: string; record_class?: string };
+  decision: { reason_codes: readonly string[] };
+};
+
+/** Thread lifecycle rows. Speech and tool activity are not one of these. */
+export function isInboxThreadStatus(row: InboxSpeechRow): boolean {
+  return row.decision.reason_codes.includes("thread_status") || row.event.record_class === "status";
+}
+
+/**
+ * A chat line. Status and activity stay off this face even when they are newer.
+ * `record_class` covers a stored event whose disposition omitted the reason code.
+ */
+export function isInboxSpeech(row: InboxSpeechRow): boolean {
+  if (isInboxThreadStatus(row)) return false;
+  if (row.decision.reason_codes.includes("activity")) return false;
+  const recordClass = row.event.record_class;
+  return recordClass !== "activity" && recordClass !== "status";
+}
+
 /**
  * Live wait face is the latest thread_status, not the latest speech.
  * DSH often emits turn/end and an assistant row at the same stamp.
  */
-export function pickAbsenteeInboxRows<
-  T extends {
-    event: { operation: string };
-    decision: { reason_codes: readonly string[] };
-  },
->(items: readonly T[]): { live?: T; visible?: T } {
+export function pickAbsenteeInboxRows<T extends InboxSpeechRow>(
+  items: readonly T[],
+): { live?: T; visible?: T } {
   const newest = [...items]
     .reverse()
     .filter((row) => row.event.operation !== "tombstone");
   const live =
-    newest.find((row) => row.decision.reason_codes.includes("thread_status")) ??
-    newest.find((row) => !row.decision.reason_codes.includes("activity"));
-  const visible = newest.find(
-    (row) =>
-      !row.decision.reason_codes.includes("thread_status") &&
-      !row.decision.reason_codes.includes("activity"),
-  );
+    newest.find((row) => isInboxThreadStatus(row)) ??
+    newest.find((row) => isInboxSpeech(row));
+  const visible = newest.find((row) => isInboxSpeech(row));
   return { live, visible };
 }
 
