@@ -13,3 +13,6 @@ allowBuilds:
   electron: true
   esbuild: true
   msgpackr-extract: true
+
+minimumReleaseAgeExclude:
+  - "@regenicapi/dsh-connector@0.1.8"
