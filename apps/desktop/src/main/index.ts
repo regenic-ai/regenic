@@ -114,6 +114,7 @@ import {
   type KernelPreference,
 } from "./kernel-settings";
 import { connectCustomKernel } from "./kernel-connect";
+import { registerExtensionScheme } from "./extension-page";
 import {
   databaseEnvironment,
   postgresConnection,
@@ -920,6 +921,7 @@ async function connectSavedKernel(): Promise<void> {
       });
       apiOrigin = connected.origin;
       personalApiKey = connected.key;
+      void noteKernelReady();
       return;
     } catch (error) {
       process.stderr.write(
@@ -945,11 +947,14 @@ async function applyKernelPreference(
     await stopOwnedSidecarAndWait();
     await managedSemantic().stop();
     releaseOwnedStoreLock();
+    await stopExtensionHost();
     apiOrigin = connected.origin;
     personalApiKey = connected.key;
     broadcastOrigin();
+    void noteKernelReady();
     return;
   }
+  await stopExtensionHost();
   saveKernelPreference(settingsFile(), { mode: "local" });
   const localPreference = loadDesktopPreference(settingsFile());
   // A missing or stale semantic model must not keep the console on the previous kernel.
@@ -1419,6 +1424,8 @@ if (!app.requestSingleInstanceLock()) {
     showConsole();
   });
 }
+
+registerExtensionScheme();
 
 app.whenReady().then(async () => {
   if (!app.hasSingleInstanceLock()) {

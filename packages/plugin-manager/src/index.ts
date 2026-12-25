@@ -1,7 +1,8 @@
 export { DataVersions } from "./data-version";
 export {
-  APP_PLUGIN_LOCAL_ONLY,
+  APP_HOST_DISABLED,
   DeploymentError,
+  appHostEnabled,
   appPluginInstallError,
   authorizePluginWrite,
   cliCredential,

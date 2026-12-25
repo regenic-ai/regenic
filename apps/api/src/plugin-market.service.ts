@@ -610,7 +610,7 @@ export class PluginMarketService {
       behind,
       homepage: manifest.homepage ?? null,
       legacy_ids: [],
-      local_only: kind === "app",
+      local_only: appPluginInstallError(kind, this.plugins.deployment()) !== null,
       install_blocked: appPluginInstallError(kind, this.plugins.deployment())?.message
         ?? (this.plugins.deployment() === "server" ? pluginWriteDeniedMessage("machine", "personal") : null),
     };
@@ -900,7 +900,7 @@ function catalogPlugin(entry: CatalogPlugin, mode: "local" | "server" = "local")
     version: latest?.version ?? "",
     source: { type: "npm", label: entry.source.label },
     legacy_ids: entry.legacy_ids,
-    local_only: entry.kind === "app",
+    local_only: blocked !== null,
     install_blocked: blocked?.message ?? null,
     releases: entry.versions.map((release) => {
       const compatible = versionCompatible(release.engines);

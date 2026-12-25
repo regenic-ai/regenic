@@ -1235,16 +1235,32 @@ describe("plugin cases", () => {
     again.close();
   });
 
-  it("refuses app plugins on a server kernel", async () => {
+  it("refuses app plugins only when a server kernel turns its App Host off", async () => {
+    const previous = process.env.REGENIC_APP_HOST;
+    process.env.REGENIC_APP_HOST = "0";
+    try {
+      const { root, system } = await open({ deployment: "server" });
+      const dir = await tree(root, "@acme/insights", "1.0.0", { kind: "app" });
+      await assert.rejects(
+        () => system.installFromDirectory(dir, "copy"),
+        (error) => error instanceof PluginError && error.code === "app_host_disabled",
+      );
+      await system.close();
+    } finally {
+      if (previous === undefined) delete process.env.REGENIC_APP_HOST;
+      else process.env.REGENIC_APP_HOST = previous;
+    }
+    assert.equal(appPluginInstallError("app", "server", { REGENIC_APP_HOST: "0" })?.code, "app_host_disabled");
+    assert.equal(appPluginInstallError("app", "server", {}), null);
+    assert.equal(appPluginInstallError("app", "local", { REGENIC_APP_HOST: "0" }), null);
+    assert.equal(appPluginInstallError("connector", "server", { REGENIC_APP_HOST: "0" }), null);
+  });
+
+  it("installs app plugins on a server kernel that hosts apps", async () => {
     const { root, system } = await open({ deployment: "server" });
     const dir = await tree(root, "@acme/insights", "1.0.0", { kind: "app" });
-    await assert.rejects(
-      () => system.installFromDirectory(dir, "copy"),
-      (error) => error instanceof PluginError && error.code === "app_plugin_local_only",
-    );
-    assert.equal(appPluginInstallError("app", "server")?.code, "app_plugin_local_only");
-    assert.equal(appPluginInstallError("app", "local"), null);
-    assert.equal(appPluginInstallError("connector", "server"), null);
+    const entry = await system.installFromDirectory(dir, "copy");
+    assert.equal(entry.kind, "app");
     await system.close();
   });
 

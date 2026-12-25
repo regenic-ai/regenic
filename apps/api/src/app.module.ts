@@ -49,6 +49,7 @@ import { ExtensionFeedService } from "./extension-feed.service";
 import { ExtensionFeedController } from "./extension-feed.controller";
 import { ExtensionSourcesController } from "./extension-sources.controller";
 import { ExtensionAdminController } from "./extension-admin.controller";
+import { AppPageProxyController } from "./app-page-proxy.controller";
 import { PluginAdminController, PluginStateController } from "./plugin-admin.controller";
 import { PluginLoadBaseline } from "./plugin-load-baseline";
 import { PluginApplyRequestGate } from "./plugin-apply-request-gate";
@@ -68,6 +69,7 @@ import { PluginMarketService } from "./plugin-market.service";
     ExtensionFeedController,
     ExtensionSourcesController,
     ExtensionAdminController,
+    AppPageProxyController,
     PluginStateController,
     PluginAdminController,
   ],
