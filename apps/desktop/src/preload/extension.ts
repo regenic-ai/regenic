@@ -26,7 +26,7 @@ contextBridge.exposeInMainWorld("regenic", {
   openRecord(input: { target: "message" | "thread" | "run"; record_id: string; thread_id?: string; at?: string }) {
     ipcRenderer.send("regenic:extension-open-record", input);
   },
-  rememberOutgoing(entries: Array<{ client_id: string; text: string }>): Promise<void> {
+  rememberOutgoing(entries: Array<{ client_id: string; text: string; conversation_id?: string; executor_id?: string; schedule_ref?: string }>): Promise<void> {
     return ipcRenderer.invoke("regenic:extension-remember-outgoing", entries);
   },
   theme(): Theme {

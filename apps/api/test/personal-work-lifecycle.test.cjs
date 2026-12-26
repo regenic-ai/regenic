@@ -1276,6 +1276,7 @@ describe("finished agent thread selection", () => {
       assert.ok(Date.now() - started < 2000);
       assert.equal(cancelled, 1);
       const run = await f.authority.getWorkRun(ORG, f.run.id);
+      assert.match(run.result.reason, /尚未确认执行器已停止/);
       assert.equal(run.status, "failed");
       assert.match(String(run.result?.reason ?? run.result?.summary ?? ""), /search_conversations/);
     } finally {
