@@ -139,6 +139,10 @@ export class PluginApplyService implements OnModuleInit, OnModuleDestroy {
     } finally { this.busy = false; }
   }
   private async drainAndRestart(op: PluginApplyOperation): Promise<void> {
+    if (!(await this.runtime.externalExecutionSettled(Date.now()))) {
+      await this.cancel(op, "Work is still active. Apply changes after it finishes.");
+      return;
+    }
     this.requests.holdWrites();
     try {
       const draining = await this.journal!.update(op.id, {
@@ -150,7 +154,7 @@ export class PluginApplyService implements OnModuleInit, OnModuleDestroy {
       await this.requests.drainWrites(deadline);
       await this.runtime.pauseBackground(deadline);
       if (Date.now() > deadline) throw new Error("The core did not become quiet in time. Apply changes later.");
-      if (!(await this.runtime.externalExecutionSettled(deadline))) throw new Error("Work is still active. Apply changes after it finishes.");
+      if (!(await this.runtime.externalExecutionSettled(Date.now()))) throw new Error("Work is still active. Apply changes after it finishes.");
       if (pluginRevision(pluginSnapshot(await this.entries())) !== op.revision) throw new Error("Plugin changes changed during application. Refresh and confirm again.");
       await this.runtime.requestRestart(op.id);
       await this.stop!();

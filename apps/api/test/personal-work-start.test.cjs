@@ -3879,4 +3879,60 @@ describe("durable executor start", () => {
     assert.equal(seen[1].access.run_id, run.id);
     assert.equal(seen[1].access.agent_key, "rgk1.sig");
   });
+
+  it("does not treat a running item with a missing run as live work", async (t) => {
+    const f = await fixture(t);
+    const startedRun = await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    const db = new DatabaseSync(f.path);
+    try {
+      db.exec("PRAGMA foreign_keys = OFF");
+      db.prepare("DELETE FROM work_runs WHERE id = ?").run(startedRun.id);
+    } finally {
+      db.close();
+    }
+    const started = Date.now();
+    assert.equal(await f.service().externalExecutionSettled(Date.now()), true);
+    assert.ok(Date.now() - started < 1000);
+    const closed = await f.ports.authority.getWorkItem(ORG, f.item.id);
+    assert.equal(closed.status, "failed");
+    assert.equal(closed.current_run_id, startedRun.id);
+  });
+
+  it("closes a running item whose current run disappeared during supervision", async (t) => {
+    const f = await fixture(t);
+    const startedRun = await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    const db = new DatabaseSync(f.path);
+    try {
+      db.exec("PRAGMA foreign_keys = OFF");
+      db.prepare("DELETE FROM work_runs WHERE id = ?").run(startedRun.id);
+    } finally {
+      db.close();
+    }
+    await f.supervise().refreshRuns();
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "failed");
+  });
+
+  it("still treats a running run as live when the item lost its pointer", async (t) => {
+    const f = await fixture(t);
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    const db = new DatabaseSync(f.path);
+    try {
+      db.exec("PRAGMA foreign_keys = OFF");
+      db.prepare("UPDATE work_items SET current_run_id = NULL WHERE id = ?").run(f.item.id);
+    } finally {
+      db.close();
+    }
+    assert.equal(await f.service().externalExecutionSettled(Date.now()), false);
+    await f.supervise().refreshRuns();
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "running");
+    assert.equal((await f.ports.authority.getWorkRun(ORG, started.id)).status, "running");
+  });
+
+  it("still waits out a run that is actually executing", async (t) => {
+    const f = await fixture(t);
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    assert.equal(started.status, "running");
+    assert.equal(await f.service().externalExecutionSettled(Date.now()), false);
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "running");
+  });
 });

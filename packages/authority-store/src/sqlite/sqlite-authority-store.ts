@@ -370,6 +370,7 @@ import {
   stopRecipeThread,
   resumeRecipeThread,
   getActiveWorkRun,
+  closeOrphanActiveWork,
   getExecutorInstallation,
   getRecipe,
   getSearchAnswer,
@@ -1794,6 +1795,15 @@ export class SqliteAuthorityStore
     workItemId: string,
   ): Promise<WorkRun | null> {
     return getActiveWorkRun(this.database, orgId, workItemId);
+  }
+
+  async closeOrphanActiveWork(
+    orgId: string,
+    workItemId: string,
+    now: string,
+  ): Promise<WorkItem | null> {
+    this.assertWritable();
+    return closeOrphanActiveWork(this.database, orgId, workItemId, now);
   }
 
   async listHiddenExecutorThreadIds(orgId: string): Promise<string[]> {

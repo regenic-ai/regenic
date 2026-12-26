@@ -95,6 +95,22 @@ export class PersonalWorkSupervise {
         ? await host.get("authority").getRecipe(orgId, item.recipe_id)
         : null;
       const run = await host.get("authority").getActiveWorkRun(orgId, item.id);
+      if (!run && (item.status === "running" || item.status === "waiting_human")) {
+        const closed = await host.get("authority").closeOrphanActiveWork(
+          orgId, item.id, new Date().toISOString(),
+        );
+        if (closed) {
+          console.error("personal work current run requires reconciliation", {
+            org_id: orgId,
+            work_item_id: item.id,
+            current_run_id: item.current_run_id,
+            code: item.current_run_id ? "current_run_not_found" : "execution_identity_unknown",
+          });
+          this.workUpdated?.(item.id);
+          this.touchInboxDigest?.();
+          continue;
+        }
+      }
       if (recipe && !run && !item.current_run_id) {
         console.error("personal work current run requires reconciliation", {
           org_id: orgId,

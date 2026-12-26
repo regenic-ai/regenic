@@ -94,6 +94,7 @@ import {
   workRunStartCommand,
   prepareWorkItemCreation,
   prepareWorkItemObservation,
+  orphanActiveWorkStatus,
   workItemObservationLifecycleEvent,
   type WorkItemCreation,
   type WorkItemCreationResult,
@@ -1237,6 +1238,57 @@ export async function getActiveWorkRun(db: PgSql, orgId: string, workItemId: str
     );
     return row ? toWorkRun(row) : null;
   }
+
+export async function closeOrphanActiveWork(
+  db: PgSql,
+  orgId: string,
+  workItemId: string,
+  now: string,
+): Promise<WorkItem | null> {
+  return db.withTx(async (client) => {
+    const row = await db.queryOne<WorkItemRow>(
+      `SELECT * FROM work_items WHERE org_id = $1 AND id = $2 FOR UPDATE`,
+      [orgId, workItemId],
+      client,
+    );
+    if (!row) return null;
+    const item = toWorkItem(row);
+    const runRow = item.current_run_id
+      ? await db.queryOne<WorkRunRow>(
+        `SELECT * FROM work_runs WHERE org_id = $1 AND id = $2 FOR UPDATE`,
+        [orgId, item.current_run_id],
+        client,
+      )
+      : null;
+    const activeRun = await db.queryOne(
+      `SELECT 1 FROM work_runs WHERE org_id = $1 AND work_item_id = $2
+       AND status IN ('running', 'waiting_human') LIMIT 1`,
+      [orgId, workItemId],
+      client,
+    );
+    const status = orphanActiveWorkStatus(item, runRow ? toWorkRun(runRow) : null, Boolean(activeRun));
+    if (!status) return null;
+    const saved = await db.queryOne<WorkItemRow>(
+      `UPDATE work_items SET status = $1, version = version + 1, updated_at = $2
+       WHERE org_id = $3 AND id = $4 AND version = $5 RETURNING *`,
+      [status, now, orgId, workItemId, item.version ?? 0],
+      client,
+    );
+    if (!saved) return null;
+    const savedItem = toWorkItem(saved);
+    const event = workItemObservationLifecycleEvent(item, savedItem);
+    await db.execute(`INSERT INTO conversation_lifecycle_events (
+      id, org_id, thread_id, aggregate_type, aggregate_id, aggregate_version,
+      event_type, dedupe_key, schema_version, payload_json, occurred_at, created_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9, $10, $10)`, [
+      randomUUID(), orgId, event.thread_id, event.aggregate_type, event.aggregate_id,
+      event.aggregate_version, event.event_type, event.dedupe_key,
+      jsonb({ ...event.payload, reason: "orphan_run_reconciled" }),
+      now,
+    ], client);
+    return savedItem;
+  });
+}
 
 export async function listHiddenExecutorThreadIds(db: PgSql, orgId: string): Promise<string[]> {
     const rows = await db.query<{ thread_id: string }>(

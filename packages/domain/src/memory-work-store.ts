@@ -86,6 +86,7 @@ import {
   workRunStartCommand,
   prepareWorkItemCreation,
   prepareWorkItemObservation,
+  orphanActiveWorkStatus,
   workItemObservationLifecycleEvent,
   type WorkItemCreation,
   type WorkItemCreationResult,
@@ -803,6 +804,36 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       && (current.status === "running" || current.status === "waiting_human")
       ? cloneRun(current)
       : null;
+  }
+
+  async closeOrphanActiveWork(
+    orgId: string,
+    workItemId: string,
+    now: string,
+  ): Promise<WorkItem | null> {
+    const item = this.items.get(workItemId);
+    if (!item || item.org_id !== orgId) return null;
+    const run = item.current_run_id ? this.runs.get(item.current_run_id) ?? null : null;
+    const activeRunExists = [...this.runs.values()].some((current) =>
+      current.org_id === orgId && current.work_item_id === workItemId
+      && (current.status === "running" || current.status === "waiting_human"));
+    const status = orphanActiveWorkStatus(
+      item, run && run.org_id === orgId ? run : null, activeRunExists,
+    );
+    if (!status) return null;
+    const saved: WorkItem = {
+      ...item,
+      status,
+      version: (item.version ?? 0) + 1,
+      updated_at: now,
+    };
+    this.items.set(saved.id, saved);
+    const event = workItemObservationLifecycleEvent(item, saved);
+    this.itemObservationEvents.push({
+      ...event,
+      payload: { ...event.payload, reason: "orphan_run_reconciled" },
+    });
+    return structuredClone(saved);
   }
 
   async checkpointWorkRunStart(input: WorkRunStartCheckpoint): Promise<WorkRunStartCheckpointResult> {

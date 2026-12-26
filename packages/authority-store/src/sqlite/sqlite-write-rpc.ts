@@ -208,6 +208,7 @@ export const AUTHORITY_WRITE_METHODS = [
   "observeWorkItem",
   "abortWorkItemCreation",
   "commitWorkObservation",
+  "closeOrphanActiveWork",
   "putSearchAnswer",
   "claimRunAnswer",
   "settleRunAnswer",

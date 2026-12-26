@@ -420,6 +420,7 @@ import {
   stopRecipeThread,
   resumeRecipeThread,
   getActiveWorkRun,
+  closeOrphanActiveWork,
   getExecutorInstallation,
   getRecipe,
   getSearchAnswer,
@@ -1759,6 +1760,14 @@ export class PostgresAuthorityStore
     workItemId: string,
   ): Promise<WorkRun | null> {
     return getActiveWorkRun(this.sql, orgId, workItemId);
+  }
+
+  async closeOrphanActiveWork(
+    orgId: string,
+    workItemId: string,
+    now: string,
+  ): Promise<WorkItem | null> {
+    return closeOrphanActiveWork(this.sql, orgId, workItemId, now);
   }
 
   async listHiddenExecutorThreadIds(orgId: string): Promise<string[]> {

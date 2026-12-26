@@ -95,6 +95,7 @@ import {
   workRunStartCommand,
   prepareWorkItemCreation,
   prepareWorkItemObservation,
+  orphanActiveWorkStatus,
   workItemObservationLifecycleEvent,
   type WorkItemCreation,
   type WorkItemCreationResult,
@@ -1050,6 +1051,50 @@ export async function getActiveWorkRun(db: Database.Database, orgId: string, wor
       .get(orgId, workItemId) as WorkRunRow | undefined;
     return row ? toWorkRun(row) : null;
   }
+
+export async function closeOrphanActiveWork(
+  db: Database.Database,
+  orgId: string,
+  workItemId: string,
+  now: string,
+): Promise<WorkItem | null> {
+  return db.transaction((): WorkItem | null => {
+    const row = db.prepare("SELECT * FROM work_items WHERE org_id = ? AND id = ?")
+      .get(orgId, workItemId) as WorkItemRow | undefined;
+    if (!row) return null;
+    const item = toWorkItem(row);
+    const runRow = item.current_run_id
+      ? db.prepare("SELECT * FROM work_runs WHERE org_id = ? AND id = ?")
+        .get(orgId, item.current_run_id) as WorkRunRow | undefined
+      : undefined;
+    const activeRun = db.prepare(`SELECT 1 FROM work_runs WHERE org_id = ? AND work_item_id = ?
+      AND status IN ('running', 'waiting_human') LIMIT 1`).get(orgId, workItemId);
+    const status = orphanActiveWorkStatus(item, runRow ? toWorkRun(runRow) : null, Boolean(activeRun));
+    if (!status) return null;
+    const saved = db.prepare(`UPDATE work_items SET status = ?, version = version + 1, updated_at = ?
+      WHERE org_id = ? AND id = ? AND version = ? RETURNING *`)
+      .get(status, now, orgId, workItemId, item.version ?? 0) as WorkItemRow | undefined;
+    if (!saved) return null;
+    const savedItem = toWorkItem(saved);
+    const event = workItemObservationLifecycleEvent(item, savedItem);
+    db.prepare(`INSERT INTO conversation_lifecycle_events (
+      id, org_id, thread_id, aggregate_type, aggregate_id, aggregate_version,
+      event_type, dedupe_key, schema_version, payload_json, occurred_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`).run(
+      randomUUID(), orgId, event.thread_id, event.aggregate_type, event.aggregate_id,
+      event.aggregate_version, event.event_type, event.dedupe_key,
+      JSON.stringify({ ...event.payload, reason: "orphan_run_reconciled" }),
+      now, now,
+    );
+    if (savedItem.status === "done" && savedItem.current_run_id) {
+      finishSuccessfulWorkWithinTransaction(db, orgId, savedItem.id, savedItem.current_run_id, now);
+      const finished = db.prepare("SELECT * FROM work_items WHERE org_id = ? AND id = ?")
+        .get(orgId, workItemId) as WorkItemRow | undefined;
+      return finished ? toWorkItem(finished) : savedItem;
+    }
+    return savedItem;
+  }).immediate();
+}
 
 export async function listHiddenExecutorThreadIds(db: Database.Database, orgId: string): Promise<string[]> {
     const rows = db
