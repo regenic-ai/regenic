@@ -413,12 +413,24 @@ export class PersonalWorkService implements OnModuleDestroy {
   /** Human waits are already stored. Wait out executions that a restart would cut off. */
   async externalExecutionSettled(deadline: number): Promise<boolean> {
     for (;;) {
-      const running = await this.runtime.requireHost().get("authority")
-        .listWorkItems(this.runtime.orgId(), { statuses: ["running"] });
-      if (running.length === 0) return true;
+      if (!(await this.liveExecutionRunning())) return true;
       if (Date.now() >= deadline) return false;
       await delay(50);
     }
+  }
+
+  /** A running item blocks apply only while its current run is still executing. */
+  private async liveExecutionRunning(): Promise<boolean> {
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
+    const running = await authority.listWorkItems(orgId, { statuses: ["running"] });
+    const now = new Date().toISOString();
+    for (const item of running) {
+      await authority.closeOrphanActiveWork(orgId, item.id, now);
+      const run = await authority.getActiveWorkRun(orgId, item.id);
+      if (run?.status === "running") return true;
+    }
+    return false;
   }
 
   private async waitForQuiet(timeoutMs = 10_000): Promise<void> {

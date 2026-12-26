@@ -139,6 +139,10 @@ export class PluginApplyService implements OnModuleInit, OnModuleDestroy {
     } finally { this.busy = false; }
   }
   private async drainAndRestart(op: PluginApplyOperation): Promise<void> {
+    if (!(await this.runtime.externalExecutionSettled(Date.now()))) {
+      await this.cancel(op, "Work is still active. Apply changes after it finishes.");
+      return;
+    }
     this.requests.holdWrites();
     try {
       const draining = await this.journal!.update(op.id, {

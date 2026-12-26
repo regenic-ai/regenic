@@ -6,6 +6,7 @@ import type { SearchAnswerRecord } from "./search-answer";
 import {
   isActiveWorkStatus,
   type WorkItem,
+  type WorkItemStatus,
   type WorkRun,
   type WorkDelivery,
   type CommitCancellationJobObservation,
@@ -482,6 +483,26 @@ export function diagnoseWorkItemRunIdentity(
 
 function isActiveRunStatus(run: WorkRun): boolean {
   return run.status === "running" || run.status === "waiting_human";
+}
+
+/**
+ * Status to store when a running or waiting item no longer has a live current run.
+ * Null means the item still has that run and must be left alone.
+ */
+export function orphanActiveWorkStatus(
+  item: WorkItem,
+  run: WorkRun | null,
+): WorkItemStatus | null {
+  if (item.status !== "running" && item.status !== "waiting_human") return null;
+  if (run && run.org_id === item.org_id && run.work_item_id === item.id
+    && item.current_run_id === run.id && isActiveRunStatus(run)) {
+    return null;
+  }
+  if (run && item.current_run_id === run.id && run.org_id === item.org_id
+    && run.work_item_id === item.id && run.status === "completed") {
+    return "done";
+  }
+  return "failed";
 }
 
 export function prepareWorkItemObservation(

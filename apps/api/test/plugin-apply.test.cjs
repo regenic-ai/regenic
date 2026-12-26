@@ -58,18 +58,21 @@ test('a prepared change survives service restart and cold snapshots do not claim
  } finally {await f.close();}
 });
 
-test('active work aborts application and releases all maintenance holds without calling restart',async()=>{
+test('active work aborts application immediately without holding the service',async()=>{
  const f=await fixture();try {
   await writeFile(join(f.root,'state.json'),JSON.stringify({plugins:{demo:entry('2')}}));
   const op=await f.service.accept('busy',(await f.service.state()).desired_revision);
   f.work.externalExecutionSettled=async()=>false;
+  f.work.pauseForMaintenance=async()=>assert.fail('must not pause for work that is already running');
   f.service.stop=async()=>assert.fail('must not restart');
+  const started=Date.now();
   await f.service.tick();
+  assert.ok(Date.now()-started<1000);
   const failed=await f.service.journal.get(op.id);assert.equal(failed.phase,'cancelled');assert.match(failed.error,/Work is still active/);
   const finish=f.requests.beginWrite(false);
   assert.equal(typeof finish,'function');
   finish();
-  assert.deepEqual(f.resumed,['connectors','work','store']);
+  assert.deepEqual(f.resumed,[]);
  } finally {await f.close();}
 });
 
@@ -142,7 +145,7 @@ test('maintenance waits for existing writes before pausing background services a
   await f.middleware({method:'POST',path:'/v1/me/replies'},pending,()=>{dispatched=true;});
   assert.equal(dispatched,true);
   let paused=false;f.work.pauseForMaintenance=async()=>{paused=true;};
-  f.work.externalExecutionSettled=async()=>false;
+  let checks=0;f.work.externalExecutionSettled=async()=>{checks+=1;return checks>1?false:true;};
   f.service.stop=async()=>assert.fail('must not restart');
   const tick=f.service.tick();
   await new Promise(done=>setTimeout(done,30));assert.equal(paused,false);

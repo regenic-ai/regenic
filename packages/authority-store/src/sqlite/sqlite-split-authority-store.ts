@@ -1269,6 +1269,14 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("getActiveWorkRun", [orgId, workItemId]);
   }
 
+  async closeOrphanActiveWork(
+    orgId: string,
+    workItemId: string,
+    now: string,
+  ): Promise<WorkItem | null> {
+    return this.writer.call("closeOrphanActiveWork", [orgId, workItemId, now]);
+  }
+
   async listHiddenExecutorThreadIds(orgId: string): Promise<string[]> {
     return this.reader.call("listHiddenExecutorThreadIds", [orgId]);
   }
