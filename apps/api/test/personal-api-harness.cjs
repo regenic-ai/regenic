@@ -486,14 +486,11 @@ async function startPersonalApi(database, blobRoot, extraEnv = {}) {
   const app = await createHttpApp({ logger: false });
   enablePersonalCors(app);
   await listenHttpApp(app, 0, "127.0.0.1");
-  let closed = false;
-  const close = async () => {
-    if (closed) {
-      return;
-    }
-    closed = true;
-    await app.close();
-  };
+  // Capture the original before replacing it. All callers must await the
+  // same shutdown before the harness can remove the SQLite files.
+  const closeApp = app.close.bind(app);
+  let closing;
+  const close = () => (closing ??= closeApp());
   app.close = close;
   closers.push(close);
   return { app, origin: await app.getUrl() };
