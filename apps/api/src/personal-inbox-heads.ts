@@ -20,6 +20,8 @@ export interface InboxListQuery {
   since_digest?: string;
   thread_id?: string;
   thread_ids?: string[];
+  /** Include superseded activity and thread-status rows on a thread read. */
+  history?: boolean;
   limit?: number;
   list?: string;
   /** Scheduled audience: conversations still in scope, not only current work. */

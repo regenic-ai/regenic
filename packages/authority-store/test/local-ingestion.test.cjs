@@ -1285,6 +1285,49 @@ describe("local ingestion persistence", () => {
     authorityStore.close();
   });
 
+  it("returns superseded activity only when a thread read asks for history", async () => {
+    const root = await createRoot();
+    const { authorityStore, service } = await createHarness(root);
+    const step = (text, delivery) => ({
+      schema_version: INGEST_SCHEMA_VERSION,
+      connector_id: "cursor-agent",
+      org_id: "local-owner",
+      delivery_id: delivery,
+      received_at: "2026-08-22T10:45:00.000Z",
+      records: [{
+        operation: delivery === "step-1" ? "create" : "revise",
+        ...(delivery === "step-1" ? {} : { revision_id: delivery }),
+        source: "cursor",
+        external_id: "agent-a:thinking.0",
+        occurred_at: "2026-08-22T10:45:00.000Z",
+        actor: { id: "assistant" },
+        scope: { id: "agent-a" },
+        type: "activity",
+        content: [{ role: "body", media_type: "text/plain", text }],
+      }],
+    });
+    await service.ingest(step("先想一步", "step-1"));
+    await service.ingest(step("先想一步，再调用工具", "step-2"));
+    const stored = await authorityStore.findBySourceIdentity({
+      org_id: "local-owner",
+      source: "cursor",
+      external_id: "agent-a:thinking.0",
+    });
+    const thread = stored.thread_id;
+    const current = await authorityStore.listInbox("local-owner", {
+      siblings: true,
+      thread_ids: [thread],
+    });
+    const history = await authorityStore.listInbox("local-owner", {
+      siblings: true,
+      history: true,
+      thread_ids: [thread],
+    });
+    assert.equal(current.length, 1);
+    assert.equal(history.length, 2);
+    authorityStore.close();
+  });
+
   it("allows only one concurrent revision to advance the source head", async () => {
     const root = await createRoot();
     const firstHarness = await createHarness(root);

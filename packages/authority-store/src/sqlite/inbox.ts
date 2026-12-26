@@ -1372,7 +1372,7 @@ function inboxSql(db: Database.Database, orgId: string, query?: InboxQuery): { s
             ? "events e CROSS JOIN message_dispositions d ON d.event_id = e.id"
             : "message_dispositions d JOIN events e ON e.id = d.event_id"}
           WHERE ${clauses.join(" AND ")}
-            AND ${isCurrentHeadSql("e")}
+            AND ${threadHistorySql(query)}
           ${tail.orderSql}
         `,
         params: [...params, ...tail.orderParams],
@@ -1735,6 +1735,13 @@ function materialHeadsPageTail(query?: InboxQuery): {
     orderSql: "ORDER BY e.occurred_at ASC, e.id ASC",
     params,
   };
+}
+
+function threadHistorySql(query?: InboxQuery): string {
+  if (query?.history !== true || !query.thread_ids?.length) return isCurrentHeadSql("e");
+  return `(${isCurrentHeadSql("e")} OR EXISTS (
+    SELECT 1 FROM json_each(d.reason_codes_json) WHERE value IN ('activity', 'thread_status')
+  ))`;
 }
 
 function isCurrentHeadSql(event = "e", heads = "h"): string {

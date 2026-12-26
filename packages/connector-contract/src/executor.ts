@@ -615,6 +615,11 @@ export function waitFromAbsentee(input: {
       transcript,
     };
   }
+  // A user line is the prompt that was just sent, including a tool result.
+  // The previous turn can still say ended. That is not this prompt's answer.
+  if (transcript?.kind === "user" && transcript.turn?.state === "ended" && transcript.turn.ok !== false) {
+    return { state: "running", transcript };
+  }
   if (transcript?.turn?.state === "ended") {
     return exitedFromTranscript(transcript, transcript.turn.ok !== false);
   }

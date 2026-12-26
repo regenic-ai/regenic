@@ -1171,6 +1171,17 @@ describe("session job face and wait status", () => {
     });
     assert.equal(onlyOurAsk.state, "running");
 
+    const followUp = waitFromAbsentee({
+      prompts: [],
+      transcript: {
+        kind: "user",
+        text: "客户端工具已经返回结果。",
+        turn: { state: "ended", ok: true },
+      },
+    });
+    assert.equal(followUp.state, "running");
+    assert.equal(followUp.result, undefined);
+
     const waiting = waitFromAbsentee({
       prompts: [{ prompt_id: "p1", presentation: "choice", questions: [] }],
       transcript: { kind: "assistant", text: "Need a choice." },
