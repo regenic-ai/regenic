@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DshFetch, DshMuxOpen, DshSpawn } from "@regenicapi/dsh-connector";
+import type { DshFetch, DshMuxOpen, DshSpawn } from "@regenic-ai/dsh-connector";
 import { parseOptions, type CliOutput } from "./cli-runtime";
 import { pluginsCommand } from "./commands/plugins";
 import { embeddingCommand } from "./commands/embedding";

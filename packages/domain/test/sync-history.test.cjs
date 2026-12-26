@@ -504,8 +504,8 @@ function connectorPackageScanRoots() {
   );
   return [
     "@regenicapi/feishu-connector",
-    "@regenicapi/dsh-connector",
-    "@regenicapi/cursor-connector",
+    "@regenic-ai/dsh-connector",
+    "@regenic-ai/cursor-connector",
   ].flatMap((spec) => {
     try {
       let dir = dirname(requireFromHost.resolve(spec));

@@ -187,7 +187,7 @@ describe("connector catalog hints", () => {
   });
 
   it("keeps the bundled DSH listener diagnosis and version facts on the catalog card", async () => {
-    const { probeDshCatalog, resetDshProbeCache } = require("@regenicapi/dsh-connector");
+    const { probeDshCatalog, resetDshProbeCache } = require("@regenic-ai/dsh-connector");
     resetDshProbeCache();
     try {
       const probe = await probeDshCatalog({

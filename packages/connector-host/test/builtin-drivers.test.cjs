@@ -17,7 +17,7 @@ describe("connector-host builtins", () => {
     const drivers = builtinChannelDrivers();
     assert.ok(drivers.some((item) => item.connector_type === "dsh-session"));
     const bindings = builtinDriverBindings();
-    assert.equal(bindings.find((item) => item.spec === "@regenicapi/dsh-connector")?.driver.connector_type, "dsh-session");
+    assert.equal(bindings.find((item) => item.spec === "@regenic-ai/dsh-connector")?.driver.connector_type, "dsh-session");
     assert.equal(
       bindings.find((item) => item.spec === "@regenicapi/feishu-connector")?.driver.connector_type,
       "feishu-chat",

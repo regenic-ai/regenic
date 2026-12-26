@@ -315,10 +315,10 @@ describe("ConnectorMarketService", () => {
     assert.deepEqual(
       market.connectors.map((connector) => connector.name).sort(),
       [
+        "@regenic-ai/cursor-connector",
+        "@regenic-ai/dsh-connector",
         "@regenic/connector-github-copilot",
-        "@regenicapi/cursor-connector",
         "@regenicapi/dingtalk-connector",
-        "@regenicapi/dsh-connector",
         "@regenicapi/feishu-connector",
         "@regenicapi/server-app-connector",
         "@regenicapi/wecom-connector",

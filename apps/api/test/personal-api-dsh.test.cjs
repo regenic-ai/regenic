@@ -653,7 +653,7 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
     await assert.rejects(submit("run-1", "run"), { code: "prompt_expired", httpStatus: 410 });
   });
 
-  it("answers a live DSH prompt through respond, not session.prompt", async () => {
+  it("answers a live DSH prompt through the event stream, not session.prompt", async () => {
     const root = await createRoot();
     const database = join(root, "authority.db");
     const blobRoot = join(root, "blobs");
@@ -675,14 +675,15 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       installation = await created.json();
       assert.equal(created.status, 201, JSON.stringify(installation));
       const promptId = questionPromptId("rpc-q");
-      dshPromptStoreFor(installation.id).put("sess-a", {
-        prompt_id: promptId,
-        presentation: "choice",
-        questions: [{ id: "go", prompt: "Continue?", options: [{ label: "Yes" }] }],
-      });
       await waitUntil("dsh sess-a after install", async () => {
         const heads = await (await fetch(`${origin}/v1/me/inbox?heads=1`)).json();
         return heads.some((item) => item.thread_id === "dsh:sess-a");
+      });
+      await waitUntil("dsh event stream ready", async () => {
+        dsh.offerQuestion("sess-a", "rpc-q", [
+          { id: "go", question: "Continue?", options: [{ label: "Yes" }] },
+        ]);
+        return dshPromptStoreFor(installation.id).list("sess-a").some((prompt) => prompt.prompt_id === promptId);
       });
       const engine = await (await fetch(`${origin}/v1/me/engine?detail=0`)).json();
       assert.match(engine.inbox_digest, /&s=/);
@@ -705,8 +706,8 @@ describe("personal /v1/me", { concurrency: 1 }, () => {
       assert.ok(answered.ok, JSON.stringify(body));
       assert.equal(body.accepted, true);
       assert.equal(dsh.responds.length, 1);
-      assert.equal(dsh.responds[0].type, "client-response");
-      assert.equal(dsh.responds[0].rpcId, "rpc-q");
+      assert.equal(dsh.responds[0].method, "$events/result");
+      assert.equal(dsh.responds[0].payload.args.eventId, "rpc-q");
       assert.equal(dsh.prompts.length, 0);
       const after = await (await fetch(`${origin}/v1/me/inbox?heads=1`)).json();
       assert.equal(

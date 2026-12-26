@@ -1,5 +1,5 @@
 /**
- * Published @regenicapi/* connectors ship bundled @regenic/* SDK copies.
+ * Published connector packages ship bundled @regenic/* SDK copies.
  * In this monorepo we always resolve those SDKs from workspace packages instead.
  */
 import { existsSync, readdirSync, rmSync } from "node:fs";
@@ -15,16 +15,22 @@ if (!existsSync(pnpmRoot)) {
   process.exit(0);
 }
 
+const scopes = [
+  { prefix: "@regenicapi+", dir: "@regenicapi" },
+  { prefix: "@regenic-ai+", dir: "@regenic-ai" },
+];
+
 for (const entry of readdirSync(pnpmRoot)) {
-  if (!entry.startsWith("@regenicapi+") || !entry.includes("-connector@")) {
+  const scope = scopes.find((item) => entry.startsWith(item.prefix) && entry.includes("-connector@"));
+  if (!scope) {
     continue;
   }
-  const packageName = entry.slice("@regenicapi+".length).replace(/@[^@]+$/, "");
+  const packageName = entry.slice(scope.prefix.length).replace(/@[^@]+$/, "");
   const installed = join(
     pnpmRoot,
     entry,
     "node_modules",
-    "@regenicapi",
+    scope.dir,
     packageName,
     "node_modules",
     "@regenic",

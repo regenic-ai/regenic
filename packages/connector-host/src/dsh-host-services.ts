@@ -9,10 +9,10 @@ import type {
   DshRpcServices,
   DshSessionPollConnector,
   DshSpawn,
-} from "@regenicapi/dsh-connector";
+} from "@regenic-ai/dsh-connector";
 import { legacyConnectorModule } from "./legacy-connectors";
 
-const DSH_SPEC = "@regenicapi/dsh-connector";
+const DSH_SPEC = "@regenic-ai/dsh-connector";
 
 function requireDshExport<T>(name: string): T {
   const mod = legacyConnectorModule(DSH_SPEC);
@@ -65,13 +65,13 @@ export function createDshHostRpcServices(
   return {
     async listSessions(): Promise<DshListedSession[]> {
       const resolveEffectiveDshTransport = requireDshExport<
-        typeof import("@regenicapi/dsh-connector").resolveEffectiveDshTransport
+        typeof import("@regenic-ai/dsh-connector").resolveEffectiveDshTransport
       >("resolveEffectiveDshTransport");
       const dshSessionKey = requireDshExport<
-        typeof import("@regenicapi/dsh-connector").dshSessionKey
+        typeof import("@regenic-ai/dsh-connector").dshSessionKey
       >("dshSessionKey");
       const dshWebRpcClient = requireDshExport<
-        typeof import("@regenicapi/dsh-connector").dshWebRpcClient
+        typeof import("@regenic-ai/dsh-connector").dshWebRpcClient
       >("dshWebRpcClient");
       const installations = await store.listInstallations(options.org_id);
       const listed: DshListedSession[] = [];
@@ -120,7 +120,7 @@ export function createDshHostRpcServices(
     },
     async receive(sessionId, query: DshHistoryQuery = {}) {
       const DshApiError = requireDshExport<
-        typeof import("@regenicapi/dsh-connector").DshApiError
+        typeof import("@regenic-ai/dsh-connector").DshApiError
       >("DshApiError");
       const installation = await requireDshInstallation(
         host,
@@ -178,13 +178,13 @@ export function createDshHostRpcServices(
     },
     async createSession() {
       const dshSessionDriver = requireDshExport<
-        typeof import("@regenicapi/dsh-connector").dshSessionDriver
+        typeof import("@regenic-ai/dsh-connector").dshSessionDriver
       >("dshSessionDriver");
       const createDshConversation = requireDshExport<
-        typeof import("@regenicapi/dsh-connector").createDshConversation
+        typeof import("@regenic-ai/dsh-connector").createDshConversation
       >("createDshConversation");
       const DshApiError = requireDshExport<
-        typeof import("@regenicapi/dsh-connector").DshApiError
+        typeof import("@regenic-ai/dsh-connector").DshApiError
       >("DshApiError");
       const installations = await store.listInstallations(options.org_id);
       const creatable = installations.find(
@@ -217,13 +217,13 @@ async function requireDshInstallation(
   sessionId: string,
 ) {
   const DshApiError = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").DshApiError
+    typeof import("@regenic-ai/dsh-connector").DshApiError
   >("DshApiError");
   const dshSessionKey = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").dshSessionKey
+    typeof import("@regenic-ai/dsh-connector").dshSessionKey
   >("dshSessionKey");
   const dshSessionDriver = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").dshSessionDriver
+    typeof import("@regenic-ai/dsh-connector").dshSessionDriver
   >("dshSessionDriver");
   const store = installationStore(host);
   const installations = (await store.listInstallations(orgId)).filter(
@@ -260,16 +260,16 @@ async function connectorForSession(
   options: DshHostServiceOptions,
 ): Promise<DshSessionPollConnector> {
   const DshApiError = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").DshApiError
+    typeof import("@regenic-ai/dsh-connector").DshApiError
   >("DshApiError");
   const DshSessionPollConnector = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").DshSessionPollConnector
+    typeof import("@regenic-ai/dsh-connector").DshSessionPollConnector
   >("DshSessionPollConnector");
   const mountDshSessions = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").mountDshSessions
+    typeof import("@regenic-ai/dsh-connector").mountDshSessions
   >("mountDshSessions");
   const dshStreamKey = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").dshStreamKey
+    typeof import("@regenic-ai/dsh-connector").dshStreamKey
   >("dshStreamKey");
   const env = options.env ?? process.env;
   const streams = await mountDshSessions(
@@ -305,13 +305,13 @@ async function mountedSessionEgress(
   options: DshHostServiceOptions,
 ) {
   const DshApiError = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").DshApiError
+    typeof import("@regenic-ai/dsh-connector").DshApiError
   >("DshApiError");
   const mountDshSessions = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").mountDshSessions
+    typeof import("@regenic-ai/dsh-connector").mountDshSessions
   >("mountDshSessions");
   const dshStreamKey = requireDshExport<
-    typeof import("@regenicapi/dsh-connector").dshStreamKey
+    typeof import("@regenic-ai/dsh-connector").dshStreamKey
   >("dshStreamKey");
   await mountDshSessions(
     driverHost,

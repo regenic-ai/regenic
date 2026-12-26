@@ -79,7 +79,7 @@ describe("plugins command talks to the running kernel", () => {
   it("searches, exports and plans a manifest sync", async () => {
     const found = searchPlugins([
       { id: "@regenic/feishu-connector", name: "飞书", description: "同步飞书会话", keywords: ["feishu"], version: "0.1.0", legacy_ids: ["@regenicapi/feishu-connector"] },
-      { id: "@regenicapi/dsh-connector", name: "DSH", description: "命令行", keywords: [], version: "0.1.0" },
+      { id: "@regenic-ai/dsh-connector", name: "DSH", description: "命令行", keywords: [], version: "0.1.0" },
     ], "@regenicapi/feishu-connector");
     assert.deepEqual(found.map((plugin) => plugin.id), ["@regenic/feishu-connector"]);
 

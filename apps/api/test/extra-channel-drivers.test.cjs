@@ -276,9 +276,9 @@ describe("extraChannelDrivers", () => {
 describe("first-party channel plugins", () => {
   it("discovers kernel dependencies that declare regenic.plugin", () => {
     assert.deepEqual(firstPartyPluginSpecs(join(__dirname, "..", "package.json")), [
-      "@regenicapi/dsh-connector",
+      "@regenic-ai/dsh-connector",
       "@regenicapi/feishu-connector",
-      "@regenicapi/cursor-connector",
+      "@regenic-ai/cursor-connector",
       "@regenicapi/server-app-connector",
     ]);
   });
@@ -555,15 +555,15 @@ describe("first-party channel plugins", () => {
     assert.deepEqual(
       firstParty.map((item) => item.id),
       [
-        "@regenicapi/cursor-connector",
-        "@regenicapi/dsh-connector",
+        "@regenic-ai/cursor-connector",
+        "@regenic-ai/dsh-connector",
         "@regenicapi/feishu-connector",
         "@regenicapi/server-app-connector",
       ],
     );
     assert.ok(firstParty.every((item) => item.trust === "core" && item.status === "loaded"));
     assert.deepEqual(
-      firstParty.find((item) => item.id === "@regenicapi/dsh-connector")?.executors,
+      firstParty.find((item) => item.id === "@regenic-ai/dsh-connector")?.executors,
       ["dsh"],
     );
   });
