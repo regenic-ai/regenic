@@ -404,6 +404,7 @@ export class PersonalWorkChannel {
     return transcriptFromBodies(
       bodyOf(face.live, bodies),
       face.visible ? bodyOf(face.visible, bodies) : undefined,
+      { live: face.live, visible: face.visible },
     );
   }
 
@@ -489,7 +490,7 @@ export class PersonalWorkChannel {
     );
     return {
       transcript: live
-        ? transcriptFromBodies(liveBody, visibleBody)
+        ? transcriptFromBodies(liveBody, visibleBody, { live, visible })
         : null,
       scan,
     };
@@ -846,7 +847,7 @@ export class PersonalWorkChannel {
     const scan = scanInboxTurns(rows, { promptRequestId: requestId });
     return {
       transcript: live
-        ? transcriptFromBodies(liveBody ?? {}, visible ? bodyOf(visible, bodies) : undefined)
+        ? transcriptFromBodies(liveBody ?? {}, visible ? bodyOf(visible, bodies) : undefined, { live, visible })
         : null,
       scan: stable
         ? scan
@@ -919,15 +920,21 @@ function bodyOf(row: InboxItem, bodies: Map<string, InboxBody>): InboxBody {
   return row.event.content_hash ? (bodies.get(row.event.content_hash) ?? {}) : {};
 }
 
-function transcriptFromBodies(liveBody: InboxBody, visibleBody?: InboxBody): Transcript {
+function transcriptFromBodies(
+  liveBody: InboxBody,
+  visibleBody?: InboxBody,
+  rows?: { live?: InboxItem; visible?: InboxItem },
+): Transcript {
   const body = visibleBody ?? liveBody;
   return transcriptFromAbsenteeLive({
     liveKind: liveBody.surface?.kind,
     liveActivity: liveBody.surface?.activity,
     liveTurn: liveBody.surface?.turn,
+    liveAt: rows?.live?.event.occurred_at,
     visibleKind: body.surface?.kind,
     visibleText: body.body_text,
     visibleActivity: body.surface?.activity,
+    visibleAt: (visibleBody ? rows?.visible : rows?.live)?.event.occurred_at,
   });
 }
 

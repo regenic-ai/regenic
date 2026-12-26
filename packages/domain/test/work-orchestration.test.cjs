@@ -1179,7 +1179,7 @@ describe("session job face and wait status", () => {
         turn: { state: "ended", ok: true },
       },
     });
-    assert.equal(followUp.state, "running");
+    assert.equal(followUp.state, "exited");
     assert.equal(followUp.result, undefined);
 
     const waiting = waitFromAbsentee({
@@ -1858,6 +1858,31 @@ describe("dismiss vs handle commit", () => {
     });
     assert.equal(working.activity, "working");
     assert.equal(working.turn.state, "open");
+  });
+
+  it("keeps running when a user line was sent after the last turn end", () => {
+    const resumed = transcriptFromAbsenteeLive({
+      liveKind: "system",
+      liveTurn: { state: "ended", ok: true },
+      liveAt: "2026-12-26T01:55:00.000Z",
+      visibleKind: "user",
+      visibleText: "客户端工具已经返回结果。",
+      visibleAt: "2026-12-26T01:55:05.000Z",
+    });
+    assert.equal(resumed.turn, undefined);
+    assert.equal(waitFromAbsentee({ prompts: [], transcript: resumed }).state, "running");
+
+    const silent = transcriptFromAbsenteeLive({
+      liveKind: "system",
+      liveTurn: { state: "ended", ok: true },
+      liveAt: "2026-12-26T01:55:10.000Z",
+      visibleKind: "user",
+      visibleText: "客户端工具已经返回结果。",
+      visibleAt: "2026-12-26T01:55:05.000Z",
+    });
+    const ended = waitFromAbsentee({ prompts: [], transcript: silent });
+    assert.equal(ended.state, "exited");
+    assert.equal(ended.result, undefined);
   });
 
   it("cancels an inferior without mapping it to failed", () => {

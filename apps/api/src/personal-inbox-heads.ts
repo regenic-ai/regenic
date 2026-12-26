@@ -8,6 +8,9 @@ import {
 import type { InboxAttachment } from "./inbox-body";
 import type { InboxViewItem } from "./personal-inbox-view";
 
+/** Advertised when a thread read honors `history`. Older Cores ignore that flag. */
+export const INBOX_HISTORY_CAPABILITY = "inbox_history_v1";
+
 export interface InboxListQuery {
   since?: string;
   since_id?: string;

@@ -63,9 +63,12 @@ export function transcriptFromAbsenteeLive(input: {
   liveKind?: MessageKind;
   liveActivity?: string;
   liveTurn?: MessageTurn;
+  /** Source time of the status row. Same clock as `visibleAt`. */
+  liveAt?: string;
   visibleKind?: MessageKind;
   visibleText?: string;
   visibleActivity?: string;
+  visibleAt?: string;
 }): Transcript {
   if (input.liveTurn?.state === "open" || input.liveActivity === "working") {
     return {
@@ -74,7 +77,12 @@ export function transcriptFromAbsenteeLive(input: {
       turn: { state: "open" },
     };
   }
-  if (input.liveTurn?.state === "ended") {
+  // A user line newer than the end is a prompt sent after that turn,
+  // such as a client-tool result. The end does not answer it.
+  const staleEnd = input.liveTurn?.state === "ended"
+    && input.visibleKind === "user"
+    && Boolean(input.liveAt && input.visibleAt && input.visibleAt > input.liveAt);
+  if (input.liveTurn?.state === "ended" && !staleEnd) {
     return {
       kind: input.visibleKind ?? "system",
       text: input.visibleText,

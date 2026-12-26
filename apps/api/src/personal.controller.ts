@@ -67,6 +67,7 @@ import { PersonalEventsService } from "./personal-events.service";
 import { ConnectorMarketService } from "./connector-market.service";
 import { PersonalApiKeyService } from "./personal-api-key.service";
 import { INGEST_TOKEN_HEADER } from "./personal-ingest-token";
+import { INBOX_HISTORY_CAPABILITY } from "./personal-inbox-heads";
 
 const EVENTS_HEARTBEAT_MS = 30_000;
 
@@ -160,6 +161,11 @@ export class PersonalController {
       locale: requestLocale(locale, acceptLanguage),
     };
     return this.guard(async () => this.inbox.listInbox(query));
+  }
+
+  @Get("inbox-history")
+  inboxHistory() {
+    return { capability: INBOX_HISTORY_CAPABILITY };
   }
 
   @Get("inbox/directory")
