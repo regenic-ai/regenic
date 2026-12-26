@@ -38,6 +38,7 @@ import {
   fixKind,
   friendlyActionError,
   marketUpdateVisible,
+  historyReleases,
   installedMarketDescription,
   isAdded,
   isDevLinked,
@@ -1488,7 +1489,17 @@ export function PluginsPage({
           )}
         >
             <ul className="plugins-history">
-              {(historyRow.catalog?.releases ?? []).map((release) => {
+              {historyReleases(
+                historyRow.catalog?.releases ?? [],
+                historyRow.entry?.version ?? "",
+                {
+                  version: historyRow.entry?.version ?? "",
+                  published_at: null,
+                  compatible: true,
+                  note: null,
+                  summaries: undefined,
+                },
+              ).map((release) => {
                 const current = historyRow.entry?.version === release.version;
                 const summary = localizedAppText(release.summaries, locale);
                 return (

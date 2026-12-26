@@ -275,8 +275,11 @@ export class PluginMarketService {
       const presentation = packagePresentation(manifest);
       const description = manifest?.description?.trim() ?? "";
       const aliases = publishedAliases(id, entry.aliases, manifest, directory ? readExtensionId(directory) : "");
+      // The recorded version waits out the stable window; the UI should show the package that is loaded.
+      const activeVersion = typeof manifest?.version === "string" ? manifest.version.trim() : "";
       plugins[id] = {
         ...entry,
+        ...(activeVersion ? { version: activeVersion } : {}),
         ...(aliases ? { aliases } : {}),
         runtime: this.plugins.runtime(id, aliases ?? (entry as PluginEntry).aliases),
         ...(shown?.name ? { name: shown.name } : {}),
@@ -294,8 +297,8 @@ export class PluginMarketService {
     };
   }
 
-  async exportManifest(env: NodeJS.ProcessEnv = process.env) {
-    const state = await this.state(env);
+  async exportManifest(_env: NodeJS.ProcessEnv = process.env) {
+    const state = await this.plugins.managedState();
     return exportPluginManifest(state.plugins as Record<string, PluginEntry>);
   }
 

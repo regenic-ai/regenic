@@ -70,6 +70,50 @@ test("installed app state keeps the package name and extension id for market upd
   }
 });
 
+test("plugin state reports the package directory that is actually active", async () => {
+  const root = await mkdtemp(join(tmpdir(), "regenic-active-version-"));
+  const id = "@acme/demo";
+  const older = join(root, "@acme__demo", "1.0.0");
+  const newer = join(root, "@acme__demo", "1.1.0");
+  await mkdir(older, { recursive: true });
+  await mkdir(newer, { recursive: true });
+  await mkdir(join(root, "journal"), { recursive: true });
+  await writeFile(join(older, "package.json"), JSON.stringify({
+    name: id, version: "1.0.0", regenic: { plugin: true, kind: "app", purpose: "tasks" },
+  }));
+  await writeFile(join(newer, "package.json"), JSON.stringify({
+    name: id, version: "1.1.0", regenic: { plugin: true, kind: "app", purpose: "tasks" },
+  }));
+  const entry = {
+    kind: "app",
+    version: "1.0.0",
+    enabled: true,
+    source: { type: "npm", mode: "copy" },
+    pending: { action: "update", to: "1.1.0", restart: "none" },
+  };
+  const plugins = {
+    managedState: async () => ({ plugins: { [id]: entry } }),
+    managedPluginDirectory: () => root,
+    runtime: () => null,
+  };
+  const market = new PluginMarketService(plugins, {});
+  try {
+    await writeFile(join(root, "journal", `${encodeURIComponent(id)}.json`), JSON.stringify({ phase: "staged" }));
+    assert.equal((await market.state()).plugins[id].version, "1.0.0");
+    await writeFile(join(root, "journal", `${encodeURIComponent(id)}.json`), JSON.stringify({ phase: "loaded" }));
+    assert.equal((await market.state()).plugins[id].version, "1.1.0");
+    entry.pending.restart = "restart_kernel";
+    await writeFile(join(root, "journal", `${encodeURIComponent(id)}.json`), JSON.stringify({ phase: "staged" }));
+    assert.equal((await market.state()).plugins[id].version, "1.0.0");
+    await writeFile(join(root, "journal", `${encodeURIComponent(id)}.json`), JSON.stringify({ phase: "loaded" }));
+    assert.equal((await market.state()).plugins[id].version, "1.1.0");
+    const exported = await market.exportManifest();
+    assert.equal(exported.plugins[id].version, "1.0.0");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("the startup registry round stays due until the registry answers", () => {
   const at = 1_700_000_000_000;
   assert.equal(scheduledRecheckDue({ recheckAt: at, done: false, now: at - 1 }), false);

@@ -256,6 +256,19 @@ export function isAdded(entry?: { uninstalled?: boolean } | null): boolean {
   return Boolean(entry && !entry.uninstalled);
 }
 
+/** Keep the running version visible when the catalog list has not caught up. */
+export function historyReleases<T extends { version: string }>(
+  releases: readonly T[],
+  currentVersion: string,
+  fallback: T,
+): T[] {
+  const current = currentVersion.trim();
+  if (!current || releases.some((release) => release.version === current)) {
+    return [...releases];
+  }
+  return [fallback, ...releases];
+}
+
 /** A staged update already has the catalog release; the recorded version waits out the stable window. */
 export function hasMarketUpdate(input: {
   added: boolean;

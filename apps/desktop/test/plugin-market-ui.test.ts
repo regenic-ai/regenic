@@ -9,6 +9,7 @@ import {
   friendlyActionError,
   hasMarketUpdate,
   marketUpdateVisible,
+  historyReleases,
   installedMarketDescription,
   catalogRecheckDelay,
   nextCatalogRecheckWait,
@@ -72,6 +73,25 @@ describe("market updates", () => {
       installedVersion: "0.1.2",
       stagedVersion: "0.1.3",
     }), false);
+  });
+
+  it("keeps the running version in history when the catalog list is behind", () => {
+    assert.deepEqual(
+      historyReleases(
+        [{ version: "1.0.0" }],
+        "1.1.0",
+        { version: "1.1.0" },
+      ).map((release) => release.version),
+      ["1.1.0", "1.0.0"],
+    );
+    assert.deepEqual(
+      historyReleases(
+        [{ version: "1.1.0" }, { version: "1.0.0" }],
+        "1.1.0",
+        { version: "1.1.0" },
+      ).map((release) => release.version),
+      ["1.1.0", "1.0.0"],
+    );
   });
 
   it("keeps a linked checkout off the registry update and shows commits on that checkout", () => {
