@@ -93,7 +93,7 @@
       ]
     },
     {
-      "id": "@regenicapi/cursor-connector",
+      "id": "@regenic-ai/cursor-connector",
       "kind": "connector",
       "purpose": "tools",
       "connection_mode": "any",
@@ -129,30 +129,35 @@
       "categories": [
         "tools"
       ],
+      "legacy_ids": [
+        "@regenicapi/cursor-connector"
+      ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "homepage": "https://github.com/regenic-ai/cursor-connector#readme",
       "versions": [
         {
-          "version": "0.1.0",
-          "published_at": "2026-12-10T13:09:13.032Z",
+          "version": "0.1.9",
+          "published_at": "2026-12-26T05:15:08.153Z",
           "channel": "stable",
           "engines": {
             "connector_protocol": "1.0"
           },
           "restart": "restart_kernel",
-          "changelog_md": "首个独立发布版本：从 Regenic 内核拆出，通过应用市场按 npm 包安装。",
+          "changelog_md": "包名改为 `@regenic-ai/cursor-connector`，和助手同一发布账号。旧名 `@regenicapi/cursor-connector` 记在 `legacyIds` 里，已安装记录仍能对上。\n\n执行器按内核请求核对 Cursor 原生 run。会话结束或最后一段助手文字不再当作这次请求已经完成。\n\n内核请求 id 记在对应的 Cursor run 上。本机 SDK 会自己生成 `requestId`，不能把它当成内核请求。忙时排队的后续消息保留这把键，空闲后再发。\n\n打开会话不再要求第一条任务。执行器先建空会话，再按普通发送交出首条提示，这样首轮也会带上请求 id。\n\n客户端工具的结果作为同一请求的后续 run。工具让本轮原生 run 结束后，这次请求保持打开，直到后续 run 给出结果。失败、取消、空结果和 `QUIET` 只关闭请求，不证明正文。进行中的回合仍报告真实进度。\n\n同一请求在绑上原生 run 之前发送失败时，可以按这把键重试。不会把未发出的消息当成已经接受。\n\n同一请求 id 下的新文本是客户端工具的后续消息。上一轮原生 run 还在进行时，这条消息会排队，不会被当成旧 run 的重放。客户端工具是否结束本轮，按这次请求绑定的那一轮核对；流里漏记工具时，仍看这一轮的会话。",
+          "summaries": {
+            "en": "Publishes as @regenic-ai/cursor-connector, and proves a Cursor result from the native run bound to the kernel request.",
+            "zh": "以 @regenic-ai/cursor-connector 发布，并按内核请求核对 Cursor 原生结果。"
+          },
           "permissions": [],
-          "integrity": "sha512-y2dTrxkZmFwxhaCGDxh69mcc/psWmJWQZ+l1T72xrZvvE3pkT+MNTtmK0OmfEEJon7SBvaawSra3Ax5UZWftSQ==",
+          "integrity": "sha512-HnmUYJj6/XolFKCxNRBvIGRCKSQLHMlG+kmVrVtQBsaWx/H0YdNutGqt9/AGC0oB/h549238eWASmK0hAOmpzw==",
           "registry": "npm",
           "contributes": {
             "drivers": [
               "cursorAgentDriver"
             ],
-            "executors": []
-          },
-          "summaries": {
-            "en": "Open local Cursor agents from the inbox.",
-            "zh": "可以从收件箱打开本机 Cursor Agent。"
+            "executors": [
+              "cursorTaskExecutor"
+            ]
           }
         }
       ]
@@ -240,7 +245,7 @@
       ]
     },
     {
-      "id": "@regenicapi/dsh-connector",
+      "id": "@regenic-ai/dsh-connector",
       "kind": "connector",
       "purpose": "tools",
       "connection_mode": "any",
@@ -276,87 +281,27 @@
       "categories": [
         "tools"
       ],
+      "legacy_ids": [
+        "@regenicapi/dsh-connector"
+      ],
       "keywords": [],
-      "homepage": "https://github.com/regenic-ai/regenic#readme",
+      "homepage": "https://github.com/regenic-ai/dsh-connector#readme",
       "versions": [
         {
-          "version": "0.1.3",
-          "published_at": "2026-12-12T03:17:46.736Z",
+          "version": "0.1.12",
+          "published_at": "2026-12-26T05:14:55.275Z",
           "channel": "stable",
           "engines": {
             "connector_protocol": "1.0"
           },
           "restart": "restart_kernel",
-          "changelog_md": "本机 3080 上已经有 dsh web 时跳过再次启动，避免端口占用导致安装失败。",
-          "permissions": [],
-          "integrity": "sha512-t9exi7uYSKljHsilac8OkuaAulGroZjZBavK6UnsXYDZ7DaQxgUT65I/jYb6fKqp7dNq5HQvOgkprBI1Z7oJOw==",
-          "registry": "npm",
-          "contributes": {
-            "drivers": [
-              "dshSessionDriver"
-            ],
-            "executors": [
-              "dshTaskExecutor"
-            ]
-          },
+          "changelog_md": "包名改为 `@regenic-ai/dsh-connector`，和助手同一发布账号。旧名 `@regenicapi/dsh-connector` 记在 `legacyIds` 里，已安装记录仍能对上。",
           "summaries": {
-            "en": "Setup now checks the DSH version and asks for a token only when required.",
-            "zh": "设置会检查 DSH 版本，并只在需要时填写 token。"
-          }
-        },
-        {
-          "version": "0.1.2",
-          "published_at": "2026-12-11T06:58:30.661Z",
-          "channel": "stable",
-          "engines": {
-            "connector_protocol": "1.0"
+            "en": "Publishes as @regenic-ai/dsh-connector. Question cards still show free text, plan review, and permission on DSH 0.3.0-rc.5 or later.",
+            "zh": "以 @regenic-ai/dsh-connector 发布。提问卡片仍完整显示自由填写、计划审阅和权限确认。"
           },
-          "restart": "restart_kernel",
-          "changelog_md": "安装步骤指定 `@deepseek-ai/dsh@0.2.2-rc.5`。版本不对时重新安装；dsh web 要求 token 时先打开表单填写，不再直接建连接。",
           "permissions": [],
-          "integrity": "sha512-Kz1ioxYyy1gKLz1XR22uLoL1FjFoFZxbeR+aOh9qUAr5spQvaTbLb45Gb+zf9Z27fi99qN72gYMaKYmBGI0xKw==",
-          "registry": "npm",
-          "contributes": {
-            "drivers": [
-              "dshSessionDriver"
-            ],
-            "executors": [
-              "dshTaskExecutor"
-            ]
-          }
-        },
-        {
-          "version": "0.1.1",
-          "published_at": "2026-12-11T06:39:59.447Z",
-          "channel": "stable",
-          "engines": {
-            "connector_protocol": "1.0"
-          },
-          "restart": "restart_kernel",
-          "changelog_md": "本机还没有 `dsh` 时才显示安装步骤。",
-          "permissions": [],
-          "integrity": "sha512-RdpanKkyYf5mNc8QkoZYeh1qbTqrmGMczPE9gUgKLgLLKflh3Pq5G54N4aVpe9aRIgy7sCPGcp6Puu/Lvaaq4g==",
-          "registry": "npm",
-          "contributes": {
-            "drivers": [
-              "dshSessionDriver"
-            ],
-            "executors": [
-              "dshTaskExecutor"
-            ]
-          }
-        },
-        {
-          "version": "0.1.0",
-          "published_at": "2026-12-10T13:06:32.161Z",
-          "channel": "stable",
-          "engines": {
-            "connector_protocol": "1.0"
-          },
-          "restart": "restart_kernel",
-          "changelog_md": "首个独立发布版本：从 Regenic 内核拆出，通过应用市场按 npm 包安装。",
-          "permissions": [],
-          "integrity": "sha512-lEGDV+V6n++Og7Q1r238wDr6ZheVnq+GnZA0OZemMxgoO7fIGAzT+I1cE4QejYZ11Eyqd/22ZI8jPEx7CNcVAQ==",
+          "integrity": "sha512-J249FR8XVJTtDlwexfgT/0ylmH7KKj9h4CAACDelPimRdGZvKNxXKF1MZ3HHun5ozhOEqZe5l52VfVMsctzstg==",
           "registry": "npm",
           "contributes": {
             "drivers": [

@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 
 let nodeRequire: NodeRequire = createRequire(__filename);
 
-/** Resolve legacy @regenicapi/* packages from the kernel app (e.g. apps/api/package.json). */
+/** Resolve official connector packages from the kernel app (e.g. apps/api/package.json). */
 export function configureLegacyConnectorResolution(kernelEntryPath: string): void {
   nodeRequire = createRequire(kernelEntryPath);
 }

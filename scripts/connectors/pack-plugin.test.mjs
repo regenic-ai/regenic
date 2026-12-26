@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { publishManifest } from "./pack-plugin.mjs";
 
 const source = {
-  name: "@regenicapi/cursor-connector",
+  name: "@regenic-ai/cursor-connector",
   version: "0.1.0",
   private: true,
   main: "./dist/index.js",

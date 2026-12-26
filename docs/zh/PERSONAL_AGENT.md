@@ -87,11 +87,11 @@
 | 事项 | 现状 | 出处 |
 | --- | --- | --- |
 | 执行器从哪来 | 应用是管理 Agent 的唯一入口。每个能当 Agent 的应用账号都会自动成为一个固定到该账号的执行器，名字跟随应用（有多个账号时加账号名）；账号删除后执行器随之删除 | `apps/api/src/personal-executor.service.ts`（`ensureAgentExecutors`、`agentName`） |
-| 实现 | 三类：DSH 执行器；通用会话执行器（声明 `execute` 的渠道，例如 Cursor）；HTTP 执行器（server-app 声明 `agent` 时也绑定它） | `@regenicapi/dsh-connector`、`packages/domain/src/session-executor.ts`、`packages/connector-contract/src/http-executor.ts` |
+| 实现 | 三类：DSH 执行器；通用会话执行器（声明 `execute` 的渠道，例如 Cursor）；HTTP 执行器（server-app 声明 `agent` 时也绑定它） | `@regenic-ai/dsh-connector`、`packages/domain/src/session-executor.ts`、`packages/connector-contract/src/http-executor.ts` |
 | 契约 | `start` / `resume` / `status` / 可选 `cancel`；能力 `prompts`、`wait`、`local_workspace`；`spawnSysout` 可带 `mcp_servers` | `packages/connector-contract/src/executor.ts:102-118,151-184,342-359` |
 | 列表视图 | `GET /v1/me/executors` 返回名字、状态、`context_self_serve`、`runs_on`，不返回能力 | `personal-executor.service.ts:41-55` |
 | 无人值守规则 | 自动化配方有开关 `unattended`，新建默认打开。调度层只在自动化且该开关打开时追加 `withUnattendedReplyRules`，并把这次选择冻成 `WorkRun.reply_protocol`。完成观察只在该标记不为 false 时解析 QUIET / REPLY / HOLD；关掉开关后的自由回答按原文交付。历史运行没有该标记，仍按协议解析 | `apps/api/src/personal-work-dispatch.ts`；规则原文在 `packages/connector-contract/src/executor.ts` |
-| 恢复 | `ExecutorResumeInput.answer` 是统一回答入口。Session / DSH 通过 `ExecutorContext.answerPrompt` 交回各自连接器；HTTP 通过 `/resume` 交回。Cursor 当前不声明结构化提问能力 | `packages/domain/src/session-executor.ts`、`@regenicapi/dsh-connector`、`packages/connector-contract/src/http-executor.ts` |
+| 恢复 | `ExecutorResumeInput.answer` 是统一回答入口。Session / DSH 通过 `ExecutorContext.answerPrompt` 交回各自连接器；HTTP 通过 `/resume` 交回。Cursor 当前不声明结构化提问能力 | `packages/domain/src/session-executor.ts`、`@regenic-ai/dsh-connector`、`packages/connector-contract/src/http-executor.ts` |
 | 停止 | DSH 没有 `cancel`；dismiss 只在本地把运行记为取消，远端会话不停 | `dsh-executor.ts:84-93`、`apps/api/src/personal-work.service.ts:743-761` |
 
 ### 2.3 运行
@@ -102,7 +102,7 @@
 | 没有链路的例外 | 内核内部可以用 `prepareAuxiliaryExecution` 合成系统链路（线程 `system:<purpose>:<id>`），只用于检索问答 | `personal-work.service.ts:1083-1155` |
 | 运行中追加 | 没有接口 | — |
 | 过程 | 中间输出和完整对话记录不写进 `WorkRun`；SSE `work.updated` 只带 `work_item_id`；桌面端靠轮询 | `packages/domain/src/work-transition.ts:1309-1319`、`packages/domain/src/personal-events.ts:1-15` |
-| 问题 | PR #498 把最新问题写入 WorkRun.prompts。DSH 实时列表来自内存，空缓存不覆盖已保存的快照。收到带完整 pending 列表的订阅帧后才按快照对账 | `@regenicapi/dsh-connector`（`dsh-prompt-store`） |
+| 问题 | PR #498 把最新问题写入 WorkRun.prompts。DSH 实时列表来自内存，空缓存不覆盖已保存的快照。收到带完整 pending 列表的订阅帧后才按快照对账 | `@regenic-ai/dsh-connector`（`dsh-prompt-store`） |
 | 历史 | 同一工单的更早运行会按新到旧整理成文字，作为下一次运行的输入 | `executor.ts`（`WorkConversationEvidence.history`）、`packages/domain/src/executor.ts` |
 | 代理自己查上下文 | 运行期间可用的只读 MCP：`read_task_conversation`、`read_conversation_window`、`search_conversations`，凭证按运行签发 | `apps/api/src/personal-agent-context.controller.ts:48-121` |
 | 隐藏 | 执行器开出的会话属于隐藏线程，不进收件箱，也不触发链路 | `packages/domain/src/ingestion-service.ts:999-1013` |

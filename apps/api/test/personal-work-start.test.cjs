@@ -12,7 +12,7 @@ const { Client } = require("pg");
 const {
   BlobReservationConflictError, ChannelDriverError, MemoryExecutorRegistry, WORK_UNATTENDED_RULES, createSessionTaskExecutor, createHttpTaskExecutor, enqueueWriteBack, openRunQuestions,
 } = require("@regenic/domain");
-const { dshTaskExecutor } = require("@regenicapi/dsh-connector");
+const { dshTaskExecutor } = require("@regenic-ai/dsh-connector");
 const { PersonalWorkDispatch } = require("../dist/personal-work-dispatch");
 const { PersonalWorkSupervise } = require("../dist/personal-work-supervise");
 const { PersonalWorkService } = require("../dist/personal-work.service");

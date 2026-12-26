@@ -15,4 +15,5 @@ allowBuilds:
   msgpackr-extract: true
 
 minimumReleaseAgeExclude:
-  - "@regenicapi/dsh-connector@0.1.8"
+  - "@regenic-ai/cursor-connector@0.1.9"
+  - "@regenic-ai/dsh-connector@0.1.12"

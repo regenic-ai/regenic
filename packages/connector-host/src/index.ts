@@ -11,18 +11,18 @@ export { createDshHostRpcServices };
  * REGENIC_PLUGIN_DIR or node_modules when REGENIC_LEGACY_PLUGINS is on.
  */
 export const BUILTIN_CONNECTOR_SPECS = [
-  "@regenicapi/dsh-connector",
+  "@regenic-ai/dsh-connector",
   "@regenicapi/feishu-connector",
-  "@regenicapi/cursor-connector",
+  "@regenic-ai/cursor-connector",
   "@regenicapi/server-app-connector",
 ] as const;
 
-const DSH_SPEC = "@regenicapi/dsh-connector";
+const DSH_SPEC = "@regenic-ai/dsh-connector";
 
 const OPTIONAL_CHANNEL_DRIVERS: Array<{ spec: string; exportName: string }> = [
   { spec: DSH_SPEC, exportName: "dshSessionDriver" },
   { spec: "@regenicapi/feishu-connector", exportName: "feishuChatDriver" },
-  { spec: "@regenicapi/cursor-connector", exportName: "cursorAgentDriver" },
+  { spec: "@regenic-ai/cursor-connector", exportName: "cursorAgentDriver" },
   { spec: "@regenicapi/server-app-connector", exportName: "serverAppDriver" },
 ];
 
@@ -40,7 +40,7 @@ export interface BuiltinExecutorBinding {
   executor: TaskExecutor;
 }
 
-/** Official drivers from installed @regenicapi/* packages (lazy require). */
+/** Official drivers from installed connector packages (lazy require). */
 export function builtinDriverBindings(): BuiltinDriverBinding[] {
   return OPTIONAL_CHANNEL_DRIVERS.flatMap((item) => {
     const driver = legacyExport<ChannelDriver>(item.spec, item.exportName);
@@ -66,20 +66,20 @@ export function builtinExecutorBindings(): BuiltinExecutorBinding[] {
 function dshRpcHandle(
   ...args: Parameters<
     NonNullable<
-      typeof import("@regenicapi/dsh-connector")["handleDshPublicRpc"]
+      typeof import("@regenic-ai/dsh-connector")["handleDshPublicRpc"]
     >
   >
 ): ReturnType<
-  NonNullable<typeof import("@regenicapi/dsh-connector")["handleDshPublicRpc"]>
+  NonNullable<typeof import("@regenic-ai/dsh-connector")["handleDshPublicRpc"]>
 > {
   const handle = legacyExport<
-    NonNullable<typeof import("@regenicapi/dsh-connector")["handleDshPublicRpc"]>
+    NonNullable<typeof import("@regenic-ai/dsh-connector")["handleDshPublicRpc"]>
   >(
     DSH_SPEC,
     "handleDshPublicRpc",
   );
   if (!handle) {
-    throw new Error("@regenicapi/dsh-connector is not installed");
+    throw new Error("@regenic-ai/dsh-connector is not installed");
   }
   return handle(...args);
 }
@@ -94,43 +94,43 @@ export const dshPublicTransport = {
   handle: dshRpcHandle,
 };
 
-export type { DshRpcHttpResult } from "@regenicapi/dsh-connector";
+export type { DshRpcHttpResult } from "@regenic-ai/dsh-connector";
 
 export function dshPromptStoreFor(
-  ...args: Parameters<(typeof import("@regenicapi/dsh-connector"))["dshPromptStoreFor"]>
+  ...args: Parameters<(typeof import("@regenic-ai/dsh-connector"))["dshPromptStoreFor"]>
 ) {
-  const fn = legacyExport<(typeof import("@regenicapi/dsh-connector"))["dshPromptStoreFor"]>(
+  const fn = legacyExport<(typeof import("@regenic-ai/dsh-connector"))["dshPromptStoreFor"]>(
     DSH_SPEC,
     "dshPromptStoreFor",
   );
   if (!fn) {
-    throw new Error("@regenicapi/dsh-connector is not installed");
+    throw new Error("@regenic-ai/dsh-connector is not installed");
   }
   return fn(...args);
 }
 
 export function dropDshPromptStore(
-  ...args: Parameters<(typeof import("@regenicapi/dsh-connector"))["dropDshPromptStore"]>
+  ...args: Parameters<(typeof import("@regenic-ai/dsh-connector"))["dropDshPromptStore"]>
 ) {
-  const fn = legacyExport<(typeof import("@regenicapi/dsh-connector"))["dropDshPromptStore"]>(
+  const fn = legacyExport<(typeof import("@regenic-ai/dsh-connector"))["dropDshPromptStore"]>(
     DSH_SPEC,
     "dropDshPromptStore",
   );
   if (!fn) {
-    throw new Error("@regenicapi/dsh-connector is not installed");
+    throw new Error("@regenic-ai/dsh-connector is not installed");
   }
   return fn(...args);
 }
 
 export function questionPromptId(
-  ...args: Parameters<(typeof import("@regenicapi/dsh-connector"))["questionPromptId"]>
+  ...args: Parameters<(typeof import("@regenic-ai/dsh-connector"))["questionPromptId"]>
 ) {
-  const fn = legacyExport<(typeof import("@regenicapi/dsh-connector"))["questionPromptId"]>(
+  const fn = legacyExport<(typeof import("@regenic-ai/dsh-connector"))["questionPromptId"]>(
     DSH_SPEC,
     "questionPromptId",
   );
   if (!fn) {
-    throw new Error("@regenicapi/dsh-connector is not installed");
+    throw new Error("@regenic-ai/dsh-connector is not installed");
   }
   return fn(...args);
 }
@@ -141,7 +141,7 @@ function loadDshSessionDriver(): ChannelDriver {
   if (!cachedDshSessionDriver) {
     const driver = legacyExport<ChannelDriver>(DSH_SPEC, "dshSessionDriver");
     if (!driver) {
-      throw new Error("@regenicapi/dsh-connector is not installed");
+      throw new Error("@regenic-ai/dsh-connector is not installed");
     }
     cachedDshSessionDriver = driver;
   }

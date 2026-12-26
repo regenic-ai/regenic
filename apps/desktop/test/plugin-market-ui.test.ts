@@ -51,8 +51,8 @@ describe("market updates", () => {
     assert.equal(marketListNotice("mixed"), "partial");
     assert.equal(marketListNotice(undefined, true), "unavailable");
     assert.equal(staleMarketNames(
-      [{ id: "@regenicapi/cursor-connector", name: "Cursor" }],
-      ["@regenicapi/cursor-connector", "@regenicapi/missing"],
+      [{ id: "@regenic-ai/cursor-connector", name: "Cursor" }],
+      ["@regenic-ai/cursor-connector", "@regenicapi/missing"],
       "、",
     ), "Cursor、@regenicapi/missing");
   });

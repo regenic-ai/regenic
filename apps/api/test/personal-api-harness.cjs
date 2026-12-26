@@ -151,6 +151,17 @@ async function startDshWebStub(options = {}) {
         response.end(JSON.stringify({ accepted: true }));
         return;
       }
+      if (url.includes("/api/$events/result")) {
+        responds.push(body);
+        response.end(
+          JSON.stringify({
+            type: "server-response",
+            rpcId: body.rpcId,
+            result: { ok: true },
+          }),
+        );
+        return;
+      }
       if (url.includes("/api/session/prompt")) {
         prompts.push(body);
         const text = (args.request?.content ?? [])
@@ -221,10 +232,31 @@ async function startDshWebStub(options = {}) {
   });
   // `/api/remote.mux` serves the `session/follow` opening snapshot.
   const mux = new WebSocketServer({ server, path: "/api/remote.mux" });
+  const eventStreams = [];
   mux.on("connection", (socket) => {
     socket.on("message", (data) => {
       const frame = JSON.parse(String(data));
-      if (frame.type !== "open" || frame.endpoint !== "session/follow") {
+      if (frame.type !== "open") {
+        return;
+      }
+      if (frame.endpoint === "session/control") {
+        socket.send(JSON.stringify({
+          type: "item",
+          streamId: frame.streamId,
+          value: { type: "baseline", value: { projections: {} } },
+        }));
+        return;
+      }
+      if (frame.endpoint === "$events") {
+        eventStreams.push({ socket, streamId: frame.streamId });
+        socket.send(JSON.stringify({
+          type: "item",
+          streamId: frame.streamId,
+          value: { type: "ready", clientId: "stub-client", host: { home: "/tmp" } },
+        }));
+        return;
+      }
+      if (frame.endpoint !== "session/follow") {
         return;
       }
       const records = sessionRecords(frame.payload.args.request.address.sessionId);
@@ -314,6 +346,22 @@ async function startDshWebStub(options = {}) {
       const current = extras.get(sessionId) ?? [];
       current.push(event);
       extras.set(sessionId, current);
+    },
+    offerQuestion(sessionId, eventId, questions) {
+      for (const stream of eventStreams) {
+        if (stream.socket.readyState !== 1) continue;
+        stream.socket.send(JSON.stringify({
+          type: "item",
+          streamId: stream.streamId,
+          value: {
+            type: "waterfall",
+            event: "user-questions/request",
+            eventId,
+            agentId: sessionId,
+            request: { questions },
+          },
+        }));
+      }
     },
     close,
   };
