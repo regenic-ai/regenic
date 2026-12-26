@@ -68,6 +68,8 @@ const {
   shouldOpenWorkItem,
   shouldRefreshActiveRun,
   matchWriteBackPrompt,
+  isInboxSpeech,
+  isInboxThreadStatus,
   pickAbsenteeInboxRows,
   shouldWriteBackHandle,
   transcriptFromAbsenteeLive,
@@ -1072,6 +1074,28 @@ describe("session job face and wait status", () => {
     };
     const picked = pickAbsenteeInboxRows([ended, spoken]);
     assert.equal(picked.live, ended);
+    assert.equal(picked.visible, spoken);
+  });
+
+  it("classifies speech and thread status from record_class when reason codes are missing", () => {
+    const status = {
+      event: { id: "status", operation: "create", record_class: "status" },
+      decision: { reason_codes: [] },
+    };
+    const tool = {
+      event: { id: "tool", operation: "create", record_class: "activity" },
+      decision: { reason_codes: [] },
+    };
+    const spoken = {
+      event: { id: "say", operation: "create", record_class: "utterance" },
+      decision: { reason_codes: [] },
+    };
+    assert.equal(isInboxThreadStatus(status), true);
+    assert.equal(isInboxSpeech(status), false);
+    assert.equal(isInboxSpeech(tool), false);
+    assert.equal(isInboxSpeech(spoken), true);
+    const picked = pickAbsenteeInboxRows([spoken, status, tool]);
+    assert.equal(picked.live, status);
     assert.equal(picked.visible, spoken);
   });
 

@@ -109,6 +109,51 @@ async function fixture(t) {
 }
 
 describe("sysout reap reads", () => {
+  it("does not treat a newer tool activity as the completed reply", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-sysout-activity-"));
+    const authority = new SqliteAuthorityStore(join(root, "authority.db"));
+    const blobs = new FsBlobStore(join(root, "blobs"));
+    t.after(async () => { authority.close(); await rm(root, { recursive: true, force: true }); });
+    await new IngestionService(blobs, authority).ingest({
+      schema_version: INGEST_SCHEMA_VERSION, connector_id: "dsh-session", org_id: ORG,
+      delivery_id: "activity-reply", received_at: minute(4),
+      records: [
+        record(1, { content: [{ role: "body", media_type: "text/plain", text: "请确认时间" }, surface(undefined, undefined, "assistant")] }),
+        record(2, { type: "thread_status", content: [surface({ state: "ended", ok: true })] }),
+        record(3, { type: "activity", content: [{ role: "body", media_type: "text/plain", text: "toolCall" }, surface(undefined, undefined, "assistant")] }),
+      ],
+    });
+    const runtime = { orgId: () => ORG, requireHost: () => ({ get: (name) => ({ authority, blobs })[name] }) };
+    const channel = new PersonalWorkChannel(runtime, {});
+    const transcript = await channel.readTranscript("dsh:session-a");
+    assert.equal(transcript.text, "请确认时间");
+    const inspected = await channel.inspectSysout("dsh:session-a");
+    assert.equal(inspected.transcript.text, "请确认时间");
+    assert.equal(inspected.scan.endedSummary, "请确认时间");
+  });
+  it("keeps walking older pages when the newest page has speech but no thread status", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-sysout-status-page-"));
+    const authority = new SqliteAuthorityStore(join(root, "authority.db"));
+    const blobs = new FsBlobStore(join(root, "blobs"));
+    t.after(async () => { authority.close(); await rm(root, { recursive: true, force: true }); });
+    const records = [
+      record(1, { type: "thread_status", content: [surface({ state: "ended", ok: true })] }),
+      record(2, { content: [{ role: "body", media_type: "text/plain", text: "请确认时间" }, surface(undefined, undefined, "assistant")] }),
+    ];
+    for (let index = 3; index < 202; index += 1) {
+      records.push(record(index, { type: "activity", content: [{ role: "body", media_type: "text/plain", text: "toolCall" }, surface(undefined, undefined, "assistant")] }));
+    }
+    await new IngestionService(blobs, authority).ingest({
+      schema_version: INGEST_SCHEMA_VERSION, connector_id: "dsh-session", org_id: ORG,
+      delivery_id: "status-page", received_at: minute(202),
+      records,
+    });
+    const runtime = { orgId: () => ORG, requireHost: () => ({ get: (name) => ({ authority, blobs })[name] }) };
+    const channel = new PersonalWorkChannel(runtime, {});
+    const transcript = await channel.readTranscript("dsh:session-a");
+    assert.equal(transcript.text, "请确认时间");
+    assert.equal(transcript.turn?.state, "ended");
+  });
   it("reaps from an older ended status without reading the whole session", async (t) => {
     const { channel, threadId, reads, resetReads } = await fixture(t);
     resetReads();
