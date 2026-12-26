@@ -8,6 +8,9 @@ import {
 import type { InboxAttachment } from "./inbox-body";
 import type { InboxViewItem } from "./personal-inbox-view";
 
+/** Advertised when a thread read honors `history`. Older Cores ignore that flag. */
+export const INBOX_HISTORY_CAPABILITY = "inbox_history_v1";
+
 export interface InboxListQuery {
   since?: string;
   since_id?: string;
@@ -20,6 +23,8 @@ export interface InboxListQuery {
   since_digest?: string;
   thread_id?: string;
   thread_ids?: string[];
+  /** Include superseded activity and thread-status rows on a thread read. */
+  history?: boolean;
   limit?: number;
   list?: string;
   /** Scheduled audience: conversations still in scope, not only current work. */

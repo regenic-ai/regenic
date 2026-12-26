@@ -35,6 +35,13 @@ describe("inboxStoreQuery", () => {
     );
   });
 
+  it("asks for activity history only on a thread read that requested it", () => {
+    const thread = parseConversationThread("feishu:oc_yiki");
+    assert.equal(inboxStoreQuery({ thread_id: "feishu:oc_yiki" }, thread).history, undefined);
+    assert.equal(inboxStoreQuery({ thread_id: "feishu:oc_yiki", history: true }, thread).history, true);
+    assert.equal(inboxStoreQuery({ history: true }, null).history, undefined);
+  });
+
   it("keeps heads on the stored thread_id", () => {
     const thread = parseConversationThread("feishu:oc_yiki");
     assert.deepEqual(inboxStoreQuery({ heads: true, thread_id: "feishu:oc_yiki" }, thread), {

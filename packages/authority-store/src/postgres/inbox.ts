@@ -1306,7 +1306,7 @@ function inboxSql(db: PgSql, orgId: string, query?: InboxQuery): { sql: string; 
           FROM message_dispositions d
           JOIN events e ON e.id = d.event_id
           WHERE ${clauses.join(" AND ")}
-            AND ${isCurrentHeadSql("e")}
+            AND ${threadHistorySql(query)}
           ${tail.orderSql}
         `,
         params,
@@ -1610,6 +1610,11 @@ function materialHeadsPageTail(
     whereSql,
     orderSql: "ORDER BY e.occurred_at ASC, e.id ASC",
   };
+}
+
+function threadHistorySql(query?: InboxQuery): string {
+  if (query?.history !== true || !query.thread_ids?.length) return isCurrentHeadSql("e");
+  return `(${isCurrentHeadSql("e")} OR d.reason_codes ? 'activity' OR d.reason_codes ? 'thread_status')`;
 }
 
 function isCurrentHeadSql(event = "e", heads = "h"): string {

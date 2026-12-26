@@ -67,6 +67,7 @@ import { PersonalEventsService } from "./personal-events.service";
 import { ConnectorMarketService } from "./connector-market.service";
 import { PersonalApiKeyService } from "./personal-api-key.service";
 import { INGEST_TOKEN_HEADER } from "./personal-ingest-token";
+import { INBOX_HISTORY_CAPABILITY } from "./personal-inbox-heads";
 
 const EVENTS_HEARTBEAT_MS = 30_000;
 
@@ -130,6 +131,7 @@ export class PersonalController {
     @Query("changed") changed?: string,
     @Query("since_digest") sinceDigest?: string,
     @Query("thread_id") threadId?: string,
+    @Query("history") history?: string,
     @Query("limit") limit?: string,
     @Query("list") list?: string,
     @Query("sweep") sweep?: string,
@@ -150,6 +152,7 @@ export class PersonalController {
       changed: changed === "1" || changed === "true",
       since_digest: sinceDigest?.trim() || undefined,
       thread_id: threadId?.trim() || undefined,
+      history: history === "1" || history === "true",
       limit: limit?.trim() ? Number(limit) : undefined,
       list: list?.trim() || membership?.trim() || undefined,
       sweep: sweep === "1" || sweep === "true",
@@ -158,6 +161,11 @@ export class PersonalController {
       locale: requestLocale(locale, acceptLanguage),
     };
     return this.guard(async () => this.inbox.listInbox(query));
+  }
+
+  @Get("inbox-history")
+  inboxHistory() {
+    return { capability: INBOX_HISTORY_CAPABILITY };
   }
 
   @Get("inbox/directory")

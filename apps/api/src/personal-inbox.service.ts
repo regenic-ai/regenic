@@ -2741,6 +2741,7 @@ export function inboxStoreQuery(
       before_id: query.before_id,
       limit: query.limit,
       siblings: true,
+      ...(query.history ? { history: true } : {}),
     };
   }
   return {

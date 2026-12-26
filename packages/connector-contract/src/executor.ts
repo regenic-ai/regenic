@@ -638,10 +638,12 @@ function exitedFromTranscript(
       transcript,
     };
   }
+  // The prompt the user sent is never the answer to it.
+  const answer = transcript?.kind === "user" ? "" : text;
   return {
     state: "exited",
     ok: true,
-    ...(text ? { result: { summary: text, kind: "message" } } : {}),
+    ...(answer ? { result: { summary: answer, kind: "message" } } : {}),
     transcript,
   };
 }
