@@ -54,13 +54,12 @@ DSH:
 
 Cursor local agents:
 
-| Native event | `kind` |
-| --- | --- |
-| user turn | `user` (outbound, so local write-back can echo-match) |
-| final assistant reply in that turn | `assistant` (thinking / progress / tools dropped) |
-| extra assistant envelopes in the same gap | tombstoned; only the last reply is kept |
-| Agent still running | `thread_status` + `activity: working` (in-flight assistant not ingested) |
-| other nodes | dropped |
+| Native event | `kind` | `type` |
+| --- | --- | --- |
+| user turn | `user` (outbound, so local write-back can echo-match) | `message` |
+| assistant reply, including in-flight increments | `assistant` | `message` |
+| thinking / tool / shell / unknown types | `system`, with native type and a bounded payload | `activity` |
+| Agent still running | `system` + `activity: working`, turn `synthetic: true` | `thread_status` |
 
 Cursor:
 
@@ -73,24 +72,28 @@ IDLE. Two clocks: **accept** is seconds — Inbox HTTP returns after
 `run.wait()` or Chromium aborts with a false “cannot reach the
 kernel”. The desktop 120s timeout covers only that start (cold
 `resume`), not the whole job. **Completion** can take hours: poll
-`Agent.get` + `Agent.messages.list` for `thread_status` +
-`activity: working`, then the final assistant line. Do not `resume` to
-observe, and do not `force` a follow-up onto an ACTIVE / CREATING run
-(including a live run that has not finished `wait()`). Those follow-ups
-are queued in `~/.regenic/cursor-pending-sends.json` (no API key on
-disk) and flushed one at a time after an IDLE observation — after the
-poll page is built, or when background `pumpRun` finishes. `Agent.get`
-/ `list` stay read-only so that poll can emit `ended` for the run that
-just finished. Background `wait()` is only leak control, not
-completion truth; after the sidecar exits, the next open only polls.
-Sync scans the local SDK store. Message times follow conversation
-order at poll time, not `Agent.createdAt`, so a later turn cannot land
+`Agent.listRuns` + `Agent.messages.list` for `thread_status` +
+`activity: working`, and ingest in-flight assistant increments,
+thinking, and tool calls. `run.conversation()` resolves only after
+the run ends, so observation must not call it while the run is
+active. Do not `resume` to observe, and do not `force` a follow-up
+onto an ACTIVE / CREATING run (including a live run that has not
+finished `wait()`). Those follow-ups are queued in
+`~/.regenic/cursor-pending-sends.json` (no API key on disk) and
+flushed one at a time after an IDLE observation — after the poll
+page is built, or when background `pumpRun` finishes. Observation
+stays read-only so that poll can emit `ended` for the run that just
+finished. Background `wait()` is only leak control, not completion
+truth; after the sidecar exits, the next open only polls. Sync
+scans the local SDK store. Message times follow conversation order
+at poll time, not `Agent.createdAt`, so a later turn cannot land
 beside the first prompt. It does not scrape IDE chat history or
 follow Cloud Agents. The install form keeps a **default model** (SDK
 runs require one; default `composer-2.5`).
 Capabilities follow the session-agent profile: `await_reply`,
-`list_title: "prompt"`, `create_with_task`, and `hold_while_working`.
-There is no official question-card API, so
+`list_title: "prompt"`, `create_with_task`, `create_mcp`, and
+`hold_while_working`. The executor declares `client_tools` and
+`output_proven: false`. There is no official question-card API, so
 `prompts` is unset. Tests override the host with `REGENIC_CURSOR_API_BASE`.
 
 Feishu:

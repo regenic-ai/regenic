@@ -36,17 +36,16 @@ DSH：
 
 Cursor 本机 Agent：
 
-| 原生事件 | `kind` |
-| --- | --- |
-| 用户句 | `user`（出站，便于和本机回写对上） |
-| 该 turn 的最终助手回复 | `assistant`（thinking / 中间进度句 / tool 丢弃） |
-| 同一空隙里多出来的助手信封 | tombstone，只留最后一句 |
-| Agent 仍在跑 | `thread_status` + `activity: working`（进行中的助手句不入库） |
-| 其它节点 | 丢弃 |
+| 原生事件 | `kind` | `type` |
+| --- | --- | --- |
+| 用户句 | `user`（出站，便于和本机回写对上） | `message` |
+| 助手句，含进行中的增量 | `assistant` | `message` |
+| thinking / tool / shell / 未知类型 | `system`，带原生类型和有限载荷 | `activity` |
+| Agent 仍在跑 | `system` + `activity: working`，回合带 `synthetic: true` | `thread_status` |
 
 Cursor：
 
-线程 id：`cursor:<agent_id>`。只用官方 `@cursor/sdk` 在本机跑会话，形状对齐 [cursor/cookbook `sdk/coding-agent-cli`](https://github.com/cursor/cookbook/tree/main/sdk/coding-agent-cli)：Inbox 新建的第一条任务立刻 `Agent.create` + `send`，不进队列。后续回复只有 Agent 空闲时才 `Agent.resume` 再 `send`。两套时钟：**接单**是秒级——发给桌面的 HTTP 在 `create` / `resume` / `send()` 开工后就返回，不能干等 `run.wait()`，否则 Chromium 会超时并误报连不上本机服务。桌面 120 秒超时只覆盖这段开工（含冷启动 `resume`），不是整场任务。**完成**可以数小时：轮询用 `Agent.get` + `Agent.messages.list` 看 `thread_status` + `activity: working`，再等最终助手句。不要为了看进度去 `resume`，也不要对 ACTIVE / CREATING（含内存里还没 `wait()` 完的 live run）`force` 跟发。忙时的跟发写入 `~/.regenic/cursor-pending-sends.json`（文件里不放 API key），等观察到 IDLE 之后再每次只冲一条：poll 先组好本页（含上一轮 `ended`），或后台 `pumpRun` 结束。`Agent.get` / `list` 保持只读，避免观察时把状态机往前推。后台 `wait()` 只防泄漏，不是完成真相；sidecar 退出后再打开只 poll。点同步会扫本机 SDK 库存。消息时间按会话顺序用本次拉取时刻错开，不用 `Agent.createdAt`，避免后续回合挤到第一条旁边。不爬编辑器 Chat 历史，也不接 Cloud Agents。安装表单有 **默认模型**（SDK 必填，默认 `composer-2.5`）。能力按会话 Agent 声明：`await_reply`、`list_title: "prompt"`、`create_with_task`、`hold_while_working`。没有官方提问卡，所以不声明 `prompts`。测速用 `REGENIC_CURSOR_API_BASE`。
+线程 id：`cursor:<agent_id>`。只用官方 `@cursor/sdk` 在本机跑会话，形状对齐 [cursor/cookbook `sdk/coding-agent-cli`](https://github.com/cursor/cookbook/tree/main/sdk/coding-agent-cli)：Inbox 新建的第一条任务立刻 `Agent.create` + `send`，不进队列。后续回复只有 Agent 空闲时才 `Agent.resume` 再 `send`。两套时钟：**接单**是秒级——发给桌面的 HTTP 在 `create` / `resume` / `send()` 开工后就返回，不能干等 `run.wait()`，否则 Chromium 会超时并误报连不上本机服务。桌面 120 秒超时只覆盖这段开工（含冷启动 `resume`），不是整场任务。**完成**可以数小时：轮询用 `Agent.listRuns` + `Agent.messages.list` 看 `thread_status` + `activity: working`，并把进行中的助手增量、思考和工具调用一并入库。`run.conversation()` 要等这次 run 结束才返回，观察进行中的会话时不要调用它。不要为了看进度去 `resume`，也不要对 ACTIVE / CREATING（含内存里还没 `wait()` 完的 live run）`force` 跟发。忙时的跟发写入 `~/.regenic/cursor-pending-sends.json`（文件里不放 API key），等观察到 IDLE 之后再每次只冲一条：poll 先组好本页（含上一轮 `ended`），或后台 `pumpRun` 结束。观察保持只读，避免把状态机往前推。后台 `wait()` 只防泄漏，不是完成真相；sidecar 退出后再打开只 poll。点同步会扫本机 SDK 库存。消息时间按会话顺序用本次拉取时刻错开，不用 `Agent.createdAt`，避免后续回合挤到第一条旁边。不爬编辑器 Chat 历史，也不接 Cloud Agents。安装表单有 **默认模型**（SDK 必填，默认 `composer-2.5`）。能力按会话 Agent 声明：`await_reply`、`list_title: "prompt"`、`create_with_task`、`create_mcp`、`hold_while_working`。执行器声明 `client_tools`、`output_proven: false`。没有官方提问卡，所以不声明 `prompts`。测速用 `REGENIC_CURSOR_API_BASE`。
 
 飞书：
 
