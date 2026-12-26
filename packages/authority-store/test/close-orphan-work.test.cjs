@@ -50,24 +50,59 @@ test("a running item whose current run is gone is closed and no longer active", 
   }
 });
 
+function seedRun(path, run) {
+  const db = new Database(path);
+  try {
+    db.pragma("foreign_keys = OFF");
+    db.prepare(`INSERT INTO work_runs (
+      id, org_id, work_item_id, recipe_id, executor_type, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      run.id, "local-owner", run.work_item_id, "recipe-1", "session", run.status,
+      "2026-10-13T00:00:00.000Z", "2026-10-13T00:00:00.000Z",
+    );
+  } finally {
+    db.close();
+  }
+}
+
+const NOW = "2026-12-26T00:00:00.000Z";
+
 test("a running item with a live current run is left alone", async () => {
   const { store, path } = await openStore();
   try {
     seedItem(path, { id: "live", status: "running", current_run_id: "run-live" });
-    const db = new Database(path);
-    try {
-      db.pragma("foreign_keys = OFF");
-      db.prepare(`INSERT INTO work_runs (
-        id, org_id, work_item_id, recipe_id, executor_type, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        "run-live", "local-owner", "live", "recipe-1", "session", "running",
-        "2026-10-13T00:00:00.000Z", "2026-10-13T00:00:00.000Z",
-      );
-    } finally {
-      db.close();
-    }
-    assert.equal(await store.closeOrphanActiveWork("local-owner", "live", "2026-12-26T00:00:00.000Z"), null);
+    seedRun(path, { id: "run-live", work_item_id: "live", status: "running" });
+    assert.equal(await store.closeOrphanActiveWork("local-owner", "live", NOW), null);
     assert.equal((await store.getWorkItem("local-owner", "live")).status, "running");
+  } finally {
+    await store.close();
+  }
+});
+
+test("a running item whose pointer lost a still-running run is left alone", async () => {
+  const { store, path } = await openStore();
+  try {
+    seedItem(path, { id: "unpointed", status: "running" });
+    seedRun(path, { id: "run-unpointed", work_item_id: "unpointed", status: "running" });
+    assert.equal(await store.closeOrphanActiveWork("local-owner", "unpointed", NOW), null);
+    assert.equal((await store.getWorkItem("local-owner", "unpointed")).status, "running");
+  } finally {
+    await store.close();
+  }
+});
+
+test("a finished current run closes with the status its own lifecycle would store", async () => {
+  const { store, path } = await openStore();
+  try {
+    seedItem(path, { id: "cancelled", status: "running", current_run_id: "run-cancelled" });
+    seedRun(path, { id: "run-cancelled", work_item_id: "cancelled", status: "cancelled" });
+    seedItem(path, { id: "failed", status: "waiting_human", current_run_id: "run-failed" });
+    seedRun(path, { id: "run-failed", work_item_id: "failed", status: "failed" });
+    seedItem(path, { id: "completed", status: "running", current_run_id: "run-completed" });
+    seedRun(path, { id: "run-completed", work_item_id: "completed", status: "completed" });
+    assert.equal((await store.closeOrphanActiveWork("local-owner", "cancelled", NOW)).status, "skipped");
+    assert.equal((await store.closeOrphanActiveWork("local-owner", "failed", NOW)).status, "failed");
+    assert.equal((await store.closeOrphanActiveWork("local-owner", "completed", NOW)).status, "done");
   } finally {
     await store.close();
   }

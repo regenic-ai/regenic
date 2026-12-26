@@ -814,7 +814,12 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     const item = this.items.get(workItemId);
     if (!item || item.org_id !== orgId) return null;
     const run = item.current_run_id ? this.runs.get(item.current_run_id) ?? null : null;
-    const status = orphanActiveWorkStatus(item, run && run.org_id === orgId ? run : null);
+    const activeRunExists = [...this.runs.values()].some((current) =>
+      current.org_id === orgId && current.work_item_id === workItemId
+      && (current.status === "running" || current.status === "waiting_human"));
+    const status = orphanActiveWorkStatus(
+      item, run && run.org_id === orgId ? run : null, activeRunExists,
+    );
     if (!status) return null;
     const saved: WorkItem = {
       ...item,

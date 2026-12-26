@@ -3912,6 +3912,22 @@ describe("durable executor start", () => {
     assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "failed");
   });
 
+  it("still treats a running run as live when the item lost its pointer", async (t) => {
+    const f = await fixture(t);
+    const started = await f.dispatch().startItem(f.item, f.recipe, "evidence");
+    const db = new DatabaseSync(f.path);
+    try {
+      db.exec("PRAGMA foreign_keys = OFF");
+      db.prepare("UPDATE work_items SET current_run_id = NULL WHERE id = ?").run(f.item.id);
+    } finally {
+      db.close();
+    }
+    assert.equal(await f.service().externalExecutionSettled(Date.now()), false);
+    await f.supervise().refreshRuns();
+    assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "running");
+    assert.equal((await f.ports.authority.getWorkRun(ORG, started.id)).status, "running");
+  });
+
   it("still waits out a run that is actually executing", async (t) => {
     const f = await fixture(t);
     const started = await f.dispatch().startItem(f.item, f.recipe, "evidence");

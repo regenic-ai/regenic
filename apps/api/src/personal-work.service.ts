@@ -419,16 +419,21 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
   }
 
-  /** A running item blocks apply only while its current run is still executing. */
+  /** A running item blocks apply while any of its runs is still executing, even one the pointer lost. */
   private async liveExecutionRunning(): Promise<boolean> {
     const authority = this.runtime.requireHost().get("authority");
     const orgId = this.runtime.orgId();
     const running = await authority.listWorkItems(orgId, { statuses: ["running"] });
     const now = new Date().toISOString();
     for (const item of running) {
-      await authority.closeOrphanActiveWork(orgId, item.id, now);
-      const run = await authority.getActiveWorkRun(orgId, item.id);
-      if (run?.status === "running") return true;
+      const closed = await authority.closeOrphanActiveWork(orgId, item.id, now);
+      if (closed) {
+        this.events.workUpdated(item.id);
+        this.inbox.touchInboxDigest();
+        continue;
+      }
+      const runs = await authority.listWorkRuns(orgId, item.id);
+      if (runs.some((run) => run.status === "running")) return true;
     }
     return false;
   }

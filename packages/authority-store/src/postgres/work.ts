@@ -1255,12 +1255,18 @@ export async function closeOrphanActiveWork(
     const item = toWorkItem(row);
     const runRow = item.current_run_id
       ? await db.queryOne<WorkRunRow>(
-        `SELECT * FROM work_runs WHERE org_id = $1 AND id = $2`,
+        `SELECT * FROM work_runs WHERE org_id = $1 AND id = $2 FOR UPDATE`,
         [orgId, item.current_run_id],
         client,
       )
       : null;
-    const status = orphanActiveWorkStatus(item, runRow ? toWorkRun(runRow) : null);
+    const activeRun = await db.queryOne(
+      `SELECT 1 FROM work_runs WHERE org_id = $1 AND work_item_id = $2
+       AND status IN ('running', 'waiting_human') LIMIT 1`,
+      [orgId, workItemId],
+      client,
+    );
+    const status = orphanActiveWorkStatus(item, runRow ? toWorkRun(runRow) : null, Boolean(activeRun));
     if (!status) return null;
     const saved = await db.queryOne<WorkItemRow>(
       `UPDATE work_items SET status = $1, version = version + 1, updated_at = $2

@@ -486,23 +486,24 @@ function isActiveRunStatus(run: WorkRun): boolean {
 }
 
 /**
- * Status to store when a running or waiting item no longer has a live current run.
- * Null means the item still has that run and must be left alone.
+ * Status to store when a running or waiting item has no live run left.
+ * Null leaves the item alone: any active run on the item, even one the pointer lost,
+ * may still be executing.
  */
 export function orphanActiveWorkStatus(
   item: WorkItem,
-  run: WorkRun | null,
+  currentRun: WorkRun | null,
+  activeRunExists: boolean,
 ): WorkItemStatus | null {
   if (item.status !== "running" && item.status !== "waiting_human") return null;
-  if (run && run.org_id === item.org_id && run.work_item_id === item.id
-    && item.current_run_id === run.id && isActiveRunStatus(run)) {
-    return null;
-  }
-  if (run && item.current_run_id === run.id && run.org_id === item.org_id
-    && run.work_item_id === item.id && run.status === "completed") {
-    return "done";
-  }
-  return "failed";
+  if (activeRunExists) return null;
+  const current = currentRun && item.current_run_id === currentRun.id
+    && currentRun.org_id === item.org_id && currentRun.work_item_id === item.id
+    ? currentRun
+    : null;
+  if (!current) return "failed";
+  if (isActiveRunStatus(current)) return null;
+  return workStatusFromRun(current.status);
 }
 
 export function prepareWorkItemObservation(

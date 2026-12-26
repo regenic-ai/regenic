@@ -1067,7 +1067,9 @@ export async function closeOrphanActiveWork(
       ? db.prepare("SELECT * FROM work_runs WHERE org_id = ? AND id = ?")
         .get(orgId, item.current_run_id) as WorkRunRow | undefined
       : undefined;
-    const status = orphanActiveWorkStatus(item, runRow ? toWorkRun(runRow) : null);
+    const activeRun = db.prepare(`SELECT 1 FROM work_runs WHERE org_id = ? AND work_item_id = ?
+      AND status IN ('running', 'waiting_human') LIMIT 1`).get(orgId, workItemId);
+    const status = orphanActiveWorkStatus(item, runRow ? toWorkRun(runRow) : null, Boolean(activeRun));
     if (!status) return null;
     const saved = db.prepare(`UPDATE work_items SET status = ?, version = version + 1, updated_at = ?
       WHERE org_id = ? AND id = ? AND version = ? RETURNING *`)
@@ -1084,6 +1086,12 @@ export async function closeOrphanActiveWork(
       JSON.stringify({ ...event.payload, reason: "orphan_run_reconciled" }),
       now, now,
     );
+    if (savedItem.status === "done" && savedItem.current_run_id) {
+      finishSuccessfulWorkWithinTransaction(db, orgId, savedItem.id, savedItem.current_run_id, now);
+      const finished = db.prepare("SELECT * FROM work_items WHERE org_id = ? AND id = ?")
+        .get(orgId, workItemId) as WorkItemRow | undefined;
+      return finished ? toWorkItem(finished) : savedItem;
+    }
     return savedItem;
   }).immediate();
 }

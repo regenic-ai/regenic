@@ -588,7 +588,7 @@ export interface WorkStore {
     workItemId: string,
   ): Promise<WorkRun | null>;
   /**
-   * Closes a running or waiting item whose current run is missing or already finished.
+   * Closes a running or waiting item that no longer has an active run.
    * Returns the closed item, or null when the item still has a live run.
    */
   closeOrphanActiveWork(
