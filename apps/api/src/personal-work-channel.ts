@@ -21,7 +21,6 @@ import {
   transcriptFromAbsenteeLive,
   isInboxSpeech,
   isInboxThreadStatus,
-  pickAbsenteeInboxRows,
   type AuthorityStore,
   type ChannelDriver,
   type ConnectorInstallation,
@@ -550,23 +549,29 @@ export class PersonalWorkChannel {
   /**
    * Newest thread_status plus the newest speech. Stops once both are in hand
    * so a long session is not materialized on every executor status poll.
+   * Speech is not a status: keep walking older pages until a lifecycle row
+   * is found or the scan window ends.
    */
   private async sysoutFace(threadId: string): Promise<{
     live?: InboxItem;
     visible?: InboxItem;
   }> {
     let cursor: SysoutCursor | undefined;
-    let chrono: InboxItem[] = [];
-    let face: { live?: InboxItem; visible?: InboxItem } = {};
+    let live: InboxItem | undefined;
+    let visible: InboxItem | undefined;
     for (let page = 0; page < SYSOUT_FACE_PAGES; page += 1) {
       const items = await this.listSysoutPage(threadId, cursor);
       if (items.length === 0) {
         break;
       }
-      const liveRows = items.filter((row) => row.event.operation !== "tombstone");
-      chrono = page === 0 ? liveRows : [...liveRows, ...chrono];
-      face = pickAbsenteeInboxRows(chrono);
-      if ((face.live && face.visible) || items.length < INBOX_PAGE_MAX) {
+      const newest = newestLiveRows(items);
+      if (!live) {
+        live = newest.find((row) => isInboxThreadStatus(row));
+      }
+      if (!visible) {
+        visible = newest.find((row) => isInboxSpeech(row));
+      }
+      if ((live && visible) || items.length < INBOX_PAGE_MAX) {
         break;
       }
       cursor = olderThan(items);
@@ -574,7 +579,7 @@ export class PersonalWorkChannel {
         break;
       }
     }
-    return { live: face.live ?? face.visible, visible: face.visible };
+    return { live: live ?? visible, visible };
   }
 
   private async listSysoutPage(
