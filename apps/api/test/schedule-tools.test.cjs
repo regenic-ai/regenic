@@ -556,7 +556,11 @@ async function startBoundApi() {
     token: access.runToken("run-open"),
     database,
     blobRoot,
-    close: () => started.app.close(),
+    close: async () => {
+      const server = started.app.getHttpServer();
+      await started.app.close();
+      assert.equal(server.listening, false, "stop the original API before reopening its database");
+    },
   };
 }
 

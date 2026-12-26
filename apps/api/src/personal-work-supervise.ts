@@ -304,9 +304,11 @@ export class PersonalWorkSupervise {
       last_progress_at: handle.progress?.last_progress_at,
       owner_alive: handle.progress?.owner_alive,
     });
+    let stopped = handle.progress?.owner_alive === false;
     if (executor.cancel) {
       try {
         const cancelled = await finishWithin(executor.cancel(run, ctx), workCancelMs());
+        if (cancelled.done && cancelled.value?.status === "cancelled") stopped = true;
         if (!cancelled.done) {
           console.error("personal work stall cancel timed out", {
             work_item_id: item.id,
@@ -321,16 +323,18 @@ export class PersonalWorkSupervise {
         }, error);
       }
     }
+    const reason = stopped ? decision.reason
+      : decision.reason + " 尚未确认执行器已停止，请先核对原会话，避免重复执行。";
     return {
       external_run_id: handle.external_run_id,
       agent_thread_id: handle.agent_thread_id ?? run.agent_thread_id,
       status: "failed",
       request_closed: true,
-      result: { summary: decision.reason, kind: "error", reason: decision.reason },
+      result: { summary: reason, kind: "error", reason },
       transcript: {
         kind: "system",
-        text: decision.reason,
-        turn: { state: "ended", ok: false, reason: decision.reason },
+        text: reason,
+        turn: { state: "ended", ok: false, reason },
       },
       ...(handle.progress ? { progress: handle.progress } : {}),
     };

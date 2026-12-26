@@ -578,14 +578,19 @@ async function retire(extension: RunningExtension, deleteData: boolean): Promise
  */
 export async function rememberExtensionOutgoing(
   contents: { id: number },
-  entries: Array<{ client_id?: unknown; text?: unknown }>,
+  entries: Array<{ client_id?: unknown; text?: unknown; conversation_id?: unknown; executor_id?: unknown; schedule_ref?: unknown }>,
 ): Promise<void> {
   const extension = [...extensions.values()].find((item) => item.page?.matches(contents));
   if (!extension) throw new Error("没有可以保存消息的应用目录");
   const messages = entries.flatMap((item) => {
     const clientId = typeof item.client_id === "string" ? item.client_id : "";
     const text = typeof item.text === "string" ? item.text : "";
-    return clientId.trim() && text.trim() ? [{ client_id: clientId, text }] : [];
+    return clientId.trim() && text.trim() ? [{
+      client_id: clientId, text,
+      conversation_id: typeof item.conversation_id === "string" ? item.conversation_id : undefined,
+      executor_id: typeof item.executor_id === "string" ? item.executor_id : undefined,
+      schedule_ref: typeof item.schedule_ref === "string" ? item.schedule_ref : undefined,
+    }] : [];
   });
   await saveExtensionOutgoing(extension.dataDir, {
     id: extension.manifest.id,
@@ -598,7 +603,7 @@ export async function rememberExtensionOutgoing(
 export async function saveExtensionOutgoing(
   dataDir: string,
   target: { id: string; origin: string; key: string | null },
-  entries: Array<{ client_id: string; text: string }>,
+  entries: Array<{ client_id: string; text: string; conversation_id?: string; executor_id?: string; schedule_ref?: string }>,
 ): Promise<void> {
   if (entries.length === 0) return;
   if (dataDir) {

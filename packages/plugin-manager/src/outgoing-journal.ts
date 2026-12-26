@@ -26,6 +26,9 @@ const OWNER_STALE_MS = 5_000;
 export interface OutgoingEntry {
   client_id: string;
   text: string;
+  conversation_id?: string;
+  executor_id?: string;
+  schedule_ref?: string;
 }
 
 export function rememberOutgoing(
@@ -36,13 +39,17 @@ export function rememberOutgoing(
   const items = entries.flatMap((item) => {
     const clientId = item.client_id.trim();
     const text = item.text.trim();
-    return clientId && text ? [{ client_id: clientId, text }] : [];
+    return clientId && text ? [{ client_id: clientId, text,
+      conversation_id: item.conversation_id,
+      executor_id: item.executor_id,
+      schedule_ref: item.schedule_ref,
+    }] : [];
   });
   if (items.length === 0) return;
   withOutgoingLock(dataDir, () => {
     const fd = openSync(join(dataDir, FILE_NAME), "a");
     try {
-      for (const item of items) writeSync(fd, `${JSON.stringify({ client_id: item.client_id, text: item.text })}\n`);
+      for (const item of items) writeSync(fd, `${JSON.stringify(item)}\n`);
       fsyncSync(fd);
     } finally {
       closeSync(fd);

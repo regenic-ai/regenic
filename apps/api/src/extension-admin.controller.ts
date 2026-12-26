@@ -96,7 +96,14 @@ function outgoingEntries(body: unknown): OutgoingEntry[] | null {
     const text = (item as { text?: unknown }).text;
     if (typeof clientId !== "string" || typeof text !== "string") return null;
     if (clientId.length > 200 || text.length > 100_000) return null;
-    entries.push({ client_id: clientId, text });
+    const entry: OutgoingEntry = { client_id: clientId, text };
+    for (const key of ["conversation_id", "executor_id", "schedule_ref"] as const) {
+      const value = (item as Record<string, unknown>)[key];
+      if (value === undefined) continue;
+      if (typeof value !== "string" || value.length > 1024) return null;
+      entry[key] = value;
+    }
+    entries.push(entry);
   }
   return entries;
 }
