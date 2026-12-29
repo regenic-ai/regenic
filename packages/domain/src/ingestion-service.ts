@@ -713,14 +713,26 @@ export class IngestionService {
         return this.replayedInspected(record, current, overlayCurrent, identity);
       }
       if (record.operation === "revise") {
-        return { kind: "revise", identity, record: merged, canonical, current };
+        return {
+          kind: "revise",
+          identity,
+          record: { ...merged, occurred_at: current.occurred_at },
+          canonical,
+          current,
+        };
       }
       if (
         current.operation !== "tombstone" ||
         current.parent_event_id !== undefined
       ) {
         if (incomingImprovesAttachments(existing, incoming)) {
-          return { kind: "revise", identity, record: merged, canonical, current };
+          return {
+            kind: "revise",
+            identity,
+            record: { ...merged, occurred_at: current.occurred_at },
+            canonical,
+            current,
+          };
         }
         if (existing.unresolvedCount > 0 || incoming.unresolvedCount > 0) {
           return this.replayedInspected(record, current, overlayCurrent, identity);
@@ -733,6 +745,7 @@ export class IngestionService {
               ...merged,
               operation: "revise",
               revision_id: merged.revision_id ?? "surface-correction",
+              occurred_at: current.occurred_at,
             },
             canonical,
             current,

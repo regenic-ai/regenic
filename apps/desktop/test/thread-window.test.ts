@@ -294,6 +294,7 @@ describe("thread window", () => {
         id: "a-revise",
         operation: "revise" as const,
         content_hash: "hash-a-revise",
+        occurred_at: "2026-08-24T00:00:00.000Z",
         ingested_at: "2026-08-24T00:00:00.000Z",
       },
       attachments: [
@@ -309,6 +310,7 @@ describe("thread window", () => {
       collapsed.map((entry) => entry.event.id),
       ["a-revise"],
     );
+    assert.equal(collapsed[0]?.event.occurred_at, placeholder.event.occurred_at);
   });
 
   it("merges a delta by replacing matching ids and appending the rest", () => {

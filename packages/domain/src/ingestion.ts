@@ -738,6 +738,7 @@ export interface InboxQuery extends EventListQuery {
   siblings?: boolean;
   /**
    * Thread reads normally keep the current revision of each source id.
+   * A revision keeps the occurrence time of the row it replaces.
    * Activity and thread-status history is included only when this is set,
    * so a later reader can still see a step that was revised in place.
    */

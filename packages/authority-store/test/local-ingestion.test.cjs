@@ -1328,6 +1328,43 @@ describe("local ingestion persistence", () => {
     authorityStore.close();
   });
 
+  it("keeps a revised thread row at the first occurrence time", async () => {
+    const root = await createRoot();
+    const { authorityStore, service } = await createHarness(root);
+    const step = (text, delivery, occurredAt) => ({
+      schema_version: INGEST_SCHEMA_VERSION,
+      connector_id: "cursor-agent",
+      org_id: "local-owner",
+      delivery_id: delivery,
+      received_at: occurredAt,
+      records: [{
+        operation: delivery === "step-1" ? "create" : "revise",
+        ...(delivery === "step-1" ? {} : { revision_id: delivery }),
+        source: "cursor",
+        external_id: "agent-a:tool.0",
+        occurred_at: occurredAt,
+        actor: { id: "assistant" },
+        scope: { id: "agent-a" },
+        type: "activity",
+        content: [{ role: "body", media_type: "text/plain", text }],
+      }],
+    });
+    await service.ingest(step("toolCall", "step-1", "2026-08-22T10:45:00.000Z"));
+    await service.ingest(step("ask_user", "step-2", "2026-08-24T01:05:00.000Z"));
+    const stored = await authorityStore.findBySourceIdentity({
+      org_id: "local-owner",
+      source: "cursor",
+      external_id: "agent-a:tool.0",
+    });
+    const current = await authorityStore.listInbox("local-owner", {
+      siblings: true,
+      thread_ids: [stored.thread_id],
+    });
+    assert.equal(current.length, 1);
+    assert.equal(current[0].event.occurred_at, "2026-08-22T10:45:00.000Z");
+    authorityStore.close();
+  });
+
   it("allows only one concurrent revision to advance the source head", async () => {
     const root = await createRoot();
     const firstHarness = await createHarness(root);

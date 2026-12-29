@@ -13,6 +13,8 @@ import {
   CONTENT_PARTS_MEDIA_TYPE,
   conversationId,
   inboxDigest,
+  agentPromptTitle,
+  isAgentProtocolUserText,
   isExecutorSysoutBody,
   headsByThread,
   isLocalOutboundId,
@@ -2448,8 +2450,12 @@ function firstUserLabelsFrom(
   const best = new Map<string, { text: string; at: string; id: string }>();
   for (const row of resolved) {
     const surface = messageSurfaceOf(row.item.event, row.body);
-    const text = listFaceText(row.body.body_text);
-    if (surface.kind !== "user" || !text) {
+    const raw = row.body.body_text;
+    if (surface.kind !== "user" || isAgentProtocolUserText(raw)) {
+      continue;
+    }
+    const text = agentPromptTitle(raw) ?? listFaceText(raw);
+    if (!text) {
       continue;
     }
     const current = best.get(row.threadId);
@@ -2510,13 +2516,16 @@ async function firstUserTextIn(
     if (surface.kind !== "user") {
       continue;
     }
+    const raw = body.body_text ?? "";
+    if (isAgentProtocolUserText(raw)) {
+      continue;
+    }
     users += 1;
     if (users > PROMPT_USER_SCAN_LIMIT) {
       break;
     }
-    const raw = body.body_text ?? "";
     const hide = isExecutorSysoutBody(raw);
-    const text = listFaceText(raw);
+    const text = agentPromptTitle(raw) ?? listFaceText(raw);
     if (text || hide) {
       return { text, hide };
     }

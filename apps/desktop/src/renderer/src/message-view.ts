@@ -1,4 +1,12 @@
 import { t } from "../../shared/i18n.ts";
+import {
+  agentPromptTitle,
+  agentUserFaceText,
+  firstAgentUserTitle,
+  isAgentProtocolUserText,
+  isAgentTranscript,
+  looksLikeAgentBrief,
+} from "./agent-transcript.ts";
 import { plainMessageText } from "./copy-message.ts";
 import type { InboxAttachment, InboxViewItem, MessageDirection, MessageKind } from "./types";
 import type { InboxThread } from "./inbox";
@@ -552,8 +560,15 @@ export function threadTitle(thread: InboxThread): string {
     );
   }
   if (thread.list_title === "prompt") {
+    const extracted = firstAgentUserTitle(thread);
+    const labeled = thread.conversation_label?.replace(/\s+/g, " ").trim();
+    const labeledTitle =
+      labeled && !looksLikeAgentBrief(labeled)
+        ? agentPromptTitle(labeled) || labeled
+        : undefined;
     const prompt =
-      thread.conversation_label?.replace(/\s+/g, " ").trim() ||
+      extracted ||
+      labeledTitle ||
       firstUserLine(thread);
     if (prompt) {
       return prompt;
@@ -632,7 +647,10 @@ export function listPreview(thread: InboxThread, title: string): string | null {
   if (!latest) {
     return null;
   }
-  const line = firstLine(plainMessageText(latest.body_text ?? ""), 88);
+  const face = isAgentTranscript(thread)
+    ? agentUserFaceText(latest.body_text) ?? latest.body_text
+    : latest.body_text;
+  const line = firstLine(plainMessageText(face ?? ""), 88);
   if (!line) {
     return null;
   }
@@ -656,14 +674,21 @@ function sameListLine(title: string, line: string): boolean {
 }
 
 function firstUserLine(thread: InboxThread): string {
-  const user = thread.messages.find((item) => messageRole(item) === "user");
-  return firstLine(user?.body_text, 120);
+  const user = thread.messages.find(
+    (item) =>
+      messageRole(item) === "user" && !isAgentProtocolUserText(item.body_text),
+  );
+  return firstLine(agentPromptTitle(user?.body_text) || user?.body_text, 120);
 }
 
 function lastVisibleMessage(thread: InboxThread): InboxViewItem | undefined {
   for (let index = thread.messages.length - 1; index >= 0; index -= 1) {
     const item = thread.messages[index];
-    if (item.activity !== "working" && item.record_class !== "activity") {
+    if (
+      item.activity !== "working" &&
+      item.record_class !== "activity" &&
+      !(item.kind === "user" && isAgentProtocolUserText(item.body_text))
+    ) {
       return item;
     }
   }
