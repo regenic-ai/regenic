@@ -1,6 +1,6 @@
 .run-card {
   --run-fill: var(--elevated);
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   max-width: 52em;
   padding: 12px 16px;
   border-radius: var(--radius-card);
@@ -18,7 +18,7 @@
 }
 
 .run-card.is-compact {
-  padding: 8px 14px;
+  padding: 8px 16px;
   gap: 4px;
 }
 
@@ -42,7 +42,7 @@
 .run-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   color: var(--text);
   font-weight: 600;
 }
@@ -107,7 +107,7 @@
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--muted);
   cursor: pointer;
@@ -126,14 +126,14 @@
 .run-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   max-width: 52em;
   min-height: 34px;
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--elevated);
   color: inherit;
   font: inherit;
@@ -206,8 +206,8 @@
 
 .run-bar-stale {
   flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 999px;
+  padding: 1px 8px;
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--orange) 10%, transparent);
   color: var(--orange);
   font-weight: 500;
@@ -323,13 +323,13 @@
 
 .run-progress {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .run-progress .run-reads {
   margin: 0;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
   background: var(--wash-6);
 }
 
@@ -357,7 +357,7 @@
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   padding-top: 8px;
   border-top: 1px solid var(--line);
@@ -408,10 +408,10 @@
 .run-stale {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   justify-self: start;
-  padding: 3px 8px;
-  border-radius: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--orange) 10%, transparent);
   color: var(--orange);
   font-size: 12px;
@@ -429,10 +429,10 @@
 .run-process-body {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 6px 14px;
+  gap: 8px 12px;
   margin: 8px 0 0;
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
   background: var(--wash-6);
   font-size: 12px;
   line-height: 1.5;
@@ -488,8 +488,8 @@
 }
 
 .run-badge {
-  padding: 0 6px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--orange) 12%, transparent);
   color: var(--orange);
   font-size: 11px;
@@ -503,7 +503,7 @@
 }
 
 .run-earlier-list {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   padding: 0;
   list-style: none;
   display: grid;
@@ -516,8 +516,8 @@
   align-items: center;
   gap: 2px 12px;
   width: 100%;
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 8px 8px;
+  border-radius: var(--radius-md);
   color: inherit;
   font: inherit;
   font-size: 12px;
@@ -570,7 +570,7 @@
 }
 
 .run-earlier .run-card {
-  margin: 4px 0 6px;
+  margin: 4px 0 8px;
   box-shadow: none;
   background: var(--wash-6);
   --run-fill: transparent;
@@ -580,7 +580,7 @@
 .run-history {
   display: grid;
   gap: 8px;
-  margin: 24px 36px 0;
+  margin: 24px 32px 0;
 }
 
 .run-history-head {
@@ -612,7 +612,7 @@
 
 .run-history-box {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 
@@ -758,7 +758,7 @@
 
 @media (max-width: 720px) {
   .run-history {
-    margin: 20px 20px 0;
+    margin: 24px 24px 0;
   }
 
   .run-history-row {
@@ -799,7 +799,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 18px 20px 10px;
+  padding: 16px 24px 8px;
 }
 
 .run-panel-head h2 {
@@ -817,7 +817,7 @@
 .run-panel-body {
   flex: 1;
   overflow: auto;
-  padding: 0 20px 16px;
+  padding: 0 24px 16px;
 }
 
 .run-panel-body .run-card {
@@ -837,7 +837,7 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding: 12px 20px 18px;
+  padding: 12px 24px 16px;
   border-top: 1px solid var(--line);
 }
 
@@ -860,7 +860,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  margin: 4px 0 0 36px;
+  margin: 4px 0 0 32px;
   color: var(--muted);
   font-size: 12px;
   line-height: 16px;
@@ -881,7 +881,7 @@
 .ask-rail-state {
   display: inline-flex;
   align-items: center;
-  margin-left: 6px;
+  margin-left: 8px;
   vertical-align: middle;
 }
 

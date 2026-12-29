@@ -11,7 +11,7 @@
 }
 
 .tray-brand {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
 }
 
 .tray-brand .brand-lockup {
@@ -26,7 +26,7 @@
 }
 
 .tray-list {
-  padding-top: 6px;
+  padding-top: 8px;
 }
 
 .item.is-hidden {
@@ -49,7 +49,7 @@
 .ghost {
   height: var(--control-h);
   padding: 0 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   font-weight: 500;
   white-space: nowrap;
 }

@@ -191,7 +191,7 @@ describe("plugin main flows", () => {
           origin: `http://127.0.0.1:${port}`,
           key: null,
         }, [{ client_id: "c2", text: "没有钥匙" }]),
-        /没有可以保存消息的应用目录/,
+        /无法保存消息：没有可用的应用目录/,
       );
     } finally {
       await new Promise<void>((resolve, reject) =>

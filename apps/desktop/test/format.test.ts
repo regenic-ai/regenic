@@ -262,7 +262,7 @@ describe("engine chip and pull copy", () => {
     });
     assert.equal(threadSyncLabel("feishu:oc_1", status), "Sync paused · retrying");
     assert.equal(threadSyncTone("feishu:oc_1", status), "error");
-    assert.equal(pullStatusLabel(status), "Connection dropped · retrying");
+    assert.equal(pullStatusLabel(status), "Connection lost · retrying");
   });
 });
 
@@ -281,7 +281,7 @@ describe("sync coverage copy", () => {
     };
     assert.equal(
       syncProgressSummary(sync),
-      "120+ found · 94 loading older messages · 26 current",
+      "120+ found · 94 loading older messages · 26 up to date",
     );
     assert.equal(syncProgressTone(sync), "warn");
     assert.equal(syncWorkSettled(sync), false);
@@ -289,7 +289,7 @@ describe("sync coverage copy", () => {
     try {
       assert.equal(
         syncProgressSummary(sync),
-        "已发现 120+ · 正在补旧消息 94 · 已跟上 26",
+        "已发现 120+ 个 · 94 个正在加载更早的消息 · 26 个已是最新",
       );
     } finally {
       setActiveLocale("en");
@@ -313,15 +313,15 @@ describe("sync coverage copy", () => {
     assert.equal(syncProgressTone({ ...sync, media_pending: 3 }), "warn");
     assert.equal(
       syncProgressSummary({ ...sync, media_pending: 3 }),
-      "889 found · 0 loading older messages · 889 current",
+      "889 found · 0 loading older messages · 889 up to date",
     );
     assert.equal(
       syncProgressSummary(sync),
-      "Up to date with all 889 found so far",
+      "All 889 found so far are up to date",
     );
     setActiveLocale("zh");
     try {
-      assert.equal(syncProgressSummary(sync), "目前发现的 889 个都已跟上");
+      assert.equal(syncProgressSummary(sync), "已发现的 889 个均已是最新");
     } finally {
       setActiveLocale("en");
     }
@@ -341,7 +341,7 @@ describe("sync coverage copy", () => {
     };
     assert.equal(
       syncProgressSummary(sync),
-      "12 found · 4 loading older messages · 8 current",
+      "12 found · 4 loading older messages · 8 up to date",
     );
     assert.equal(syncProgressTone(sync), "warn");
     const settled = {
@@ -351,7 +351,7 @@ describe("sync coverage copy", () => {
       bootstrap_pending: 0,
       steady: 12,
     };
-    assert.equal(syncProgressSummary(settled), "Up to date with all 12 found so far");
+    assert.equal(syncProgressSummary(settled), "All 12 found so far are up to date");
     assert.equal(syncProgressTone(settled), "ok");
     assert.equal(
       syncProgressSummary({ ...settled, catalog_complete: true }),
@@ -359,10 +359,10 @@ describe("sync coverage copy", () => {
     );
     setActiveLocale("zh");
     try {
-      assert.equal(syncProgressSummary(settled), "目前发现的 12 个都已跟上");
+      assert.equal(syncProgressSummary(settled), "已发现的 12 个均已是最新");
       assert.equal(
         syncProgressSummary({ ...settled, catalog_complete: true }),
-        "12 个已跟上",
+        "12 个已是最新",
       );
     } finally {
       setActiveLocale("en");
@@ -428,7 +428,7 @@ describe("connector action errors", () => {
     try {
       assert.equal(
         connectorActionError(new KernelRequestError("ignored", "conversation_required")),
-        "至少选一个会话，或改为同步全部。",
+        "请至少选择一个会话，或改为同步全部会话。",
       );
       assert.equal(
         connectorActionError(new KernelRequestError("ignored", "channel_required")),
@@ -438,7 +438,7 @@ describe("connector action errors", () => {
         networkWatchHint(
           "Local network looks blocked. Check the VPN or firewall, then retry.",
         ),
-        "本机网络看起来被拦住了。检查 VPN 或防火墙后再试。",
+        "本机网络可能被阻止。请检查 VPN 或防火墙，然后重试。",
       );
       assert.equal(
         connectorActionError(
@@ -481,7 +481,7 @@ describe("connector attempt summaries", () => {
     assert.match(attemptSummary(attempt, "webhook"), /^3 updates received · /);
 
     setActiveLocale("zh");
-    assert.match(attemptSummary(attempt, "webhook"), /^已接收更新 · 3 条 · /);
+    assert.match(attemptSummary(attempt, "webhook"), /^已收到 3 条更新 · /);
     setActiveLocale("en");
   });
 
@@ -504,7 +504,7 @@ describe("connector attempt summaries", () => {
         started_at: "2026-09-02T12:00:00.000Z",
         error_code: "blob_reservation_conflict",
       }),
-      /^正在补旧消息 · /,
+      /^正在加载更早的消息 · /,
     );
     setActiveLocale("en");
   });
@@ -518,7 +518,7 @@ describe("connector attempt summaries", () => {
         started_at: "2026-09-02T12:00:00.000Z",
         error_code: "deadline_exceeded",
       }),
-      /^Connection dropped · retrying · /,
+      /^Connection lost · retrying · /,
     );
     setActiveLocale("zh");
     assert.match(
@@ -528,7 +528,7 @@ describe("connector attempt summaries", () => {
         started_at: "2026-09-02T12:00:00.000Z",
         error_code: "lease_unavailable",
       }),
-      /^连接中断，正在重试 · /,
+      /^连接中断 · 正在重试 · /,
     );
     setActiveLocale("en");
   });

@@ -32,11 +32,11 @@ describe("aggregate answer progress copy", () => {
 
     assert.equal(
       translate("en", copy.key, copy.vars),
-      "Mapping · 1 / 3 batches complete · 2 active (max 3) · 0 pending · processed 37 / 150 authorized messages.",
+      "Reading messages · 1 / 3 batches done · 2 running (max 3) · 0 waiting · 37 / 150 messages read.",
     );
     assert.equal(
       translate("zh", copy.key, copy.vars),
-      "正在映射 · 已完成 1 / 3 批 · 2 批活动中（最多 3 批）· 0 批待处理 · 已处理 37 / 150 条授权消息。",
+      "正在阅读消息 · 已完成 1 / 3 批 · 2 批进行中（最多 3 批）· 0 批等待中 · 已读 37 / 150 条消息。",
     );
   });
 
@@ -57,8 +57,8 @@ describe("aggregate answer progress copy", () => {
     assert.match(translate("en", retry.key, retry.vars), /attempt 2 \/ 2/);
     assert.match(translate("zh", retry.key, retry.vars), /第 2 \/ 2 次/);
     assert.equal(reducing.key, "search.answer.progress.reducing");
-    assert.match(translate("en", reducing.key, reducing.vars), /^Reducing/);
-    assert.match(translate("zh", reducing.key, reducing.vars), /^正在归并/);
+    assert.match(translate("en", reducing.key, reducing.vars), /^Combining results/);
+    assert.match(translate("zh", reducing.key, reducing.vars), /^正在汇总结果/);
   });
 
   it("announces planning before mapping in both locales", () => {
@@ -80,7 +80,7 @@ describe("aggregate answer progress copy", () => {
 
     const warning = searchAnswerConflictCopy(progress({ conflict_count: 2 }));
     assert.ok(warning);
-    assert.match(translate("en", warning.key, warning.vars), /Warning: 2/);
-    assert.match(translate("zh", warning.key, warning.vars), /警告：结果已排除 2/);
+    assert.match(translate("en", warning.key, warning.vars), /^2 conflicting facts/);
+    assert.match(translate("zh", warning.key, warning.vars), /已排除 2 条相互冲突的事实/);
   });
 });

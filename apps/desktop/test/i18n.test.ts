@@ -28,7 +28,7 @@ describe("desktop locale", () => {
     assert.equal(messageKeyInError(wrapped), "semantic.installFirst");
     assert.equal(messageKeyInError("semantic.installFirst"), "semantic.installFirst");
     assert.equal(messageKeyInError("kernel refused the connection"), undefined);
-    assert.equal(translate("zh", "settings.semanticNeedsInstall"), "已切换到本机。语义模型下载安装后，语义检索才会可用。");
+    assert.equal(translate("zh", "settings.semanticNeedsInstall"), "已切换到本机。下载并安装语义模型后即可使用语义搜索。");
   });
 
   it("keeps language-option copy on the selected catalog", () => {
@@ -48,21 +48,21 @@ describe("desktop locale", () => {
     assert.equal(translate("zh", "nav.engine"), "连接应用");
     assert.equal(translate("en", "recipes.goEngine"), "Add an Agent in Apps");
     assert.equal(translate("zh", "recipes.startersTitle"), "从模板开始");
-    assert.equal(translate("en", "recipes.scopeTasksConfirm"), "This watches every task across all apps. Continue?");
+    assert.equal(translate("en", "recipes.scopeTasksConfirm"), "This covers tasks from all apps. Continue?");
     assert.equal(translate("zh", "recipes.scopeSource"), "一个应用");
     assert.equal(translate("zh", "recipes.source"), "应用");
     assert.equal(translate("zh", "recipes.openLastRun"), "打开上次运行");
-    assert.equal(translate("en", "recipes.previewTitle"), "Would cover now");
-    assert.equal(translate("zh", "recipes.previewMany", { count: 3 }), "工作台里约有 3 条会命中。");
+    assert.equal(translate("en", "recipes.previewTitle"), "Matches now");
+    assert.equal(translate("zh", "recipes.previewMany", { count: 3 }), "工作台中约有 3 个会话符合。");
     assert.equal(translate("zh", "recipes.params"), "调用参数");
     assert.equal(translate("en", "recipes.prompt"), "Prompt");
-    assert.equal(translate("zh", "recipes.includeContextCheck"), "带上上下文");
+    assert.equal(translate("zh", "recipes.includeContextCheck"), "包含会话上下文");
     assert.equal(translate("en", "recipes.includeContextCheck"), "Include conversation context");
     assert.equal(translate("zh", "recipes.unattendedCheck"), "无人值守完成");
     assert.equal(translate("en", "recipes.unattendedCheck"), "Finish unattended");
-    assert.equal(translate("zh", "recipes.maxConcurrent"), "同时处理");
+    assert.equal(translate("zh", "recipes.maxConcurrent"), "最多同时运行");
     assert.equal(translate("en", "recipes.maxConcurrentUnlimited"), "No limit");
-    assert.equal(translate("zh", "recipes.triggerPull"), "定时查看");
+    assert.equal(translate("zh", "recipes.triggerPull"), "定时运行");
     assert.equal(translate("en", "recipes.triggerPush"), "On a new message");
     assert.equal(translate("en", "recipes.triggerRow"), "Trigger");
     assert.equal(translate("zh", "recipes.result"), "结果");
@@ -80,7 +80,7 @@ describe("desktop locale", () => {
     assert.equal(translate("en", "thread.forward"), "Forward");
     assert.equal(translate("zh", "thread.forwardConversation"), "转发会话");
     assert.equal(translate("en", "thread.contextHistory"), "Saved history");
-    assert.equal(translate("zh", "thread.contextHistory"), "保存的历史");
+    assert.equal(translate("zh", "thread.contextHistory"), "已保存的历史");
     assert.equal(translate("en", "thread.contextHistoryRetry"), "Retry");
     assert.equal(translate("zh", "thread.contextHistoryRetry"), "重试");
     assert.equal(
@@ -100,9 +100,9 @@ describe("desktop locale", () => {
     assert.equal(translate("en", "thread.contextHistoryLoadMore"), "Load older snapshots");
     assert.equal(translate("zh", "thread.contextHistoryLoadMore"), "加载更早的快照");
     assert.equal(translate("en", "thread.startRun"), "Handle now");
-    assert.match(translate("en", "work.hint.running"), /chat reply/);
+    assert.match(translate("en", "work.hint.running"), /doesn’t mean it’s finished/);
     assert.equal(translate("en", "work.hint.running").includes("DSH"), false);
-    assert.equal(translate("zh", "recipes.nextRunDue"), "已到点，即将处理");
+    assert.equal(translate("zh", "recipes.nextRunDue"), "即将运行");
     assert.equal(translate("en", "recipes.paused"), "Paused");
     assert.equal(translate("en", "preview.image"), "Image preview");
     assert.equal(translate("zh", "preview.close"), "关闭预览");
@@ -110,10 +110,10 @@ describe("desktop locale", () => {
     assert.equal(translate("en", "tray.workCount", { count: 3 }), "3 open");
     assert.equal(translate("zh", "tray.workCount", { count: 3 }), "3 条进行中");
     assert.equal(translate("zh", "inbox.shown"), "显示");
-    assert.equal(translate("zh", "inbox.hidden"), "不显示");
+    assert.equal(translate("zh", "inbox.hidden"), "已隐藏");
     assert.equal(translate("en", "inbox.shown"), "Showing");
     assert.equal(translate("en", "inbox.filtered", { count: 2 }), "2 filters on");
-    assert.equal(translate("zh", "inbox.filtered", { count: 4 }), "已筛选 4 项");
+    assert.equal(translate("zh", "inbox.filtered", { count: 4 }), "已启用 4 个筛选条件");
     assert.equal(translate("en", "inbox.loadingList"), "Loading conversations…");
     assert.equal(translate("zh", "inbox.loadingList"), "正在加载会话…");
     assert.equal(translate("en", "inbox.searchPlaceholder"), "Search conversations");
@@ -127,12 +127,12 @@ describe("desktop locale", () => {
     assert.match(translate("zh", "settings.dataDirLead"), /Regenic 文件夹/);
     assert.equal(
       translate("zh", "settings.dataDirNested", { path: "/data/projects/Regenic" }),
-      "会在所选位置下使用 /data/projects/Regenic。",
+      "会在所选文件夹中使用 /data/projects/Regenic。",
     );
     assert.equal(translate("zh", "settings.dataDirAdopt"), "使用已有数据");
     assert.equal(
       translate("zh", "settings.dataDirReasonHeld"),
-      "已有本机内核占用这份数据库。请先退出那个内核，再改目录。",
+      "另一个本机服务正在使用此数据库。请先退出它，再更改数据目录。",
     );
     assert.match(
       translate("zh", "settings.dataDirCheckout", {
@@ -143,24 +143,24 @@ describe("desktop locale", () => {
     );
     assert.equal(
       translate("zh", "settings.dataDirReasonNotStore"),
-      "这个文件夹里的 regenic.db 不是 SQLite 数据库",
+      "此文件夹中的 regenic.db 不是 SQLite 数据库",
     );
-    assert.match(translate("zh", "settings.dataDirSplit"), /不在同一个目录/);
-    assert.match(translate("zh", "settings.dataDirMigrateLead", { path: "/data" }), /腾空间/);
+    assert.match(translate("zh", "settings.dataDirSplit"), /指向不同的文件夹/);
+    assert.match(translate("zh", "settings.dataDirMigrateLead", { path: "/data" }), /释放空间/);
     assert.equal(translate("en", "settings.dataDirReclaimKeep"), "Keep the copy");
     assert.equal(
       translate("zh", "settings.dataDirReclaimRemove", { size: "4.2 GB" }),
-      "腾出 4.2 GB",
+      "释放 4.2 GB",
     );
     assert.match(
       translate("zh", "settings.dataDirFollowed", {
         path: "/data/new",
         from: "/home/ada/.regenic",
       }),
-      /还留着/,
+      /仍保留/,
     );
     assert.equal(translate("zh", "connector.import"), "导入文件");
-    assert.equal(translate("zh", "docs.connector"), "说明");
+    assert.equal(translate("zh", "docs.connector"), "文档");
     assert.equal(translate("en", "connector.setup"), "Set up");
     assert.equal(translate("zh", "connector.setupTitle", { title: "飞书" }), "设置 飞书");
     assert.equal(translate("zh", "connector.setupSteps"), "准备步骤");
@@ -175,9 +175,9 @@ describe("desktop locale", () => {
       }),
       "已导入 2/3 个文件 · 新增 5 · 重复 2 · 无效 0 行",
     );
-    assert.match(translate("zh", "chrome.sendTimedOut"), /还在发这条/);
+    assert.match(translate("zh", "chrome.sendTimedOut"), /仍在发送这条/);
     assert.match(translate("en", "chrome.sendTimedOut"), /still sending/);
-    assert.equal(translate("zh", "error.connector.feishuConversation"), "至少选一个会话，或改为同步全部。");
+    assert.equal(translate("zh", "error.connector.feishuConversation"), "请至少选择一个会话，或改为同步全部会话。");
     assert.equal(translate("zh", "connector.noOptions"), "还没有可选项");
     assert.equal(translate("zh", "connector.loadingOptions"), "正在加载会话…");
   });
@@ -201,11 +201,11 @@ describe("desktop locale", () => {
     assert.equal(bootLocale(undefined, ["ja-JP", "zh-Hant", "en-US"]), "zh");
     assert.equal(
       translate("en", "settings.languageLead"),
-      "Applies immediately across the app. A new install uses your system language, or English when that language has no translation.",
+      "Applies immediately. New installs use your system language, or English if it isn’t translated.",
     );
     assert.equal(
       translate("zh", "settings.languageLead"),
-      "立即应用到整个应用。首次安装使用系统语言；没有对应翻译时使用英文。",
+      "立即生效。首次安装时使用系统语言；如无对应翻译则使用英文。",
     );
     assert.equal(translate("en", "settings.languageLead").includes("Default is English"), false);
   });

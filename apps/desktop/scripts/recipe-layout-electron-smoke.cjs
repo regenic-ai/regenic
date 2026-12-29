@@ -144,7 +144,7 @@ async function rendererSmoke() {
     await setFilters("APPROVE", "RELEASE");
     assert.match(await window.webContents.executeJavaScript(
       'document.querySelector(".recipe-preview-body").textContent',
-    ), /No matching chats/, "Exclusion must update the real editor preview");
+    ), /No matching conversations/, "Exclusion must update the real editor preview");
     await setFilters("APPROVE", "DRAFT");
     assert.match(await window.webContents.executeJavaScript(
       'document.querySelector(".recipe-preview-body").textContent',
@@ -218,8 +218,8 @@ async function rendererSmoke() {
       const screenshot = await window.webContents.capturePage();
       writeFileSync(join(process.env.REGENIC_SMOKE_OUTPUT, `${width}x${height}.png`),
         screenshot.toPNG());
-      assert.ok(Math.abs(measurement.gap - 28) <= 1,
-        `Expected 28px gap at ${width}x${height}: ${JSON.stringify(measurement)}`);
+      assert.ok(Math.abs(measurement.gap - 24) <= 1,
+        `Expected 24px gap at ${width}x${height}: ${JSON.stringify(measurement)}`);
       assert.ok(measurement.footerOverflow <= 1,
         `Footer escapes editor at ${width}x${height}`);
       assert.ok(measurement.hintBottom <= measurement.cardBottom,
@@ -313,7 +313,7 @@ async function rendererSmoke() {
       window.__confirmCalls = 0;
       window.confirm = () => { window.__confirmCalls++; return true; };
       const button = [...document.querySelectorAll(".recipe-form-foot button")]
-        .find(item => item.textContent.trim() === "Try once");
+        .find(item => item.textContent.trim() === "Try run");
       if (!button || button.disabled) throw new Error("Missing enabled trial action");
       button.click();
     })()`);
@@ -333,13 +333,13 @@ async function rendererSmoke() {
       const before = await window.webContents.executeJavaScript('window.__tryCalls ?? 0');
       await window.webContents.executeJavaScript(`(() => {
         const button = [...document.querySelectorAll(".recipe-form-foot button")]
-          .find(item => item.textContent.trim() === "Try once");
+          .find(item => item.textContent.trim() === "Try run");
         if (!button || button.disabled) throw new Error("Trial action is disabled");
         button.click();
       })()`);
       for (let attempt = 0; ; attempt++) {
         if (await window.webContents.executeJavaScript(`(window.__tryCalls ?? 0) > ${before} &&
-          ![...document.querySelectorAll(".recipe-form-foot button")].find(item => item.textContent.trim() === "Try once").disabled`)) break;
+          ![...document.querySelectorAll(".recipe-form-foot button")].find(item => item.textContent.trim() === "Try run").disabled`)) break;
         assert.ok(attempt < 50, "Trial request was blocked or failed to settle");
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -357,7 +357,7 @@ async function rendererSmoke() {
         'document.querySelector(".recipe-preview-body").textContent',
       ), /Filter smoke chat/, "Inactive filters must not restrict scope preview");
     };
-    await switchTrigger("Only when I ask");
+    await switchTrigger("Manually");
     await assertInactive();
     await tryOnce();
     assert.equal(await window.webContents.executeJavaScript(
@@ -369,7 +369,7 @@ async function rendererSmoke() {
     ), "", "Switching back must preserve an unfinished added row");
     await addCondition("Body does not contain");
     await setFilters("MISSING", "RELEASE");
-    for (const [kind, label] of [["pull", "On a schedule"], ["manual", "Only when I ask"], ["push", "On a new message"]]) {
+    for (const [kind, label] of [["pull", "On a schedule"], ["manual", "Manually"], ["push", "On a new message"]]) {
       await switchTrigger(label);
       if (kind === "push") {
         assert.deepEqual(await window.webContents.executeJavaScript(`[
@@ -378,7 +378,7 @@ async function rendererSmoke() {
         ]`), ["MISSING", "RELEASE"]);
         assert.match(await window.webContents.executeJavaScript(
           'document.querySelector(".recipe-preview-body").textContent',
-        ), /No matching chats/);
+        ), /No matching conversations/);
       } else {
         await assertInactive();
         if (kind === "pull") {
@@ -429,13 +429,13 @@ async function rendererSmoke() {
           if (footer.bottom > editor.bottom + 1) throw new Error("Footer escapes editor");
           return page.getBoundingClientRect().bottom - Math.max(...[...cards].map(card => card.getBoundingClientRect().bottom));
         })()`);
-        assert.ok(Math.abs(gap - 28) <= 1, `${kind} footer must keep its 28px gap at ${width}x${height}: ${gap}`);
+        assert.ok(Math.abs(gap - 24) <= 1, `${kind} footer must keep its 24px gap at ${width}x${height}: ${gap}`);
         writeFileSync(join(process.env.REGENIC_SMOKE_OUTPUT, `${kind}-${width}x${height}.png`),
           (await window.webContents.capturePage()).toPNG());
       }
     }
     await setFilters("   ", "RELEASE");
-    await switchTrigger("Only when I ask");
+    await switchTrigger("Manually");
     assert.equal(await window.webContents.executeJavaScript(
       'document.querySelector(".recipe-form").checkValidity()',
     ), true, "Inactive whitespace must not create hidden validation");
@@ -444,7 +444,7 @@ async function rendererSmoke() {
       'document.querySelector(\'input[aria-label="Body contains"]\').checkValidity()',
     ), false, "Switching back must restore whitespace validation along with its draft value");
     console.log("Recipe filter trigger switching, trial, preview, save and edit smoke passed");
-    await switchTrigger("Only when I ask");
+    await switchTrigger("Manually");
     const clickText = async (label) => {
       await window.webContents.executeJavaScript(`(() => {
         const button = [...document.querySelectorAll(".recipe-form button")]
@@ -508,7 +508,7 @@ async function rendererSmoke() {
     let delivery = await window.webContents.executeJavaScript('window.__savedRecipe');
     assert.equal(delivery.config.destination.send, true);
     assert.equal(delivery.config.destination.thread, "results:room");
-    await clickText("Try & send back");
+    await clickText("Try and send back");
     assert.equal(await window.webContents.executeJavaScript('window.__lastTry.write_back'), true);
     assert.equal(await window.webContents.executeJavaScript('window.__lastTry.thread_id'), "smoke:room");
     await clickText("Keep here");
@@ -554,7 +554,7 @@ async function rendererSmoke() {
     })()`), false, "Send back always represents selectable intent, even with no candidates");
     assert.equal(await window.webContents.executeJavaScript(`(() => {
       return [...document.querySelectorAll(".recipe-form button")]
-        .find(item => item.textContent.trim() === "Try & send back").disabled;
+        .find(item => item.textContent.trim() === "Try and send back").disabled;
     })()`), true, "Unavailable destinations must block send trials");
     await saveAndReopen();
     delivery = await window.webContents.executeJavaScript('window.__savedRecipe');
@@ -640,7 +640,7 @@ async function rendererSmoke() {
         await setFilters(contains, excludes);
         assert.match(await window.webContents.executeJavaScript(
           'document.querySelector(".recipe-preview-body").textContent',
-        ), /No matching chats/, "Preview must still apply current message conditions");
+        ), /No matching conversations/, "Preview must still apply current message conditions");
         await pickDestination("Original conversation");
         assert.equal(await window.webContents.executeJavaScript(
           'document.querySelector(\'.recipe-form button[type="submit"]\').disabled',
@@ -654,7 +654,7 @@ async function rendererSmoke() {
         assert.equal(saved.config.scope.match.source, scope === "One app" ? "smoke" : undefined);
         assert.equal(await window.webContents.executeJavaScript(`(() => {
           return [...document.querySelectorAll(".recipe-form-foot button")]
-            .find(item => item.textContent.trim() === "Try once").disabled;
+            .find(item => item.textContent.trim() === "Try run").disabled;
         })()`), true, "No current matching message means no trial sample, even though saving is allowed");
       }
       await window.webContents.executeJavaScript(
@@ -744,7 +744,7 @@ async function rendererSmoke() {
     await openChat();
     await waitFor('document.querySelector(\'[role="listbox"]\')?.getAttribute("aria-busy") === "false"', "Reopened discovery must settle");
     await searchChat("unrelated-body-needle");
-    await waitFor('document.querySelector(".menu-select-pop")?.textContent.includes("No matching conversations.")', "No match needs an empty state, not message-body results");
+    await waitFor('document.querySelector(".menu-select-pop")?.textContent.includes("No matching conversations")', "No match needs an empty state, not message-body results");
     assert.deepEqual(await optionLabels(), []);
     await closeChat();
     assert.match(await window.webContents.executeJavaScript(
@@ -790,7 +790,7 @@ async function rendererSmoke() {
     ), false);
     await openChat();
     await waitFor('Boolean(document.querySelector(".menu-select-search"))', "Small or empty lists must remain searchable");
-    await waitFor('document.querySelector(".menu-select-pop")?.textContent.includes("No matching conversations.")', "A truly empty list needs an empty state");
+    await waitFor('document.querySelector(".menu-select-pop")?.textContent.includes("No matching conversations")', "A truly empty list needs an empty state");
     await closeChat();
     console.log("All-conversation title/ID search, pagination, hidden chats, permissions, debounce, retry and cancellation smoke passed");
   } finally {

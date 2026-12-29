@@ -161,7 +161,7 @@ describe("run health", () => {
     assert.equal(health.last_failed_at, "2026-11-20T09:44:41.000Z");
     assert.equal(
       runHealthLine(health, t, "12/9 09:00"),
-      "最近 4 次：1 次等你回复，2 次完成，1 次失败 · 通常 2 分钟左右 · 下次 12/9 09:00",
+      "最近 4 次：1 次等待你回复，2 次完成，1 次失败 · 通常约 2 分钟 · 下次 12/9 09:00",
     );
     assert.equal(runHealthLine(runHealth([]), t, null), "还没有运行");
     setActiveLocale("en");

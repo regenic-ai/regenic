@@ -94,9 +94,19 @@ export function StatusPage({
           <strong>{statusSummary(status, t)}</strong>
           <span className="muted">{t("chrome.kernel", { state: chipLabel(status.chip, t) })}</span>
         </div>
-        <button type="button" className="ghost" disabled={loading} onClick={() => void load()}>
-          {loading ? t("status.refreshing") : t("status.refresh")}
-        </button>
+        <div className="status-summary-actions">
+          <button type="button" className="ghost" disabled={loading} onClick={() => void load()}>
+            {loading ? t("status.refreshing") : t("status.refresh")}
+          </button>
+          {onRestoreAlerts ? (
+            <button type="button" className="ghost" onClick={onRestoreAlerts}>{t("status.restoreAlerts")}</button>
+          ) : null}
+          {status.alerts.length === 0 ? (
+            <button type="button" className="primary" onClick={onOpenConnections}>
+              {t("shell.status.openConnections")}
+            </button>
+          ) : null}
+        </div>
       </section>
 
       {status.errors.length > 0 || status.hints.length > 0 ? (
@@ -109,18 +119,6 @@ export function StatusPage({
           ))}
         </div>
       ) : null}
-
-      <section className="card">
-        <div className="card-head">
-          <h2>{t("status.connections")}</h2>
-          {onRestoreAlerts ? (
-            <button type="button" className="ghost" onClick={onRestoreAlerts}>{t("status.restoreAlerts")}</button>
-          ) : null}
-          <button type="button" className="primary" onClick={onOpenConnections}>
-            {t("shell.status.openConnections")}
-          </button>
-        </div>
-      </section>
 
       {status.alerts.length > 0 ? (
         <section className="card">

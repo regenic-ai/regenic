@@ -443,7 +443,7 @@ async function main() {
     assert.equal(failedGeneration.jobs.failed + failedGeneration.jobs.quarantined, 1);
     await click('nav button[aria-label="Settings"]');
     await waitFor(() => evaluate('Boolean(document.querySelector(".semantic-generation"))'), "generation diagnostics");
-    await waitFor(() => evaluate('document.querySelector(".semantic-generation").textContent.includes("Model revision/descriptor mismatch")'), "localized failure explanation");
+    await waitFor(() => evaluate('document.querySelector(".semantic-generation").textContent.includes("Model version mismatch")'), "localized failure explanation");
     assert.equal(await evaluate('Array.from(document.querySelectorAll(".semantic-settings button")).find(b => b.textContent === "Download and install").disabled'), true);
     broken = false;
     await click(".semantic-generation button");
@@ -462,7 +462,7 @@ async function main() {
     await search();
     await ingest("revise", "Updated RG-SMOKE source.");
     await click(".search-message-main");
-    await waitFor(() => evaluate('document.querySelector("[role=alert]")?.textContent.includes("This result is no longer current")'), "stale source rejection");
+    await waitFor(() => evaluate('document.querySelector("[role=alert]")?.textContent.includes("This result is outdated")'), "stale source rejection");
     await evaluate('window.regenic.setKernelSettings({ mode: "local" })');
     await waitFor(() => evaluate('document.querySelectorAll(".semantic-results > li").length === 0'), "origin reset");
     const executionStates = new Map();
@@ -558,8 +558,8 @@ async function main() {
         status: fixture.target, result: { summary: `${fixture.marker}: execution ${fixture.target}.` },
       });
       const title = fixture.target === "completed"
-        ? "Mark this exact run's result as reviewed"
-        : "Stop automatic retries for this reviewed failure";
+        ? "Mark this run’s result as reviewed"
+        : "Stop automatic retries for this failure";
       const button = `.thread-actions button[title="${title}"]`;
       await waitFor(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(button)}))`),
         `${fixture.marker} result acknowledgment button`);
@@ -633,7 +633,7 @@ async function main() {
         await evaluate(`${row}.click()`);
         await waitFor(() => evaluate(`document.querySelector(".thread-pane")?.textContent.includes(${JSON.stringify(fixture.marker)})`),
           `${fixture.marker} pane after full process crash`);
-        const reviewedActions = `.thread-actions button[title="Mark this exact run's result as reviewed"], .thread-actions button[title="Stop automatic retries for this reviewed failure"]`;
+        const reviewedActions = `.thread-actions button[title="Mark this run’s result as reviewed"], .thread-actions button[title="Stop automatic retries for this failure"]`;
         assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(reviewedActions)}))`), false);
       }
       await checkLifecycleWork(lifecycleWork);
@@ -664,7 +664,7 @@ async function main() {
       executionStates.set(fixture.run.external_run_id, {
         status: "completed", result: { summary: `${fixture.marker}: execution completed.` },
       });
-      const button = `.thread-actions button[title="Mark this exact run's result as reviewed"]`;
+      const button = `.thread-actions button[title="Mark this run’s result as reviewed"]`;
       await waitFor(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(button)}))`),
         `${fixture.marker} result acknowledgment button`);
 
@@ -915,7 +915,7 @@ process.on("SIGTERM",() => server.close(() => process.exit(0)));
     await evaluate(`${findReviewed}.click()`);
     await waitFor(() => evaluate(`document.querySelector(".thread-pane")?.textContent.includes(${JSON.stringify(completed.marker)})`),
       "reviewed conversation pane");
-    const acknowledgeButton = `.thread-actions button[title="Mark this exact run's result as reviewed"]`;
+    const acknowledgeButton = `.thread-actions button[title="Mark this run’s result as reviewed"]`;
     assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(acknowledgeButton)}))`), false);
     assert.equal((await api(`/v1/me/inbox/${completed.event.id}`)).work.acknowledged_run_id, completed.run.id);
     await checkLifecycleWork(lifecycleWork);
@@ -953,7 +953,7 @@ process.on("SIGTERM",() => server.close(() => process.exit(0)));
     await waitFor(() => evaluate(`Boolean(${retryRow})`), "failed result available for explicit retry");
     await evaluate(`${retryRow}.click()`);
     const failureAcknowledgment =
-      `.thread-actions button[title="Stop automatic retries for this reviewed failure"]`;
+      `.thread-actions button[title="Stop automatic retries for this failure"]`;
     await waitFor(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(failureAcknowledgment)}))`),
       "failure acknowledgment action");
     await click(failureAcknowledgment);
@@ -964,7 +964,7 @@ process.on("SIGTERM",() => server.close(() => process.exit(0)));
           .acknowledged_run_id === retryFixture.run.id;
       } finally { authority.close(); }
     }, "failure acknowledgment committed through the renderer before manual retry");
-    const startReviewedFailure = `.thread-actions button[title="Handle this now"]`;
+    const startReviewedFailure = `.thread-actions button[title="Handle this conversation now"]`;
     await waitFor(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(startReviewedFailure)}))
       && !document.querySelector(${JSON.stringify(failureAcknowledgment)})`),
       "explicit retry action after reviewing failure");
@@ -996,7 +996,7 @@ process.on("SIGTERM",() => server.close(() => process.exit(0)));
       status: "completed", result: { summary: "The explicitly retried run completed." },
     });
     const retriedResultAcknowledgment =
-      `.thread-actions button[title="Mark this exact run's result as reviewed"]`;
+      `.thread-actions button[title="Mark this run’s result as reviewed"]`;
     await waitFor(async () => {
       const authority = new SqliteAuthorityStore(database, { readonly: true });
       try {
@@ -1080,7 +1080,7 @@ process.on("SIGTERM",() => server.close(() => process.exit(0)));
       executionStates.set(fixture.run.external_run_id, {
         status: "completed", result: { summary: `${fixture.marker}: ready to send.` },
       });
-      const retryButton = `.thread-actions button[title="Send the result back again"]`;
+      const retryButton = `.thread-actions button[title="Send the result back to the original conversation again"]`;
       const sentButton = `.thread-actions button[title="Confirm it was sent"]`;
       const notSentButton = `.thread-actions button[title="Confirm it was not sent"]`;
       const recoveryButton = resolution === "retry" ? retryButton
