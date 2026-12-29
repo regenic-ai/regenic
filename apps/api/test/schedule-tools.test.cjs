@@ -1,8 +1,10 @@
 const assert = require("node:assert/strict");
+const { createRequire } = require("node:module");
 const { join } = require("node:path");
 const { afterEach, describe, it } = require("node:test");
-const { DatabaseSync } = require("node:sqlite");
 const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+// node:sqlite on a live WAL raises SIGBUS on Node 22. Use the store driver.
+const Database = createRequire(require.resolve("@regenic/authority-store/sqlite"))("better-sqlite3");
 const { FsBlobStore } = require("@regenic/blob-store");
 const { INGEST_SCHEMA_VERSION, IngestionService } = require("@regenic/domain");
 const { PersonalAgentContextAccessService } = require("../dist/personal-agent-context-access.service");
@@ -95,7 +97,7 @@ describe("schedule MCP tools", () => {
 
   it("blocks schedule writes from an unattended manual run", async () => {
     const { origin, token, database } = await startBoundApi();
-    const db = new DatabaseSync(database);
+    const db = new Database(database);
     db.prepare(`UPDATE work_runs SET run_mode = 'unattended' WHERE id = 'run-open'`).run();
     db.close();
     const rejected = await callTool(origin, token, "create_schedule", {
@@ -279,7 +281,7 @@ describe("schedule MCP tools", () => {
       schedule: { frequency: "daily", time: "09:00", timezone: "Asia/Shanghai" },
     });
     assert.equal(similar.status, "needs_confirmation");
-    const db = new DatabaseSync(database);
+    const db = new Database(database);
     const row = db.prepare(
       "SELECT args_json FROM schedule_tool_proposals WHERE proposal_id = ?",
     ).get(similar.proposal_id);
@@ -296,7 +298,7 @@ describe("schedule MCP tools", () => {
     )).text);
     assert.equal(recovered.status, "rejected");
 
-    const storedDb = new DatabaseSync(database);
+    const storedDb = new Database(database);
     const operation = storedDb.prepare(
       "SELECT receipt_json FROM schedule_tool_operations WHERE operation_id = ?",
     ).get(similar.operation_id);
@@ -355,7 +357,7 @@ describe("schedule MCP tools", () => {
       version: stale.version,
     });
     assert.equal(conflict.status, "conflict", JSON.stringify(conflict));
-    const db = new DatabaseSync(database);
+    const db = new Database(database);
     const proposal = db.prepare(
       "SELECT status FROM schedule_tool_proposals WHERE proposal_id = ?",
     ).get(stale.proposal_id);

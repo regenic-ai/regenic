@@ -1,0 +1,96 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-backfill",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "records": [
+      16,
+      64,
+      256
+    ],
+    "records_per_page": 8,
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "records": 16,
+        "records_per_page": 8,
+        "backfill": {
+          "samples": 10,
+          "mean_ms": 8.995,
+          "p50_ms": 7.855,
+          "p95_ms": 13.824,
+          "p99_ms": 13.824,
+          "max_ms": 13.824,
+          "mad_ms": 0.233,
+          "cv": 0.265
+        },
+        "accepted": 16,
+        "pages": 2,
+        "records_per_second": 1778.766,
+        "control_accepted": 0,
+        "control_pages": 0
+      },
+      {
+        "records": 64,
+        "records_per_page": 8,
+        "backfill": {
+          "samples": 10,
+          "mean_ms": 55.225,
+          "p50_ms": 51.634,
+          "p95_ms": 78.689,
+          "p99_ms": 78.689,
+          "max_ms": 78.689,
+          "mad_ms": 8.447,
+          "cv": 0.238
+        },
+        "accepted": 64,
+        "pages": 8,
+        "records_per_second": 1158.895,
+        "control_accepted": 0,
+        "control_pages": 0
+      },
+      {
+        "records": 256,
+        "records_per_page": 8,
+        "backfill": {
+          "samples": 10,
+          "mean_ms": 313.943,
+          "p50_ms": 311.394,
+          "p95_ms": 379.138,
+          "p99_ms": 379.138,
+          "max_ms": 379.138,
+          "mad_ms": 25.678,
+          "cv": 0.151
+        },
+        "accepted": 256,
+        "pages": 32,
+        "records_per_second": 815.435,
+        "control_accepted": 0,
+        "control_pages": 0
+      }
+    ],
+    "backfill_p50_growth": 39.643,
+    "accepted": 256,
+    "pages": 32,
+    "records_per_second": 815.435,
+    "control_accepted": 0,
+    "control_pages": 0
+  },
+  "limitations": [
+    "Ingests unique pages into SqliteAuthorityStore until a record cap.",
+    "Target 0 is the control and must accept nothing.",
+    "Does not run inbox reads, Nest, or a live poller. Inbox contention is bench:api-load."
+  ]
+}

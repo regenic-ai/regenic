@@ -89,13 +89,12 @@ export class SqliteContextVectorIndex {
     if (this.closing) {
       return this.closing;
     }
-    const finish = () => {
-      void this.worker.terminate();
-      if (this.reader) void this.reader.terminate();
+    const finish = async () => {
+      await this.worker.terminate();
+      if (this.reader) await this.reader.terminate();
     };
     if (this.failed) {
-      finish();
-      this.closing = Promise.resolve();
+      this.closing = finish();
       return this.closing;
     }
     this.closing = this.opened.then(() => Promise.all([

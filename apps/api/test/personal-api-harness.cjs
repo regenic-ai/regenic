@@ -529,6 +529,10 @@ async function startPersonalApi(database, blobRoot, extraEnv = {}) {
     REGENIC_PERSONAL_LIVE_KEY: undefined,
     HOME: join(database, ".."),
     USERPROFILE: join(database, ".."),
+    // Isolated CI lanes set a process-wide plugin directory. Each API fixture
+    // still needs its own kernel lock, so pin the directory to this test root
+    // unless the caller overrides it.
+    REGENIC_PLUGIN_DIR: join(database, "..", ".regenic", "plugins"),
     ...extraEnv,
   });
   const app = await createHttpApp({ logger: false });

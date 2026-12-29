@@ -1,0 +1,88 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "recipe-match",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "recipes": [
+      10,
+      100,
+      1000
+    ],
+    "subjects": 64,
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "recipes": 10,
+        "subjects": 64,
+        "match": {
+          "samples": 10,
+          "mean_ms": 0.373,
+          "p50_ms": 0.286,
+          "p95_ms": 1.321,
+          "p99_ms": 1.321,
+          "max_ms": 1.321,
+          "mad_ms": 0.024,
+          "cv": 0.869
+        },
+        "hits": 64,
+        "control_hits": 0,
+        "recipes_scanned_per_second": 1715817.694
+      },
+      {
+        "recipes": 100,
+        "subjects": 64,
+        "match": {
+          "samples": 10,
+          "mean_ms": 0.763,
+          "p50_ms": 0.725,
+          "p95_ms": 0.924,
+          "p99_ms": 0.924,
+          "max_ms": 0.924,
+          "mad_ms": 0.02,
+          "cv": 0.086
+        },
+        "hits": 64,
+        "control_hits": 0,
+        "recipes_scanned_per_second": 8387942.333
+      },
+      {
+        "recipes": 1000,
+        "subjects": 64,
+        "match": {
+          "samples": 10,
+          "mean_ms": 7.137,
+          "p50_ms": 7.137,
+          "p95_ms": 7.205,
+          "p99_ms": 7.205,
+          "max_ms": 7.205,
+          "mad_ms": 0.012,
+          "cv": 0.004
+        },
+        "hits": 64,
+        "control_hits": 0,
+        "recipes_scanned_per_second": 8967353.23
+      }
+    ],
+    "match_p50_growth": 24.955,
+    "recipes_scanned_per_second": 8967353.23,
+    "control_hits": 0
+  },
+  "limitations": [
+    "Measures matchRecipe over in-memory recipes and subjects.",
+    "Does not enqueue work items, start executors, or write back.",
+    "Control recipes target a thread no subject uses.",
+    "recipes_scanned_per_second counts recipe-subject pairs over the mean match time. The lane gates the p50 curve."
+  ]
+}

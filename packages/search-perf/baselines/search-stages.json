@@ -1,0 +1,159 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "search-stages",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759402496
+  },
+  "workload": {
+    "events": [
+      256,
+      1024,
+      4096
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "dimensions": 64,
+    "limit": 10,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "events": 256,
+        "search": {
+          "samples": 10,
+          "mean_ms": 2.735,
+          "p50_ms": 2.755,
+          "p95_ms": 3.576,
+          "p99_ms": 3.576,
+          "max_ms": 3.576,
+          "mad_ms": 0.47,
+          "cv": 0.174
+        },
+        "matched": 10,
+        "control_matched": 0,
+        "stages": [
+          {
+            "id": "lexical",
+            "elapsed_ms": 0.486
+          },
+          {
+            "id": "vector",
+            "elapsed_ms": 1.638
+          },
+          {
+            "id": "rerank",
+            "elapsed_ms": 0.009
+          },
+          {
+            "id": "publish",
+            "elapsed_ms": 0
+          }
+        ],
+        "total_ms": 2.145
+      },
+      {
+        "events": 1024,
+        "search": {
+          "samples": 10,
+          "mean_ms": 2.859,
+          "p50_ms": 2.788,
+          "p95_ms": 3.212,
+          "p99_ms": 3.212,
+          "max_ms": 3.212,
+          "mad_ms": 0.095,
+          "cv": 0.067
+        },
+        "matched": 10,
+        "control_matched": 0,
+        "stages": [
+          {
+            "id": "lexical",
+            "elapsed_ms": 0.721
+          },
+          {
+            "id": "vector",
+            "elapsed_ms": 1.875
+          },
+          {
+            "id": "rerank",
+            "elapsed_ms": 0.01
+          },
+          {
+            "id": "publish",
+            "elapsed_ms": 0
+          }
+        ],
+        "total_ms": 2.618
+      },
+      {
+        "events": 4096,
+        "search": {
+          "samples": 10,
+          "mean_ms": 7.055,
+          "p50_ms": 6.891,
+          "p95_ms": 7.668,
+          "p99_ms": 7.668,
+          "max_ms": 7.668,
+          "mad_ms": 0.163,
+          "cv": 0.044
+        },
+        "matched": 10,
+        "control_matched": 0,
+        "stages": [
+          {
+            "id": "lexical",
+            "elapsed_ms": 2.096
+          },
+          {
+            "id": "vector",
+            "elapsed_ms": 4.725
+          },
+          {
+            "id": "rerank",
+            "elapsed_ms": 0.01
+          },
+          {
+            "id": "publish",
+            "elapsed_ms": 0
+          }
+        ],
+        "total_ms": 6.882
+      }
+    ],
+    "search_p50_growth": 2.501,
+    "matched": 10,
+    "control_matched": 0,
+    "stages": [
+      {
+        "id": "lexical",
+        "elapsed_ms": 2.096
+      },
+      {
+        "id": "vector",
+        "elapsed_ms": 4.725
+      },
+      {
+        "id": "rerank",
+        "elapsed_ms": 0.01
+      },
+      {
+        "id": "publish",
+        "elapsed_ms": 0
+      }
+    ],
+    "total_ms": 6.882
+  },
+  "limitations": [
+    "In-process hybrid lexical + vector + RRF + publish over the search-perf corpus.",
+    "Does not open HTTP, Nest, embeddings, or authorization middleware.",
+    "Empty query is the control and must return no matches.",
+    "Stage elapsed_ms keeps 0.001 ms. Sync latency histograms still bucket on whole milliseconds."
+  ]
+}

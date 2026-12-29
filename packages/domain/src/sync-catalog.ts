@@ -23,39 +23,53 @@ export function emptySyncCatalog(installationId: string): SyncCatalogView {
 export function applySyncCatalogMembers(
   current: SyncCatalogView,
   input: ApplySyncCatalogPageInput,
+  options: {
+    /**
+     * Keep unchanged member objects instead of copying them. Only for a caller
+     * that never edits or hands out the objects in `current`.
+     */
+    reuse?: boolean;
+  } = {},
 ): SyncCatalogView {
-  const starting =
-    input.replaces === true ||
-    (!current.catalog?.cursor && input.complete !== true);
-  const generation = starting
-    ? (current.catalog?.generation ?? 0) + 1
-    : current.catalog?.generation ?? 1;
+  const { starting, generation } = syncCatalogPageGeneration(current.catalog, input);
   const byKey = new Map<string, SyncCatalogMember>();
   for (const member of current.members) {
-    byKey.set(member.stream_key, { ...member });
+    byKey.set(member.stream_key, options.reuse ? member : { ...member });
   }
   for (const incoming of input.members) {
     const streamKey = incoming.stream_key.trim();
     if (!streamKey) {
       continue;
     }
-    const prev = byKey.get(streamKey);
-    byKey.set(streamKey, {
-      installation_id: input.installation_id,
-      stream_key: streamKey,
-      thread_id: incoming.thread_id ?? prev?.thread_id,
-      label: incoming.label ?? prev?.label,
-      kind: incoming.kind ?? prev?.kind,
-      generation,
-      discovered_at: prev?.discovered_at ?? input.now,
-      last_seen_at: input.now,
-    });
+    byKey.set(streamKey, syncCatalogMemberSeen(byKey.get(streamKey), incoming, input, generation));
   }
   let members = [...byKey.values()];
   if (input.complete) {
     members = members.filter((member) => member.generation === generation);
   }
-  const catalog: SyncCatalogSnapshot = {
+  return { members, catalog: syncCatalogSnapshotAfterPage(input, generation) };
+}
+
+/** The census generation one directory page writes into. */
+export function syncCatalogPageGeneration(
+  catalog: SyncCatalogSnapshot | null | undefined,
+  input: Pick<ApplySyncCatalogPageInput, "replaces" | "complete">,
+): { starting: boolean; generation: number } {
+  const starting =
+    input.replaces === true ||
+    (!catalog?.cursor && input.complete !== true);
+  const generation = starting
+    ? (catalog?.generation ?? 0) + 1
+    : catalog?.generation ?? 1;
+  return { starting, generation };
+}
+
+/** The stored snapshot after one directory page. */
+export function syncCatalogSnapshotAfterPage(
+  input: ApplySyncCatalogPageInput,
+  generation: number,
+): SyncCatalogSnapshot {
+  return {
     installation_id: input.installation_id,
     ...(input.complete || !input.next_cursor
       ? {}
@@ -64,7 +78,25 @@ export function applySyncCatalogMembers(
     generation,
     updated_at: input.now,
   };
-  return { members, catalog };
+}
+
+/** One stored member after a directory page lists it again. */
+export function syncCatalogMemberSeen(
+  prev: SyncCatalogMember | undefined,
+  incoming: SyncDirectoryMember,
+  input: Pick<ApplySyncCatalogPageInput, "installation_id" | "now">,
+  generation: number,
+): SyncCatalogMember {
+  return {
+    installation_id: input.installation_id,
+    stream_key: incoming.stream_key.trim(),
+    thread_id: incoming.thread_id ?? prev?.thread_id,
+    label: incoming.label ?? prev?.label,
+    kind: incoming.kind ?? prev?.kind,
+    generation,
+    discovered_at: prev?.discovered_at ?? input.now,
+    last_seen_at: input.now,
+  };
 }
 
 /**

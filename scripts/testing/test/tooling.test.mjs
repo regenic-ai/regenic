@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdirSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { isolatedEnvironment, removeRoot, requireRuntime, temporaryRoot } from "../lib.mjs";
 import { auditSummary } from "../report.mjs";
 import compatibilityEvidence from "../compatibility-evidence.cjs";
@@ -150,6 +150,63 @@ test("audit findings remain visible, while missing/invalid audit evidence fails"
     { status: null, signal: "SIGTERM" }, { status: 2 },
   ]) assert.throws(() => auditSummary(result));
 });
+
+test("frozen source registry keeps an unpinned install on the packed SDK version", (t) => {
+  const root = realpathSync(temporaryRoot("frozen-registry"));
+  t.after(() => removeRoot(root));
+  const source = join(root, "package");
+  const consumer = join(root, "consumer");
+  mkdirSync(source);
+  mkdirSync(consumer);
+  writeFileSync(join(source, "package.json"), JSON.stringify({
+    name: "@regenic/connector-contract", version: "0.3.0", main: "index.cjs",
+  }));
+  writeFileSync(join(source, "index.cjs"), "module.exports = {};");
+  writeFileSync(join(consumer, "package.json"), '{"name":"frozen-consumer","private":true}');
+  const env = isolatedEnvironment(root);
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  const pack = spawnSync(npm, ["pack", "--ignore-scripts", "--json"], { cwd: source, env, encoding: "utf8" });
+  assert.equal(pack.status, 0, pack.stderr);
+  const packed = JSON.parse(pack.stdout)[0];
+  const tarball = join(source, packed.filename);
+  const configPath = join(root, "frozen-registry.json");
+  const readyPath = join(root, "frozen-registry.url");
+  writeFileSync(configPath, JSON.stringify({
+    packages: [{
+      name: "@regenic/connector-contract",
+      version: "0.3.0",
+      manifest: { name: "@regenic/connector-contract", version: "0.3.0", main: "index.cjs" },
+      tarball,
+      filename: packed.filename,
+    }],
+  }));
+  const child = spawn(process.execPath, [
+    resolve("scripts/testing/frozen-registry.mjs"), configPath, readyPath,
+  ], { env, stdio: ["ignore", "ignore", "pipe"] });
+  t.after(() => { if (child.exitCode === null) child.kill("SIGTERM"); });
+  const started = Date.now();
+  while (!readFileSyncSafe(readyPath)) {
+    if (child.exitCode !== null) throw new Error(`frozen registry exited (${child.exitCode})`);
+    if (Date.now() - started > 10_000) throw new Error("frozen registry did not start");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+  const registry = readFileSync(readyPath, "utf8").trim();
+  const install = spawnSync(npm, [
+    "install", "--ignore-scripts", "--no-audit", "--no-fund",
+    "--registry", registry, "@regenic/connector-contract@^0.3.0",
+  ], { cwd: consumer, env, encoding: "utf8" });
+  assert.equal(install.status, 0, install.stderr);
+  const installed = JSON.parse(readFileSync(join(consumer, "node_modules/@regenic/connector-contract/package.json"), "utf8"));
+  assert.equal(installed.version, "0.3.0");
+});
+
+function readFileSyncSafe(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+}
 
 test("candidate package identity rejects a registry package with the same version", () => {
   const candidate = {

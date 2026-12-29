@@ -1,0 +1,116 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-sqlite-ingest",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "records": [
+      16,
+      64,
+      256
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "records": 16,
+        "ingest": {
+          "samples": 10,
+          "mean_ms": 6.935,
+          "p50_ms": 6.378,
+          "p95_ms": 11.6,
+          "p99_ms": 11.6,
+          "max_ms": 11.6,
+          "mad_ms": 0.313,
+          "cv": 0.23
+        },
+        "accepted": 16,
+        "duplicates": 0,
+        "replay_duplicates": 16,
+        "replay_accepted": 0,
+        "replay_shortfall": 0,
+        "invalid": 0,
+        "records_per_second": 2307.138,
+        "wal_bytes": 4000552,
+        "rss_bytes": 113324032,
+        "heap_bytes": 18786880,
+        "database_transaction_ms": 7
+      },
+      {
+        "records": 64,
+        "ingest": {
+          "samples": 10,
+          "mean_ms": 35.97,
+          "p50_ms": 29.878,
+          "p95_ms": 73.797,
+          "p99_ms": 73.797,
+          "max_ms": 73.797,
+          "mad_ms": 2.928,
+          "cv": 0.423
+        },
+        "accepted": 64,
+        "duplicates": 0,
+        "replay_duplicates": 64,
+        "replay_accepted": 0,
+        "replay_shortfall": 0,
+        "invalid": 0,
+        "records_per_second": 1779.26,
+        "wal_bytes": 5215952,
+        "rss_bytes": 173932544,
+        "heap_bytes": 32061520,
+        "database_transaction_ms": 74
+      },
+      {
+        "records": 256,
+        "ingest": {
+          "samples": 10,
+          "mean_ms": 190.106,
+          "p50_ms": 182.677,
+          "p95_ms": 237.581,
+          "p99_ms": 237.581,
+          "max_ms": 237.581,
+          "mad_ms": 41.527,
+          "cv": 0.209
+        },
+        "accepted": 256,
+        "duplicates": 0,
+        "replay_duplicates": 256,
+        "replay_accepted": 0,
+        "replay_shortfall": 0,
+        "invalid": 0,
+        "records_per_second": 1346.617,
+        "wal_bytes": 6933992,
+        "rss_bytes": 308801536,
+        "heap_bytes": 39495304,
+        "database_transaction_ms": 232
+      }
+    ],
+    "ingest_p50_growth": 28.642,
+    "accepted": 256,
+    "replay_duplicates": 256,
+    "replay_accepted": 0,
+    "replay_shortfall": 0,
+    "invalid": 0,
+    "wal_bytes": 6933992,
+    "rss_bytes": 308801536,
+    "heap_bytes": 39495304,
+    "database_transaction_ms": 232
+  },
+  "limitations": [
+    "Measures IngestionService.ingest into SqliteAuthorityStore and FsBlobStore.",
+    "Does not run the API, a freshness SLO, or a subprocess connector.",
+    "Each sample uses a unique stream so the path is create, not replay.",
+    "Replaying the last batch must duplicate every record and accept none. replay_shortfall is records minus replay_duplicates.",
+    "wal_bytes, RSS, heap, and database_transaction_ms are recorded after the last sample and are not gated."
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-planner",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "streams": [
+      1000,
+      10000,
+      100000
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "claim_limit": 32,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "streams": 1000,
+        "plan": {
+          "samples": 10,
+          "mean_ms": 1.491,
+          "p50_ms": 1.365,
+          "p95_ms": 2.301,
+          "p99_ms": 2.301,
+          "max_ms": 2.301,
+          "mad_ms": 0.05,
+          "cv": 0.279
+        },
+        "planned": 1000,
+        "enqueue_and_claim": {
+          "samples": 10,
+          "mean_ms": 0.61,
+          "p50_ms": 0.685,
+          "p95_ms": 0.747,
+          "p99_ms": 0.747,
+          "max_ms": 0.747,
+          "mad_ms": 0.035,
+          "cv": 0.225
+        },
+        "claimed": 17
+      },
+      {
+        "streams": 10000,
+        "plan": {
+          "samples": 10,
+          "mean_ms": 11.196,
+          "p50_ms": 10.946,
+          "p95_ms": 15.568,
+          "p99_ms": 15.568,
+          "max_ms": 15.568,
+          "mad_ms": 1.788,
+          "cv": 0.219
+        },
+        "planned": 10000,
+        "enqueue_and_claim": {
+          "samples": 10,
+          "mean_ms": 6.116,
+          "p50_ms": 6.398,
+          "p95_ms": 8.672,
+          "p99_ms": 8.672,
+          "max_ms": 8.672,
+          "mad_ms": 0.13,
+          "cv": 0.192
+        },
+        "claimed": 17
+      },
+      {
+        "streams": 100000,
+        "plan": {
+          "samples": 10,
+          "mean_ms": 124.989,
+          "p50_ms": 121.565,
+          "p95_ms": 177.526,
+          "p99_ms": 177.526,
+          "max_ms": 177.526,
+          "mad_ms": 3.647,
+          "cv": 0.145
+        },
+        "planned": 100000,
+        "enqueue_and_claim": {
+          "samples": 10,
+          "mean_ms": 67.966,
+          "p50_ms": 61.363,
+          "p95_ms": 131.446,
+          "p99_ms": 131.446,
+          "max_ms": 131.446,
+          "mad_ms": 1.694,
+          "cv": 0.313
+        },
+        "claimed": 23
+      }
+    ],
+    "plan_p50_growth": 89.059,
+    "control_streams": 1000
+  },
+  "limitations": [
+    "Measures planDueSyncWork and an in-memory enqueue-then-claim path.",
+    "Does not poll a connector, ingest records, or open SQLite.",
+    "Claim samples rebuild the memory store so leases are not reused across samples."
+  ]
+}

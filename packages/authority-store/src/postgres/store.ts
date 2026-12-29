@@ -174,6 +174,7 @@ import type {
   SyncWorkIdentity,
   WakeUnassignedSyncWork,
   ReleaseFinishedExecutorPolls,
+  SyncCatalogSnapshot,
   SyncCatalogView,
   SyncCatalogHead,
   ApplySyncCatalogPageInput,
@@ -2471,8 +2472,8 @@ export class PostgresAuthorityStore
 
   async applySyncCatalogPage(
     input: ApplySyncCatalogPageInput,
-  ): Promise<SyncCatalogView> {
-    return applySyncCatalogPage(this.sql, input);
+  ): Promise<SyncCatalogSnapshot | null> {
+    return (await applySyncCatalogPage(this.sql, input)).catalog;
   }
 
   async noteSyncCatalogStream(input: NoteSyncCatalogStreamInput): Promise<void> {

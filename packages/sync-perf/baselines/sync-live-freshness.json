@@ -1,0 +1,92 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-live-freshness",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "streams": [
+      8,
+      32,
+      128
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "records": 4,
+    "age_ms": 15000,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "streams": 8,
+        "age_ms": 15000,
+        "scan": {
+          "samples": 10,
+          "mean_ms": 0.073,
+          "p50_ms": 0.069,
+          "p95_ms": 0.118,
+          "p99_ms": 0.118,
+          "max_ms": 0.118,
+          "mad_ms": 0.009,
+          "cv": 0.314
+        },
+        "freshness_ms": 15000,
+        "freshness_source": "poll",
+        "accepted": 32,
+        "control_freshness_ms": null
+      },
+      {
+        "streams": 32,
+        "age_ms": 15000,
+        "scan": {
+          "samples": 10,
+          "mean_ms": 0.136,
+          "p50_ms": 0.126,
+          "p95_ms": 0.215,
+          "p99_ms": 0.215,
+          "max_ms": 0.215,
+          "mad_ms": 0.009,
+          "cv": 0.215
+        },
+        "freshness_ms": 15000,
+        "freshness_source": "poll",
+        "accepted": 128,
+        "control_freshness_ms": null
+      },
+      {
+        "streams": 128,
+        "age_ms": 15000,
+        "scan": {
+          "samples": 10,
+          "mean_ms": 0.452,
+          "p50_ms": 0.423,
+          "p95_ms": 0.65,
+          "p99_ms": 0.65,
+          "max_ms": 0.65,
+          "mad_ms": 0.067,
+          "cv": 0.211
+        },
+        "freshness_ms": 15000,
+        "freshness_source": "poll",
+        "accepted": 512,
+        "control_freshness_ms": null
+      }
+    ],
+    "scan_p50_growth": 6.13,
+    "freshness_ms": 15000,
+    "control_freshness_ms": null,
+    "accepted": 512
+  },
+  "limitations": [
+    "Ingests SQLite pages, advances memoryClock, then records freshness_ms as now minus ingest time.",
+    "Does not run a live connector poller or the 60s production SLO on wall-clock time.",
+    "Control is estimateSyncReadiness with no series."
+  ]
+}

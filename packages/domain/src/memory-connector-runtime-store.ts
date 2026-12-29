@@ -34,6 +34,7 @@ import type {
   ApplySyncCatalogPageInput,
   NoteSyncCatalogStreamInput,
   SyncCatalogHead,
+  SyncCatalogSnapshot,
   SyncCatalogView,
   SyncStreamState,
 } from "./sync-contracts";
@@ -951,7 +952,9 @@ export class MemoryConnectorRuntimeStore implements ConnectorRuntimeStore {
     return this.sync.getSyncCatalogHead(installationId);
   }
 
-  applySyncCatalogPage(input: ApplySyncCatalogPageInput): Promise<SyncCatalogView> {
+  applySyncCatalogPage(
+    input: ApplySyncCatalogPageInput,
+  ): Promise<SyncCatalogSnapshot | null> {
     return this.applyCatalogPage(input);
   }
 
@@ -1019,17 +1022,18 @@ export class MemoryConnectorRuntimeStore implements ConnectorRuntimeStore {
 
   private async applyCatalogPage(
     input: ApplySyncCatalogPageInput,
-  ): Promise<SyncCatalogView> {
+  ): Promise<SyncCatalogSnapshot | null> {
     const current = await this.sync.getSyncCatalog(input.installation_id);
-    const next = await this.sync.applySyncCatalogPage(input);
+    const snapshot = await this.sync.applySyncCatalogPage(input);
     if (input.complete) {
+      const next = await this.sync.getSyncCatalog(input.installation_id);
       const left = catalogStreamKeysLeft(current, next);
       for (const streamKey of left) {
         this.sync.dropSyncState(input.installation_id, streamKey);
       }
       this.cancelUnassignedStreams(input.installation_id, left, input.now);
     }
-    return next;
+    return snapshot;
   }
 
   private cancelUnassignedStreams(

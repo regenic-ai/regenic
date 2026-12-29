@@ -1,0 +1,88 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-quarantine",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "records": [
+      16,
+      64,
+      256
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "records": 16,
+        "ingest": {
+          "samples": 10,
+          "mean_ms": 0.583,
+          "p50_ms": 0.567,
+          "p95_ms": 0.72,
+          "p99_ms": 0.72,
+          "max_ms": 0.72,
+          "mad_ms": 0.031,
+          "cv": 0.107
+        },
+        "quarantined": 16,
+        "accepted": 0,
+        "control_quarantined": 0,
+        "control_accepted": 16
+      },
+      {
+        "records": 64,
+        "ingest": {
+          "samples": 10,
+          "mean_ms": 2.039,
+          "p50_ms": 1.787,
+          "p95_ms": 3.029,
+          "p99_ms": 3.029,
+          "max_ms": 3.029,
+          "mad_ms": 0.209,
+          "cv": 0.24
+        },
+        "quarantined": 64,
+        "accepted": 0,
+        "control_quarantined": 0,
+        "control_accepted": 64
+      },
+      {
+        "records": 256,
+        "ingest": {
+          "samples": 10,
+          "mean_ms": 6.219,
+          "p50_ms": 6.095,
+          "p95_ms": 7.367,
+          "p99_ms": 7.367,
+          "max_ms": 7.367,
+          "mad_ms": 0.385,
+          "cv": 0.099
+        },
+        "quarantined": 256,
+        "accepted": 0,
+        "control_quarantined": 0,
+        "control_accepted": 256
+      }
+    ],
+    "ingest_p50_growth": 10.75,
+    "quarantined": 256,
+    "accepted": 0,
+    "control_quarantined": 0,
+    "control_accepted": 256
+  },
+  "limitations": [
+    "Revises records that have no current identity so IngestionService quarantines them.",
+    "Control is the same batch as create and must be accepted.",
+    "Does not run the API or a connector page commit."
+  ]
+}

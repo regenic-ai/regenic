@@ -4,6 +4,7 @@
     {
       "id": "ranked-scope",
       "script": "bench:ranked-scope",
+      "baseline": "baselines/ranked-scope.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -33,6 +34,7 @@
     {
       "id": "search-incremental-index",
       "script": "bench:incremental",
+      "baseline": "baselines/search-incremental-index.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -51,6 +53,7 @@
     {
       "id": "search-e2e",
       "script": "bench:e2e",
+      "baseline": "baselines/search-e2e.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -69,6 +72,7 @@
     {
       "id": "search-query-during",
       "script": "bench:query-during",
+      "baseline": "baselines/search-query-during.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -87,6 +91,7 @@
     {
       "id": "search-stages",
       "script": "bench:stages",
+      "baseline": "baselines/search-stages.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -105,6 +110,7 @@
     {
       "id": "search-authorization",
       "script": "bench:authorization",
+      "baseline": "baselines/search-authorization.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -123,6 +129,7 @@
     {
       "id": "search-authorization-cache",
       "script": "bench:auth-cache",
+      "baseline": "baselines/search-authorization-cache.json",
       "tolerance": 0.2,
       "track": [
         {

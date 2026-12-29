@@ -27,7 +27,7 @@ pnpm test:compatibility -- --connector dingtalk --sdk candidate
 
 真实宿主执行器测试使用实际 API、Nest host、SQLite authority store、driver/executor registry 和 installation lifecycle；只有外部执行器边界由临时子进程 JSON-RPC 服务代替。测试用显式 barrier 确定并发顺序，不依靠 sleep。每个测试使用隔离的临时 HOME/config/data/database/blob 目录和系统分配的本地端口，并关闭自有服务及子进程、确认端口已关闭后删除夹具。覆盖仅读取元数据不激活、多个组织/安装绑定、阻止 recipe 覆盖 pin、启用/禁用/重配置/删除、持久化重启后不复活旧代、跨安装/跨组织拒绝、排空已准入任务以及子进程清理。现有持久回复恢复测试覆盖结果未知时不自动重放。
 
-`scripts/testing/connectors.json` 记录 Slack、WhatsApp、DingTalk、WeCom、Telegram、Discord、Claude Code、GitHub Copilot 的默认分支精确 SHA、冻结源码 SDK 预期版本与真实契约范围。两种模式都按源码锁文件冻结安装、构建、类型检查和测试；必需的 link 脚本使用指向同一批冻结安装包的 SDK 目录布局，不指向候选 core。因此 DingTalk/WeCom 即使在 candidate 模式，源码阶段仍使用 contract 0.2.0；Claude/Copilot 源码阶段使用 registry contract 0.3.0。candidate lane 随后将当前 core SDK 打成 `.tgz`，安装到拥有独立 manifest 且路径已规范化的消费者，校验 npm lock 精确顶层条目中的本地 tarball 解析路径和 SHA-512 完整性，并断言插件加载实际解析到候选 contract 的真实路径和版本；同版本 registry 包无法通过身份断言。不宣称验证了候选 SDK 下的源码编译。
+`scripts/testing/connectors.json` 记录 Slack、WhatsApp、DingTalk、WeCom、Telegram、Discord、Claude Code、GitHub Copilot 的默认分支精确 SHA、冻结源码 SDK 预期版本与真实契约范围。两种模式都按源码锁文件冻结安装、构建、类型检查和测试；必需的 link 脚本使用指向同一批冻结安装包的 SDK 目录布局，不指向候选 core。因此 DingTalk/WeCom 即使在 candidate 模式，源码阶段仍使用 contract 0.2.0；Claude/Copilot 源码阶段使用 registry contract 0.3.0。冻结安装之后，源码 build/typecheck/test 通过本地 registry 继续解析同一批 SDK 版本，避免后续未锁定的 `npm install` 在声明范围内漂到更新版本。Telegram 兼容性在 macOS 上运行，因为该连接器运行时目前只支持 macOS。candidate lane 随后将当前 core SDK 打成 `.tgz`，安装到拥有独立 manifest 且路径已规范化的消费者，校验 npm lock 精确顶层条目中的本地 tarball 解析路径和 SHA-512 完整性，并断言插件加载实际解析到候选 contract 的真实路径和版本；同版本 registry 包无法通过身份断言。不宣称验证了候选 SDK 下的源码编译。
 
 每个连接器显式声明消费者兼容模式：
 

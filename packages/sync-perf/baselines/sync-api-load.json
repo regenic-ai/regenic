@@ -1,0 +1,122 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-api-load",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "records": [
+      8,
+      32,
+      128
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "records": 8,
+        "api": {
+          "samples": 10,
+          "mean_ms": 0.177,
+          "p50_ms": 0.117,
+          "p95_ms": 0.532,
+          "p99_ms": 0.532,
+          "max_ms": 0.532,
+          "mad_ms": 0.015,
+          "cv": 0.698
+        },
+        "rows": 0,
+        "accepted": 8,
+        "control": {
+          "samples": 10,
+          "mean_ms": 0.067,
+          "p50_ms": 0.059,
+          "p95_ms": 0.107,
+          "p99_ms": 0.107,
+          "max_ms": 0.107,
+          "mad_ms": 0.004,
+          "cv": 0.239
+        },
+        "control_rows": 0,
+        "api_latency_ms": 1,
+        "writer_wait_ms": 20
+      },
+      {
+        "records": 32,
+        "api": {
+          "samples": 10,
+          "mean_ms": 0.125,
+          "p50_ms": 0.108,
+          "p95_ms": 0.234,
+          "p99_ms": 0.234,
+          "max_ms": 0.234,
+          "mad_ms": 0.023,
+          "cv": 0.372
+        },
+        "rows": 0,
+        "accepted": 32,
+        "control": {
+          "samples": 10,
+          "mean_ms": 0.057,
+          "p50_ms": 0.056,
+          "p95_ms": 0.062,
+          "p99_ms": 0.062,
+          "max_ms": 0.062,
+          "mad_ms": 0.002,
+          "cv": 0.059
+        },
+        "control_rows": 0,
+        "api_latency_ms": 1,
+        "writer_wait_ms": 20
+      },
+      {
+        "records": 128,
+        "api": {
+          "samples": 10,
+          "mean_ms": 0.087,
+          "p50_ms": 0.084,
+          "p95_ms": 0.129,
+          "p99_ms": 0.129,
+          "max_ms": 0.129,
+          "mad_ms": 0.002,
+          "cv": 0.202
+        },
+        "rows": 0,
+        "accepted": 128,
+        "control": {
+          "samples": 10,
+          "mean_ms": 0.07,
+          "p50_ms": 0.062,
+          "p95_ms": 0.095,
+          "p99_ms": 0.095,
+          "max_ms": 0.095,
+          "mad_ms": 0.004,
+          "cv": 0.208
+        },
+        "control_rows": 0,
+        "api_latency_ms": 1,
+        "writer_wait_ms": 50
+      }
+    ],
+    "api_p50_growth": 0.718,
+    "accepted": 128,
+    "control_rows": 0,
+    "api_latency_ms": 1,
+    "writer_wait_ms": 50
+  },
+  "limitations": [
+    "Measures SqliteAuthorityStore.listInbox while IngestionService writes unique streams.",
+    "api_latency_ms is listInbox; writer_wait_ms is ingest commit on the same store, not the split write worker.",
+    "Does not start Nest or record HTTP from the compiled API.",
+    "Control is listInbox on an empty sibling database."
+  ]
+}

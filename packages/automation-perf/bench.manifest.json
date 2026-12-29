@@ -4,6 +4,7 @@
     {
       "id": "recipe-match",
       "script": "bench:recipe-match",
+      "baseline": "baselines/recipe-match.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -22,6 +23,7 @@
     {
       "id": "automation-trigger",
       "script": "bench:trigger",
+      "baseline": "baselines/automation-trigger.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -40,6 +42,7 @@
     {
       "id": "automation-schedule",
       "script": "bench:schedule",
+      "baseline": "baselines/automation-schedule.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -58,6 +61,7 @@
     {
       "id": "automation-executor-start",
       "script": "bench:executor-start",
+      "baseline": "baselines/automation-executor-start.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -76,6 +80,7 @@
     {
       "id": "automation-delivery",
       "script": "bench:delivery",
+      "baseline": "baselines/automation-delivery.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -94,6 +99,7 @@
     {
       "id": "automation-concurrency",
       "script": "bench:concurrency",
+      "baseline": "baselines/automation-concurrency.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -112,6 +118,7 @@
     {
       "id": "automation-cancel",
       "script": "bench:cancel",
+      "baseline": "baselines/automation-cancel.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -130,6 +137,7 @@
     {
       "id": "automation-http-rpc",
       "script": "bench:http-rpc",
+      "baseline": "baselines/automation-http-rpc.json",
       "tolerance": 0.2,
       "samples": 8,
       "confirm": 2,
@@ -150,6 +158,7 @@
     {
       "id": "automation-pinned-dispatch",
       "script": "bench:pinned-dispatch",
+      "baseline": "baselines/automation-pinned-dispatch.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -168,6 +177,7 @@
     {
       "id": "automation-pipeline",
       "script": "bench:pipeline",
+      "baseline": "baselines/automation-pipeline.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -179,13 +189,14 @@
           "kind": "curve",
           "latency": "pipeline.p50_ms",
           "size": "items",
-          "limit": 2
+          "limit": 4
         }
       ]
     },
     {
       "id": "automation-wait",
       "script": "bench:wait",
+      "baseline": "baselines/automation-wait.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -204,6 +215,7 @@
     {
       "id": "automation-attribute-candidates",
       "script": "bench:attribute-candidates",
+      "baseline": "baselines/automation-attribute-candidates.json",
       "tolerance": 0.2,
       "track": [
         {

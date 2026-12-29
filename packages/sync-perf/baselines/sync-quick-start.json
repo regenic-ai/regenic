@@ -1,0 +1,86 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-quick-start",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "streams": [
+      64,
+      256,
+      512
+    ],
+    "page_size": 32,
+    "records_per_page": 1,
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "streams": 64,
+        "start": {
+          "samples": 10,
+          "mean_ms": 0.98,
+          "p50_ms": 0.913,
+          "p95_ms": 1.483,
+          "p99_ms": 1.483,
+          "max_ms": 1.483,
+          "mad_ms": 0.211,
+          "cv": 0.275
+        },
+        "discovered": 64,
+        "accepted": 64,
+        "control_discovered": 1
+      },
+      {
+        "streams": 256,
+        "start": {
+          "samples": 10,
+          "mean_ms": 1.306,
+          "p50_ms": 1.193,
+          "p95_ms": 1.641,
+          "p99_ms": 1.641,
+          "max_ms": 1.641,
+          "mad_ms": 0.141,
+          "cv": 0.172
+        },
+        "discovered": 256,
+        "accepted": 256,
+        "control_discovered": 1
+      },
+      {
+        "streams": 512,
+        "start": {
+          "samples": 10,
+          "mean_ms": 2.307,
+          "p50_ms": 2.17,
+          "p95_ms": 3.469,
+          "p99_ms": 3.469,
+          "max_ms": 3.469,
+          "mad_ms": 0.043,
+          "cv": 0.172
+        },
+        "discovered": 512,
+        "accepted": 512,
+        "control_discovered": 1
+      }
+    ],
+    "start_p50_growth": 2.377,
+    "discovered": 512,
+    "accepted": 512,
+    "control_discovered": 1
+  },
+  "limitations": [
+    "Measures SyncEngine.refreshCatalog then the first in-process live poll per stream.",
+    "Starts from an empty MemorySyncStore; does not persist SQLite or call a remote API.",
+    "Control is a one-stream catalog plus first page."
+  ]
+}

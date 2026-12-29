@@ -2913,9 +2913,7 @@ export const sqliteContextVectorIndexPlugin = definePlugin<{
     ctx.provide("context-vector-index", index);
     ctx.provide("context-vector-generations", index);
     ctx.provide("context-embedding-jobs", index);
-    ctx.effect(() => () => {
-      void index.close();
-    });
+    ctx.effect(() => () => index.close());
   },
 });
 
