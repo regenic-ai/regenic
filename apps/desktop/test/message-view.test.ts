@@ -963,6 +963,37 @@ describe("thread activity", () => {
     assert.equal(threadTitle(titled), "Optimize the outline");
   });
 
+  it("titles a prompt-mode thread from the person's words inside an executor brief", () => {
+    const session = thread(
+      [
+        item({
+          id: "out-brief",
+          external_id: "session-1:1",
+          text: `# 你的角色
+你是用户的个人助手，替用户处理事情。
+
+# 本轮
+用户消息（2026-12-26 09:05 Asia/Shanghai）：
+帮我定一下明天的午饭
+
+Regenic scheduling tools are unavailable.`,
+        }),
+        item({
+          id: "in-1",
+          external_id: "session-1:2",
+          text: "明天午饭可以吃番茄炒蛋盖饭。",
+          kind: "assistant",
+          direction: "inbound",
+        }),
+      ],
+      {
+        conversation_label: "# 你的角色",
+        list_title: "prompt",
+      },
+    );
+    assert.equal(threadTitle(session), "帮我定一下明天的午饭");
+  });
+
   it("titles an empty prompt-mode draft from its label", () => {
     const draft = thread([], {
       label: "New conversation",

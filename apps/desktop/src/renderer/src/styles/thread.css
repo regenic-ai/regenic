@@ -924,3 +924,208 @@
   color: var(--text);
   font-size: 14px;
 }
+
+.thread-pane.is-agent .thread-messages {
+  gap: 22px;
+}
+
+.thread-pane.is-agent .thread-window-item {
+  padding-bottom: 22px;
+}
+
+.thread-pane.is-agent .chat-row,
+.thread-pane.is-agent .chat-row-outbound {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.thread-pane.is-agent .chat-row-outbound .chat-main,
+.thread-pane.is-agent .chat-row-user .chat-main {
+  grid-column: 1;
+  justify-self: end;
+  max-width: min(40em, 88%);
+  background: var(--wash-6);
+  color: var(--text);
+}
+
+.thread-pane.is-agent .chat-row-outbound .chat-meta,
+.thread-pane.is-agent .chat-row-user .chat-meta {
+  justify-content: flex-end;
+  color: var(--subtle);
+}
+
+.thread-pane.is-agent .chat-row-outbound .chat-meta strong,
+.thread-pane.is-agent .chat-row-outbound .chat-receipt,
+.thread-pane.is-agent .chat-row-outbound .chat-action,
+.thread-pane.is-agent .chat-row-outbound .rich-body a,
+.thread-pane.is-agent .chat-row-outbound .rich-quote,
+.thread-pane.is-agent .chat-row-outbound .rich-body code,
+.thread-pane.is-agent .chat-row-outbound .rich-code,
+.thread-pane.is-agent .chat-row-outbound .rich-body s {
+  color: inherit;
+}
+
+.thread-pane.is-agent .chat-row-outbound .rich-body a {
+  color: var(--blue-text);
+  text-decoration: none;
+}
+
+.thread-pane.is-agent .chat-row-outbound .rich-quote,
+.thread-pane.is-agent .chat-row-outbound .rich-body code,
+.thread-pane.is-agent .chat-row-outbound .rich-code {
+  background: var(--wash-8, var(--wash-6));
+}
+
+.thread-pane.is-agent .chat-meta strong {
+  display: none;
+}
+
+.thread-pane.is-agent .chat-row-assistant .chat-main,
+.thread-pane.is-agent .chat-row-inbound.chat-row-assistant .chat-main {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.thread-pane.is-agent .chat-row-assistant .chat-meta {
+  margin-bottom: 6px;
+}
+
+.thread-pane.is-agent .chat-row.is-follow .chat-meta {
+  display: none;
+}
+
+.thread-activity-group {
+  width: 100%;
+  min-width: 0;
+}
+
+.thread-activity-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.thread-activity-toggle:hover {
+  color: var(--text);
+}
+
+.thread-activity-caret {
+  display: grid;
+  flex: 0 0 auto;
+  transform: rotate(-90deg);
+  transition: transform var(--dur-normal) var(--ease-out);
+}
+
+.thread-activity-group.is-open .thread-activity-caret {
+  transform: none;
+}
+
+.thread-activity-title {
+  flex: 0 0 auto;
+  font-weight: 500;
+}
+
+.thread-activity-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--subtle);
+}
+
+.thread-activity-steps {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0 0 0 20px;
+  display: grid;
+  gap: 4px;
+}
+
+.thread-activity-step,
+.thread-activity-quiet {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.thread-activity-step-line,
+.thread-activity-step summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.thread-activity-step-line {
+  cursor: default;
+}
+
+.thread-activity-step summary::-webkit-details-marker {
+  display: none;
+}
+
+.thread-activity-step-label {
+  flex: 0 0 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-activity-step.is-tool .thread-activity-step-label {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.thread-activity-step-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--subtle);
+}
+
+.thread-activity-step summary:hover .thread-activity-step-label,
+.thread-activity-step details[open] .thread-activity-step-label {
+  color: var(--text);
+}
+
+.thread-activity-step.is-current .thread-activity-step-label {
+  color: var(--text);
+}
+
+.thread-activity-step .chat-activity-detail {
+  max-width: none;
+  margin: 6px 0 0;
+  text-align: left;
+}
+
+.thread-activity-thought {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--wash-8);
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--muted);
+}
+
+.thread-activity-step.is-current .thread-activity-thought {
+  color: var(--text);
+}

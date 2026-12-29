@@ -24,6 +24,7 @@ export * from "./keychain";
 export * from "./local-probe";
 export * from "./memory-egress-queue";
 export * from "./message-contract";
+export * from "./agent-prompt";
 export * from "./forward-packet";
 export * from "./content-compact";
 export * from "./event-pages";

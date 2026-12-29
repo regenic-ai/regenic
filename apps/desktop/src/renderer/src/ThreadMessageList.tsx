@@ -4,6 +4,7 @@ import {
   useCallback,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -20,6 +21,12 @@ import { IdentityAvatar } from "./IdentityAvatar";
 import { ImageLightbox } from "./ImageLightbox";
 import { useLocale } from "./LocaleContext";
 import { MessageBody } from "./MessageBody";
+import { ThreadActivityGroup } from "./ThreadActivityGroup";
+import {
+  agentDisplayText,
+  displayRowEventIds,
+  threadDisplayRows,
+} from "./agent-transcript";
 import type { InboxViewItem } from "./types";
 import {
   activityFactDetail,
@@ -59,6 +66,7 @@ export const ThreadMessageList = memo(
     threadId: string;
     items: InboxViewItem[];
     channel: string;
+    transcript?: "chat" | "agent";
     canReply: boolean;
     opening?: boolean;
     error?: string | null;
@@ -79,6 +87,7 @@ export const ThreadMessageList = memo(
     threadId,
     items,
     channel,
+    transcript = "chat",
     canReply,
     opening = false,
     error = null,
@@ -110,6 +119,10 @@ export const ThreadMessageList = memo(
   onLoadOlderRef.current = onLoadOlder;
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const agent = transcript === "agent";
+  const rows = useMemo(() => threadDisplayRows(items, agent), [agent, items]);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const measureFrame = useRef<number | null>(null);
   const openingRef = useRef(opening);
   const [layout, setLayout] = useState({ start: 0, end: 0, total: 0 });
@@ -126,16 +139,21 @@ export const ThreadMessageList = memo(
     : -1;
 
   const syncLayout = useCallback((pin = false) => {
-    const current = itemsRef.current;
-    const sizes = current.map((item, index) => {
-      const measured = sizesRef.current.get(item.event.id);
+    const current = rowsRef.current;
+    const sizes = current.map((row, index) => {
+      const measured = sizesRef.current.get(row.id);
       if (measured !== undefined) {
         return measured;
       }
+      if (row.kind === "activity") {
+        return 40;
+      }
+      const item = row.item;
       const previous = index > 0 ? current[index - 1] : undefined;
+      const previousItem = previous?.kind === "item" ? previous.item : undefined;
       const follow =
-        previous !== undefined &&
-        sameSpeaker(previous, item) &&
+        previousItem !== undefined &&
+        sameSpeaker(previousItem, item) &&
         messageRole(item) !== "system";
       return estimateMessageHeight(item, follow);
     });
@@ -182,7 +200,9 @@ export const ThreadMessageList = memo(
   }, [snapToCommittedEnd, syncLayout]);
 
   const scrollToEvent = useCallback((eventId: string, options?: { flash?: boolean }) => {
-    const index = itemsRef.current.findIndex((item) => item.event.id === eventId);
+    const index = rowsRef.current.findIndex((row) =>
+      displayRowEventIds(row).includes(eventId),
+    );
     const node = scrollRef.current;
     if (index < 0 || !node) {
       return false;
@@ -203,7 +223,7 @@ export const ThreadMessageList = memo(
 
   const firstVisibleEventId = useCallback(() => {
     const node = scrollRef.current;
-    const current = itemsRef.current;
+    const current = rowsRef.current;
     if (!node || !current.length) return null;
     const top = node.scrollTop;
     const offsets = offsetsRef.current;
@@ -213,7 +233,8 @@ export const ThreadMessageList = memo(
       index = cursor;
       if (end > top + 8) break;
     }
-    return current[index]?.event.id ?? null;
+    const row = current[index];
+    return row ? displayRowEventIds(row)[0] ?? null : null;
   }, []);
 
   useImperativeHandle(ref, () => ({ scrollToEnd, scrollToEvent, holdScroll, firstVisibleEventId }), [scrollToEnd, scrollToEvent, holdScroll, firstVisibleEventId]);
@@ -257,7 +278,7 @@ export const ThreadMessageList = memo(
     }
     if (!focusEventId) appliedFocusRef.current = null;
     const focusIndex = focusEventId
-      ? items.findIndex((item) => item.event.id === focusEventId)
+      ? rows.findIndex((row) => displayRowEventIds(row).includes(focusEventId))
       : -1;
     const applyFocus = Boolean(node && focusEventId && focusIndex >= 0 && appliedFocusRef.current !== focusEventId);
     syncLayout(applyFocus ? false : stickRef.current);
@@ -277,7 +298,7 @@ export const ThreadMessageList = memo(
       last,
       height: node?.scrollHeight ?? 0,
     };
-  }, [items, focusEventId, loadingOlder, snapToCommittedEnd, syncLayout]);
+  }, [items, rows, focusEventId, loadingOlder, snapToCommittedEnd, syncLayout]);
 
   useLayoutEffect(() => {
     const node = scrollRef.current;
@@ -380,7 +401,7 @@ export const ThreadMessageList = memo(
     }
   }, [previewId, previewIndex]);
 
-  if (items.length === 0) {
+  if (items.length === 0 || rows.length === 0) {
     return (
       <div className="thread-scroll">
         <p className="muted">{threadPaneEmptyCopy(opening, error)}</p>
@@ -393,7 +414,7 @@ export const ThreadMessageList = memo(
     );
   }
 
-  const visible = items.slice(layout.start, layout.end);
+  const visible = rows.slice(layout.start, layout.end);
 
   return (
     <>
@@ -431,27 +452,53 @@ export const ThreadMessageList = memo(
       }}
     >
       <ol className="thread-messages is-windowed" style={{ height: `${layout.total}px` }}>
-        {visible.map((item, offset) => {
+        {visible.map((row, offset) => {
           const index = layout.start + offset;
-          const previous = index > 0 ? items[index - 1] : undefined;
+          if (row.kind === "activity") {
+            const ids = displayRowEventIds(row);
+            const findCurrent =
+              Boolean(findQuery.trim()) &&
+              Boolean(findEventId && ids.includes(findEventId));
+            return (
+              <WindowItem
+                key={row.id}
+                id={row.id}
+                top={offsetsRef.current[index] ?? 0}
+                follow={false}
+                highlighted={Boolean(highlightedId && ids.includes(highlightedId))}
+                findCurrent={findCurrent}
+                index={index}
+                size={rows.length}
+                onMeasure={onMeasure}
+              >
+                <ThreadActivityGroup items={row.items} findEventId={findEventId} />
+              </WindowItem>
+            );
+          }
+          const item = row.item;
+          const previous = index > 0 ? rows[index - 1] : undefined;
+          const previousItem = previous?.kind === "item" ? previous.item : undefined;
           const role = messageRole(item);
           const follow =
-            previous !== undefined &&
-            sameSpeaker(previous, item) &&
+            previousItem !== undefined &&
+            sameSpeaker(previousItem, item) &&
             role !== "system";
           const findCurrent = Boolean(findQuery.trim()) && item.event.id === findEventId;
+          const shown = agent
+            ? { ...item, body_text: agentDisplayText(item, true) }
+            : item;
           const activityDetail = item.record_class === "activity" ? activityFactDetail(item) : undefined;
           const sourceFile = item.record_class === "activity" ? activitySourceFile(item) : undefined;
           return (
             <WindowItem
-              key={item.event.id}
-              id={item.event.id}
+              key={row.id}
+              id={row.id}
               top={offsetsRef.current[index] ?? 0}
               follow={follow}
               highlighted={item.event.id === highlightedId}
               findCurrent={findCurrent}
               index={index}
-              size={items.length}
+              size={rows.length}
               onMeasure={onMeasure}
             >
               {item.record_class === "activity" ? (
@@ -486,18 +533,18 @@ export const ThreadMessageList = memo(
                 <div
                   className="chat-question"
                   onContextMenu={(event) =>
-                    openMessageMenu(event, item, setMenu)
+                    openMessageMenu(event, shown, setMenu)
                   }
                 >
                   <div className="chat-meta">
                     <strong>{t("thread.question")}</strong>
                     <span>{formatChatTime(item.event.occurred_at)}</span>
                     <span className="chat-actions">
-                      <ChatCopyButton item={item} />
+                      <ChatCopyButton item={shown} />
                     </span>
                   </div>
                   <MessageBody
-                    text={item.body_text ?? ""}
+                    text={shown.body_text ?? ""}
                     attachments={item.attachments}
                     findQuery={findQuery}
                     findCurrent={findCurrent}
@@ -512,17 +559,17 @@ export const ThreadMessageList = memo(
                 <div
                   className="chat-system"
                   onContextMenu={(event) =>
-                    openMessageMenu(event, item, setMenu)
+                    openMessageMenu(event, shown, setMenu)
                   }
                 >
                   <details>
                     <summary>
                       {messageSpeakerLabel(item)} ·{" "}
                       {formatChatTime(item.event.occurred_at)}
-                      <ChatCopyButton item={item} />
+                      <ChatCopyButton item={shown} />
                     </summary>
                     <MessageBody
-                      text={item.body_text ?? ""}
+                      text={shown.body_text ?? ""}
                       attachments={item.attachments}
                       findQuery={findQuery}
                       findCurrent={findCurrent}
@@ -538,18 +585,18 @@ export const ThreadMessageList = memo(
                 <div
                   className="chat-ticket"
                   onContextMenu={(event) =>
-                    openMessageMenu(event, item, setMenu)
+                    openMessageMenu(event, shown, setMenu)
                   }
                 >
                   <div className="chat-meta">
                     <strong>{messageSpeakerLabel(item)}</strong>
                     <span>{formatChatTime(item.event.occurred_at)}</span>
                     <span className="chat-actions">
-                      <ChatCopyButton item={item} />
+                      <ChatCopyButton item={shown} />
                     </span>
                   </div>
                   <MessageBody
-                    text={item.body_text ?? ""}
+                    text={shown.body_text ?? ""}
                     attachments={item.attachments}
                     findQuery={findQuery}
                     findCurrent={findCurrent}
@@ -562,18 +609,19 @@ export const ThreadMessageList = memo(
                 </div>
               ) : (
                 <ChatRow
-                  item={item}
+                  item={shown}
                   role={role}
                   follow={follow}
                   channel={channel}
-                  canReply={canReply}
+                  transcript={transcript}
+                  canReply={agent ? false : canReply}
                   selected={selectedIds.includes(item.event.id)}
-                  selecting={selecting}
+                  selecting={agent ? false : selecting}
                   onReply={onReply}
-                  onForward={onForward}
+                  onForward={agent ? undefined : onForward}
                   onRetrySend={onRetrySend}
-                  onToggleSelect={onToggleSelect}
-                  onMenu={(event) => openMessageMenu(event, item, setMenu)}
+                  onToggleSelect={agent ? undefined : onToggleSelect}
+                  onMenu={(event) => openMessageMenu(event, shown, setMenu)}
                   onPreviewImage={openPreview}
                   findQuery={findQuery}
                   findCurrent={findCurrent}
@@ -675,6 +723,7 @@ const ChatRow = memo(function ChatRow({
   role,
   follow,
   channel,
+  transcript = "chat",
   canReply,
   selected,
   selecting,
@@ -691,6 +740,7 @@ const ChatRow = memo(function ChatRow({
   role: MessageRole;
   follow: boolean;
   channel: string;
+  transcript?: "chat" | "agent";
   canReply: boolean;
   selected: boolean;
   selecting: boolean;
@@ -715,10 +765,12 @@ const ChatRow = memo(function ChatRow({
         follow ? " is-follow" : ""
       }${selected ? " is-selected" : ""}${selecting ? " is-selecting" : ""}${
         sendState === "sending" ? " is-sending" : ""
-      }${sendState === "failed" ? " is-send-failed" : ""}`}
+      }${sendState === "failed" ? " is-send-failed" : ""}${
+        transcript === "agent" ? " is-transcript" : ""
+      }`}
       onContextMenu={onMenu}
     >
-      <ChatAvatar item={item} />
+      {transcript === "agent" ? null : <ChatAvatar item={item} />}
       <div className="chat-main">
         <div className="chat-meta">
           {canSelect ? (

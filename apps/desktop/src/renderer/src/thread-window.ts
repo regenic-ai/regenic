@@ -439,6 +439,7 @@ export function collapseSourceRevisions(items: InboxViewItem[]): InboxViewItem[]
     return items;
   }
   const winners = new Map<string, InboxViewItem>();
+  const earliest = new Map<string, string>();
   for (const item of items) {
     const key = sourceIdentityKey(item);
     if (!key) {
@@ -447,6 +448,10 @@ export function collapseSourceRevisions(items: InboxViewItem[]): InboxViewItem[]
     const current = winners.get(key);
     if (!current || isNewerIngest(item.event, current.event)) {
       winners.set(key, item);
+    }
+    const seen = earliest.get(key);
+    if (!seen || item.event.occurred_at < seen) {
+      earliest.set(key, item.event.occurred_at);
     }
   }
   if (winners.size === 0) {
@@ -466,7 +471,17 @@ export function collapseSourceRevisions(items: InboxViewItem[]): InboxViewItem[]
   if (dropped.size === 0) {
     return items;
   }
-  return items.filter((item) => !dropped.has(item.event.id));
+  return items.flatMap((item) => {
+    if (dropped.has(item.event.id)) {
+      return [];
+    }
+    const key = sourceIdentityKey(item);
+    const at = key ? earliest.get(key) : undefined;
+    if (!at || at === item.event.occurred_at) {
+      return [item];
+    }
+    return [{ ...item, event: { ...item.event, occurred_at: at } }];
+  });
 }
 
 function attachmentPreviewRevision(

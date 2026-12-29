@@ -48,6 +48,7 @@ import {
   ThreadMessageList,
   type ThreadMessageListHandle,
 } from "./ThreadMessageList";
+import { isAgentTranscript, threadDisplayRows } from "./agent-transcript";
 import { ThreadTitleField } from "./ThreadTitleField";
 import type { FindHit } from "./context-search";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -490,6 +491,7 @@ export const ThreadPane = memo(function ThreadPane({
         ? workNextStepCopy(thread)
         : null;
   const heading = threadTitle(thread);
+  const agentTranscript = isAgentTranscript(thread);
   const revealEvent = (eventId: string) => {
     listRef.current?.scrollToEvent(eventId);
   };
@@ -565,7 +567,7 @@ export const ThreadPane = memo(function ThreadPane({
   return (
     <article
       ref={setPaneNode}
-      className="thread-pane"
+      className={`thread-pane${agentTranscript ? " is-agent" : ""}`}
       tabIndex={-1}
       onKeyDown={onPaneKeyDown}
     >
@@ -661,7 +663,9 @@ export const ThreadPane = memo(function ThreadPane({
               <p className="thread-sub">
                 {threadLoadedCountCopy({
                   opening,
-                  loaded: merged.length,
+                  loaded: agentTranscript
+                    ? threadDisplayRows(merged, true).filter((row) => row.kind === "item").length
+                    : merged.length,
                   hasOlder,
                 })}
                 {showSubLabel ? ` · ${subLabel}` : ""}
@@ -878,6 +882,7 @@ export const ThreadPane = memo(function ThreadPane({
         threadId={thread.id}
         items={merged}
         channel={thread.channel}
+        transcript={agentTranscript ? "agent" : "chat"}
         canReply={canReply}
         opening={opening}
         error={openError}
