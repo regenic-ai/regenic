@@ -1922,8 +1922,10 @@ export function RecipesPage({
                 className="recipe-template"
                 onClick={() => applyStarter(kind)}
               >
-                <span className="recipe-template-icon"><Icon /></span>
-                <strong>{t(titleKey)}</strong>
+                <span className="recipe-template-title">
+                  <span className="recipe-template-icon"><Icon /></span>
+                  <strong>{t(titleKey)}</strong>
+                </span>
                 <span className="recipe-template-body">{t(bodyKey)}</span>
                 <span className="recipe-template-flow">
                   {flow.map((step, index) => (

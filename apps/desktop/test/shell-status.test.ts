@@ -82,7 +82,7 @@ describe("shell status", () => {
     assert.equal(status.tone, "warn");
     assert.equal(
       status.hints.includes(
-        "Automations are paused until this computer has disk space again.",
+        "Disk space is low, so automations are paused. They resume once space is freed.",
       ),
       true,
     );

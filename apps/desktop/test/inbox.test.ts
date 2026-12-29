@@ -537,7 +537,7 @@ describe("inbox sort", () => {
     );
     assert.deepEqual(
       grouped.map((section) => section.label),
-      ["Unread", "The rest"],
+      ["Unread", "Others"],
     );
   });
 

@@ -101,7 +101,7 @@ function thread(
 describe("receipt copy", () => {
   it("keeps unconfirmed executor starts distinct from retryable failures", () => {
     assert.match(workNextStepCopy({ work: { status: "running", start_state: "pending" } }) ?? "",
-      /start is pending/i);
+      /If it’s interrupted, check the Agent/i);
     assert.match(workNextStepCopy({ work: { status: "waiting_human", start_state: "uncertain" } }) ?? "",
       /Check its session or remote runtime/i);
     assert.doesNotMatch(workNextStepCopy({ work: { status: "waiting_human", start_state: "uncertain" } }) ?? "",
@@ -282,7 +282,7 @@ describe("thread pane empty copy", () => {
     assert.equal(threadPaneEmptyCopy(true), "Syncing this conversation…");
     assert.equal(
       threadPaneEmptyCopy(false),
-      "This conversation has no displayable messages.",
+      "This conversation has no messages to show.",
     );
     assert.equal(
       threadPaneEmptyCopy(false, "Could not open this conversation."),
@@ -701,10 +701,10 @@ describe("thread activity", () => {
     assert.equal(workStatusLabel("done"), "Done");
     assert.equal(workStatusLabel({
       status: "done", delivery: { status: "uncertain", write_back: "pending" },
-    }), "Delivery needs checking");
+    }), "Delivery unconfirmed");
     assert.match(workNextStepCopy({
       work: { status: "done", delivery: { status: "uncertain", write_back: "pending" } },
-    }) ?? "", /automatic resending is paused/);
+    }) ?? "", /Automatic resending is paused/);
     assert.equal(
       workStatusLabel({
         status: "done",
@@ -770,15 +770,15 @@ describe("thread activity", () => {
     assert.match(workNextStepCopy({ record_class: "task" }) ?? "", /Create an automation/);
     assert.match(
       workNextStepCopy({ work: { status: "running" } }) ?? "",
-      /chat reply is not the same as finishing/i,
+      /doesn’t mean it’s finished/i,
     );
     assert.match(
       workNextStepCopy({ work: { status: "running", output_state: "unresolved" } }) ?? "",
-      /no proven result/i,
+      /no verified result/i,
     );
     assert.match(
       workNextStepCopy({ work: { status: "running", output_state: "unresolved" } }) ?? "",
-      /not started again/i,
+      /won’t start again/i,
     );
     assert.match(
       workNextStepCopy({ work: { status: "skipped" } }) ?? "",

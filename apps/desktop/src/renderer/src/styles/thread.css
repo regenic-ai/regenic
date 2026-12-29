@@ -14,7 +14,7 @@
 .work-hint {
   margin: 12px 0 0;
   max-width: 42em;
-  padding: 10px 14px;
+  padding: 8px 16px;
   border-radius: var(--radius-card);
   background: var(--wash-6);
   color: var(--text);
@@ -60,7 +60,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
-  margin-top: 6px;
+  margin-top: 8px;
   min-width: 0;
 }
 
@@ -68,7 +68,7 @@
 .thread-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -87,7 +87,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 12px;
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   min-width: 0;
 }
 
@@ -193,7 +193,7 @@
 .thread-head {
   flex-shrink: 0;
   margin: 0;
-  padding: 20px 32px 16px;
+  padding: 16px 32px 16px;
   border-bottom: 1px solid var(--line-8);
   background: var(--chrome);
 }
@@ -205,8 +205,8 @@
 .thread-context {
   display: grid;
   gap: 8px;
-  margin-top: 10px;
-  padding: 6px 6px 6px 12px;
+  margin-top: 12px;
+  padding: 8px 8px 8px 12px;
   border-radius: var(--radius-card);
   background: var(--wash-6);
 }
@@ -217,6 +217,7 @@
   background: var(--elevated);
   box-shadow: var(--shadow-control);
   font-size: 12px;
+  border-radius: var(--radius-sm);
 }
 
 .thread-context .ghost:hover:not(:disabled) {
@@ -266,11 +267,11 @@
 
 .thread-context-result {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   max-height: min(32vh, 280px);
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 2px 6px 6px 0;
+  padding: 2px 8px 8px 0;
 }
 
 .thread-context-history select,
@@ -294,11 +295,11 @@
 
 .thread-context-section {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .thread-context-item {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--radius-row);
   background: var(--elevated);
 }
@@ -312,7 +313,7 @@
 .thread-context-evidence {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-top: 8px;
 }
 
@@ -377,7 +378,7 @@
 
 .find-mark {
   padding: 0 2px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: #ffe08a;
   color: var(--ink);
   box-decoration-break: clone;
@@ -392,7 +393,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 24px 32px 28px;
+  padding: 24px 32px 24px;
   overflow-anchor: none;
 }
 
@@ -404,7 +405,7 @@
 
 .thread-head h1 {
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 500;
   letter-spacing: -0.008em;
   line-height: 24px;
@@ -428,7 +429,7 @@
 .thread-sync {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--teal);
 }
 
@@ -438,8 +439,8 @@
 
 .thread-retry {
   margin-top: 12px;
-  padding: 7px 14px;
-  border-radius: 999px;
+  padding: 8px 16px;
+  border-radius: var(--radius-control);
   background: var(--wash-6);
   color: var(--text);
   font-weight: 500;
@@ -467,7 +468,7 @@
 .provenance {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
 }
 
@@ -485,7 +486,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 18px;
+  gap: 16px;
   width: 100%;
   min-width: 0;
 }
@@ -500,12 +501,12 @@
   position: absolute;
   left: 0;
   width: 100%;
-  padding-bottom: 18px;
+  padding-bottom: 16px;
   box-sizing: border-box;
 }
 
 .thread-window-item.is-follow {
-  padding-bottom: 10px;
+  padding-bottom: 8px;
 }
 
 .thread-window-item.is-follow .chat-row {
@@ -515,7 +516,7 @@
 .chat-row {
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr);
-  gap: 10px;
+  gap: 8px;
   align-items: start;
   width: 100%;
   min-width: 0;
@@ -612,7 +613,7 @@
   width: fit-content;
   max-width: 100%;
   min-width: 0;
-  padding: 10px 14px 12px;
+  padding: 8px 16px 12px;
   border-radius: var(--radius-bubble);
   background: var(--wash-6);
   user-select: text;
@@ -681,7 +682,7 @@
   margin-left: auto;
   display: inline-flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
   padding-left: 8px;
 }
 
@@ -728,7 +729,7 @@
   margin: 0;
   padding: 0;
   border: 1.5px solid var(--ink-40);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: transparent;
   opacity: 0;
   cursor: pointer;
@@ -751,7 +752,7 @@
 }
 
 .chat-forwarded {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 
 .chat-menu {
@@ -772,7 +773,7 @@
   width: 100%;
   height: 30px;
   text-align: left;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--radius-menu-row);
   color: var(--text);
   font-size: 13px;
@@ -792,7 +793,7 @@
   gap: 12px;
   margin: 0 0 12px;
   padding: 8px 8px 8px 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-lg);
   background: var(--elevated);
   box-shadow: var(--shadow-inline);
 }
@@ -806,7 +807,7 @@
 
 .forward-files {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -831,7 +832,7 @@
 
 .chat-activity-file {
   display: block;
-  margin: 6px auto 0;
+  margin: 8px auto 0;
   padding: 0;
   border: 0;
   background: none;
@@ -843,7 +844,7 @@
 
 .chat-activity-detail {
   max-width: 52ch;
-  margin: 6px auto 0;
+  margin: 8px auto 0;
   white-space: pre-wrap;
   word-break: break-word;
   text-align: left;
@@ -856,8 +857,8 @@
 
 .chat-question {
   max-width: 52ch;
-  margin: 8px 0 8px 36px;
-  padding: 10px 14px;
+  margin: 8px 0 8px 32px;
+  padding: 8px 16px;
   border-radius: var(--radius-card);
   background: var(--wash-6);
 }
@@ -865,8 +866,8 @@
 .chat-question .chat-meta {
   display: flex;
   align-items: baseline;
-  gap: 10px;
-  margin-bottom: 6px;
+  gap: 8px;
+  margin-bottom: 8px;
   color: var(--subtle);
   font-size: 11px;
   line-height: 16px;
@@ -875,7 +876,7 @@
 .chat-system {
   display: flex;
   justify-content: center;
-  margin: -6px 0;
+  margin: -8px 0;
   color: var(--subtle);
   font-size: 11px;
   line-height: 16px;
@@ -890,7 +891,7 @@
 .chat-system summary {
   display: inline-flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
   cursor: pointer;
   list-style: none;
 }
@@ -903,7 +904,7 @@
 .chat-system .rich-body {
   margin-top: 8px;
   text-align: left;
-  padding: 10px 14px;
+  padding: 8px 16px;
   border-radius: var(--radius-card);
   background: var(--wash-6);
   font-size: 12px;
@@ -926,11 +927,11 @@
 }
 
 .thread-pane.is-agent .thread-messages {
-  gap: 22px;
+  gap: 24px;
 }
 
 .thread-pane.is-agent .thread-window-item {
-  padding-bottom: 22px;
+  padding-bottom: 24px;
 }
 
 .thread-pane.is-agent .chat-row,
@@ -990,7 +991,7 @@
 }
 
 .thread-pane.is-agent .chat-row-assistant .chat-meta {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .thread-pane.is-agent .chat-row.is-follow .chat-meta {
@@ -1049,8 +1050,8 @@
 
 .thread-activity-steps {
   list-style: none;
-  margin: 6px 0 0;
-  padding: 0 0 0 20px;
+  margin: 8px 0 0;
+  padding: 0 0 0 24px;
   display: grid;
   gap: 4px;
 }
@@ -1090,7 +1091,7 @@
 
 .thread-activity-step.is-tool .thread-activity-step-label {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .thread-activity-step-hint {
@@ -1112,16 +1113,16 @@
 
 .thread-activity-step .chat-activity-detail {
   max-width: none;
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   text-align: left;
 }
 
 .thread-activity-thought {
   white-space: pre-wrap;
   word-break: break-word;
-  padding: 2px 0 2px 10px;
+  padding: 2px 0 2px 12px;
   border-left: 2px solid var(--wash-8);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 19px;
   color: var(--muted);
 }

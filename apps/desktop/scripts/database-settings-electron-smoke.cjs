@@ -123,7 +123,7 @@ async function rendererSmoke() {
     await click("Apply");
     await waitFor('Boolean(document.querySelector("[role=alert] strong"))');
     assert.match(await evaluate('document.querySelector("[role=alert] p").textContent'),
-      /will not be moved or deleted/, "Switching consequences must stay visible without a tooltip");
+      /won’t be moved or deleted/, "Switching consequences must stay visible without a tooltip");
     assert.equal(applied.length, 0, "Apply must require confirmation");
     await click("Cancel");
     assert.equal(applied.length, 0);
@@ -145,7 +145,7 @@ async function rendererSmoke() {
 
     saved = { ...saved, canChange: false };
     await evaluate("window.__setMode('custom')");
-    await waitFor('document.body.textContent.includes("custom engine")');
+    await waitFor('document.body.textContent.includes("custom kernel")');
     assert.equal(await evaluate("Array.from(document.querySelectorAll('[role=radio]')).every(button => button.disabled)"), true);
 
     await evaluate('document.querySelector(".sync-settings-advanced summary .info-tip-trigger").click()');
@@ -168,7 +168,7 @@ async function rendererSmoke() {
     })()`), true, "Numeric controls must retain accessible descriptions when help is closed");
     await evaluate('document.querySelector(".sync-settings-advanced summary").click()');
     await evaluate('document.querySelector("input[name=sync-speed][value=faster]").click()');
-    await click("Save preferences");
+    await click("Save settings");
     await waitFor('document.querySelector("#settings-sync .action-ok")?.textContent.includes("saved")');
     assert.equal(await evaluate("window.__syncSaves[0].quota_tokens"), 120,
       "Compact controls must preserve preset saving behavior");

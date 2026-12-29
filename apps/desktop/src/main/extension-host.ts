@@ -581,7 +581,7 @@ export async function rememberExtensionOutgoing(
   entries: Array<{ client_id?: unknown; text?: unknown; conversation_id?: unknown; executor_id?: unknown; schedule_ref?: unknown }>,
 ): Promise<void> {
   const extension = [...extensions.values()].find((item) => item.page?.matches(contents));
-  if (!extension) throw new Error("没有可以保存消息的应用目录");
+  if (!extension) throw new Error("无法保存消息：没有可用的应用目录");
   const messages = entries.flatMap((item) => {
     const clientId = typeof item.client_id === "string" ? item.client_id : "";
     const text = typeof item.text === "string" ? item.text : "";
@@ -610,7 +610,7 @@ export async function saveExtensionOutgoing(
     rememberOutgoing(dataDir, entries);
     return;
   }
-  if (!target.key) throw new Error("没有可以保存消息的应用目录");
+  if (!target.key) throw new Error("无法保存消息：没有可用的应用目录");
   const response = await fetch(
     `${target.origin}/v1/me/extensions/${encodeURIComponent(target.id)}/outgoing`,
     {
@@ -622,7 +622,7 @@ export async function saveExtensionOutgoing(
       body: JSON.stringify({ messages: entries }),
     },
   ).catch(() => null);
-  if (!response?.ok) throw new Error("没有可以保存消息的应用目录");
+  if (!response?.ok) throw new Error("无法保存消息：没有可用的应用目录");
 }
 
 export async function openExtensionRecord(payload: { target?: string; record_id?: string }): Promise<void> {
