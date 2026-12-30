@@ -521,3 +521,44 @@ test("an identity change cannot reuse an installation's history or stop its curr
   assert.equal(f.calls.some(call => call === "config" || call.startsWith("stop:")), false);
   assert.deepEqual(f.current.config, { endpoint: "old" });
 });
+
+test("a shared credential reference cannot hide a change of principal", async () => {
+  const f = fixture({
+    accountBinding: row => row.config.endpoint ?? null,
+    install: () => ({ config: { endpoint: "new" } }),
+  });
+  await f.activate();
+  await assert.rejects(f.service.updateConfig("installation", {}), /requires a new installation/);
+  assert.equal(f.calls.some(call => call === "config" || call.startsWith("stop:")), false);
+});
+
+test("only explicit owners route bound sessions, and source defaults stay shared", () => {
+  const drivers = new ChannelDriverRegistry().register({
+    connector_type: "test", source: "test",
+    capabilities: () => ({ create: true }),
+    accountBinding: row => row.credentials_ref ?? null,
+    matchesThread: () => true,
+    ownsThread: row => row.config.owner,
+  });
+  const make = (id, key, owner) => ({
+    id, org_id: "org", connector_type: "test", status: "enabled", credentials_ref: key, config: { owner },
+  });
+  const a = make("a", "private-a", true);
+  const b = make("b", "private-b", true);
+  const legacy = make("legacy", null, false);
+  const thread = { source: "test", target: "same" };
+  assert.equal(drivers.findForThread([a, b], thread), undefined);
+  assert.equal(drivers.findForThread([legacy, a], thread).installation.id, "a");
+  a.config.owner = false;
+  assert.equal(drivers.findForThread([a], thread), undefined);
+  assert.equal(drivers.findForThread([a, make("broad", null, true)], thread), undefined);
+  assert.equal(drivers.findForThread([legacy], thread).installation.id, "legacy");
+  assert.equal(drivers.findCreatable([a, b], "test"), undefined);
+  assert.equal(drivers.canCreate([a, b]), true);
+  assert.equal(drivers.findCreatable([a, legacy], "test").installation.id, "legacy");
+  const { toInstallationView } = require("../dist/personal-connector-view");
+  const view = toInstallationView(a, null, drivers);
+  assert.equal(view.account_mode, "isolated");
+  assert.equal(JSON.stringify(view).includes("private-a"), false);
+  assert.equal(toInstallationView(legacy, null, drivers).account_mode, "shared");
+});

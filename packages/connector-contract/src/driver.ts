@@ -699,6 +699,12 @@ export interface ChannelDriver
     context: PushReconcileContext,
   ): Promise<PushReconcileReport | void>;
   /**
+   * Pure local comparison key for an independently bound account. Return null for
+   * shared/legacy rows. Never include a secret or depend on token rotation.
+   * Only the connector verifies the signed-in principal at runtime.
+   */
+  accountBinding?(installation: NewConnectorInstallation): string | null;
+  /**
    * Install card. Absent means this driver does not appear in Engine.
    */
   installCatalog?(input?: { env?: NodeJS.ProcessEnv }): DriverInstallCatalog;

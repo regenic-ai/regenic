@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  accountBinding,
   ChannelDriverRegistry,
   asConnectorHost,
   DEFAULT_COPY_LOCALE,
@@ -281,7 +282,7 @@ export class PersonalExecutorService {
       .get("authority")
       .listInstallations(this.runtime.orgId());
     return installations.flatMap((installation) => {
-      if (!this.localBinding(installation)) {
+      if (installation.status !== "enabled" || !this.localBinding(installation)) {
         return [];
       }
       const view = toInstallationView(installation, null, this.drivers, locale);
@@ -419,6 +420,21 @@ export class PersonalExecutorService {
             requirePin: Boolean(executorConfigText(existing.config, "installation_id")),
           })
         : existing.config;
+    if (existing.kind === "local_connector") {
+      const before = executorConfigText(existing.config, "installation_id");
+      const after = executorConfigText(config, "installation_id");
+      if (before && before !== after) {
+        const store = this.runtime.requireHost().get("authority");
+        for (const id of [before, after]) {
+          if (!id) continue;
+          const row = await store.findInstallation(id);
+          const driver = row && this.drivers.get(row.connector_type);
+          if (!row || row.org_id !== this.runtime.orgId() || !driver || accountBinding(driver, row) !== null) {
+            throw new PersonalConnectorError("invalid_config", "Changing accounts requires a new executor", 400);
+          }
+        }
+      }
+    }
     const updated: ExecutorInstallation = {
       ...existing,
       name: this.resolveName(
@@ -920,7 +936,7 @@ export class PersonalExecutorService {
         400,
       );
     }
-    if (!this.localBinding(installation)) {
+    if (installation.status !== "enabled" || !this.localBinding(installation)) {
       throw new PersonalConnectorError(
         "invalid_config",
         "That connector cannot create sessions or execute tasks",

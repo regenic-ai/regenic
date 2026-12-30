@@ -7,7 +7,7 @@ P2 is in progress. Connection settings show identity scope and optional sign-in 
 | Question | Owner | Example |
 | --- | --- | --- |
 | How many installations? | Apps declare connection needs. Connector `singleton` limits installation count per organization. | A dashboard may need no connection. An assistant can use existing executors. A disabled singleton still occupies its slot. |
-| Which identity acts? | The connector resolves the installation's `credentials_ref`. | Two Feishu connections can read different groups as the same user. |
+| Which identity acts? | The connector resolves authorization from installation settings and credential references. | Two Feishu connections can read different groups as the same user. |
 | Which resources are interchangeable? | An executor or model provider explicitly supplies an authorized compatible pool. | A new stateless inference request may have alternatives. A reply keeps its original identity. |
 
 Keep configuration, sync scope, cursors and lifecycle on the installation. Its ID cannot establish provider identity or billing scope. Rotating credentials adds no capacity. Authorize tool identity separately from inference resources.
@@ -17,6 +17,14 @@ Keep configuration, sync scope, cursors and lifecycle on the installation. Its I
 Optional `installCatalog().identity.mode` values are `none`, `shared` and `isolated`. Missing or invalid declarations preserve legacy behavior. CLI, OAuth, storage and profile resolution stay in the connector. Declare isolation only after verification across the entire lifecycle.
 
 Only enabled connections with an `observeConnection` implementation are queried. The API checks organization and installation lifecycle and exposes only approved status and optional usage fields. Failures yield unknown. Sign-in grants no operation permission and observations create no scheduling candidates. A compatibility migration retries retired preview credentials at startup and before uninstall. It records completion only after both secrets have been removed.
+
+## Session and executor affinity
+
+The catalog describes capability. The per-installation `accountBinding` hook returns a comparison key or `null` for shared login. The host checks binding continuity before saving config and exposes `account_mode`. Creating a session on a bound account requires an explicit installation. Source-only creation can still use legacy shared connections. When a bound connection matches, routing requires a unique owner.
+
+Executor stdin, approval, prompt and transcript ports retain the installation pin. Changing a pin involving a bound account requires a new executor. Disabling the pin cannot transfer subsequent actions to a sibling. Messaging connectors use the same ownership check without implementing execution or quota APIs.
+
+Copilot accepts a `host/login` and a signed-in home directory. The SDK verifies the account at runtime. Session records retain a binding fingerprint. Local threads and events are installation-scoped while SDK calls retain native UUIDs. A blank account preserves shared login and historical IDs. An external login change can race the separate SDK check and operation.
 
 ## Feishu and DingTalk connections
 

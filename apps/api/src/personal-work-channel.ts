@@ -83,6 +83,10 @@ export class PersonalWorkChannel {
     const installationId = catalog.kind === "local_connector"
       ? catalog.installation_id?.trim()
       : undefined;
+    const sessionInstallations = async () => {
+      const rows = await this.runtime.requireHost().get("authority").listInstallations(this.runtime.orgId());
+      return installationId ? rows.filter(row => row.id === installationId) : rows;
+    };
     return {
       org_id: this.runtime.orgId(),
       ...(installationId ? { installation_id: installationId } : {}),
@@ -134,27 +138,22 @@ export class PersonalWorkChannel {
         await this.sendText(
           thread,
           text,
-          options?.idempotency_key ? { idempotency_key: options.idempotency_key } : undefined,
+          { installationId, idempotency_key: options?.idempotency_key },
         );
       },
       listPrompts: async (thread) => {
         const host = this.runtime.requireHost();
-        const installations = await host
-          .get("authority")
-          .listInstallations(this.runtime.orgId());
+        const installations = await sessionInstallations();
         return this.drivers.listPrompts(installations, thread, host);
       },
       promptSnapshot: async (thread) => {
-        const host = this.runtime.requireHost();
-        const installations = await host.get("authority").listInstallations(this.runtime.orgId());
+        const installations = await sessionInstallations();
         const found = this.drivers.findForThread(installations, thread);
         return found?.driver.promptSnapshot?.(found.installation, thread);
       },
       answerPrompt: async (thread, answer) => {
         const host = this.runtime.requireHost();
-        const installations = await host
-          .get("authority")
-          .listInstallations(this.runtime.orgId());
+        const installations = await sessionInstallations();
         return this.drivers.answerPrompt(
           installations,
           thread,
@@ -162,7 +161,12 @@ export class PersonalWorkChannel {
           host,
         );
       },
-      readTranscript: async (sysoutId) => this.readTranscript(sysoutId),
+      readTranscript: async (sysoutId) => {
+        if (installationId && !this.drivers.findForThread(
+          await sessionInstallations(), parseConversationThread(sysoutId),
+        )) return null;
+        return this.readTranscript(sysoutId);
+      },
     };
   }
 

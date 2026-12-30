@@ -931,6 +931,7 @@ export interface EngineInstallationView {
   can_create: boolean;
   create_with_task?: boolean;
   can_pair?: boolean;
+  account_mode?: "shared" | "isolated";
   can_observe?: boolean;
   channel?: string;
   channel_label?: string;

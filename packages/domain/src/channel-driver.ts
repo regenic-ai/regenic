@@ -214,6 +214,19 @@ export function requireWebhookPorts(driver: ChannelDriver): {
   return { bindWebhook: driver.bindWebhook.bind(driver) };
 }
 
+/** Keep private identity keys out of catalogs, executor configs and observations. */
+export function accountBinding(
+  driver: ChannelDriver,
+  row: NewConnectorInstallation,
+): string | null {
+  if (!driver.accountBinding) return null;
+  const key = driver.accountBinding(row);
+  if (key !== null && (typeof key !== "string" || !key.trim())) {
+    throw new ChannelDriverError("invalid_config", "Invalid account binding");
+  }
+  return key;
+}
+
 export class ChannelDriverRegistry {
   private readonly drivers = new Map<string, ChannelDriver>();
   private readonly retired = new Set<string>();
@@ -528,11 +541,18 @@ export class ChannelDriverRegistry {
       }
       return [{ installation, driver }];
     });
-    return (
-      matches.find((item) =>
-        item.driver.ownsThread(item.installation, thread),
-      ) ?? matches[0]
+    // Bound accounts must explicitly own the target. A broad legacy matcher
+    // cannot break a tie between independent owners.
+    const bound = matches.filter(({ driver, installation }) =>
+      accountBinding(driver, installation) !== null,
     );
+    if (bound.length) {
+      const owners = matches.filter(({ driver, installation }) => driver.ownsThread(installation, thread));
+      return owners.length === 1 && bound.includes(owners[0]) ? owners[0] : undefined;
+    }
+    return matches.find(({ driver, installation }) =>
+      driver.ownsThread(installation, thread),
+    ) ?? matches[0];
   }
 
   private readThreadCapability<T>(
@@ -738,13 +758,17 @@ export class ChannelDriverRegistry {
       if (wanted && driver.source !== wanted) {
         continue;
       }
+      // Source-only requests cannot choose an independently bound account.
+      if (accountBinding(driver, installation) !== null) continue;
       return { installation, driver };
     }
     return undefined;
   }
 
   canCreate(installations: ConnectorInstallation[]): boolean {
-    return Boolean(this.findCreatable(installations));
+    return installations.some(row =>
+      row.status === "enabled" && this.get(row.connector_type)?.capabilities(row).create,
+    );
   }
 
   hydrateOnOpen(

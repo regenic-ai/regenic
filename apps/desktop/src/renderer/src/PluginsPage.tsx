@@ -1839,6 +1839,10 @@ function ConnectionPanel({
                     <div className="plugins-config-row">
                       <div className="plugins-config-name">
                         <strong>{installation.label}</strong>
+                        {installation.account_mode && (
+                          <span className="muted">{installation.account_mode === "shared"
+                            ? t("plugins.sharedLogin") : t("plugins.boundLogin")}</span>
+                        )}
                         {kind.identity?.mode === "isolated" && installation.detail && (
                           <span className="muted">{installation.detail}</span>
                         )}

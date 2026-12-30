@@ -125,7 +125,7 @@ async function resolveCreatable(state: ConnectorState, input: {
       );
     }
     const driver = state.drivers.get(installation.connector_type);
-    if (!driver || !driver.capabilities(installation).create) {
+    if (installation.status !== "enabled" || !driver || !driver.capabilities(installation).create) {
       throw new PersonalConnectorError(
         "unsupported_channel",
         "This connector cannot create a conversation",

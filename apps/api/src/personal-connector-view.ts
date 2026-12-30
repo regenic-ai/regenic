@@ -1,4 +1,5 @@
 import {
+  accountBinding,
   DEFAULT_COPY_LOCALE,
   resolveCopy,
   resolveInstallCatalog,
@@ -384,6 +385,7 @@ export interface EngineInstallationView {
   can_create: boolean;
   create_with_task: boolean;
   can_pair: boolean;
+  account_mode?: "shared" | "isolated";
   can_observe?: boolean;
   channel: string;
   channel_label: string;
@@ -535,6 +537,9 @@ export function toInstallationView(
     can_create: enabled && capabilities.create,
     create_with_task: enabled && capabilities.create === true && capabilities.create_with_task === true,
     can_pair: enabled && capabilities.pairing_code === true,
+    ...(driver?.accountBinding ? {
+      account_mode: accountBinding(driver, installation) === null ? "shared" : "isolated",
+    } : {}),
     ...(enabled && !installation.plugin_mark && driver?.observeConnection ? { can_observe: true } : {}),
     channel,
     channel_label: sourceLabelFromCatalog(
