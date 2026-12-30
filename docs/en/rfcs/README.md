@@ -17,6 +17,7 @@ Methodology source: [regenic-ai/regenic-book](https://github.com/regenic-ai/rege
 | [0008](0008-thread-surface.md) | Thread Surface | Accepted |
 | [0009](0009-work-orchestration.md) | Record class, thread facet, hosted execution (L0–L6) | Accepted |
 | [0010](0010-cross-channel-forward.md) | Cross-channel forward | Draft |
+| [0011](0011-account-routing.md) | Account selection and shared quotas | Draft |
 
 Phase 0 closeout + product path:
 
