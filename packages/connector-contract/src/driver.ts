@@ -596,6 +596,17 @@ export interface ConnectorConnectionContext {
   };
 }
 
+/** Read-only provider data for the identity used by an installation. */
+export interface AccountQuotaObservation {
+  authorization: "authenticated" | "unauthenticated" | "unknown";
+  quotas: Array<{
+    kind: string;
+    remaining_percent: number | null;
+    unlimited: boolean;
+    reset_at?: string;
+  }>;
+}
+
 export interface ChannelDriver
   extends ChannelDriverCore, ChannelSourcePort, Partial<ChannelSinkPort> {
   /**
@@ -736,6 +747,8 @@ export interface ChannelDriver
   }): Promise<ConnectorFieldOptionsPage>;
   /** Only needed for credentials held in a connector-owned legacy store. */
   catalogCredentialStatus?(installation: ConnectorInstallation): Promise<Record<string, boolean>>;
+  /** Provider account status and quota, without credentials or user identifiers. */
+  observeAccountQuota?(installation: ConnectorInstallation): Promise<AccountQuotaObservation>;
   clearCatalogCredential?(installation: ConnectorInstallation, field: string): Promise<void>;
   resolveConversationLabels?(
     installation: ConnectorInstallation,

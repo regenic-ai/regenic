@@ -535,3 +535,10 @@ test("cancel during stop keeps its promise and prevents a new generation until c
   f.registry.installationLifecycle.resume(installation.id);
   assert.throws(() => executor.cancel({}, {}), /stale/);
 });
+
+test("account quota observations obey installation lifecycle fencing", async () => {
+  const { driver, calls } = fixture({ observeAccountQuota: async () => ({ authorization: 'authenticated', quotas: [] }) });
+  assert.throws(() => driver.observeAccountQuota({ ...installation, status: 'disabled' }), /stopped/);
+  assert.equal((await driver.observeAccountQuota(installation)).authorization, 'authenticated');
+  assert.deepEqual(calls, ['start']);
+});

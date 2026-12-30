@@ -952,7 +952,7 @@ export async function fetchCatalogOptionsPage(
 export interface AccountRoutingPreview {
   apps: Array<{
     plugin_id: string;
-    accounts: Array<{ installation_id: string; status: string; credential_status: "configured" | "missing" | "unknown"; authorized: boolean; availability: "available" | "blocked" | "unknown" }>;
+    accounts: Array<{ installation_id: string; status: string; credential_status: "configured" | "missing" | "unknown"; authorized: boolean; provider_authorization: "authenticated" | "unauthenticated" | "unknown"; provider_quotas: Array<{kind: string; remaining_percent: number | null; unlimited: boolean; reset_at?: string}>; availability: "available" | "blocked" | "unknown" }>;
     decision: { account_id?: string; reason: string };
   }>;
 }

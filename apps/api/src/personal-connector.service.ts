@@ -318,9 +318,23 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     const orgId = this.runtime.orgId();
     const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
     return accountRoutingPreview(orgId, installations, async (installation) => {
-      const fields = await connectorInstall.credentialStatus(this.connectorState(), installation.id);
+      const fields = await connectorInstall.credentialStatus(this.connectorState(), installation.id).catch(() => ({}));
       const values = Object.values(fields);
+      let observation: import("@regenic/connector-contract").AccountQuotaObservation | undefined;
+      try {
+        observation = await this.drivers.get(installation.connector_type)?.observeAccountQuota?.(installation);
+      } catch {
+        // A provider outage does not break the account inventory.
+      }
+      const quotas = (Array.isArray(observation?.quotas) ? observation.quotas : []).slice(0, 20).flatMap((quota) => {
+        if (!quota || typeof quota.kind !== "string" || !/^[a-zA-Z0-9_.-]{1,80}$/.test(quota.kind) || typeof quota.unlimited !== "boolean") return [];
+        if (quota.remaining_percent !== null && (typeof quota.remaining_percent !== "number" || !Number.isFinite(quota.remaining_percent) || quota.remaining_percent < 0 || quota.remaining_percent > 100)) return [];
+        return [{ kind: quota.kind, remaining_percent: quota.remaining_percent, unlimited: quota.unlimited,
+          ...(quota.reset_at && !Number.isNaN(Date.parse(quota.reset_at)) ? { reset_at: new Date(quota.reset_at).toISOString() } : {}) }];
+      });
       return {
+        provider_authorization: observation?.authorization === "authenticated" || observation?.authorization === "unauthenticated" ? observation.authorization : "unknown",
+        provider_quotas: quotas,
         credential_status: values.length === 0 ? "unknown" : values.every(Boolean) ? "configured" : "missing",
         // Credential presence does not establish model authorization or billing scope.
         authorized: false, billing: "included", priority: 0,

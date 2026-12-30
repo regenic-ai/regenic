@@ -21,3 +21,13 @@ test('unknown evidence and adapter failures cannot authorize selection', async (
     assert.equal(result.apps[0].accounts[0].availability, 'unknown');
   }
 });
+
+test('exposes observed provider quota while keeping selection separate', async () => {
+  const result = await accountRoutingPreview('one', [{...base,id:'a'}], async () => ({
+    ...evidence, authorized:false, requirements:new Map(), provider_authorization:'authenticated',
+    provider_quotas:[{kind:'premium_interactions', remaining_percent:42, unlimited:false}],
+  }));
+  assert.equal(result.apps[0].accounts[0].provider_authorization, 'authenticated');
+  assert.equal(result.apps[0].accounts[0].provider_quotas[0].remaining_percent, 42);
+  assert.equal(result.apps[0].decision.reason, 'no_eligible_account');
+});

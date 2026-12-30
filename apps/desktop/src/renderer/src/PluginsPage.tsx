@@ -1835,7 +1835,7 @@ function ConnectionPanel({
                           if (!account) return <span className="muted">{t(previewError || preview ? "plugins.routingUnavailable" : "plugins.routingLoading")}</span>;
                           const credentialKey = account.credential_status === "configured" ? "plugins.routingCredentialConfigured" : account.credential_status === "missing" ? "plugins.routingCredentialMissing" : "plugins.routingCredentialUnknown";
                           const quotaKey = account.availability === "available" ? "plugins.routingQuotaAvailable" : account.availability === "blocked" ? "plugins.routingQuotaBlocked" : "plugins.routingQuotaUnknown";
-                          return <span className="muted">{t(credentialKey)} · {t(quotaKey)} · {t(account.decision.account_id === installation.id ? "plugins.routingSelected" : account.authorized ? "plugins.routingNotSelected" : "plugins.routingAuthUnknown")}</span>;
+                          return <span className="muted">{t(credentialKey)} · {t(account.provider_authorization === "authenticated" ? "plugins.routingAuthenticated" : account.provider_authorization === "unauthenticated" ? "plugins.routingUnauthenticated" : "plugins.routingAuthUnknown")} · {t(quotaKey)} · {t(account.decision.account_id === installation.id ? "plugins.routingSelected" : account.authorized ? "plugins.routingNotSelected" : "plugins.routingNoDecision")}{(account.provider_quotas ?? []).map((quota) => <span key={quota.kind}> · {quota.kind}: {quota.unlimited ? t("plugins.routingUnlimited") : quota.remaining_percent === null ? t("plugins.routingQuotaUnknown") : `${quota.remaining_percent}%`}{quota.reset_at ? ` (${quota.reset_at})` : ""}</span>)}</span>;
                         })()}
 
                       </div>

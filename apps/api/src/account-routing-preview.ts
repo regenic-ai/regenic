@@ -9,6 +9,8 @@ export interface AccountEvidence {
   requirements: ReadonlyMap<string, number>;
   snapshots: ReadonlyMap<string, CapacitySnapshot>;
   budget?: AccountAvailability;
+  provider_authorization?: "authenticated" | "unauthenticated" | "unknown";
+  provider_quotas?: Array<{ kind: string; remaining_percent: number | null; unlimited: boolean; reset_at?: string }>;
 }
 export type AccountEvidenceReader = (installation: ConnectorInstallation) => Promise<AccountEvidence>;
 
@@ -36,6 +38,7 @@ export async function accountRoutingPreview(orgId: string, installations: readon
         accounts: entries.map(({ item, evidence, availability }) => ({
           installation_id: item.id, status: item.plugin_mark ? "plugin_missing" : item.status,
           credential_status: evidence.credential_status, authorized: evidence.authorized, availability,
+          provider_authorization: evidence.provider_authorization ?? "unknown", provider_quotas: evidence.provider_quotas ?? [],
         })).sort((a, b) => a.installation_id.localeCompare(b.installation_id)),
         decision: selectAccount({ org_id: orgId }, candidates),
       };
