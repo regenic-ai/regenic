@@ -9,6 +9,7 @@ import { extensionPageNav, type ExtensionPageNav } from "../shared/extension-nav
 import type { ExtensionPage, ExtensionPageSource, ExtensionPageTheme } from "./extension-page.ts";
 import { rememberOutgoing } from "./extension-outbox.ts";
 import { extensionLoopbackUrl, extensionProtocolSupported, extensionSchemeUrl } from "./extension-protocol.ts";
+import { kernelAppWatchAction, kernelAppsPending } from "./kernel-app-watch.ts";
 import { fetchKernelPage, forwardKernelPage, type KernelPageTarget } from "./extension-proxy.ts";
 
 export interface ExtensionPageView {
@@ -316,11 +317,18 @@ function watchKernelApps(): void {
   const ticket = ++kernelWatch;
   void (async () => {
     while (kernelUp && kernelHostsApps && ticket === kernelWatch) {
-      const body = await readKernelApps();
-      if (ticket !== kernelWatch || body?.host !== "kernel") return;
-      await applyKernelApps(body.apps ?? [], kernelPageProxy(body));
-      const pending = body.settled === false || (body.apps ?? []).some((item) => item.status === "starting");
-      if (!pending) return;
+      try {
+        const body = await readKernelApps();
+        if (ticket !== kernelWatch) return;
+        const action = kernelAppWatchAction(body);
+        if (action === "stop") return;
+        if (action === "update" && body) {
+          await applyKernelApps(body.apps ?? [], kernelPageProxy(body));
+          if (!kernelAppsPending(body)) return;
+        }
+      } catch {
+        // A failed read or apply leaves the last published status in place; try again.
+      }
       await delay(250);
     }
   })();
