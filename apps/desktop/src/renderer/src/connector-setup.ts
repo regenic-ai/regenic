@@ -13,6 +13,11 @@ export type ConnectionSetupPlan =
   | { action: "install"; config: Record<string, unknown> }
   | { action: "guide"; steps: ConnectorSetupStep[] };
 
+/** A singleton restricts installation count, independent of credential identity. */
+export function canAddConnectorInstallation(kind: Pick<ConnectorCatalogItem, "singleton">, count: number): boolean {
+  return !kind.singleton || count === 0;
+}
+
 /** Default config is enough when every visible required field and check already passes. */
 export function connectionSetupPlan(kind: ConnectorCatalogItem): ConnectionSetupPlan {
   const values = initialConnectorValues(kind.fields);

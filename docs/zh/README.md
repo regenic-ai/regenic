@@ -34,3 +34,5 @@
 - [Accept 清单](rfcs/accept-checklists.md)
 - [与书稿标准对照](rfcs/book-schema-map.md)
 - [English](../en/)
+
+- [应用安装与账号](ACCOUNT_INSTALLATION_DESIGN.md)

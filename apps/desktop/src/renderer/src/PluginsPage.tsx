@@ -28,7 +28,7 @@ import { initialConnectorValues } from "./connector-form";
 import type { ConnectorAlert } from "./connector-alerts";
 import { ConnectorSettingsForm, PrerequisiteList, visiblePrerequisites } from "./ConnectorSettings";
 import { Dialog } from "./Dialog";
-import { connectionSetupPlan } from "./connector-setup";
+import { canAddConnectorInstallation, connectionSetupPlan } from "./connector-setup";
 import { appIsOnKernel, kernelSurfaces } from "./installed-apps";
 import { installationStatusLabel } from "./format";
 import { MoreIcon } from "./Icons";
@@ -1789,7 +1789,7 @@ function ConnectionPanel({
                 <h3>{kinds.length > 1 ? kind.title : t("plugins.configLead")}</h3>
                 <p className="muted">{t("plugins.configCount", { count: own.length })}</p>
               </div>
-              {adding ? null : (
+              {adding || !canAddConnectorInstallation(kind, own.length) ? null : (
                 <button
                   type="button"
                   className="ghost"
@@ -1808,7 +1808,7 @@ function ConnectionPanel({
                     onMode({ kind: "new", connectorType: kind.connector_type });
                   }}
                 >
-                  {t(own.length > 0 ? "plugins.addAccount" : "plugins.addConnection")}
+                  {t("plugins.addConnection")}
                 </button>
               )}
             </header>
