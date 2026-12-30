@@ -963,6 +963,15 @@ export async function fetchAccountRoutingPreview(): Promise<AccountRoutingPrevie
   return await response.json() as AccountRoutingPreview;
 }
 
+export async function previewAccountOperation(pluginId: string, operation: string): Promise<{ decision: { account_id?: string; reason: string } }> {
+  const response = await kernelFetch("/v1/me/account-routing-preview/operation", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ plugin_id: pluginId, operation }), signal: AbortSignal.timeout(ENGINE_FETCH_MS),
+  });
+  if (!response.ok) throw new Error(`operation preview ${response.status}`);
+  return await response.json();
+}
+
 export async function fetchConnectorCredentials(
   id: string,
 ): Promise<Record<string, boolean>> {

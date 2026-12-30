@@ -607,6 +607,14 @@ export interface AccountQuotaObservation {
   }>;
 }
 
+/** Evidence for one named operation, supplied by the installation's provider adapter. */
+export interface OperationPreviewEvidence {
+  permission: "allowed" | "denied" | "unknown";
+  billing: "included" | "paid";
+  requirements: Array<{ key: string; demand: number; remaining: number | null; reserved: number }>;
+  budget?: { remaining: number | null; reserved: number; estimated_cost: number | null };
+}
+
 export interface ChannelDriver
   extends ChannelDriverCore, ChannelSourcePort, Partial<ChannelSinkPort> {
   /**
@@ -749,6 +757,8 @@ export interface ChannelDriver
   catalogCredentialStatus?(installation: ConnectorInstallation): Promise<Record<string, boolean>>;
   /** Provider account status and quota, without credentials or user identifiers. */
   observeAccountQuota?(installation: ConnectorInstallation): Promise<AccountQuotaObservation>;
+  /** The operation is a provider-defined model or application action. */
+  observeOperation?(installation: ConnectorInstallation, operation: string): Promise<OperationPreviewEvidence>;
   clearCatalogCredential?(installation: ConnectorInstallation, field: string): Promise<void>;
   resolveConversationLabels?(
     installation: ConnectorInstallation,

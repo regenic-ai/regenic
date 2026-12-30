@@ -8,6 +8,7 @@ import {
   updateConnectorConfig,
   fetchEngine,
   fetchAccountRoutingPreview,
+  previewAccountOperation,
   type AccountRoutingPreview,
   fetchPluginCatalog,
   fetchPluginState,
@@ -1715,6 +1716,9 @@ function ConnectionPanel({
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [preview, setPreview] = useState<AccountRoutingPreview | null>(null);
   const [previewError, setPreviewError] = useState(false);
+  const [operation, setOperation] = useState("");
+  const [operationResult, setOperationResult] = useState<string | null>(null);
+
   const previewKey = installations.map((item) => `${item.id}:${item.status}`).join(",");
   useEffect(() => {
     let cancelled = false;
@@ -1751,6 +1755,18 @@ function ConnectionPanel({
 
   return (
     <div className="plugins-config">
+      <div className="plugins-config-head">
+        <label>{t("plugins.operationLabel")} <input value={operation} maxLength={128} onChange={(event) => { setOperation(event.target.value); setOperationResult(null); }} /></label>
+        <button type="button" className="ghost" disabled={!operation.trim() || !preview} onClick={() => {
+          const app = preview?.apps.find((entry) => entry.accounts.some((account) => installations.some((item) => item.id === account.installation_id)));
+          if (!app) { setOperationResult(t("plugins.routingUnavailable")); return; }
+          void previewAccountOperation(app.plugin_id, operation.trim()).then((result) => {
+            const match = installations.find((item) => item.id === result.decision.account_id);
+            setOperationResult(match ? t("plugins.operationSelected", { name: match.label }) : t("plugins.operationUnavailable"));
+          }).catch(() => setOperationResult(t("plugins.routingUnavailable")));
+        }}>{t("plugins.operationPreview")}</button>
+      </div>
+      {operationResult ? <p role="status" className="muted">{operationResult}</p> : null}
       {kinds.map((kind) => {
         const own = installations.filter((item) => item.connector_type === kind.connector_type);
         const adding = mode?.kind === "new" && mode.connectorType === kind.connector_type;

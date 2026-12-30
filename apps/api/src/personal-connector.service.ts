@@ -1,3 +1,4 @@
+import { previewOperation } from "@regenic/domain";
 import { accountRoutingPreview } from "./account-routing-preview";
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
 import { connectorTrafficAllowed } from "@regenic/plugin-manager";
@@ -341,6 +342,30 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
         requirements: new Map(), snapshots: new Map(),
       };
     });
+  }
+
+  async previewAccountOperation(pluginId: string, operation: string) {
+    const orgId = this.runtime.orgId();
+    const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
+    const candidates = await Promise.all(installations.filter((row) => row.org_id === orgId && row.plugin_id === pluginId).map(async (row) => {
+      let evidence: import("@regenic/connector-contract").OperationPreviewEvidence | undefined;
+      try { evidence = await this.drivers.get(row.connector_type)?.observeOperation?.(row, operation); } catch { /* unavailable evidence */ }
+      const requirements = new Map<string, number>();
+      const snapshots = new Map<string, { remaining: number | null; reserved: number }>();
+      let valid = Array.isArray(evidence?.requirements) && evidence.requirements.length > 0 && evidence.requirements.length <= 32;
+      for (const bucket of valid ? evidence!.requirements : []) {
+        if (!bucket || typeof bucket.key !== "string" || !bucket.key.trim() || requirements.has(bucket.key)) { valid = false; break; }
+        requirements.set(bucket.key, bucket.demand);
+        snapshots.set(bucket.key, { remaining: bucket.remaining, reserved: bucket.reserved });
+      }
+      return {
+        org_id: orgId, account_id: row.id, enabled: row.status === "enabled" && !row.plugin_mark,
+        priority: 0, billing: evidence?.billing === "included" ? "included" as const : "paid" as const,
+        permission: valid && evidence?.permission === "allowed" ? "allowed" as const : "unknown" as const,
+        requirements, snapshots, budget: evidence?.budget,
+      };
+    }));
+    return { operation, decision: previewOperation({ org_id: orgId }, candidates) };
   }
 
   private async startLivePushes(): Promise<void> {
