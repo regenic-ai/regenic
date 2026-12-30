@@ -1719,6 +1719,7 @@ function ConnectionPanel({
   const [preview, setPreview] = useState<AccountRoutingPreview | null>(null);
   const [previewError, setPreviewError] = useState(false);
   const [operation, setOperation] = useState("");
+  const [allowPaidPreview, setAllowPaidPreview] = useState(false);
   const [operationResult, setOperationResult] = useState<string | null>(null);
   const [bindingId, setBindingId] = useState<string | null>(null);
   const [projectId, setProjectId] = useState("");
@@ -1763,10 +1764,11 @@ function ConnectionPanel({
     <div className="plugins-config">
       <div className="plugins-config-head">
         <label>{t("plugins.operationLabel")} <input value={operation} maxLength={128} onChange={(event) => { setOperation(event.target.value); setOperationResult(null); }} /></label>
+        <label><input type="checkbox" checked={allowPaidPreview} onChange={(event) => { setAllowPaidPreview(event.target.checked); setOperationResult(null); }} />{t("plugins.operationAllowPaid")}</label>
         <button type="button" className="ghost" disabled={!operation.trim() || !preview} onClick={() => {
           const app = preview?.apps.find((entry) => entry.accounts.some((account) => installations.some((item) => item.id === account.installation_id)));
           if (!app) { setOperationResult(t("plugins.routingUnavailable")); return; }
-          void previewAccountOperation(app.plugin_id, operation.trim()).then((result) => {
+          void previewAccountOperation(app.plugin_id, operation.trim(), allowPaidPreview).then((result) => {
             const match = installations.find((item) => item.id === result.decision.account_id);
             const observations = (result.openai_observations ?? []).map((entry) => {
               const name = installations.find((item) => item.id === entry.installation_id)?.label ?? entry.installation_id;

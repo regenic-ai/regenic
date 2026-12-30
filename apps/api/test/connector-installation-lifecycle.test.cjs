@@ -1,3 +1,5 @@
+const { setKeychainStoreForTests } = require("@regenic/domain");
+setKeychainStoreForTests({ read: async () => undefined, write: () => {}, delete: () => {} });
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { setImmediate } = require("node:timers/promises");
@@ -23,6 +25,8 @@ function fixture(overrides = {}) {
     created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z",
   };
   const store = {
+    getUiPref: async () => null,
+    putUiPref: async () => {},
     findInstallation: async (id) => current && (!id || id === current.id) ? structuredClone(current) : null,
     listInstallations: async () => current ? [structuredClone(current)] : [],
     latestAttempt: async () => null,
@@ -453,4 +457,16 @@ test("delete drains forwarded-message persistence after egress returns", async (
   release();
   await Promise.all([sending, deleting]);
   assert.deepEqual(f.calls, ["start", "forward-persisted", "stop:delete:old", "delete", "snapshots"]);
+});
+
+test('uninstall retains the installation when OpenAI credential deletion fails', async (t) => {
+  const f = fixture();
+  setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{ throw new Error('keychain locked'); }});
+  t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));
+  await assert.rejects(f.service.uninstall('installation'), /keychain locked/);
+  assert.ok(f.current);
+  assert.equal(f.calls.includes('delete'), false);
+  setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}});
+  await f.service.uninstall('installation');
+  assert.equal(f.current, null);
 });

@@ -49,3 +49,31 @@ test('OpenAI binding restores a credential when metadata persistence fails', asy
     assert.equal(secrets.size,0);
   } finally { setKeychainStoreForTests(); }
 });
+
+test('cleanup failure keeps installation metadata for retry, including old orphaned keys', async () => {
+  const { removeOpenAIAccount } = require('../dist/cloud-account-binding');
+  const { setKeychainStoreForTests } = require('@regenic/domain');
+  let metadata = '{"project_id":"proj_123"}'; let deleted = 0;
+  const store = { findInstallation:async id=>({id,org_id:'one'}), getUiPref:async()=>metadata, putUiPref:async(_o,_k,v)=>{metadata=v;} };
+  try {
+    setKeychainStoreForTests({ delete:()=>{throw new Error('keychain locked');} });
+    await assert.rejects(removeOpenAIAccount(store,'one','id'), /keychain locked/);
+    assert.equal(metadata,'{"project_id":"proj_123"}');
+    setKeychainStoreForTests({ delete:()=>{deleted++;} });
+    metadata = 'null';
+    await removeOpenAIAccount(store,'one','id');
+    assert.equal(deleted,1);
+  } finally { setKeychainStoreForTests(); }
+});
+
+test('paid operation preview requires opt-in and verified budget', async () => {
+  const service = Object.create(PersonalConnectorService.prototype);
+  const row = {id:'a',org_id:'one',plugin_id:'app',connector_type:'paid',status:'enabled'};
+  service.runtime = {orgId:()=> 'one',requireHost:()=>({get:()=>({listInstallations:async()=>[row],findInstallation:async()=>row,getUiPref:async()=>null})})};
+  const evidence = {permission:'allowed',billing:'paid',requirements:[{key:'calls',demand:1,remaining:5,reserved:0}],budget:{remaining:100,reserved:0,estimated_cost:10}};
+  service.drivers = {get:()=>({observeOperation:async()=>evidence})};
+  assert.equal((await service.previewAccountOperation('app','action')).decision.reason,'no_eligible_account');
+  assert.equal((await service.previewAccountOperation('app','action',true)).decision.account_id,'a');
+  evidence.budget.remaining = null;
+  assert.equal((await service.previewAccountOperation('app','action',true)).decision.reason,'no_eligible_account');
+});

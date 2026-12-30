@@ -39,8 +39,8 @@ export async function readOpenAIAccount(store: Store, org: string, id: string) {
 export async function removeOpenAIAccount(store: Store, org: string, id: string) {
   const row = await store.findInstallation(id);
   if (!row || row.org_id !== org) return;
-  const existing = await store.getUiPref(org, pref(id));
-  if (!existing || existing === "null") return;
-  await store.putUiPref(org, pref(id), "null", new Date().toISOString());
+  // Delete even without metadata to recover credentials left by earlier failures.
+  // The metadata stays intact if deletion fails, so retry remains possible.
   deleteKeychainSecret(secret(id));
+  await store.putUiPref(org, pref(id), "null", new Date().toISOString());
 }

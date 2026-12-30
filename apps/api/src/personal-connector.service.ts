@@ -355,7 +355,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     return { removed: true };
   }
 
-  async previewAccountOperation(pluginId: string, operation: string) {
+  async previewAccountOperation(pluginId: string, operation: string, allowPaid = false) {
     const orgId = this.runtime.orgId();
     const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
     const candidates = await Promise.all(installations.filter((row) => row.org_id === orgId && row.plugin_id === pluginId).map(async (row) => {
@@ -379,7 +379,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
         observation: observation ? { installation_id: row.id, ...observation } : undefined,
       };
     }));
-    return { operation, decision: previewOperation({ org_id: orgId }, candidates),
+    return { operation, decision: previewOperation({ org_id: orgId, allow_paid: allowPaid }, candidates),
       openai_observations: candidates.flatMap((candidate) => candidate.observation ? [candidate.observation] : []) };
 
   }
@@ -839,8 +839,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
 
   async uninstall(installationId: string): Promise<{ id: string; removed: true }> {
     const removed = await this.changeInstallation(async () => {
-      try { await removeOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), installationId); }
-      catch { console.error("OpenAI account cleanup failed", { installation_id: installationId }); }
+      await removeOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), installationId);
       return connectorInstall.uninstall(this.connectorState(), installationId);
     });
     await this.executors?.removeConnectorExecutors(installationId).catch((error: unknown) => {
