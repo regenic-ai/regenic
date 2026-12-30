@@ -1769,7 +1769,7 @@ function ConnectionPanel({
           const app = apps[0]!;
           void previewAccountOperation(app.plugin_id, operation.trim(), allowPaidPreview, operationKind).then((result) => {
             const match = installations.find((item) => item.id === result.decision.account_id);
-            const explanation = result.assessments.map((item) => {
+            const explanation = (result.assessments ?? []).map((item) => {
               const name = installations.find((installation) => installation.id === item.installation_id)?.label ?? item.installation_id;
               const key = item.reason === "disabled" ? "plugins.assessmentDisabled" : item.reason === "permission_denied" ? "plugins.assessmentDenied" : item.reason === "policy_blocked" ? "plugins.assessmentBlocked" : item.reason === "eligible" ? "plugins.assessmentEligible" : "plugins.assessmentUnknown";
               return `${name}: ${t(key)}`;
