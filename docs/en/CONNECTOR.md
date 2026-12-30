@@ -738,12 +738,8 @@ Capability tables, kind maps, and setup for DSH / Feishu / Cursor are in
 - Connector marketplace
 - Out-of-process / stdio plugin host
 
-## Account and operation previews
+## Connection identity
 
-An installation represents one connector binding in an organization. The Apps page groups installations by their owning plugin and displays account observations from the optional `observeAccountQuota` driver method. The connector reports its actual identity scope, including a shared CLI login when applicable. An observation can include a percentage or raw remaining and limit values with a unit. Unknown values stay unknown. Authentication and a quota observation do not establish permission for a particular action.
+The install catalog may declare `identity: { mode: "none" | "shared" | "isolated" }`. Omission preserves legacy behavior. The independent `singleton` flag limits installations. Drivers own credential selection.
 
-The optional `observeOperation` method receives the installation, operation name and operation kind. It can report operation-specific permission, billing class, quota requirements and budget in the same integer units as the expected cost. Evidence includes `observed_at` and `expires_at`. Missing, future or expired evidence cannot select an account. `quota_mode: "unlimited"` is an explicit provider assertion and permits an empty quota list. A connector that cannot establish a bound reports unknown evidence. Paid candidates additionally require opt-in and a known sufficient budget. Do not use connector sync throttling, a successful login, or a configured limit as proof of operation permission or remaining capacity.
-
-The preview reads evidence and proposes a candidate. It does not reserve resources or dispatch a task. Adapters must report shared provider limits consistently across installations. Durable reservation and settlement are outside this preview.
-
-Drivers can declare `account_support` as `none`, `single`, `multiple`, or `unknown`, and `identity_scope` as `none`, `installation`, `shared_cli`, `organization`, or `unknown`. These declarations describe independent principals and credential selection, not the number of installation rows. Omitted or unrecognized declarations resolve to `unknown`. A connector declaring `none` is excluded from account selection. `singleton` remains a separate installation-count rule. A driver must declare `multiple` only when its authentication, reads, writes, persisted identifiers and lifecycle isolate the selected identities.
+Optional `observeConnection(installation)` returns `authorization` and optional `quotas`. Read one connection through `GET /v1/me/connectors/:id/observation`. Disabled, missing-plugin, identity-free and unsupported connections return a null observation. Probe failures yield `unknown`. Exclude credentials and user identifiers. See [App installations and identity](ACCOUNT_INSTALLATION_DESIGN.md).

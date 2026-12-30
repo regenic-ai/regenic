@@ -490,3 +490,22 @@ test('a legacy null marker still triggers credential cleanup', async (t) => {
   assert.equal(removed, 2);
   assert.equal(f.current, null);
 });
+
+test("credential migration retries partial deletion and skips completed markers", async (t) => {
+  const { migrateInstallationCredentials } = require("../dist/installation-credential-migration");
+  const f = fixture();
+  let marker = "null";
+  let calls = 0;
+  f.store.getUiPref = async () => marker;
+  f.store.putUiPref = async (_org, _key, value) => { marker = value; };
+  setKeychainStoreForTests({read: async () => undefined, write: () => {}, delete: () => {
+    if (++calls === 2) throw Error("locked");
+  }});
+  t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));
+  const run = () => migrateInstallationCredentials(f.store, f.current.org_id, f.current.id);
+  await assert.rejects(run(), /locked/);
+  assert.equal(marker, "null");
+  await run();
+  await run();
+  assert.equal(calls, 4);
+});

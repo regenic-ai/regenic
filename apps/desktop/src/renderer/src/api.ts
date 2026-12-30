@@ -949,27 +949,25 @@ export async function fetchCatalogOptionsPage(
   return body;
 }
 
-export interface AccountRoutingPreview {
-  apps: Array<{
-    plugin_id: string;
-    accounts: Array<{ installation_id: string; status: string; credential_status: "configured" | "missing" | "unknown"; authorized: boolean; provider_authorization: "authenticated" | "unauthenticated" | "unknown"; provider_quotas: Array<{kind: string; remaining_percent?: number | null; remaining?: number | null; limit?: number | null; unit?: string; unlimited: boolean; reset_at?: string}>; availability: "available" | "blocked" | "unknown" }>;
-    decision: { account_id?: string; reason: string };
+export interface ConnectionObservation {
+  authorization: "authenticated" | "unauthenticated" | "unknown";
+  quotas?: Array<{
+    kind: string;
+    remaining_percent?: number | null;
+    remaining?: number | null;
+    limit?: number | null;
+    unit?: string;
+    unlimited: boolean;
+    reset_at?: string;
   }>;
 }
 
-export async function fetchAccountRoutingPreview(): Promise<AccountRoutingPreview> {
-  const response = await kernelFetch("/v1/me/account-routing-preview", { signal: AbortSignal.timeout(ENGINE_FETCH_MS) });
-  if (!response.ok) throw new Error(`account preview ${response.status}`);
-  return await response.json() as AccountRoutingPreview;
-}
-
-export async function previewAccountOperation(pluginId: string, operation: string, allowPaid: boolean, kind: "application" | "model"): Promise<{ decision: { account_id?: string; reason: string }; assessments: Array<{ installation_id: string; reason: "disabled" | "evidence_unavailable" | "permission_denied" | "policy_blocked" | "eligible" }> }> {
-  const response = await kernelFetch("/v1/me/account-routing-preview/operation", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ plugin_id: pluginId, operation, allow_paid: allowPaid, operation_kind: kind }), signal: AbortSignal.timeout(ENGINE_FETCH_MS),
+export async function fetchConnectionObservation(id: string): Promise<ConnectionObservation | null> {
+  const response = await kernelFetch(`/v1/me/connectors/${encodeURIComponent(id)}/observation`, {
+    signal: AbortSignal.timeout(ENGINE_FETCH_MS),
   });
-  if (!response.ok) throw new Error(`operation preview ${response.status}`);
-  return await response.json();
+  if (!response.ok) throw new Error(`observation ${response.status}`);
+  return (await response.json()).observation;
 }
 
 export async function fetchConnectorCredentials(

@@ -370,10 +370,8 @@ export interface DriverInstallCatalog {
    */
   channel_label?: CopyRef;
   singleton?: boolean;
-  /** Independent external principals supported by this connector. Omit if unknown. */
-  account_support?: "none" | "single" | "multiple" | "unknown";
-  /** Where credential identity is selected, independently of installation count. */
-  identity_scope?: "none" | "installation" | "shared_cli" | "organization" | "unknown";
+  /** Omitted when isolation is unknown. Independent of installation cardinality. */
+  identity?: { mode: "none" | "shared" | "isolated" };
   /** Version 2 uses typed field values and core validation. Omit for legacy catalogs. */
   form_version?: 2;
   fields?: DriverCatalogField[];
@@ -601,9 +599,9 @@ export interface ConnectorConnectionContext {
 }
 
 /** Read-only provider data for the identity used by an installation. */
-export interface AccountQuotaObservation {
+export interface ConnectionObservation {
   authorization: "authenticated" | "unauthenticated" | "unknown";
-  quotas: Array<{
+  quotas?: Array<{
     kind: string;
     remaining_percent?: number | null;
     /** Raw counts retain their provider-defined unit and are not converted into percentages. */
@@ -613,19 +611,6 @@ export interface AccountQuotaObservation {
     unlimited: boolean;
     reset_at?: string;
   }>;
-}
-
-/** Evidence for one named operation, supplied by the installation's provider adapter. */
-export interface OperationPreviewEvidence {
-  /** Snapshot timestamps in ISO 8601; expired evidence is not admitted. */
-  observed_at: string;
-  expires_at: string;
-  permission: "allowed" | "denied" | "unknown";
-  billing: "included" | "paid";
-  /** Explicitly unlimited operations need no numeric quota buckets. */
-  quota_mode?: "bounded" | "unlimited";
-  requirements: Array<{ key: string; demand: number; remaining: number | null; reserved: number }>;
-  budget?: { remaining: number | null; reserved: number; estimated_cost: number | null };
 }
 
 export interface ChannelDriver
@@ -769,9 +754,7 @@ export interface ChannelDriver
   /** Only needed for credentials held in a connector-owned legacy store. */
   catalogCredentialStatus?(installation: ConnectorInstallation): Promise<Record<string, boolean>>;
   /** Provider account status and quota, without credentials or user identifiers. */
-  observeAccountQuota?(installation: ConnectorInstallation): Promise<AccountQuotaObservation>;
-  /** The operation is a provider-defined model or application action. */
-  observeOperation?(installation: ConnectorInstallation, operation: string, context: { kind: "application" | "model" }): Promise<OperationPreviewEvidence>;
+  observeConnection?(installation: ConnectorInstallation): Promise<ConnectionObservation>;
   clearCatalogCredential?(installation: ConnectorInstallation, field: string): Promise<void>;
   resolveConversationLabels?(
     installation: ConnectorInstallation,

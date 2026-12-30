@@ -907,8 +907,7 @@ export interface ConnectorCatalogItem {
   instance_count: number;
   setup_ready: boolean;
   singleton: boolean;
-  account_support?: "none" | "single" | "multiple" | "unknown";
-  identity_scope?: "none" | "installation" | "shared_cli" | "organization" | "unknown";
+  identity?: { mode: "none" | "shared" | "isolated" };
   form_version?: 2;
   fields: ConnectorField[];
   prerequisites: ConnectorPrerequisite[];
@@ -932,6 +931,7 @@ export interface EngineInstallationView {
   can_create: boolean;
   create_with_task?: boolean;
   can_pair?: boolean;
+  can_observe?: boolean;
   channel?: string;
   channel_label?: string;
   source_mode?: "poll" | "webhook" | "hybrid";

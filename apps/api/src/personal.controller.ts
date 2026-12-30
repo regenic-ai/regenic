@@ -909,26 +909,9 @@ export class PersonalController {
     return this.guard(() => this.work.putPrefs(body ?? {}));
   }
 
-  @Get("account-routing-preview")
-  getAccountRoutingPreview() {
-    return this.guard(() => this.connectors.getAccountRoutingPreview());
-  }
-
-  @Post("account-routing-preview/operation")
-  previewAccountOperation(@Body() body: { plugin_id?: unknown; operation?: unknown; allow_paid?: unknown; operation_kind?: unknown } | undefined) {
-    const plugin = typeof body?.plugin_id === "string" ? body.plugin_id.trim() : "";
-    const operation = typeof body?.operation === "string" ? body.operation.trim() : "";
-    if (!plugin || plugin.length > 256 || !operation || operation.length > 128) {
-      throw new HttpException({ error: { code: "invalid_operation", message: "Plugin and operation are required" } }, HttpStatus.BAD_REQUEST);
-    }
-    if (body?.allow_paid !== undefined && typeof body.allow_paid !== "boolean") {
-      throw new HttpException({ error: { code: "invalid_operation", message: "Invalid paid preview setting" } }, HttpStatus.BAD_REQUEST);
-    }
-    const kind = body?.operation_kind ?? "application";
-    if (kind !== "application" && kind !== "model") {
-      throw new HttpException({ error: { code: "invalid_operation", message: "Invalid operation kind" } }, HttpStatus.BAD_REQUEST);
-    }
-    return this.guard(() => this.connectors.previewAccountOperation(plugin, operation, body?.allow_paid === true, kind));
+  @Get("connectors/:id/observation")
+  connectionObservation(@Param("id") id: string) {
+    return this.guard(async () => ({ observation: await this.connectors.connectionObservation(id) }));
   }
 
   @Post("connectors")

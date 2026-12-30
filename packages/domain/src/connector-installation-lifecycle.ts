@@ -32,7 +32,7 @@ const RUNTIME_PORTS = new Set([
   "createThread", "bindWebhook", "listEgressQueue", "ackEgressQueue",
   "resolveConversationLabels", "listPrompts", "answerPrompt", "readAttention",
   "ackAttention", "readReceipts", "readPairingCode", "authorizeLiveAccess",
-  "waitThread", "reconcilePush", "observeAccountQuota", "observeOperation",
+  "waitThread", "reconcilePush", "observeConnection",
 ]);
 const RESOURCE_PORTS = new Set([
   "poll", "listDirectory", "send", "verifyWebhook", "handleWebhook",

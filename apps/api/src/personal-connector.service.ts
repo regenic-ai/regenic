@@ -1,6 +1,5 @@
-import { removeLegacyCloudAccount } from "./legacy-cloud-cleanup";
-import { previewInstallationOperations } from "./installation-operation-preview";
-import { accountRoutingPreview } from "./account-routing-preview";
+import { migrateInstallationCredentials, migrateLegacyCredentials } from "./installation-credential-migration";
+import { connectionObservationView } from "./connection-observation";
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
 import { connectorTrafficAllowed } from "@regenic/plugin-manager";
 import {
@@ -250,6 +249,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       );
     });
     if (this.runtime.isReady()) {
+      await migrateLegacyCredentials(this.runtime.requireHost().get("authority"), this.runtime.orgId());
       await this.getSyncSettings();
       await this.ensureReleasedLoaded();
     }
@@ -316,55 +316,16 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     this.state.dueWorkLimiters.bootstrap = new DueWorkClaimLimiter(1, 128, next.bootstrap_claim_limit);
   }
 
-  async getAccountRoutingPreview() {
-    const orgId = this.runtime.orgId();
-    const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
-    const accountInstallations = installations.filter((installation) =>
-      this.drivers.get(installation.connector_type)?.installCatalog?.({ env: process.env })?.account_support !== "none"
-    );
-    return accountRoutingPreview(orgId, accountInstallations, async (installation) => {
-      const fields = await connectorInstall.credentialStatus(this.connectorState(), installation.id).catch(() => ({}));
-      const values = Object.values(fields);
-      let observation: import("@regenic/connector-contract").AccountQuotaObservation | undefined;
-      try {
-        observation = await this.drivers.get(installation.connector_type)?.observeAccountQuota?.(installation);
-      } catch {
-        // A provider outage does not break the account inventory.
-      }
-      const quotas = (Array.isArray(observation?.quotas) ? observation.quotas : []).slice(0, 20).flatMap((quota) => {
-        if (!quota || typeof quota.kind !== "string" || !/^[a-zA-Z0-9_.-]{1,80}$/.test(quota.kind) || typeof quota.unlimited !== "boolean") return [];
-        if (quota.remaining_percent !== undefined && quota.remaining_percent !== null && (typeof quota.remaining_percent !== "number" || !Number.isFinite(quota.remaining_percent) || quota.remaining_percent < 0 || quota.remaining_percent > 100)) return [];
-        if ([quota.remaining, quota.limit].some((value) => value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0))) return [];
-        if (quota.unit !== undefined && (typeof quota.unit !== "string" || !/^[a-zA-Z0-9_.-]{1,40}$/.test(quota.unit))) return [];
-        return [{ kind: quota.kind, unlimited: quota.unlimited,
-          ...(quota.remaining_percent !== undefined ? { remaining_percent: quota.remaining_percent } : {}),
-          ...(quota.remaining !== undefined ? { remaining: quota.remaining } : {}),
-          ...(quota.limit !== undefined ? { limit: quota.limit } : {}),
-          ...(quota.unit ? { unit: quota.unit } : {}),
-          ...(quota.reset_at && !Number.isNaN(Date.parse(quota.reset_at)) ? { reset_at: new Date(quota.reset_at).toISOString() } : {}) }];
-      });
-      return {
-        provider_authorization: observation?.authorization === "authenticated" || observation?.authorization === "unauthenticated" ? observation.authorization : "unknown",
-        provider_quotas: quotas,
-        credential_status: values.length === 0 ? "unknown" : values.every(Boolean) ? "configured" : "missing",
-        // Credential presence does not establish model authorization or billing scope.
-        authorized: false, billing: "included", priority: 0,
-        requirements: new Map(), snapshots: new Map(),
-      };
-    });
-  }
-
-  async previewAccountOperation(pluginId: string, operation: string, allowPaid = false, kind: "application" | "model" = "application") {
-    const orgId = this.runtime.orgId();
-    const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
-    const accountInstallations = installations.filter((installation) =>
-      this.drivers.get(installation.connector_type)?.installCatalog?.({ env: process.env })?.account_support !== "none"
-    );
-    const result = await previewInstallationOperations({
-      org_id: orgId, plugin_id: pluginId, operation, allow_paid: allowPaid, installations: accountInstallations,
-      readEvidence: async (row, action) => this.drivers.get(row.connector_type)?.observeOperation?.(row, action, { kind }),
-    });
-    return { operation: result.operation, decision: result.decision, assessments: result.assessments };
+  async connectionObservation(id: string) {
+    const installation = await this.requireInstallation(this.runtime.requireHost().get("authority"), id);
+    if (installation.status !== "enabled" || installation.plugin_mark) return null;
+    const driver = this.drivers.get(installation.connector_type);
+    if (!driver?.observeConnection || driver.installCatalog?.({ env: process.env })?.identity?.mode === "none") return null;
+    try {
+      return connectionObservationView(await driver.observeConnection(installation));
+    } catch {
+      return connectionObservationView();
+    }
   }
 
   private async startLivePushes(): Promise<void> {
@@ -822,7 +783,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
 
   async uninstall(installationId: string): Promise<{ id: string; removed: true }> {
     const removed = await this.changeInstallation(async () => {
-      await removeLegacyCloudAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), installationId);
+      await migrateInstallationCredentials(this.runtime.requireHost().get("authority"), this.runtime.orgId(), installationId);
       return connectorInstall.uninstall(this.connectorState(), installationId);
     });
     await this.executors?.removeConnectorExecutors(installationId).catch((error: unknown) => {

@@ -7,9 +7,8 @@ import {
   uninstallConnector,
   updateConnectorConfig,
   fetchEngine,
-  fetchAccountRoutingPreview,
-  previewAccountOperation,
-  type AccountRoutingPreview,
+  fetchConnectionObservation,
+  type ConnectionObservation,
   fetchPluginCatalog,
   fetchPluginState,
   type PluginCatalog,
@@ -1211,7 +1210,7 @@ export function PluginsPage({
                         className="ghost"
                         onClick={() => openAccounts(row)}
                       >
-                        {t("plugins.accounts")}
+                        {t("plugins.configLead")}
                       </button>
                     ) : null}
                     {row.added ? (
@@ -1235,7 +1234,7 @@ export function PluginsPage({
                             ) : null}
                             {row.kind !== "app" && (row.entry?.runtime?.connector_types.length ?? 0) > 0 ? (
                               <button type="button" role="menuitem" onClick={() => openAccounts(row)}>
-                                {t("plugins.accounts")}
+                                {t("plugins.configLead")}
                               </button>
                             ) : null}
                             {(row.catalog?.releases.length ?? 0) > 1 ? (
@@ -1300,7 +1299,7 @@ export function PluginsPage({
                         setConfigMode(null);
                       }}
                     >
-                      {t("plugins.accounts")}
+                      {t("plugins.configLead")}
                     </button>
                   </div>
                 ) : null}
@@ -1555,7 +1554,7 @@ export function PluginsPage({
 
       {accountsTarget ? (
         <Dialog
-          title={t(accountKinds.length > 0 && accountKinds.every((kind) => kind.account_support === "none") ? "plugins.configLead" : "plugins.accounts")}
+          title={t("plugins.configLead")}
           wide
           closeLabel={t("plugins.dismiss")}
           onClose={() => { setAccountsTarget(null); setDetailId(null); setConfigMode(null); }}
@@ -1694,6 +1693,32 @@ function InstallationWarning({ alerts, id }: { alerts: ConnectorAlert[]; id: str
   ) : null;
 }
 
+function ConnectionStatus({ id }: { id: string }) {
+  const { t } = useLocale();
+  const [status, setStatus] = useState<ConnectionObservation | null>(null);
+  useEffect(() => {
+    let active = true;
+    void fetchConnectionObservation(id).then(
+      (result) => { if (active) setStatus(result); },
+      () => { if (active) setStatus({ authorization: "unknown" }); },
+    );
+    return () => { active = false; };
+  }, [id]);
+  if (!status) return null;
+  const label = status.authorization === "authenticated" ? "plugins.routingAuthenticated"
+    : status.authorization === "unauthenticated" ? "plugins.routingUnauthenticated" : "plugins.routingAuthUnknown";
+  return <span className="muted">
+    {t(label)}
+    {status.quotas?.map((quota, index) => {
+      const value = quota.unlimited ? t("plugins.routingUnlimited")
+        : quota.remaining_percent != null ? `${quota.remaining_percent}%`
+        : quota.remaining != null ? `${quota.remaining}${quota.limit != null ? ` / ${quota.limit}` : ""}${quota.unit ? ` ${quota.unit}` : ""}`
+        : t("plugins.routingQuotaUnknown");
+      return <span key={index}> · {quota.kind}: {value}{quota.reset_at ? ` (${quota.reset_at})` : ""}</span>;
+    })}
+  </span>;
+}
+
 function ConnectionPanel({
   kinds,
   alerts,
@@ -1714,25 +1739,6 @@ function ConnectionPanel({
   const [error, setError] = useState<string | null>(null);
   const [pairing, setPairing] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [preview, setPreview] = useState<AccountRoutingPreview | null>(null);
-  const [previewError, setPreviewError] = useState(false);
-  const [operation, setOperation] = useState("");
-  const [operationKind, setOperationKind] = useState<"application" | "model">("application");
-  const [allowPaidPreview, setAllowPaidPreview] = useState(false);
-  const [operationResult, setOperationResult] = useState<string | null>(null);
-  const previewKey = installations.map((item) => `${item.id}:${item.status}`).join(",");
-  useEffect(() => {
-    let cancelled = false;
-    setPreview(null);
-    setPreviewError(false);
-    void fetchAccountRoutingPreview().then((value) => {
-      if (!cancelled) setPreview(value);
-    }).catch(() => { if (!cancelled) setPreviewError(true); });
-    return () => { cancelled = true; };
-  }, [previewKey]);
-  const accountPreview = (id: string) => preview?.apps.flatMap((app) => app.accounts.map((account) => ({ ...account, decision: app.decision }))).find((account) => account.installation_id === id);
-
-
   async function run(key: string, action: () => Promise<void>): Promise<void> {
     if (busy) return;
     setBusy(key);
@@ -1756,29 +1762,6 @@ function ConnectionPanel({
 
   return (
     <div className="plugins-config">
-      {kinds.some((kind) => kind.account_support !== "none") ? <div className="plugins-config-head">
-        <select aria-label={t("plugins.operationKind")} value={operationKind} onChange={(event) => { setOperationKind(event.target.value as "application" | "model"); setOperationResult(null); }}>
-          <option value="application">{t("plugins.operationApplication")}</option>
-          <option value="model">{t("plugins.operationModel")}</option>
-        </select>
-        <label>{t("plugins.operationLabel")} <input value={operation} maxLength={128} onChange={(event) => { setOperation(event.target.value); setOperationResult(null); }} /></label>
-        <label><input type="checkbox" checked={allowPaidPreview} onChange={(event) => { setAllowPaidPreview(event.target.checked); setOperationResult(null); }} />{t("plugins.operationAllowPaid")}</label>
-        <button type="button" className="ghost" disabled={!operation.trim() || !preview} onClick={() => {
-          const apps = preview?.apps.filter((entry) => entry.accounts.some((account) => installations.some((item) => item.id === account.installation_id))) ?? [];
-          if (apps.length !== 1) { setOperationResult(t("plugins.routingUnavailable")); return; }
-          const app = apps[0]!;
-          void previewAccountOperation(app.plugin_id, operation.trim(), allowPaidPreview, operationKind).then((result) => {
-            const match = installations.find((item) => item.id === result.decision.account_id);
-            const explanation = (result.assessments ?? []).map((item) => {
-              const name = installations.find((installation) => installation.id === item.installation_id)?.label ?? item.installation_id;
-              const key = item.reason === "disabled" ? "plugins.assessmentDisabled" : item.reason === "permission_denied" ? "plugins.assessmentDenied" : item.reason === "policy_blocked" ? "plugins.assessmentBlocked" : item.reason === "eligible" ? "plugins.assessmentEligible" : "plugins.assessmentUnknown";
-              return `${name}: ${t(key)}`;
-            });
-            setOperationResult([match ? t("plugins.operationSelected", { name: match.label }) : t("plugins.operationUnavailable"), ...explanation].join(" · "));
-          }).catch(() => setOperationResult(t("plugins.routingUnavailable")));
-        }}>{t("plugins.operationPreview")}</button>
-      </div> : null}
-      {operationResult ? <p role="status" className="muted">{operationResult}</p> : null}
       {kinds.map((kind) => {
         const own = installations.filter((item) => item.connector_type === kind.connector_type);
         const adding = mode?.kind === "new" && mode.connectorType === kind.connector_type;
@@ -1788,8 +1771,8 @@ function ConnectionPanel({
               <div>
                 <h3>{kinds.length > 1 ? kind.title : t("plugins.configLead")}</h3>
                 <p className="muted">{t("plugins.configCount", { count: own.length })}</p>
-                {kind.account_support === "single" && kind.identity_scope === "shared_cli" ? <p className="muted">{t("plugins.sharedCliIdentity")}</p> : null}
-                {kind.account_support === "multiple" && kind.identity_scope === "installation" ? <p className="muted">{t("plugins.independentIdentity")}</p> : null}
+                {kind.identity?.mode === "shared" ? <p className="muted">{t("plugins.sharedIdentity")}</p> : null}
+                {kind.identity?.mode === "isolated" ? <p className="muted">{t("plugins.independentIdentity")}</p> : null}
               </div>
               {adding || !canAddConnectorInstallation(kind, own.length) ? null : (
                 <button
@@ -1860,14 +1843,9 @@ function ConnectionPanel({
                           {installationStatusLabel(installation.status)}
                         </span>
                         <InstallationWarning alerts={alerts} id={installation.id} />
-                        {kind.account_support === "none" ? null : (() => {
-                          const account = accountPreview(installation.id);
-                          if (!account) return <span className="muted">{t(previewError || preview ? "plugins.routingUnavailable" : "plugins.routingLoading")}</span>;
-                          const credentialKey = account.credential_status === "configured" ? "plugins.routingCredentialConfigured" : account.credential_status === "missing" ? "plugins.routingCredentialMissing" : "plugins.routingCredentialUnknown";
-                          const quotaKey = account.availability === "available" ? "plugins.routingQuotaAvailable" : account.availability === "blocked" ? "plugins.routingQuotaBlocked" : "plugins.routingQuotaUnknown";
-                          return <span className="muted">{t(credentialKey)} · {t(account.provider_authorization === "authenticated" ? "plugins.routingAuthenticated" : account.provider_authorization === "unauthenticated" ? "plugins.routingUnauthenticated" : "plugins.routingAuthUnknown")} · {t(quotaKey)} · {t(account.decision.account_id === installation.id ? "plugins.routingSelected" : account.authorized ? "plugins.routingNotSelected" : "plugins.routingNoDecision")}{(account.provider_quotas ?? []).map((quota) => <span key={quota.kind}> · {quota.kind}: {quota.unlimited ? t("plugins.routingUnlimited") : quota.remaining_percent != null ? `${quota.remaining_percent}%` : quota.remaining != null ? `${quota.remaining}${quota.limit != null ? ` / ${quota.limit}` : ""}${quota.unit ? ` ${quota.unit}` : ""}` : t("plugins.routingQuotaUnknown")}{quota.reset_at ? ` (${quota.reset_at})` : ""}</span>)}</span>;
-                        })()}
-
+                        {kind.identity?.mode !== "none" && installation.can_observe && (
+                          <ConnectionStatus key={installation.id} id={installation.id} />
+                        )}
                       </div>
                       <div className="plugins-config-actions">
                         <button

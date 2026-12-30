@@ -99,8 +99,7 @@ export interface ConnectorCatalogItem {
   instance_count: number;
   setup_ready: boolean;
   singleton: boolean;
-  account_support: NonNullable<DriverInstallCatalog["account_support"]>;
-  identity_scope: NonNullable<DriverInstallCatalog["identity_scope"]>;
+  identity?: DriverInstallCatalog["identity"];
   form_version?: 2;
   fields: ConnectorField[];
   prerequisites: ConnectorPrerequisite[];
@@ -146,8 +145,7 @@ interface CatalogDefinition {
   credential_hint: string;
   sync_unavailable_hint?: string;
   singleton?: boolean;
-  account_support?: DriverInstallCatalog["account_support"];
-  identity_scope?: DriverInstallCatalog["identity_scope"];
+  identity?: DriverInstallCatalog["identity"];
   form_version?: 2;
   fields: ConnectorField[];
   prerequisites: Omit<ConnectorPrerequisite, "ready">[];
@@ -204,8 +202,7 @@ function catalogDefinitionFromDriver(
     credential_hint: resolved.credential_hint,
     sync_unavailable_hint: resolved.sync_unavailable_hint,
     singleton: resolved.singleton,
-    account_support: resolved.account_support,
-    identity_scope: resolved.identity_scope,
+    identity: resolved.identity,
     form_version: resolved.form_version,
     unit_kinds: resolveSubjectKinds(driver.subjectCatalog?.(), tables, locale),
     ...(conversationFields.length > 0 ? { conversation_fields: conversationFields } : {}),
@@ -367,8 +364,6 @@ export function connectorCatalog(
       instance_count: instanceCount,
       setup_ready: requiredVisible.every((prerequisite) => prerequisite.ready),
       singleton: Boolean(definition.singleton),
-      account_support: definition.account_support ?? "unknown",
-      identity_scope: definition.identity_scope ?? "unknown",
       prerequisites,
       setup_steps: definition.setup_steps ?? [],
     };
@@ -389,6 +384,7 @@ export interface EngineInstallationView {
   can_create: boolean;
   create_with_task: boolean;
   can_pair: boolean;
+  can_observe?: boolean;
   channel: string;
   channel_label: string;
   source_mode: "poll" | "webhook" | "hybrid";
@@ -539,6 +535,7 @@ export function toInstallationView(
     can_create: enabled && capabilities.create,
     create_with_task: enabled && capabilities.create === true && capabilities.create_with_task === true,
     can_pair: enabled && capabilities.pairing_code === true,
+    ...(enabled && !installation.plugin_mark && driver?.observeConnection ? { can_observe: true } : {}),
     channel,
     channel_label: sourceLabelFromCatalog(
       channel,

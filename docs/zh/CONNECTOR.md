@@ -547,12 +547,8 @@ API 把凭据清除操作与驱动输入分离，只有可见且通过校验的�
 - 连接器市场
 - 出进程 / stdio 插件宿主
 
-## 账号与操作预览
+## 连接身份
 
-安装实例表示组织内的一项连接器绑定。应用页面按所属插件聚合安装实例，并展示驱动可选方法 `observeAccountQuota` 返回的账号观察数据。连接器应反映实际身份范围，包括多个安装实例共享的 CLI 登录。额度可使用百分比，也可以保留原始剩余量、上限和单位。缺失数据保持未知。登录状态和额度观察本身不能证明某项操作有权限。
+安装目录可声明 `identity: { mode: "none" | "shared" | "isolated" }`。未声明时保留旧行为。`singleton` 独立限制安装数量。身份选择方式由驱动实现。
 
-可选方法 `observeOperation` 接收安装实例、操作名称和操作类型，返回该操作的权限、计费类别、额度需求以及预算。预算与预计消耗使用相同的整数单位。证据包含 `observed_at` 和 `expires_at`。缺失、未来时间或已过期的证据不能用于选择账号。`quota_mode: "unlimited"` 表示服务商明确声明不限额，此时额度列表可以为空。无法确认限制时，连接器应返回未知证据。付费候选还需要用户选择允许付费，并具备已知且充足的预算。连接器同步限流、登录成功或配置的上限，都不能单独证明操作权限或剩余额度。
-
-预览读取证据并提出候选账号，不会预留资源或派发任务。多个安装实例共享服务商限制时，适配器应一致地报告该限制。持久化预留和结算不属于本预览。
-
-驱动可以将 `account_support` 声明为 `none`、`single`、`multiple` 或 `unknown`，将 `identity_scope` 声明为 `none`、`installation`、`shared_cli`、`organization` 或 `unknown`。这些字段描述独立主体和凭证选择范围，不表示安装记录数量。缺失或无法识别的声明按 `unknown` 处理。声明为 `none` 的连接器不参与账号选择。`singleton` 仍然单独限制安装实例数量。只有认证、读取、写入、持久化标识和生命周期均能隔离所选身份时，驱动才应声明 `multiple`。
+可选的 `observeConnection(installation)` 返回 `authorization` 和可选的 `quotas`。通过 `GET /v1/me/connectors/:id/observation` 读取单个连接。无观察能力、停用、插件缺失或无需身份时，`observation` 为 `null`。探测失败返回 `unknown`。只展示状态，禁止返回凭证和用户标识。详见[应用安装与身份](ACCOUNT_INSTALLATION_DESIGN.md)。
