@@ -74,7 +74,7 @@
 | 环境变量 | 继承内核的全部环境，再加 `REGENIC_EXTENSION_ID`、`REGENIC_API_ORIGIN`、`REGENIC_EXTENSION_TOKEN`、`REGENIC_EXTENSION_PAGE_SECRET`、`PORT`、`REGENIC_EXTENSION_DATA_DIR` | `app-host.ts:200-212` |
 | 继承到的个人 API 钥匙 | 桌面端启动内核时设置 `REGENIC_PERSONAL_API_KEY` 和 `LISTEN_HOST=127.0.0.1`，应用进程因此拿得到这把钥匙 | `apps/desktop/src/main/index.ts:370-372` |
 | 回环免钥匙 | `LISTEN_HOST` 为 `127.0.0.1` / `::1` 时，不带 `Origin` 的请求不校验个人钥匙 | `apps/api/src/personal-api.guard.ts:68-70` |
-| 重启 | 退出后按 1s 起指数退避，最长 30s；连续 5 次失败标为不可用；`GET /health` 20 次 × 250ms 探活 | `app-host.ts:224-274` |
+| 重启 | 退出后按 1s 起指数退避，最长 30s；连续 5 次失败标为不可用；进程仍在时 `GET /health` 最多等 60 秒，每 250ms 探一次 | `app-host.ts`、`app-health.ts` |
 | 日志 | `stdio: "ignore"`，应用输出被丢弃 | `app-host.ts:211` |
 | 生命周期 | 关窗只是隐藏，内核和应用继续运行；退出桌面端时内核关闭并杀掉应用；内核重启后应用拿到新端口、新令牌 | `index.ts:1200-1205,656-665`、`app-host.service.ts:65-72` |
 | 页面 | 独立分区的 `WebContentsView`，只能访问应用自己的回环端口；离开页面时渲染进程被关闭 | `apps/desktop/src/main/extension-page.ts:58-120` |

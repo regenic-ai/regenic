@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { forwardExtensionRequest } from "./app-access";
+import { waitForAppHealth } from "./app-health";
 import { managedAppDirectoriesSync } from "./layout";
 import { rememberOutgoing as appendOutgoing, type OutgoingEntry } from "./outgoing-journal";
 
@@ -261,26 +262,28 @@ export class AppProcessHost {
 
   private async waitUntilHealthy(app: RunningApp): Promise<void> {
     const child = app.child;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      if (this.stopped || app.child !== child || child == null) return;
-      const url = appLoopbackUrl(app.port, "/health");
-      const response = url
-        ? await forwardExtensionRequest(url, {
+    const result = await waitForAppHealth({
+      alive: () => !this.stopped && app.child === child && child != null,
+      probe: async () => {
+        const url = appLoopbackUrl(app.port, "/health");
+        if (!url) return false;
+        const response = await forwardExtensionRequest(url, {
           pluginId: app.manifest.id,
           targetPluginId: app.manifest.id,
           extensionProtocol: app.manifest.protocol,
           pageSecret: app.pageSecret,
-        }).catch(() => null)
-        : null;
-      if (response?.status === 200) {
-        app.status = "ready";
-        app.failures = 0;
-        this.options.onChange?.();
-        return;
-      }
-      await delay(250);
+          signal: AbortSignal.timeout(1_000),
+        }).catch(() => null);
+        return response?.status === 200;
+      },
+    });
+    if (result === "ready") {
+      app.status = "ready";
+      app.failures = 0;
+      this.options.onChange?.();
+      return;
     }
-    if (this.stopped || child == null || app.child !== child) return;
+    if (result !== "timeout" || this.stopped || child == null || app.child !== child) return;
     app.reason = "extension.reason.health";
     child.kill();
   }

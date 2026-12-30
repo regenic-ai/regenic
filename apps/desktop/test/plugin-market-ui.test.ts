@@ -210,6 +210,9 @@ describe("primaryAction", () => {
     const ready = { added: true, enabled: true, compatible: true, kind: "connector" };
     assert.equal(primaryAction(ready), "accounts");
     assert.equal(primaryAction({ ...ready, kind: "app" }), "open");
+    assert.equal(primaryAction({ ...ready, kind: "app", appStatus: "starting" }), "starting");
+    assert.equal(primaryAction({ ...ready, kind: "app", appStatus: "unavailable" }), "unavailable");
+    assert.equal(primaryAction({ ...ready, kind: "app", appStatus: "ready" }), "open");
     assert.equal(primaryAction({ ...ready, needsSetup: true }), "setup");
     assert.equal(primaryAction({ ...ready, needsAttention: true }), "fix");
   });

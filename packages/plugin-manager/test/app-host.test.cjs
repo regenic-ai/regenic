@@ -9,6 +9,7 @@ const {
   PluginSystem,
   appLoopbackUrl,
   kernelRestartRequired,
+  waitForAppHealth,
 } = require("../dist");
 
 async function appPackage(root) {
@@ -104,5 +105,92 @@ describe("AppProcessHost", () => {
       await host.stop();
       await system.close();
     }
+  });
+
+  it("keeps a live app that starts listening after the old five-second window", async () => {
+    const root = await mkdtemp(join(tmpdir(), "regenic-app-host-slow-"));
+    const pluginDir = join(root, "plugins");
+    const dataRoot = join(root, "data");
+    await mkdir(pluginDir);
+    await mkdir(dataRoot);
+    const dir = join(pluginDir, "slow");
+    await mkdir(dir);
+    await writeFile(join(dir, "regenic-extension.json"), JSON.stringify({
+      id: "regenic.slow",
+      name: "慢启动",
+      protocol: "1",
+      start: { command: "node", args: ["server.cjs"] },
+      subscribe: ["message"],
+      pages: [{ id: "chat", nav_label: "助手", path: "/" }],
+    }));
+    await writeFile(join(dir, "server.cjs"), `
+      const http = require("node:http");
+      setTimeout(() => {
+        http.createServer((req, res) => {
+          res.writeHead(200, { "content-type": "text/plain" });
+          res.end("ok");
+        }).listen(Number(process.env.PORT), "127.0.0.1");
+      }, 6000);
+    `);
+    const host = new AppProcessHost({
+      pluginDir,
+      dataRoot,
+      origin: "http://127.0.0.1:9",
+      nodeBinary: process.execPath,
+      extraDirectories: [pluginDir],
+    });
+    try {
+      await host.sync();
+      const deadline = Date.now() + 12_000;
+      let item = host.get("regenic.slow");
+      while (Date.now() < deadline && item?.status === "starting") {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        item = host.get("regenic.slow");
+      }
+      assert.equal(item?.status, "ready");
+    } finally {
+      await host.stop();
+    }
+  });
+});
+
+describe("waitForAppHealth", () => {
+  it("returns ready as soon as the probe succeeds", async () => {
+    let calls = 0;
+    const result = await waitForAppHealth({
+      alive: () => true,
+      probe: async () => {
+        calls += 1;
+        return calls >= 3;
+      },
+      intervalMs: 1,
+      deadlineMs: 1_000,
+    });
+    assert.equal(result, "ready");
+    assert.equal(calls, 3);
+  });
+
+  it("times out only after the start window, and reports an exit without waiting it out", async () => {
+    const started = Date.now();
+    const timedOut = await waitForAppHealth({
+      alive: () => true,
+      probe: async () => false,
+      intervalMs: 5,
+      deadlineMs: 40,
+    });
+    assert.equal(timedOut, "timeout");
+    assert.equal(Date.now() - started >= 40, true);
+
+    let alive = true;
+    const exited = await waitForAppHealth({
+      alive: () => alive,
+      probe: async () => {
+        alive = false;
+        return false;
+      },
+      intervalMs: 5,
+      deadlineMs: 5_000,
+    });
+    assert.equal(exited, "exited");
   });
 });
