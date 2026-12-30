@@ -317,7 +317,16 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   async getAccountRoutingPreview() {
     const orgId = this.runtime.orgId();
     const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
-    return accountRoutingPreview(orgId, installations);
+    return accountRoutingPreview(orgId, installations, async (installation) => {
+      const fields = await connectorInstall.credentialStatus(this.connectorState(), installation.id);
+      const values = Object.values(fields);
+      return {
+        credential_status: values.length === 0 ? "unknown" : values.every(Boolean) ? "configured" : "missing",
+        // Credential presence does not establish model authorization or billing scope.
+        authorized: false, billing: "included", priority: 0,
+        requirements: new Map(), snapshots: new Map(),
+      };
+    });
   }
 
   private async startLivePushes(): Promise<void> {

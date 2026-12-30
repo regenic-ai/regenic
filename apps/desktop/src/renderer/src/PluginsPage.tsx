@@ -7,6 +7,8 @@ import {
   uninstallConnector,
   updateConnectorConfig,
   fetchEngine,
+  fetchAccountRoutingPreview,
+  type AccountRoutingPreview,
   fetchPluginCatalog,
   fetchPluginState,
   type PluginCatalog,
@@ -1711,6 +1713,20 @@ function ConnectionPanel({
   const [error, setError] = useState<string | null>(null);
   const [pairing, setPairing] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [preview, setPreview] = useState<AccountRoutingPreview | null>(null);
+  const [previewError, setPreviewError] = useState(false);
+  const previewKey = installations.map((item) => `${item.id}:${item.status}`).join(",");
+  useEffect(() => {
+    let cancelled = false;
+    setPreview(null);
+    setPreviewError(false);
+    void fetchAccountRoutingPreview().then((value) => {
+      if (!cancelled) setPreview(value);
+    }).catch(() => { if (!cancelled) setPreviewError(true); });
+    return () => { cancelled = true; };
+  }, [previewKey]);
+  const accountPreview = (id: string) => preview?.apps.flatMap((app) => app.accounts.map((account) => ({ ...account, decision: app.decision }))).find((account) => account.installation_id === id);
+
 
   async function run(key: string, action: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -1814,6 +1830,14 @@ function ConnectionPanel({
                           {installationStatusLabel(installation.status)}
                         </span>
                         <InstallationWarning alerts={alerts} id={installation.id} />
+                        {(() => {
+                          const account = accountPreview(installation.id);
+                          if (!account) return <span className="muted">{t(previewError || preview ? "plugins.routingUnavailable" : "plugins.routingLoading")}</span>;
+                          const credentialKey = account.credential_status === "configured" ? "plugins.routingCredentialConfigured" : account.credential_status === "missing" ? "plugins.routingCredentialMissing" : "plugins.routingCredentialUnknown";
+                          const quotaKey = account.availability === "available" ? "plugins.routingQuotaAvailable" : account.availability === "blocked" ? "plugins.routingQuotaBlocked" : "plugins.routingQuotaUnknown";
+                          return <span className="muted">{t(credentialKey)} · {t(quotaKey)} · {t(account.decision.account_id === installation.id ? "plugins.routingSelected" : account.authorized ? "plugins.routingNotSelected" : "plugins.routingAuthUnknown")}</span>;
+                        })()}
+
                       </div>
                       <div className="plugins-config-actions">
                         <button

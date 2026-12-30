@@ -1,23 +1,44 @@
-import type { ConnectorInstallation } from "@regenic/domain";
+import { projectAccountCapacity, selectAccount, type AccountAvailability, type CapacitySnapshot, type ConnectorInstallation } from "@regenic/domain";
 
-/** A read-only inventory. No authorization to use a binding is inferred here. */
-export function accountRoutingPreview(orgId: string, installations: readonly ConnectorInstallation[]) {
-  const groups = new Map<string, { installation_id: string; status: string; availability: "unknown" }[]>();
+/** Adapters provide scoped, current evidence. Presence of a secret alone is not authorization. */
+export interface AccountEvidence {
+  authorized: boolean;
+  credential_status: "configured" | "missing" | "unknown";
+  billing: "included" | "paid";
+  priority: number;
+  requirements: ReadonlyMap<string, number>;
+  snapshots: ReadonlyMap<string, CapacitySnapshot>;
+  budget?: AccountAvailability;
+}
+export type AccountEvidenceReader = (installation: ConnectorInstallation) => Promise<AccountEvidence>;
+
+/** Inventory and hypothetical selection only. The caller enforces the access boundary. */
+export async function accountRoutingPreview(orgId: string, installations: readonly ConnectorInstallation[], readEvidence: AccountEvidenceReader) {
+  const groups = new Map<string, { item: ConnectorInstallation; evidence: AccountEvidence; availability: AccountAvailability }[]>();
   for (const item of installations) {
     if (item.org_id !== orgId || !item.plugin_id) continue;
-    const accounts = groups.get(item.plugin_id) ?? [];
-    accounts.push({
-      installation_id: item.id,
-      status: item.plugin_mark ? "plugin_missing" : item.status,
-      availability: "unknown",
-    });
-    groups.set(item.plugin_id, accounts);
+    let evidence: AccountEvidence;
+    try { evidence = await readEvidence(item); } catch {
+      evidence = { authorized: false, credential_status: "unknown", billing: "included", priority: 0, requirements: new Map(), snapshots: new Map() };
+    }
+    const group = groups.get(item.plugin_id) ?? [];
+    group.push({ item, evidence, availability: projectAccountCapacity(evidence.requirements, evidence.snapshots) });
+    groups.set(item.plugin_id, group);
   }
   return {
-    apps: [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([plugin_id, accounts]) => ({
-      plugin_id,
-      accounts: accounts.sort((a, b) => a.installation_id.localeCompare(b.installation_id)),
-    })),
-    decision: { reason: "authorization_and_quota_unavailable" as const },
+    apps: [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([plugin_id, entries]) => {
+      const candidates = entries.filter(({ evidence }) => evidence.authorized).map(({ item, evidence, availability }) => ({
+        org_id: item.org_id, account_id: item.id, enabled: item.status === "enabled" && !item.plugin_mark,
+        billing: evidence.billing, priority: evidence.priority, availability, budget: evidence.budget,
+      }));
+      return {
+        plugin_id,
+        accounts: entries.map(({ item, evidence, availability }) => ({
+          installation_id: item.id, status: item.plugin_mark ? "plugin_missing" : item.status,
+          credential_status: evidence.credential_status, authorized: evidence.authorized, availability,
+        })).sort((a, b) => a.installation_id.localeCompare(b.installation_id)),
+        decision: selectAccount({ org_id: orgId }, candidates),
+      };
+    }),
   };
 }

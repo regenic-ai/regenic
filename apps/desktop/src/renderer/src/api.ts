@@ -949,6 +949,20 @@ export async function fetchCatalogOptionsPage(
   return body;
 }
 
+export interface AccountRoutingPreview {
+  apps: Array<{
+    plugin_id: string;
+    accounts: Array<{ installation_id: string; status: string; credential_status: "configured" | "missing" | "unknown"; authorized: boolean; availability: "available" | "blocked" | "unknown" }>;
+    decision: { account_id?: string; reason: string };
+  }>;
+}
+
+export async function fetchAccountRoutingPreview(): Promise<AccountRoutingPreview> {
+  const response = await kernelFetch("/v1/me/account-routing-preview", { signal: AbortSignal.timeout(ENGINE_FETCH_MS) });
+  if (!response.ok) throw new Error(`account preview ${response.status}`);
+  return await response.json() as AccountRoutingPreview;
+}
+
 export async function fetchConnectorCredentials(
   id: string,
 ): Promise<Record<string, boolean>> {
