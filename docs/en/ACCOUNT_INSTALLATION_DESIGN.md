@@ -13,6 +13,8 @@ Status: P2 in progress. Drivers can declare account support and identity scope. 
 
 Feishu and DingTalk support different user and application credential scopes. An adapter must identify the principal and tenant actually used for each operation. See [Feishu access tokens](https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token?lang=zh-CN) and [DingTalk access tokens](https://dingtalk.apifox.cn/doc-392472).
 
+The existing Feishu and DingTalk streams derive thread IDs from the provider source and chat or conversation ID, without a principal namespace. Poll records likewise use native chat or conversation IDs in their scopes. Profile selection alone would therefore leave existing persisted data and routing ambiguous across identities. A migration must define how legacy threads remain accessible, how scoped IDs map back to provider IDs, and how outgoing actions retain the bound principal.
+
 ## Model
 
 - An app package describes an installable capability. A package can have no connection, one connection, or several connector types.

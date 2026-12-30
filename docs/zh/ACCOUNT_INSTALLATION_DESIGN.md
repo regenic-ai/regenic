@@ -13,6 +13,8 @@
 
 飞书和钉钉的用户凭证与应用凭证具有不同权限范围。适配器需要确认每次操作实际使用的主体和租户。参见[飞书访问凭证](https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token?lang=zh-CN)和[钉钉访问凭证](https://dingtalk.apifox.cn/doc-392472)。
 
+现有飞书和钉钉的会话 ID 由服务商来源与聊天或会话 ID 组成，没有主体命名空间。同步记录的范围也使用原生聊天或会话 ID。因此仅增加 profile 参数仍会让既有数据和路由在多个身份之间产生歧义。迁移需要明确旧会话如何继续访问、带身份范围的 ID 如何映射回服务商 ID，以及发送操作如何保持绑定主体。
+
 ## 模型
 
 - 应用包描述可以安装的能力。应用可以不需要连接，也可以需要一个或多种连接器。
