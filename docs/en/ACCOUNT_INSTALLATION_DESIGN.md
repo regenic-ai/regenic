@@ -18,15 +18,20 @@ Optional `installCatalog().identity.mode` values are `none`, `shared` and `isola
 
 Only enabled connections with an `observeConnection` implementation are queried. The API checks organization and installation lifecycle and exposes only approved status and optional usage fields. Failures yield unknown. Sign-in grants no operation permission and observations create no scheduling candidates. A compatibility migration retries retired preview credentials at startup and before uninstall. It records completion only after both secrets have been removed.
 
-## Collaboration connectors
+## Feishu and DingTalk connections
 
-Feishu and DingTalk remain `shared`. Their CLI clients accept an explicit per-command profile internally. Installation settings do not expose it yet. Feishu scopes attention and receipts by installation and partitions directory caches by connection and available principal. DingTalk separates peer routing and self lookup by organization and installation, with separate catalog clients.
+Add a connection with a signed-in named Feishu profile or exact DingTalk `corpId:userId`. A blank field keeps the shared login. Changing the directory clears selected conversations and cached names. Changing a display filter preserves selections.
 
-Requirements before enabling independent accounts follow.
+| Scenario | Behavior |
+| --- | --- |
+| Independent connection | Feishu checks brand, app ID and user Open ID. DingTalk checks corporation and user IDs. Configuration stores the selector and the credential reference includes a binding fingerprint. Tokens remain with the CLI. |
+| Reconfiguration | Sync scope can change. A changed credential reference is rejected before stopping the installation or saving its settings. Add a new connection for another identity. |
+| Discovery, sync, send, media and retries | Pin the profile on each business command and check it first. Missing or changed identity blocks the command without default fallback. The check and call are separate processes and cannot be atomic against concurrent external profile edits. |
+| Legacy connections | Preserve old IDs, history, cursors and shared login behavior. Legacy and scoped routes cannot claim one another. The shared login still follows changes to the external default. |
 
-1. Bind an explicitly verified tenant and principal through discovery, sync, media, send and retries. Pause on revocation, drift or throttling. Never substitute the default login.
-2. Threads currently use source and native conversation IDs. Isolate colliding conversations, event deduplication, attachments, access scopes and cursors consistently. Preserve native IDs for provider requests. Require explicit attribution before migrating historical data.
-3. Verify two live identities across shared and distinct tenants, colliding conversation IDs, restart, revocation, concurrent sends and retries. Mocked commands cover only client behavior.
+Independent connections namespace persisted conversation targets, external IDs, actors and access scopes by installation. Provider calls use native targets. Stream keys, cursors and attachment jobs retain their existing installation partition. No schema migration or reassignment of historical messages is needed. Binding one principal twice creates two local histories. Existing workspace access control still applies.
+
+Local verification combined simulated CLI responses with the real ingestion service and SQLite. Cases include colliding IDs, deduplication, restart, legacy routing and rejected sends after identity drift. Live cross-tenant, CLI compatibility and attachment transfer checks remain.
 
 ## Scheduling
 

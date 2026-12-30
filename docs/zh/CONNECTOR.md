@@ -552,3 +552,5 @@ API 把凭据清除操作与驱动输入分离，只有可见且通过校验的�
 安装目录可声明 `identity: { mode: "none" | "shared" | "isolated" }`。未声明时保留旧行为。`singleton` 独立限制安装数量。身份选择方式由驱动实现。
 
 可选的 `observeConnection(installation)` 返回 `authorization` 和可选的 `quotas`。通过 `GET /v1/me/connectors/:id/observation` 读取单个连接。无观察能力、停用、插件缺失或无需身份时，`observation` 为 `null`。探测失败返回 `unknown`。只展示状态，禁止返回凭证和用户标识。详见[应用安装与身份](ACCOUNT_INSTALLATION_DESIGN.md)。
+
+声明 `isolated` 的驱动可以为新安装提供独立身份。将绑定标识保持在稳定的 `credentials_ref` 中，令牌轮换时保持引用不变。修改配置时若引用变化，宿主拒绝原地更换身份。旧共享连接保留原有的标识和路由。

@@ -509,3 +509,15 @@ test("credential migration retries partial deletion and skips completed markers"
   await run();
   assert.equal(calls, 4);
 });
+
+test("an identity change cannot reuse an installation's history or stop its current runtime", async () => {
+  const f = fixture({
+    installCatalog: () => ({ identity: { mode: "isolated" }, fields: [] }),
+    install: () => ({ config: {}, credentials_ref: "keychain:different" }),
+  });
+  f.current.credentials_ref = "keychain:original";
+  await f.activate();
+  await assert.rejects(f.service.updateConfig("installation", {}), /requires a new installation/);
+  assert.equal(f.calls.some(call => call === "config" || call.startsWith("stop:")), false);
+  assert.deepEqual(f.current.config, { endpoint: "old" });
+});

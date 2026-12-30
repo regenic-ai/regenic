@@ -9,6 +9,7 @@ import {
   connectorFieldInvalid,
   connectorFormPayload,
   initialConnectorValues,
+  invalidatedOptionFields,
   initialConnectorOptions,
   type ConnectorFormValues,
 } from "./connector-form";
@@ -85,6 +86,25 @@ export function ConnectorSettingsForm({
       [key]: [...new Map([...(current[key] ?? []), ...options].map((option) => [option.value, option])).values()],
     }));
   }, []);
+  function changeField(key: string, value: unknown) {
+    const invalidated = invalidatedOptionFields(kind.fields, key);
+    setValues(current => {
+      const next = { ...current, [key]: value };
+      for (const field of invalidated) {
+        delete next[field.key];
+        if (field.option_labels_key) delete next[field.option_labels_key];
+      }
+      return next;
+    });
+    if (invalidated.length) {
+      setInstallConfirmed(false);
+      setRemoteOptions(current => {
+        const next = { ...current };
+        for (const field of invalidated) delete next[field.key];
+        return next;
+      });
+    }
+  }
   const prerequisites = visiblePrerequisites(kind, values);
   const prerequisitesReady = prerequisites.every(
     (item) => !item.required || item.ready,
@@ -184,7 +204,7 @@ export function ConnectorSettingsForm({
       <ConnectorFormFields connectorType={kind.connector_type} fields={fields} values={values}
         credentials={credentials} busy={busy || credentialsPending} loading={loadingOptions}
         optionsEnabled={prerequisitesReady} guide={simple} findHref={simple ? lookupHref : undefined}
-        onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
+        onChange={changeField}
         onOptions={rememberOptions}
       />
       {simple ? (
@@ -197,7 +217,7 @@ export function ConnectorSettingsForm({
               <ConnectorFormFields connectorType={kind.connector_type} fields={extraFields} values={values}
                 credentials={credentials} busy={busy || credentialsPending} loading={loadingOptions}
                 optionsEnabled={prerequisitesReady} guide findHref={lookupHref}
-                onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
+                onChange={changeField}
                 onOptions={rememberOptions}
               />
             ) : null

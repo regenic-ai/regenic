@@ -107,13 +107,18 @@ export async function updateConfig(
   const form = prepareConnectorForm(catalog, config, true, credentials, true);
   let nextConfig: ConnectorInstallation["config"];
   try {
-    nextConfig = (await driver.install({
+    const draft = await driver.install({
       id: current.id,
       org_id: current.org_id,
       config: form.config,
       now: new Date().toISOString(),
       secrets: state.installSecrets(),
-    })).config;
+    });
+    // The store updates configuration in place. History and cursors belong to the original binding.
+    if (catalog?.identity?.mode === "isolated" && draft.credentials_ref !== current.credentials_ref) {
+      throw new Error("Changing the connection identity requires a new installation");
+    }
+    nextConfig = draft.config;
   } catch (error) {
     throw wrapDriverError(error, "invalid_config");
   }

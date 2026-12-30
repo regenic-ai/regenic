@@ -743,3 +743,5 @@ Capability tables, kind maps, and setup for DSH / Feishu / Cursor are in
 The install catalog may declare `identity: { mode: "none" | "shared" | "isolated" }`. Omission preserves legacy behavior. The independent `singleton` flag limits installations. Drivers own credential selection.
 
 Optional `observeConnection(installation)` returns `authorization` and optional `quotas`. Read one connection through `GET /v1/me/connectors/:id/observation`. Disabled, missing-plugin, identity-free and unsupported connections return a null observation. Probe failures yield `unknown`. Exclude credentials and user identifiers. See [App installations and identity](ACCOUNT_INSTALLATION_DESIGN.md).
+
+An `isolated` driver can bind an independent identity on creation. Keep `credentials_ref` stable across token rotation. The host rejects a changed reference on reconfiguration. Preserve the IDs and routing of legacy shared connections.

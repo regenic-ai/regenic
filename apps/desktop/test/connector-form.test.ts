@@ -6,6 +6,7 @@ import {
   connectorFormPayload,
   initialConnectorValues,
   initialConnectorOptions,
+  invalidatedOptionFields,
 } from "../src/renderer/src/connector-form.ts";
 import type { ConnectorField } from "../src/renderer/src/types.ts";
 
@@ -62,4 +63,11 @@ describe("connector form values", () => {
     assert.equal(connectorFieldMissing(secret, "", true), false);
     assert.equal(connectorFieldMissing(secret, null, true), true);
   });
+});
+
+it("invalidates selections from another directory but preserves them across display filters", () => {
+  const fields = [{ key: "rooms", label: "Rooms", required: true, dynamic_options: true,
+    options_depends_on: ["directory", "kinds"], filter_options_by: "kinds", option_labels_key: "names" }];
+  assert.deepEqual(invalidatedOptionFields(fields, "directory"), fields);
+  assert.deepEqual(invalidatedOptionFields(fields, "kinds"), []);
 });

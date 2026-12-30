@@ -1839,6 +1839,9 @@ function ConnectionPanel({
                     <div className="plugins-config-row">
                       <div className="plugins-config-name">
                         <strong>{installation.label}</strong>
+                        {kind.identity?.mode === "isolated" && installation.detail && (
+                          <span className="muted">{installation.detail}</span>
+                        )}
                         <span className={`plugins-pill ${installation.status === "enabled" ? "ok" : installation.status === "needs_attention" ? "warn" : ""}`}>
                           {installationStatusLabel(installation.status)}
                         </span>

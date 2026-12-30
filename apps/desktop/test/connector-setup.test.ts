@@ -247,3 +247,7 @@ describe("installation cardinality", () => {
     assert.equal(canAddConnectorInstallation({ singleton: false }, 2), true);
   });
 });
+
+it("offers the binding form before creating an isolated connection even with valid defaults", () => {
+  assert.equal(connectionSetupPlan(kind({ identity: { mode: "isolated" } })).action, "guide");
+});

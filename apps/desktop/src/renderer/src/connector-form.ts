@@ -5,6 +5,13 @@ import { connectorFieldValueIssue } from "@regenic/connector-contract/form";
 
 export type ConnectorFormValues = Record<string, unknown>;
 
+/** Changing a directory dependency invalidates selected IDs and their display names.
+ * A display filter alone may hide an item without changing its identity. */
+export function invalidatedOptionFields(fields: ConnectorField[], key: string): ConnectorField[] {
+  return fields.filter(field => field.dynamic_options && field.filter_options_by !== key &&
+    field.options_depends_on?.includes(key));
+}
+
 export function initialConnectorOptions(
   fields: ConnectorField[],
   existing: ConnectorFormValues = {},

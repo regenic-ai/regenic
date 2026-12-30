@@ -34,7 +34,7 @@ export function connectionSetupPlan(kind: ConnectorCatalogItem): ConnectionSetup
   const waiting = steps.some((step) =>
     step.when_phase === "missing" || step.when_phase === "signed_out" || step.when_phase === "outdated",
   );
-  if (!missing && !invalid && !blocked && !needsAck && !waiting) {
+  if (kind.identity?.mode !== "isolated" && !missing && !invalid && !blocked && !needsAck && !waiting) {
     return { action: "install", config: connectorFormPayload(kind.fields, values) };
   }
   return { action: "guide", steps };
