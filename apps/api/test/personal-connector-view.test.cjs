@@ -610,3 +610,21 @@ describe("installation check time", () => {
     assert.equal(view.last_hard_failure.id, "hard");
   });
 });
+
+describe('account support declarations', () => {
+  it('propagates explicit shared identity and defaults legacy declarations to unknown', () => {
+    const drivers = { list: () => [
+      { connector_type:'shared',source:'shared',installCatalog:()=>({title:'Shared',description:'',credential_hint:'',account_support:'single',identity_scope:'shared_cli'}) },
+      { connector_type:'old',source:'old',installCatalog:()=>({title:'Old',description:'',credential_hint:''}) },
+      { connector_type:'local',source:'local',installCatalog:()=>({title:'Local',description:'',credential_hint:'',account_support:'none',identity_scope:'none',singleton:true}) },
+      { connector_type:'invalid',source:'invalid',installCatalog:()=>({title:'Invalid',description:'',credential_hint:'',account_support:'unexpected',identity_scope:'unexpected'}) },
+    ] };
+    const items=connectorCatalog([], { extras:catalogFromDrivers(drivers, {}) });
+    assert.deepEqual(items.map(({connector_type,account_support,identity_scope,singleton})=>({connector_type,account_support,identity_scope,singleton})),[
+      {connector_type:'shared',account_support:'single',identity_scope:'shared_cli',singleton:false},
+      {connector_type:'old',account_support:'unknown',identity_scope:'unknown',singleton:false},
+      {connector_type:'local',account_support:'none',identity_scope:'none',singleton:true},
+      {connector_type:'invalid',account_support:'unknown',identity_scope:'unknown',singleton:false},
+    ]);
+  });
+});

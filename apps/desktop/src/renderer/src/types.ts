@@ -907,6 +907,8 @@ export interface ConnectorCatalogItem {
   instance_count: number;
   setup_ready: boolean;
   singleton: boolean;
+  account_support?: "none" | "single" | "multiple" | "unknown";
+  identity_scope?: "none" | "installation" | "shared_cli" | "organization" | "unknown";
   form_version?: 2;
   fields: ConnectorField[];
   prerequisites: ConnectorPrerequisite[];

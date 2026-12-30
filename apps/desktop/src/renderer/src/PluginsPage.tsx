@@ -1555,7 +1555,7 @@ export function PluginsPage({
 
       {accountsTarget ? (
         <Dialog
-          title={t("plugins.accounts")}
+          title={t(accountKinds.length > 0 && accountKinds.every((kind) => kind.account_support === "none") ? "plugins.configLead" : "plugins.accounts")}
           wide
           closeLabel={t("plugins.dismiss")}
           onClose={() => { setAccountsTarget(null); setDetailId(null); setConfigMode(null); }}
@@ -1756,7 +1756,7 @@ function ConnectionPanel({
 
   return (
     <div className="plugins-config">
-      <div className="plugins-config-head">
+      {kinds.some((kind) => kind.account_support !== "none") ? <div className="plugins-config-head">
         <select aria-label={t("plugins.operationKind")} value={operationKind} onChange={(event) => { setOperationKind(event.target.value as "application" | "model"); setOperationResult(null); }}>
           <option value="application">{t("plugins.operationApplication")}</option>
           <option value="model">{t("plugins.operationModel")}</option>
@@ -1777,7 +1777,7 @@ function ConnectionPanel({
             setOperationResult([match ? t("plugins.operationSelected", { name: match.label }) : t("plugins.operationUnavailable"), ...explanation].join(" · "));
           }).catch(() => setOperationResult(t("plugins.routingUnavailable")));
         }}>{t("plugins.operationPreview")}</button>
-      </div>
+      </div> : null}
       {operationResult ? <p role="status" className="muted">{operationResult}</p> : null}
       {kinds.map((kind) => {
         const own = installations.filter((item) => item.connector_type === kind.connector_type);
@@ -1788,6 +1788,8 @@ function ConnectionPanel({
               <div>
                 <h3>{kinds.length > 1 ? kind.title : t("plugins.configLead")}</h3>
                 <p className="muted">{t("plugins.configCount", { count: own.length })}</p>
+                {kind.account_support === "single" && kind.identity_scope === "shared_cli" ? <p className="muted">{t("plugins.sharedCliIdentity")}</p> : null}
+                {kind.account_support === "multiple" && kind.identity_scope === "installation" ? <p className="muted">{t("plugins.independentIdentity")}</p> : null}
               </div>
               {adding || !canAddConnectorInstallation(kind, own.length) ? null : (
                 <button
@@ -1858,7 +1860,7 @@ function ConnectionPanel({
                           {installationStatusLabel(installation.status)}
                         </span>
                         <InstallationWarning alerts={alerts} id={installation.id} />
-                        {(() => {
+                        {kind.account_support === "none" ? null : (() => {
                           const account = accountPreview(installation.id);
                           if (!account) return <span className="muted">{t(previewError || preview ? "plugins.routingUnavailable" : "plugins.routingLoading")}</span>;
                           const credentialKey = account.credential_status === "configured" ? "plugins.routingCredentialConfigured" : account.credential_status === "missing" ? "plugins.routingCredentialMissing" : "plugins.routingCredentialUnknown";

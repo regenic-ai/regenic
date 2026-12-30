@@ -1,6 +1,6 @@
 # App installations and accounts
 
-Status: proposal for P2. This document describes account cardinality and identity for apps and connectors. It does not declare that the existing drivers already support multiple independent logins.
+Status: P2 in progress. Drivers can declare account support and identity scope. Existing Feishu and DingTalk drivers use a shared CLI identity and do not yet bind independent principals per installation.
 
 ## Current behavior
 
@@ -32,6 +32,6 @@ Message ingestion and outbound actions keep the selected source identity and ten
 ## Delivery
 
 1. Preserve the current installation model and singleton enforcement. Use connection terminology where identity cardinality is unknown.
-2. Add explicit account capability and identity scope to connector declarations and inventory, including a compatibility default of unknown. Cover no-account apps and singleton connectors in the app UI.
-3. Update each connector only after verifying credential and tenant isolation, login lifecycle, data separation and tests. Feishu and DingTalk require independent authentication and runtime routing before multiple principals can be offered.
+2. Propagate explicit account capability and identity scope from connector declarations to inventory, defaulting older drivers to unknown. Hide account preview for connectors declaring no accounts and honor singleton installation limits in the UI.
+3. Update each connector only after verifying credential and tenant isolation, login lifecycle, data separation and tests. DWS 1.0.62 supports exact per-command profile selection, and lark-cli provides named profiles. Current Regenic connectors do not select a profile for every call. Propagate a stable provider profile per installation through discovery, authentication, sync, media, egress and retries. Namespace persisted identifiers or enforce equivalent ACL isolation before enabling multiple principals. Keep existing installations on their existing identity until explicitly bound. Do not mutate the CLI default profile as a routing mechanism. See [DWS profile documentation](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli) and [lark-cli profile discussion](https://github.com/larksuite/cli/issues/29).
 4. Integrate account-bound operation preview and shared quota observations. Test disabled and expired credentials, one identity with several connections, several identities in one tenant, cross-tenant isolation and write actions. Reservation and execution remain separately staged.

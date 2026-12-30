@@ -83,6 +83,8 @@ export interface ResolvedInstallCatalog {
   channel_label?: string;
   sync_unavailable_hint?: string;
   singleton?: boolean;
+  account_support?: DriverInstallCatalog["account_support"];
+  identity_scope?: DriverInstallCatalog["identity_scope"];
   form_version?: 2;
   fields?: ResolvedCatalogField[];
   prerequisites?: ResolvedCatalogPrerequisite[];
@@ -111,6 +113,8 @@ export function resolveInstallCatalog(
     ...(copyOptional(tables, locale, catalog.channel_label, "channel_label")),
     ...(copyOptional(tables, locale, catalog.sync_unavailable_hint, "sync_unavailable_hint")),
     ...(catalog.singleton ? { singleton: true } : {}),
+    ...(catalog.account_support && ["none", "single", "multiple", "unknown"].includes(catalog.account_support) ? { account_support: catalog.account_support } : {}),
+    ...(catalog.identity_scope && ["none", "installation", "shared_cli", "organization", "unknown"].includes(catalog.identity_scope) ? { identity_scope: catalog.identity_scope } : {}),
     ...(catalog.form_version ? { form_version: catalog.form_version } : {}),
     fields: (catalog.fields ?? []).map((field) => resolveField(field, tables, locale)),
     prerequisites: (catalog.prerequisites ?? []).map((item) =>

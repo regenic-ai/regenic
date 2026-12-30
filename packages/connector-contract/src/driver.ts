@@ -370,6 +370,10 @@ export interface DriverInstallCatalog {
    */
   channel_label?: CopyRef;
   singleton?: boolean;
+  /** Independent external principals supported by this connector. Omit if unknown. */
+  account_support?: "none" | "single" | "multiple" | "unknown";
+  /** Where credential identity is selected, independently of installation count. */
+  identity_scope?: "none" | "installation" | "shared_cli" | "organization" | "unknown";
   /** Version 2 uses typed field values and core validation. Omit for legacy catalogs. */
   form_version?: 2;
   fields?: DriverCatalogField[];

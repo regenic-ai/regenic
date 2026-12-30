@@ -57,3 +57,14 @@ test('preserves an application connector quota in its original unit', async () =
   const result=await service.getAccountRoutingPreview();
   assert.deepEqual(result.apps[0].accounts[0].provider_quotas,[{kind:'messages',remaining:8,limit:10,unit:'requests',unlimited:false}]);
 });
+
+test('no-account applications do not participate in account inventory', async () => {
+  const { PersonalConnectorService } = require('../dist/personal-connector.service');
+  const service = Object.create(PersonalConnectorService.prototype);
+  const rows = [{id:'local',org_id:'o',plugin_id:'dashboard',connector_type:'local',status:'enabled',config:{}},{id:'chat',org_id:'o',plugin_id:'chat',connector_type:'chat',status:'enabled',config:{}}];
+  const store = {listInstallations:async()=>rows,findInstallation:async id=>rows.find(x=>x.id===id)};
+  service.runtime = {orgId:()=> 'o',requireHost:()=>({get:()=>store})};
+  service.drivers = {get:type=>({installCatalog:()=>({fields:[],account_support:type==='local'?'none':'single'}),observeAccountQuota:async()=>({authorization:'unknown',quotas:[]})})};
+  service.connectorState = ()=>({runtime:service.runtime,drivers:service.drivers,requireInstallation:async(_store,id)=>rows.find(x=>x.id===id)});
+  assert.deepEqual((await service.getAccountRoutingPreview()).apps.map(x=>x.plugin_id),['chat']);
+});

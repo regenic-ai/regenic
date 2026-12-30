@@ -319,7 +319,10 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   async getAccountRoutingPreview() {
     const orgId = this.runtime.orgId();
     const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
-    return accountRoutingPreview(orgId, installations, async (installation) => {
+    const accountInstallations = installations.filter((installation) =>
+      this.drivers.get(installation.connector_type)?.installCatalog?.({ env: process.env })?.account_support !== "none"
+    );
+    return accountRoutingPreview(orgId, accountInstallations, async (installation) => {
       const fields = await connectorInstall.credentialStatus(this.connectorState(), installation.id).catch(() => ({}));
       const values = Object.values(fields);
       let observation: import("@regenic/connector-contract").AccountQuotaObservation | undefined;
@@ -354,8 +357,11 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   async previewAccountOperation(pluginId: string, operation: string, allowPaid = false, kind: "application" | "model" = "application") {
     const orgId = this.runtime.orgId();
     const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
+    const accountInstallations = installations.filter((installation) =>
+      this.drivers.get(installation.connector_type)?.installCatalog?.({ env: process.env })?.account_support !== "none"
+    );
     const result = await previewInstallationOperations({
-      org_id: orgId, plugin_id: pluginId, operation, allow_paid: allowPaid, installations,
+      org_id: orgId, plugin_id: pluginId, operation, allow_paid: allowPaid, installations: accountInstallations,
       readEvidence: async (row, action) => this.drivers.get(row.connector_type)?.observeOperation?.(row, action, { kind }),
     });
     return { operation: result.operation, decision: result.decision, assessments: result.assessments };

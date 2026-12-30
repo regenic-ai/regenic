@@ -40,3 +40,22 @@ test('operation kind reaches the connector adapter', async () => {
   assert.equal((await service.previewAccountOperation('app','model',false,'model')).decision.account_id,'a');
   assert.deepEqual(kinds,['application','model']);
 });
+
+test('no-account connectors do not enter account selection', async () => {
+  const service = Object.create(PersonalConnectorService.prototype);
+  const row = {id:'local',org_id:'o',plugin_id:'dashboard',connector_type:'local',status:'enabled'};
+  service.runtime = {orgId:()=> 'o',requireHost:()=>({get:()=>({listInstallations:async()=>[row]})})};
+  let reads=0;
+  service.drivers = {get:()=>({installCatalog:()=>({account_support:'none'}),observeOperation:async()=>{reads++;throw Error('unexpected');}})};
+  const result = await service.previewAccountOperation('dashboard','open');
+  assert.equal(result.decision.reason,'no_eligible_account');
+  assert.equal(reads,0);
+});
+
+test('unknown legacy capability preserves connector operation preview', async () => {
+  const service = Object.create(PersonalConnectorService.prototype);
+  const row={id:'i',org_id:'o',plugin_id:'legacy',connector_type:'legacy',status:'enabled'};
+  service.runtime={orgId:()=> 'o',requireHost:()=>({get:()=>({listInstallations:async()=>[row]})})};
+  service.drivers={get:()=>({installCatalog:()=>({}),observeOperation:async()=>({observed_at:'2020-01-01T00:00:00Z',expires_at:'2090-01-01T00:00:00Z',permission:'allowed',billing:'included',requirements:[],quota_mode:'unlimited'})})};
+  assert.equal((await service.previewAccountOperation('legacy','read')).decision.account_id,'i');
+});
