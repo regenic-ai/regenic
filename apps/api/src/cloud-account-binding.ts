@@ -1,0 +1,46 @@
+import { installSecretRef, readKeychainSecret, writeKeychainSecret, deleteKeychainSecret, type ConnectorInstallation } from "@regenic/domain";
+
+interface Store {
+  findInstallation(id: string): Promise<ConnectorInstallation | null>;
+  getUiPref(org: string, key: string): Promise<string | null | undefined>;
+  putUiPref(org: string, key: string, value: string, now: string): Promise<unknown>;
+}
+const pref = (id: string) => `cloud-account.openai.${id}`;
+const secret = (id: string) => installSecretRef("cloud-openai", id, "api-key");
+
+/** Installation ownership is checked before reading metadata or credentials. */
+export async function bindOpenAIAccount(store: Store, org: string, id: string, project: string, key: string) {
+  const row = await store.findInstallation(id);
+  if (!row || row.org_id !== org) throw new Error("Installation not found");
+  if (!/^proj_[A-Za-z0-9_-]{1,128}$/.test(project) || !/^sk-[A-Za-z0-9_-]{10,500}$/.test(key)) throw new Error("Invalid OpenAI project or API key");
+  const oldKey = await readKeychainSecret(secret(id));
+  writeKeychainSecret(secret(id), key);
+  try {
+    await store.putUiPref(org, pref(id), JSON.stringify({ project_id: project }), new Date().toISOString());
+  } catch (error) {
+    if (oldKey) writeKeychainSecret(secret(id), oldKey); else deleteKeychainSecret(secret(id));
+    throw error;
+  }
+  return { installation_id: id, project_id: project };
+}
+
+export async function readOpenAIAccount(store: Store, org: string, id: string) {
+  const row = await store.findInstallation(id);
+  if (!row || row.org_id !== org) return undefined;
+  const raw = await store.getUiPref(org, pref(id));
+  if (!raw) return undefined;
+  let project_id: unknown;
+  try { project_id = JSON.parse(raw)?.project_id; } catch { return undefined; }
+  if (typeof project_id !== "string" || !/^proj_[A-Za-z0-9_-]{1,128}$/.test(project_id)) return undefined;
+  const api_key = await readKeychainSecret(secret(id));
+  return api_key ? { project_id, api_key } : undefined;
+}
+
+export async function removeOpenAIAccount(store: Store, org: string, id: string) {
+  const row = await store.findInstallation(id);
+  if (!row || row.org_id !== org) return;
+  const existing = await store.getUiPref(org, pref(id));
+  if (!existing || existing === "null") return;
+  await store.putUiPref(org, pref(id), "null", new Date().toISOString());
+  deleteKeychainSecret(secret(id));
+}

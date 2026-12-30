@@ -9,6 +9,8 @@ import {
   fetchEngine,
   fetchAccountRoutingPreview,
   previewAccountOperation,
+  bindOpenAIAccount,
+  removeOpenAIAccount,
   type AccountRoutingPreview,
   fetchPluginCatalog,
   fetchPluginState,
@@ -1718,6 +1720,10 @@ function ConnectionPanel({
   const [previewError, setPreviewError] = useState(false);
   const [operation, setOperation] = useState("");
   const [operationResult, setOperationResult] = useState<string | null>(null);
+  const [bindingId, setBindingId] = useState<string | null>(null);
+  const [projectId, setProjectId] = useState("");
+  const [apiKey, setApiKey] = useState("");
+
 
   const previewKey = installations.map((item) => `${item.id}:${item.status}`).join(",");
   useEffect(() => {
@@ -1762,7 +1768,13 @@ function ConnectionPanel({
           if (!app) { setOperationResult(t("plugins.routingUnavailable")); return; }
           void previewAccountOperation(app.plugin_id, operation.trim()).then((result) => {
             const match = installations.find((item) => item.id === result.decision.account_id);
-            setOperationResult(match ? t("plugins.operationSelected", { name: match.label }) : t("plugins.operationUnavailable"));
+            const observations = (result.openai_observations ?? []).map((entry) => {
+              const name = installations.find((item) => item.id === entry.installation_id)?.label ?? entry.installation_id;
+              const status = entry.authentication === "rejected" ? t("plugins.openaiRejected") : entry.model_visibility === "visible" ? t("plugins.openaiVisible") : t("plugins.openaiUnknown");
+              return `${name}: ${status}`;
+            });
+            setOperationResult([match ? t("plugins.operationSelected", { name: match.label }) : t("plugins.operationUnavailable"), ...observations].join(" · "));
+
           }).catch(() => setOperationResult(t("plugins.routingUnavailable")));
         }}>{t("plugins.operationPreview")}</button>
       </div>
@@ -1854,6 +1866,18 @@ function ConnectionPanel({
                           return <span className="muted">{t(credentialKey)} · {t(account.provider_authorization === "authenticated" ? "plugins.routingAuthenticated" : account.provider_authorization === "unauthenticated" ? "plugins.routingUnauthenticated" : "plugins.routingAuthUnknown")} · {t(quotaKey)} · {t(account.decision.account_id === installation.id ? "plugins.routingSelected" : account.authorized ? "plugins.routingNotSelected" : "plugins.routingNoDecision")}{(account.provider_quotas ?? []).map((quota) => <span key={quota.kind}> · {quota.kind}: {quota.unlimited ? t("plugins.routingUnlimited") : quota.remaining_percent === null ? t("plugins.routingQuotaUnknown") : `${quota.remaining_percent}%`}{quota.reset_at ? ` (${quota.reset_at})` : ""}</span>)}</span>;
                         })()}
 
+                      </div>
+                      <div>
+                        {bindingId === installation.id ? <div>
+                          <input aria-label={t("plugins.openaiProject")} placeholder="proj_..." value={projectId} onChange={(event) => setProjectId(event.target.value)} />
+                          <input aria-label={t("plugins.openaiKey")} type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} />
+                          <button type="button" disabled={busy !== null || !projectId.trim() || !apiKey.trim()} onClick={() => void run(`openai:${installation.id}`, async () => {
+                            await bindOpenAIAccount(installation.id, projectId.trim(), apiKey.trim());
+                            setApiKey(""); setProjectId(""); setBindingId(null);
+                          })}>{t("plugins.openaiSave")}</button>
+                          <button type="button" onClick={() => { setBindingId(null); setApiKey(""); setProjectId(""); }}>{t("plugins.cancel")}</button>
+                          <button type="button" disabled={busy !== null} onClick={() => void run(`openai-unlink:${installation.id}`, async () => { await removeOpenAIAccount(installation.id); setBindingId(null); setApiKey(""); setProjectId(""); })}>{t("plugins.openaiUnlink")}</button>
+                        </div> : <button type="button" className="ghost" onClick={() => setBindingId(installation.id)}>{t("plugins.openaiBind")}</button>}
                       </div>
                       <div className="plugins-config-actions">
                         <button

@@ -1,3 +1,5 @@
+import { bindOpenAIAccount, readOpenAIAccount, removeOpenAIAccount } from "./cloud-account-binding";
+import { observeOpenAIModel } from "@regenic/model-provider";
 import { previewOperation } from "@regenic/domain";
 import { accountRoutingPreview } from "./account-routing-preview";
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
@@ -344,10 +346,21 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     });
   }
 
+  async bindOpenAIAccount(id: string, project: string, apiKey: string) {
+    return this.changeInstallation(() => bindOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), id, project, apiKey));
+  }
+
+  async removeOpenAIAccount(id: string) {
+    await this.changeInstallation(() => removeOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), id));
+    return { removed: true };
+  }
+
   async previewAccountOperation(pluginId: string, operation: string) {
     const orgId = this.runtime.orgId();
     const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
     const candidates = await Promise.all(installations.filter((row) => row.org_id === orgId && row.plugin_id === pluginId).map(async (row) => {
+      const binding = await readOpenAIAccount(this.runtime.requireHost().get("authority"), orgId, row.id);
+      const observation = binding ? await observeOpenAIModel({ ...binding, model: operation }) : undefined;
       let evidence: import("@regenic/connector-contract").OperationPreviewEvidence | undefined;
       try { evidence = await this.drivers.get(row.connector_type)?.observeOperation?.(row, operation); } catch { /* unavailable evidence */ }
       const requirements = new Map<string, number>();
@@ -363,9 +376,12 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
         priority: 0, billing: evidence?.billing === "included" ? "included" as const : "paid" as const,
         permission: valid && evidence?.permission === "allowed" ? "allowed" as const : "unknown" as const,
         requirements, snapshots, budget: evidence?.budget,
+        observation: observation ? { installation_id: row.id, ...observation } : undefined,
       };
     }));
-    return { operation, decision: previewOperation({ org_id: orgId }, candidates) };
+    return { operation, decision: previewOperation({ org_id: orgId }, candidates),
+      openai_observations: candidates.flatMap((candidate) => candidate.observation ? [candidate.observation] : []) };
+
   }
 
   private async startLivePushes(): Promise<void> {
@@ -822,8 +838,11 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   }
 
   async uninstall(installationId: string): Promise<{ id: string; removed: true }> {
-    const removed = await this.changeInstallation(() =>
-      connectorInstall.uninstall(this.connectorState(), installationId));
+    const removed = await this.changeInstallation(async () => {
+      try { await removeOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), installationId); }
+      catch { console.error("OpenAI account cleanup failed", { installation_id: installationId }); }
+      return connectorInstall.uninstall(this.connectorState(), installationId);
+    });
     await this.executors?.removeConnectorExecutors(installationId).catch((error: unknown) => {
       console.error("connector executor cleanup failed", {
         installation_id: installationId,
