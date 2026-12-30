@@ -62,7 +62,7 @@ test('cleanup failure keeps installation metadata for retry, including old orpha
     setKeychainStoreForTests({ delete:()=>{deleted++;} });
     metadata = 'null';
     await removeOpenAIAccount(store,'one','id');
-    assert.equal(deleted,1);
+    assert.equal(deleted,2);
   } finally { setKeychainStoreForTests(); }
 });
 
@@ -76,4 +76,20 @@ test('paid operation preview requires opt-in and verified budget', async () => {
   assert.equal((await service.previewAccountOperation('app','action',true)).decision.account_id,'a');
   evidence.budget.remaining = null;
   assert.equal((await service.previewAccountOperation('app','action',true)).decision.reason,'no_eligible_account');
+});
+
+test('admin and execution credentials are separately stored and both removed', async () => {
+  const { bindOpenAIAccount, readOpenAIAccount, removeOpenAIAccount } = require('../dist/cloud-account-binding');
+  const { setKeychainStoreForTests } = require('@regenic/domain');
+  const secrets = new Map(); let metadata;
+  setKeychainStoreForTests({read:async(s,a)=>secrets.get(s+a),write:(s,a,v)=>secrets.set(s+a,v),delete:(s,a)=>secrets.delete(s+a)});
+  const store={findInstallation:async id=>({id,org_id:'o'}),getUiPref:async()=>metadata,putUiPref:async(_o,_k,v)=>{metadata=v;}};
+  try {
+    await bindOpenAIAccount(store,'o','i','proj_123','sk-123456789012','sk-admin-123456789012');
+    assert.equal(secrets.size,2);
+    assert.equal((await readOpenAIAccount(store,'o','i')).admin_key,'sk-admin-123456789012');
+    assert.ok(!metadata.includes('sk-'));
+    await removeOpenAIAccount(store,'o','i');
+    assert.equal(secrets.size,0);
+  } finally {setKeychainStoreForTests();}
 });

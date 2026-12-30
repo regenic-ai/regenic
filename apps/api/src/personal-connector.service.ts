@@ -1,5 +1,5 @@
 import { bindOpenAIAccount, readOpenAIAccount, removeOpenAIAccount } from "./cloud-account-binding";
-import { observeOpenAIModel } from "@regenic/model-provider";
+import { observeOpenAIModel, observeOpenAIProject } from "@regenic/model-provider";
 import { previewOperation } from "@regenic/domain";
 import { accountRoutingPreview } from "./account-routing-preview";
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
@@ -346,8 +346,8 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     });
   }
 
-  async bindOpenAIAccount(id: string, project: string, apiKey: string) {
-    return this.changeInstallation(() => bindOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), id, project, apiKey));
+  async bindOpenAIAccount(id: string, project: string, apiKey: string, adminKey?: string) {
+    return this.changeInstallation(() => bindOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), id, project, apiKey, adminKey));
   }
 
   async removeOpenAIAccount(id: string) {
@@ -361,6 +361,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     const candidates = await Promise.all(installations.filter((row) => row.org_id === orgId && row.plugin_id === pluginId).map(async (row) => {
       const binding = await readOpenAIAccount(this.runtime.requireHost().get("authority"), orgId, row.id);
       const observation = binding ? await observeOpenAIModel({ ...binding, model: operation }) : undefined;
+      const projectObservation = binding?.admin_key ? await observeOpenAIProject({ admin_key: binding.admin_key, project_id: binding.project_id, model: operation }) : undefined;
       let evidence: import("@regenic/connector-contract").OperationPreviewEvidence | undefined;
       try { evidence = await this.drivers.get(row.connector_type)?.observeOperation?.(row, operation); } catch { /* unavailable evidence */ }
       const requirements = new Map<string, number>();
@@ -376,7 +377,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
         priority: 0, billing: evidence?.billing === "included" ? "included" as const : "paid" as const,
         permission: valid && evidence?.permission === "allowed" ? "allowed" as const : "unknown" as const,
         requirements, snapshots, budget: evidence?.budget,
-        observation: observation ? { installation_id: row.id, ...observation } : undefined,
+        observation: observation ? { installation_id: row.id, ...observation, ...(projectObservation ? { project: projectObservation } : {}) } : undefined,
       };
     }));
     return { operation, decision: previewOperation({ org_id: orgId, allow_paid: allowPaid }, candidates),

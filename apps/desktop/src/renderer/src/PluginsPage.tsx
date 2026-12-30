@@ -1724,6 +1724,7 @@ function ConnectionPanel({
   const [bindingId, setBindingId] = useState<string | null>(null);
   const [projectId, setProjectId] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [adminKey, setAdminKey] = useState("");
 
 
   const previewKey = installations.map((item) => `${item.id}:${item.status}`).join(",");
@@ -1773,7 +1774,9 @@ function ConnectionPanel({
             const observations = (result.openai_observations ?? []).map((entry) => {
               const name = installations.find((item) => item.id === entry.installation_id)?.label ?? entry.installation_id;
               const status = entry.authentication === "rejected" ? t("plugins.openaiRejected") : entry.model_visibility === "visible" ? t("plugins.openaiVisible") : t("plugins.openaiUnknown");
-              return `${name}: ${status}`;
+              const project = entry.project;
+              const details = project ? ` · ${t("plugins.openaiPolicy")}: ${project.project_model_policy}${project.rate_ceiling ? ` · RPM ${project.rate_ceiling.requests_per_minute}, TPM ${project.rate_ceiling.tokens_per_minute}` : ""}${project.spend_limit ? ` · ${t("plugins.openaiLimit")}: ${project.spend_limit.cents / 100} ${project.spend_limit.currency} (${project.spend_limit.enforcement})` : ""}${project.reported_cost ? ` · ${t("plugins.openaiCost")}: ${project.reported_cost.usd.toFixed(4)} USD (${project.reported_cost.observed_at})` : ""}` : "";
+              return `${name}: ${status}${details}`;
             });
             setOperationResult([match ? t("plugins.operationSelected", { name: match.label }) : t("plugins.operationUnavailable"), ...observations].join(" · "));
 
@@ -1873,12 +1876,13 @@ function ConnectionPanel({
                         {bindingId === installation.id ? <div>
                           <input aria-label={t("plugins.openaiProject")} placeholder="proj_..." value={projectId} onChange={(event) => setProjectId(event.target.value)} />
                           <input aria-label={t("plugins.openaiKey")} type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} />
+                          <input aria-label={t("plugins.openaiAdminKey")} type="password" autoComplete="off" value={adminKey} onChange={(event) => setAdminKey(event.target.value)} />
                           <button type="button" disabled={busy !== null || !projectId.trim() || !apiKey.trim()} onClick={() => void run(`openai:${installation.id}`, async () => {
-                            await bindOpenAIAccount(installation.id, projectId.trim(), apiKey.trim());
-                            setApiKey(""); setProjectId(""); setBindingId(null);
+                            await bindOpenAIAccount(installation.id, projectId.trim(), apiKey.trim(), adminKey.trim() || undefined);
+                            setApiKey(""); setAdminKey(""); setProjectId(""); setBindingId(null);
                           })}>{t("plugins.openaiSave")}</button>
-                          <button type="button" onClick={() => { setBindingId(null); setApiKey(""); setProjectId(""); }}>{t("plugins.cancel")}</button>
-                          <button type="button" disabled={busy !== null} onClick={() => void run(`openai-unlink:${installation.id}`, async () => { await removeOpenAIAccount(installation.id); setBindingId(null); setApiKey(""); setProjectId(""); })}>{t("plugins.openaiUnlink")}</button>
+                          <button type="button" onClick={() => { setBindingId(null); setApiKey(""); setAdminKey(""); setProjectId(""); }}>{t("plugins.cancel")}</button>
+                          <button type="button" disabled={busy !== null} onClick={() => void run(`openai-unlink:${installation.id}`, async () => { await removeOpenAIAccount(installation.id); setBindingId(null); setApiKey(""); setAdminKey(""); setProjectId(""); })}>{t("plugins.openaiUnlink")}</button>
                         </div> : <button type="button" className="ghost" onClick={() => setBindingId(installation.id)}>{t("plugins.openaiBind")}</button>}
                       </div>
                       <div className="plugins-config-actions">

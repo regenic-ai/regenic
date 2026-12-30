@@ -963,9 +963,9 @@ export async function fetchAccountRoutingPreview(): Promise<AccountRoutingPrevie
   return await response.json() as AccountRoutingPreview;
 }
 
-export async function bindOpenAIAccount(id: string, projectId: string, apiKey: string): Promise<void> {
+export async function bindOpenAIAccount(id: string, projectId: string, apiKey: string, adminKey?: string): Promise<void> {
   const response = await kernelFetch(`/v1/me/connectors/${encodeURIComponent(id)}/openai-account`, {
-    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: projectId, api_key: apiKey }),
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: projectId, api_key: apiKey, ...(adminKey ? { admin_key: adminKey } : {}) }),
   });
   if (!response.ok) throw new Error(`account binding ${response.status}`);
 }
@@ -975,7 +975,7 @@ export async function removeOpenAIAccount(id: string): Promise<void> {
   if (!response.ok) throw new Error(`account unlink ${response.status}`);
 }
 
-export async function previewAccountOperation(pluginId: string, operation: string, allowPaid: boolean): Promise<{ decision: { account_id?: string; reason: string }; openai_observations?: Array<{ installation_id: string; authentication: string; model_visibility: string }> }> {
+export async function previewAccountOperation(pluginId: string, operation: string, allowPaid: boolean): Promise<{ decision: { account_id?: string; reason: string }; openai_observations?: Array<{ installation_id: string; authentication: string; model_visibility: string; project?: { project_model_policy: string; rate_ceiling: { requests_per_minute: number; tokens_per_minute: number } | null; spend_limit: { cents: number; currency: string; enforcement: string } | null; reported_cost: { usd: number; since: string; observed_at: string } | null } }> }> {
   const response = await kernelFetch("/v1/me/account-routing-preview/operation", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ plugin_id: pluginId, operation, allow_paid: allowPaid }), signal: AbortSignal.timeout(ENGINE_FETCH_MS),
