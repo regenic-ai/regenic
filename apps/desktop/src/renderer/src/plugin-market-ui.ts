@@ -13,7 +13,9 @@ export type PrimaryAction =
   | "incompatible"
   | "blocked"
   | "local_only"
-  | "machine_only";
+  | "machine_only"
+  | "starting"
+  | "unavailable";
 
 /**
  * Each reload takes a new ticket. A settled npm response paints only for the
@@ -331,6 +333,8 @@ export function primaryAction(input: {
   runtimeFailed?: boolean;
   needsSetup?: boolean;
   needsAttention?: boolean;
+  /** Host status of an installed app. Missing means the host has not reported yet. */
+  appStatus?: "starting" | "ready" | "unavailable";
 }): PrimaryAction {
   if (input.busy) return "adding";
   // Directory restrictions cover installation; existing connectors can still be configured and enabled.
@@ -345,6 +349,8 @@ export function primaryAction(input: {
   }
   if (!input.enabled || input.runtimeFailed || input.needsAttention) return "fix";
   if (input.needsSetup) return "setup";
+  if (input.kind === "app" && input.appStatus === "starting") return "starting";
+  if (input.kind === "app" && input.appStatus === "unavailable") return "unavailable";
   return input.kind && input.kind !== "app" ? "accounts" : "open";
 }
 

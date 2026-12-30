@@ -1,4 +1,4 @@
-import { managedAppDirectoriesSync } from "@regenic/plugin-manager";
+import { managedAppDirectoriesSync, waitForAppHealth } from "@regenic/plugin-manager";
 import { forwardExtensionRequest } from "@regenic/plugin-manager/access";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -305,19 +305,25 @@ async function adoptKernelApps(): Promise<boolean> {
   if (!deps?.localKernel() && !kernelPageProxy(body)) return false;
   kernelHostsApps = true;
   await applyKernelApps(body.apps ?? [], kernelPageProxy(body));
-  const deadline = Date.now() + 8_000;
-  while (
-    kernelUp
-    && kernelHostsApps
-    && (body.settled === false || (body.apps ?? []).some((item) => item.status === "starting"))
-    && Date.now() < deadline
-  ) {
-    await delay(150);
-    body = await readKernelApps();
-    if (body?.host !== "kernel") break;
-    await applyKernelApps(body.apps ?? [], kernelPageProxy(body));
-  }
+  watchKernelApps();
   return true;
+}
+
+/** Kernel app status changes after the first read; the sidebar has to see ready without another user action. */
+let kernelWatch = 0;
+
+function watchKernelApps(): void {
+  const ticket = ++kernelWatch;
+  void (async () => {
+    while (kernelUp && kernelHostsApps && ticket === kernelWatch) {
+      const body = await readKernelApps();
+      if (ticket !== kernelWatch || body?.host !== "kernel") return;
+      await applyKernelApps(body.apps ?? [], kernelPageProxy(body));
+      const pending = body.settled === false || (body.apps ?? []).some((item) => item.status === "starting");
+      if (!pending) return;
+      await delay(250);
+    }
+  })();
 }
 
 async function applyKernelApps(apps: KernelApp[], pageProxy: string | null): Promise<void> {
@@ -493,23 +499,26 @@ function startProcess(extension: RunningExtension): void {
 
 async function waitUntilHealthy(extension: RunningExtension): Promise<void> {
   const child = extension.child;
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (extension.child !== child || child == null) return;
-    const response = await forwardExtensionRequest(`http://127.0.0.1:${extension.port}/health`, {
-      pluginId: extension.manifest.id,
-      targetPluginId: extension.manifest.id,
-      extensionProtocol: extension.manifest.protocol,
-      pageSecret: extension.pageSecret,
-    }).catch(() => null);
-    if (response?.status === 200) {
-      extension.status = "ready";
-      extension.failures = 0;
-      publish();
-      return;
-    }
-    await delay(250);
+  const result = await waitForAppHealth({
+    alive: () => extension.child === child && child != null,
+    probe: async () => {
+      const response = await forwardExtensionRequest(`http://127.0.0.1:${extension.port}/health`, {
+        pluginId: extension.manifest.id,
+        targetPluginId: extension.manifest.id,
+        extensionProtocol: extension.manifest.protocol,
+        pageSecret: extension.pageSecret,
+        signal: AbortSignal.timeout(1_000),
+      }).catch(() => null);
+      return response?.status === 200;
+    },
+  });
+  if (result === "ready") {
+    extension.status = "ready";
+    extension.failures = 0;
+    publish();
+    return;
   }
-  if (child == null || extension.child !== child) return;
+  if (result !== "timeout" || child == null || extension.child !== child) return;
   extension.reason = "extension.reason.health";
   child.kill();
 }

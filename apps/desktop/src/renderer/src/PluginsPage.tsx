@@ -148,6 +148,8 @@ const ACTION_KEYS: Record<PrimaryAction, MessageKey> = {
   adding: "plugins.installing",
   setup: "plugins.addConnection",
   open: "plugins.openPage",
+  starting: "extension.starting",
+  unavailable: "extension.unavailable",
   accounts: "plugins.accounts",
   fix: "plugins.actionFix",
   restart: "plugins.applyNow",
@@ -220,6 +222,12 @@ export function PluginsPage({
   const [configMode, setConfigMode] = useState<ConfigMode>(null);
   const [changesOpen, setChangesOpen] = useState(false);
   const [historyRow, setHistoryRow] = useState<Row | null>(null);
+  const [hostedApps, setHostedApps] = useState<Array<{
+    id: string;
+    status: "starting" | "ready" | "unavailable";
+    reason?: string;
+    pages: Array<{ id: string }>;
+  }>>([]);
   const appliedFocus = useRef<number | null>(null);
   const catalogLoad = useRef(new CatalogLoad());
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -420,6 +428,18 @@ export function PluginsPage({
     setChangesOpen(false);
   }, [detail?.id]);
 
+  useEffect(() => {
+    let active = true;
+    void window.regenic?.listExtensions?.().then((items) => {
+      if (active) setHostedApps(items);
+    });
+    const stop = window.regenic?.onExtensionsChanged?.((items) => setHostedApps(items));
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, []);
+
   function askConfirm(kind: ConfirmKind, row: Row): void {
     setPendingRow(row);
     setConfirming(kind);
@@ -506,6 +526,7 @@ export function PluginsPage({
       runtimeFailed: row.entry?.runtime?.status === "failed",
       needsSetup: row.added && row.connectionMode !== "none" && types.length > 0 && !isConnectionReady(row, own),
       needsAttention: own.some((item) => item.status === "needs_attention"),
+      appStatus: row.kind === "app" ? hostedApp(row, hostedApps)?.status : undefined,
     });
   }
 
@@ -1165,7 +1186,7 @@ export function PluginsPage({
                     <button
                       type="button"
                       className={showUpdate ? "ghost" : "primary"}
-                      disabled={applying || action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote"}
+                      disabled={applying || action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote" || action === "starting" || action === "unavailable"}
                       title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : action === "restart_remote" ? t(applyStatusKey) : undefined}
                       onClick={() => runPrimary(row)}
                     >
@@ -1647,7 +1668,7 @@ function PluginDrawer({
           <button
             type="button"
             className="primary"
-            disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote"}
+            disabled={action === "adding" || action === "incompatible" || action === "blocked" || action === "local_only" || action === "machine_only" || action === "restart_remote" || action === "starting" || action === "unavailable"}
             title={action === "local_only" ? t("plugins.localOnlyHint") : action === "machine_only" ? t("plugins.machineRemoteHint") : action === "restart_remote" ? restartHint : undefined}
             onClick={onPrimary}
           >
@@ -1959,21 +1980,22 @@ function samePlugin(
   return sameMarketPlugin(left, right);
 }
 
+function hostedApp<T extends { id: string }>(
+  row: Row,
+  items: T[],
+): T | undefined {
+  return items.find((candidate) => samePlugin(
+    { id: row.id, aliases: [...(row.catalog?.legacy_ids ?? []), ...(row.entry?.aliases ?? [])] },
+    { id: candidate.id },
+  ));
+}
+
 function matchingAppPage(
   row: Row,
   items: Array<{ id: string; name: string; status: string; pages: Array<{ id: string }> }>,
 ): { extensionId: string; pageId: string } | null {
-  const item = items.find((candidate) =>
-    candidate.status === "ready"
-    && candidate.pages.length > 0
-    && (
-      samePlugin(
-        { id: row.id, aliases: [...(row.catalog?.legacy_ids ?? []), ...(row.entry?.aliases ?? [])] },
-        { id: candidate.id },
-      )
-    )
-  );
-  const page = item?.pages[0];
+  const item = hostedApp(row, items);
+  const page = item?.status === "ready" ? item.pages[0] : undefined;
   return item && page ? { extensionId: item.id, pageId: page.id } : null;
 }
 

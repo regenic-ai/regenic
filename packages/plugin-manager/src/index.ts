@@ -65,6 +65,12 @@ export {
   type AppHostOptions,
   type AppHostStatus,
 } from "./app-host";
+export {
+  APP_HEALTH_INTERVAL_MS,
+  APP_HEALTH_START_MS,
+  waitForAppHealth,
+  type AppHealthResult,
+} from "./app-health";
 export { rememberOutgoing, type OutgoingEntry } from "./outgoing-journal";
 export { startWatchdog, type WatchdogOptions } from "./watchdog";
 export { listenBootProbe, protectBoot, type ProtectBootOptions } from "./boot";
