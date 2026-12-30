@@ -747,3 +747,7 @@ Optional `observeConnection(installation)` returns `authorization` and optional 
 Drivers supporting independent accounts implement the optional pure `accountBinding(installation)` hook. Return the same nonempty comparison key for an installation draft and its persisted row, or `null` for shared logins. Throw on malformed bindings. Keep secrets out of the key, keep it stable through token rotation and never use it to group quota. Older `isolated` drivers without the hook retain the `credentials_ref` change check.
 
 Drivers scope stored identifiers, implement explicit `ownsThread` checks and verify authorization before provider operations. The host projects only `account_mode` from the hook. Create another installation to change accounts and preserve historical routes.
+
+### Optional inference preview
+
+Only drivers offering new inference declare `inferenceBilling` (`included` or `paid`) and implement `inferenceCapacity(installation, model)`. Verify access for that installation and model. Return `access`, normalized whole model `requests` and optional `tokens`. Use `"unlimited"` for unlimited requests and `null` for unknown limits. Omit tokens when no separate token limit applies. Do not submit tasks or include identities, credentials or raw payloads. The installation lifecycle guards the call.

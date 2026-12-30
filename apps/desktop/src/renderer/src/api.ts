@@ -2520,3 +2520,41 @@ export async function readPluginApplication(id: string, signal?: AbortSignal): P
   const state = await read("/v1/me/plugins/state");
   return { operation, coreId: state.core_id, bootId: state.boot_id };
 }
+
+export interface InferenceOption {
+  kind: "agent" | "api";
+  id: string;
+  label: string;
+  billing: "included" | "paid";
+}
+
+export interface InferencePreview {
+  decision: { account_id?: string; reason: "pinned" | "ranked" | "pin_unavailable" | "no_eligible_account" | "invalid_pool" };
+  rows: Array<{
+    id: string;
+    access: "allowed" | "denied" | "unknown";
+    billing: "included" | "paid";
+    requests: number | "unlimited" | null;
+    tokens?: number | null;
+    availability: "available" | "blocked" | "unknown";
+    budget?: "available" | "blocked" | "unknown";
+  }>;
+}
+
+export async function fetchInferenceOptions(): Promise<InferenceOption[]> {
+  const response = await kernelFetch("/v1/me/executors/inference-options");
+  if (!response.ok) throw new Error("Inference options unavailable");
+  return response.json();
+}
+
+export async function previewInference(input: {
+  ids: string[]; pin?: string; model: string; requests: number; tokens: number;
+  allow_paid: boolean; allow_unknown: boolean; cost?: number; budget?: number; reserved?: number;
+}): Promise<InferencePreview> {
+  const response = await kernelFetch("/v1/me/executors/inference-preview", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+    signal: AbortSignal.timeout(16_000),
+  });
+  if (!response.ok) throw new Error("Inference preview unavailable");
+  return response.json();
+}

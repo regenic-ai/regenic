@@ -542,3 +542,10 @@ test("account quota observations obey installation lifecycle fencing", async () 
   assert.equal((await driver.observeConnection(installation)).authorization, 'authenticated');
   assert.deepEqual(calls, ['start']);
 });
+
+test("inference estimates share the installation stop fence", async () => {
+  const { driver, calls } = fixture({ inferenceCapacity: async (_, model) => ({ access: "allowed", requests: model.length }) });
+  assert.throws(() => driver.inferenceCapacity({ ...installation, status: "disabled" }, "x"), /stopped/);
+  assert.deepEqual(await driver.inferenceCapacity(installation, "foo"), { access: "allowed", requests: 3 });
+  assert.deepEqual(calls, ["start"]);
+});

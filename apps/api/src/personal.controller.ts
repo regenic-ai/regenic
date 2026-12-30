@@ -717,6 +717,17 @@ export class PersonalController {
     return this.guard(() => this.work.getRunAnswer(id, requestId));
   }
 
+  @Get("executors/inference-options")
+  inferenceOptions() {
+    return this.guard(() => this.executors.inferenceOptions());
+  }
+
+  @Post("executors/inference-preview")
+  @HttpCode(200)
+  previewInference(@Body() body: unknown) {
+    return this.guard(() => this.executors.previewInference(body));
+  }
+
   @Get("executors")
   listExecutors(
     @Query("locale") locale?: string,

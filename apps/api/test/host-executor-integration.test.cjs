@@ -169,3 +169,43 @@ test("a fresh host reopens persisted installations without activating an owned p
   assert.equal(second.children.length, 1);
   await second.close();
 });
+
+test("inference preview reads only selected resources and never dispatches or rewrites a pin", { timeout: 30_000 }, async t => {
+  const f = await isolatedHost(t);
+  const driver = f.drivers.get("synthetic-direct");
+  const probes = [];
+  driver.inferenceBilling = "included";
+  driver.inferenceCapacity = async (install, model) => {
+    probes.push([install.id, model]);
+    return { access: "allowed", requests: 1 };
+  };
+  const provider = f.runtime.requireHost().get("model");
+  provider.inferenceBilling = "paid";
+  provider.inferenceModel = "test";
+  provider.inferenceCapacity = () => ({ access: "allowed", requests: 5, tokens: 300 });
+  const installation = await f.connectors.install({ connector_type: "synthetic-direct", config: {} });
+  const executor = await f.executors.install({
+    kind: "local_connector", config: { installation_id: installation.id }, name: "Preview",
+  });
+  const id = "agent:" + executor.id;
+  const list = () => f.request("/v1/me/executors/inference-options");
+  assert.ok(!(await list()).some(item => item.id === id));
+  const stored = await f.store.findInstallation(installation.id);
+  await f.store.assignInstallationPlugin({
+    id: stored.id, org_id: stored.org_id, plugin_id: "synthetic-plugin",
+    plugin_mark: null, updated_at: stored.updated_at,
+  });
+  const options = await list();
+  assert.ok(options.some(item => item.id === id));
+  assert.ok(options.some(item => item.id === "api"));
+  assert.deepEqual(f.calls, []);
+  const input = { ids: [id, "api"], model: "test", requests: 2, tokens: 150, allow_paid: true, budget: 4, cost: 4 };
+  const url = "/v1/me/executors/inference-preview";
+  assert.deepEqual((await f.request(url, input)).decision, { account_id: "api", reason: "ranked" });
+  assert.deepEqual((await f.request(url, { ...input, pin: "api" })).decision, { account_id: "api", reason: "pinned" });
+  assert.deepEqual(probes, [[installation.id, "test"]]);
+  assert.deepEqual(f.calls, ["activate:" + installation.id]);
+  const saved = await f.store.getExecutorInstallation(f.runtime.orgId(), executor.id);
+  assert.equal(saved.config.installation_id, installation.id);
+  await f.close();
+});

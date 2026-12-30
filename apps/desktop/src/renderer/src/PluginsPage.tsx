@@ -26,6 +26,7 @@ import {
 import { initialConnectorValues } from "./connector-form";
 import type { ConnectorAlert } from "./connector-alerts";
 import { ConnectorSettingsForm, PrerequisiteList, visiblePrerequisites } from "./ConnectorSettings";
+import { InferencePreviewDialog } from "./InferencePreviewDialog";
 import { Dialog } from "./Dialog";
 import { canAddConnectorInstallation, connectionSetupPlan } from "./connector-setup";
 import { appIsOnKernel, kernelSurfaces } from "./installed-apps";
@@ -327,6 +328,7 @@ export function PluginsPage({
     () => new Set((engine?.installations ?? []).map((item) => item.connector_type)),
     [engine],
   );
+  const [showPreview, setShowPreview] = useState(false);
   const [agentTypes, setAgentTypes] = useState<Set<string>>(new Set());
   const installationsKey = (engine?.installations ?? [])
     .map((item) => `${item.id}:${item.status}`)
@@ -954,6 +956,9 @@ export function PluginsPage({
           </button>
         </div>
         <div className="plugins-toolbar-end">
+          {tab === "mine" && <button type="button" className="ghost" onClick={() => setShowPreview(true)}>
+            {t("preview.title")}
+          </button>}
           <div className="plugins-search">
             <SearchIcon />
             <input
@@ -983,6 +988,8 @@ export function PluginsPage({
           </button>
         </div>
       </div>
+
+      {showPreview && <InferencePreviewDialog onClose={() => setShowPreview(false)} />}
 
       {applyConfirmIds ? (
         <Dialog

@@ -1,6 +1,6 @@
 # App installations and identity
 
-P2 is in progress. Connection settings show identity scope and optional sign-in observations. Installations of one plugin never form an implicit pool. The settings page cannot switch accounts for messages, inference or tasks.
+P2 is in progress. Connection settings show identity scope and optional sign-in observations. Installations of one plugin never form an implicit pool. A read-only preview compares alternatives for new inference. Existing messages and tasks retain their bindings.
 
 ## Independent decisions
 
@@ -43,4 +43,29 @@ Local verification combined simulated CLI responses with the real ingestion serv
 
 ## Scheduling
 
-`InstallationQuotaBook` continues to control connector traffic. Provider observations, shared capacity accounting and user budgets have separate meanings. P1 accepts authorized and interchangeable resources only. A later P2 resource-side preview should compare explicit pools with existing bindings. Reservation, settlement and dispatch follow in later phases.
+`InstallationQuotaBook` controls connector traffic. `accountBinding` checks identity continuity. Sign-in and percentages from `observeConnection` are display data. Only opted-in executor drivers and model providers supply inference limits. Ordinary apps, unpinned executors and missing plugins are excluded.
+
+### Apps → Mine → Quota preview
+
+1. Choose up to eight interchangeable alternatives in priority order. Supply one model ID, total requests and estimated total tokens. An optional pin restricts probes and selection to one resource without fallback.
+2. Copilot checks login and model policy. Divide remaining included premium requests by a positive model multiplier and round down. Never infer counts from percentages or include paid overage.
+3. The existing loopback API adapter matches its configured model. A successful call within 60 seconds supplies access evidence. The adapter reads `x-ratelimit-remaining-requests` and `x-ratelimit-remaining-tokens` from that response. These are rate limits for the current window. They do not establish cash balance. Failures, overlapping calls and expiry invalidate samples. Treat API use as paid conservatively.
+4. Paid scenarios require explicit opt-in, total estimated cost and remaining budget. Deduct reservations before comparing, using integer minor units of one currency. These temporary inputs grant no spending authority. Allowing unknown quota cannot bypass access, known limits or budget checks.
+
+`GET /v1/me/executors/inference-options` lists current organization resources. `POST /v1/me/executors/inference-preview` accepts the scenario below and returns access, capacity, budget and a P1 decision. Use IDs returned by the first endpoint.
+
+```json
+{
+  "ids": ["agent:example", "api"],
+  "model": "example-model",
+  "requests": 2,
+  "tokens": 4000,
+  "allow_unknown": false,
+  "allow_paid": true,
+  "cost": 8,
+  "budget": 10,
+  "reserved": 2
+}
+```
+
+Optional `pin` must be in `ids`. Apply `projectAccountCapacity` per alternative without summing balances. Only verified candidates enter `selectAccount`. P1 prefers known capacity, then included usage, then selection order. Preview performs no inference, reservation, settlement or dispatch. Execution requires fresh verification.

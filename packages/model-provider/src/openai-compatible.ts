@@ -25,7 +25,7 @@ export interface OpenAICompatibleModelProviderOptions {
 
 export class OpenAICompatibleModelProvider implements ModelProvider {
   private readonly endpoint: string;
-  private readonly model: string;
+  readonly inferenceModel: string;
   private readonly apiKey: string | undefined;
   private readonly timeoutMs: number;
   private readonly maxResponseBytes: number;
@@ -33,7 +33,7 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
 
   constructor(options: OpenAICompatibleModelProviderOptions) {
     this.endpoint = completionEndpoint(options.base_url);
-    this.model = requiredString(options.model, "Model name");
+    this.inferenceModel = requiredString(options.model, "Model name");
     this.apiKey = readEnvCredential(options.api_key_ref, options.env ?? process.env);
     if (options.api_key_ref && !this.apiKey) {
       throw new Error("Model API key reference could not be resolved");
@@ -53,8 +53,35 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
     this.request = options.fetch ?? fetch;
   }
 
+  // Keep only a short-lived observation on this provider instance. A concurrent
+  // completion may consume the same limits, so discard overlapping samples.
+  readonly inferenceBilling = "paid" as const;
+  private active = 0;
+  private generation = 0;
+  private sample?: { at: number; requests: number | null; tokens: number | null };
+
+  inferenceCapacity() {
+    const sample = this.sample;
+    const age = sample ? Date.now() - sample.at : -1;
+    if (!sample || age < 0 || age >= 60_000) {
+      return { access: "unknown" as const, requests: null, tokens: null };
+    }
+    return { access: "allowed" as const, requests: sample.requests, tokens: sample.tokens };
+  }
+
   async complete(request: ModelCompletionRequest): Promise<ModelCompletionResult> {
     validateCompletionRequest(request);
+    this.sample = undefined;
+    const generation = ++this.generation;
+    const exclusive = ++this.active === 1;
+    try {
+      return await this.send(request, exclusive ? generation : undefined);
+    } finally {
+      this.active--;
+    }
+  }
+
+  private async send(request: ModelCompletionRequest, generation?: number): Promise<ModelCompletionResult> {
     const headers: Record<string, string> = {
       accept: "application/json",
       "content-type": "application/json",
@@ -70,7 +97,7 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
         headers,
         signal: AbortSignal.timeout(this.timeoutMs),
         body: JSON.stringify({
-          model: this.model,
+          model: this.inferenceModel,
           messages: request.messages,
           ...(request.format === "json"
             ? { response_format: { type: "json_object" } }
@@ -111,16 +138,29 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
     } catch {
       throw new ModelUpstreamError("Model provider returned invalid JSON");
     }
-    return parseCompletion(body, this.model);
+    const completion = parseCompletion(body, this.inferenceModel);
+    if (generation === this.generation) {
+      this.sample = {
+        at: Date.now(),
+        requests: remaining(response.headers, "requests"),
+        tokens: remaining(response.headers, "tokens"),
+      };
+    }
+    return completion;
   }
 
   async health() {
     return {
       status: "ok" as const,
       driver: "openai_compatible",
-      model: this.model,
+      model: this.inferenceModel,
     };
   }
+}
+
+function remaining(headers: Headers, unit: string): number | null {
+  const raw = headers.get("x-ratelimit-remaining-" + unit);
+  return raw && /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
 }
 
 function completionEndpoint(baseUrl: string): string {
