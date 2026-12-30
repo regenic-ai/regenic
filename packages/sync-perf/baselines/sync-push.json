@@ -1,0 +1,105 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-push",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "batches": [
+      16,
+      64,
+      256
+    ],
+    "events": 2,
+    "lag_ms": 15000,
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "batches": 16,
+        "events": 2,
+        "ack": {
+          "samples": 10,
+          "mean_ms": 3.099,
+          "p50_ms": 2.856,
+          "p95_ms": 4.591,
+          "p99_ms": 4.591,
+          "max_ms": 4.591,
+          "mad_ms": 0.155,
+          "cv": 0.22
+        },
+        "accepted": 32,
+        "duplicates": 0,
+        "replay_duplicates": 2,
+        "backpressure": 1,
+        "ack_latency_ms": 1,
+        "push_lag_ms": 15000,
+        "control_accepted": 0
+      },
+      {
+        "batches": 64,
+        "events": 2,
+        "ack": {
+          "samples": 10,
+          "mean_ms": 10.493,
+          "p50_ms": 9.928,
+          "p95_ms": 13.958,
+          "p99_ms": 13.958,
+          "max_ms": 13.958,
+          "mad_ms": 0.484,
+          "cv": 0.157
+        },
+        "accepted": 128,
+        "duplicates": 0,
+        "replay_duplicates": 2,
+        "backpressure": 1,
+        "ack_latency_ms": 1,
+        "push_lag_ms": 15000,
+        "control_accepted": 0
+      },
+      {
+        "batches": 256,
+        "events": 2,
+        "ack": {
+          "samples": 10,
+          "mean_ms": 82.888,
+          "p50_ms": 74.543,
+          "p95_ms": 128.468,
+          "p99_ms": 128.468,
+          "max_ms": 128.468,
+          "mad_ms": 32.003,
+          "cv": 0.408
+        },
+        "accepted": 512,
+        "duplicates": 0,
+        "replay_duplicates": 2,
+        "backpressure": 1,
+        "ack_latency_ms": 1,
+        "push_lag_ms": 15000,
+        "control_accepted": 0
+      }
+    ],
+    "ack_p50_growth": 26.1,
+    "accepted": 512,
+    "replay_duplicates": 2,
+    "backpressure": 1,
+    "ack_latency_ms": 1,
+    "push_lag_ms": 15000,
+    "control_accepted": 0
+  },
+  "limitations": [
+    "PushIngestGate over MemoryAuthorityStore and MemoryBlobStore; not Nest HTTP.",
+    "Replay of the last batch is the control and must be all duplicates.",
+    "backpressure is one overflow submit against max_pending=1.",
+    "push_lag_ms is injected-clock age since last ack, not a live poller SLO."
+  ]
+}

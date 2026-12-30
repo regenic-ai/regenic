@@ -169,22 +169,22 @@ jobs:
   compatibility:
     name: Compatibility / ${{ matrix.connector }} / ${{ matrix.sdk }}
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { connector: slack, sdk: stable }
-          - { connector: whatsapp, sdk: stable }
-          - { connector: dingtalk, sdk: stable }
-          - { connector: dingtalk, sdk: candidate }
-          - { connector: wecom, sdk: stable }
-          - { connector: wecom, sdk: candidate }
-          - { connector: telegram, sdk: stable }
-          - { connector: discord, sdk: stable }
-          - { connector: claude-code, sdk: candidate }
-          - { connector: github-copilot, sdk: candidate }
+          - { connector: slack, sdk: stable, os: ubuntu-latest }
+          - { connector: whatsapp, sdk: stable, os: ubuntu-latest }
+          - { connector: dingtalk, sdk: stable, os: ubuntu-latest }
+          - { connector: dingtalk, sdk: candidate, os: ubuntu-latest }
+          - { connector: wecom, sdk: stable, os: ubuntu-latest }
+          - { connector: wecom, sdk: candidate, os: ubuntu-latest }
+          - { connector: telegram, sdk: stable, os: macos-latest }
+          - { connector: discord, sdk: stable, os: ubuntu-latest }
+          - { connector: claude-code, sdk: candidate, os: ubuntu-latest }
+          - { connector: github-copilot, sdk: candidate, os: ubuntu-latest }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -195,6 +195,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24.12.0"
+      - uses: actions/setup-go@v5
+        if: matrix.connector == 'whatsapp'
+        with:
+          go-version: "1.27.2"
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test:compatibility -- --connector ${{ matrix.connector }} --sdk ${{ matrix.sdk }}

@@ -659,8 +659,8 @@ describe("SQLite connector runtime", () => {
       next_cursor: "p2",
       complete: false,
     });
-    assert.equal(first.catalog.complete, false);
-    assert.equal(first.members[0].stream_key, "chat:oc_1");
+    assert.equal(first.complete, false);
+    assert.equal((await store.getSyncCatalog(installation.id)).members[0].stream_key, "chat:oc_1");
     await store.putSyncState({
       installation_id: installation.id,
       stream_key: "chat:oc_1",

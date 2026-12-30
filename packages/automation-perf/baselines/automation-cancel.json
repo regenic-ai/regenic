@@ -1,0 +1,86 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "automation-cancel",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "items": [
+      32,
+      128,
+      512
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "items": 32,
+        "cancel": {
+          "samples": 10,
+          "mean_ms": 0.208,
+          "p50_ms": 0.187,
+          "p95_ms": 0.39,
+          "p99_ms": 0.39,
+          "max_ms": 0.39,
+          "mad_ms": 0.028,
+          "cv": 0.34
+        },
+        "cancelled": 32,
+        "notified": 32,
+        "control_cancelled": 32,
+        "control_notified": 0
+      },
+      {
+        "items": 128,
+        "cancel": {
+          "samples": 10,
+          "mean_ms": 0.395,
+          "p50_ms": 0.214,
+          "p95_ms": 1.572,
+          "p99_ms": 1.572,
+          "max_ms": 1.572,
+          "mad_ms": 0.066,
+          "cv": 1.019
+        },
+        "cancelled": 128,
+        "notified": 128,
+        "control_cancelled": 128,
+        "control_notified": 0
+      },
+      {
+        "items": 512,
+        "cancel": {
+          "samples": 10,
+          "mean_ms": 0.723,
+          "p50_ms": 0.579,
+          "p95_ms": 1.427,
+          "p99_ms": 1.427,
+          "max_ms": 1.427,
+          "mad_ms": 0.036,
+          "cv": 0.391
+        },
+        "cancelled": 512,
+        "notified": 512,
+        "control_cancelled": 512,
+        "control_notified": 0
+      }
+    ],
+    "cancel_p50_growth": 3.096,
+    "notified": 512,
+    "control_notified": 0
+  },
+  "limitations": [
+    "Measures cancelWorkRun plus TaskExecutor.cancel on an in-process fake that is already running.",
+    "Does not abort a child process or wait on a host executor.",
+    "Control updates run status without calling executor.cancel."
+  ]
+}

@@ -77,12 +77,9 @@ export class SqliteContextLexicalIndex {
     if (this.closing) {
       return this.closing;
     }
-    const finish = () => {
-      void this.worker.terminate();
-    };
+    const finish = () => this.worker.terminate().then(() => undefined);
     if (this.failed) {
-      finish();
-      this.closing = Promise.resolve();
+      this.closing = finish();
       return this.closing;
     }
     this.closing = this.invoke("close").then(() => undefined, () => undefined).finally(finish);

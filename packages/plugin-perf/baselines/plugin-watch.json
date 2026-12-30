@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "plugin-watch",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759402496
+  },
+  "workload": {
+    "files": [
+      16,
+      64,
+      256
+    ],
+    "samples": 8,
+    "warmup": 2,
+    "debounce_ms": 400,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "files": 16,
+        "detect": {
+          "samples": 8,
+          "mean_ms": 50.438,
+          "p50_ms": 50.622,
+          "p95_ms": 50.815,
+          "p99_ms": 50.815,
+          "max_ms": 50.815,
+          "mad_ms": 0.109,
+          "cv": 0.009
+        },
+        "debounce_ms": 400,
+        "detect_plus_debounce_p50_ms": 450.622,
+        "control": {
+          "samples": 8,
+          "mean_ms": 0.192,
+          "p50_ms": 0.126,
+          "p95_ms": 0.639,
+          "p99_ms": 0.639,
+          "max_ms": 0.639,
+          "mad_ms": 0.009,
+          "cv": 0.882
+        }
+      },
+      {
+        "files": 64,
+        "detect": {
+          "samples": 8,
+          "mean_ms": 50.629,
+          "p50_ms": 50.611,
+          "p95_ms": 50.816,
+          "p99_ms": 50.816,
+          "max_ms": 50.816,
+          "mad_ms": 0.014,
+          "cv": 0.002
+        },
+        "debounce_ms": 400,
+        "detect_plus_debounce_p50_ms": 450.611,
+        "control": {
+          "samples": 8,
+          "mean_ms": 0.115,
+          "p50_ms": 0.114,
+          "p95_ms": 0.127,
+          "p99_ms": 0.127,
+          "max_ms": 0.127,
+          "mad_ms": 0.005,
+          "cv": 0.072
+        }
+      },
+      {
+        "files": 256,
+        "detect": {
+          "samples": 8,
+          "mean_ms": 50.514,
+          "p50_ms": 50.499,
+          "p95_ms": 50.557,
+          "p99_ms": 50.557,
+          "max_ms": 50.557,
+          "mad_ms": 0.021,
+          "cv": 0.001
+        },
+        "debounce_ms": 400,
+        "detect_plus_debounce_p50_ms": 450.499,
+        "control": {
+          "samples": 8,
+          "mean_ms": 0.106,
+          "p50_ms": 0.101,
+          "p95_ms": 0.139,
+          "p99_ms": 0.139,
+          "max_ms": 0.139,
+          "mad_ms": 0.004,
+          "cv": 0.125
+        }
+      }
+    ],
+    "detect_p50_growth": 0.998,
+    "debounce_ms": 400,
+    "detect_plus_debounce_p50_ms": 450.499,
+    "control_p50_ms": 0.101
+  },
+  "limitations": [
+    "Measures fs.watch detect latency for a new file in a temporary plugin directory.",
+    "WATCH_DEBOUNCE_MS (400) is listed separately and is not slept in this measurement.",
+    "The watcher is given 50 ms to attach before the write; that wait is not in detect p50.",
+    "Does not import the API, reload driver registries, or unpack a market tarball.",
+    "Control writes the same file in an unwatched sibling directory."
+  ]
+}

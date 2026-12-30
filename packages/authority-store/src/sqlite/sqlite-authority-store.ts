@@ -162,6 +162,7 @@ import type {
   SyncWorkIdentity,
   WakeUnassignedSyncWork,
   ReleaseFinishedExecutorPolls,
+  SyncCatalogSnapshot,
   SyncCatalogView,
   SyncCatalogHead,
   ApplySyncCatalogPageInput,
@@ -2482,9 +2483,9 @@ export class SqliteAuthorityStore
 
   async applySyncCatalogPage(
     input: ApplySyncCatalogPageInput,
-  ): Promise<SyncCatalogView> {
+  ): Promise<SyncCatalogSnapshot | null> {
     this.assertWritable();
-    return applySyncCatalogPage(this.database, input);
+    return (await applySyncCatalogPage(this.database, input)).catalog;
   }
 
   async noteSyncCatalogStream(input: NoteSyncCatalogStreamInput): Promise<void> {

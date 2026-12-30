@@ -4,6 +4,7 @@
     {
       "id": "sync-planner",
       "script": "bench:planner",
+      "baseline": "baselines/sync-planner.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -22,6 +23,7 @@
     {
       "id": "sync-catalog",
       "script": "bench:catalog",
+      "baseline": "baselines/sync-catalog.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -40,6 +42,7 @@
     {
       "id": "sync-ingest",
       "script": "bench:ingest",
+      "baseline": "baselines/sync-ingest.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -111,6 +114,7 @@
     {
       "id": "sync-sqlite-ingest",
       "script": "bench:sqlite-ingest",
+      "baseline": "baselines/sync-sqlite-ingest.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -144,6 +148,7 @@
     {
       "id": "sync-freshness",
       "script": "bench:freshness",
+      "baseline": "baselines/sync-freshness.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -247,6 +252,7 @@
     {
       "id": "sync-connector-boundary",
       "script": "bench:connector-boundary",
+      "baseline": "baselines/sync-connector-boundary.json",
       "tolerance": 0.2,
       "samples": 8,
       "confirm": 2,
@@ -267,6 +273,7 @@
     {
       "id": "sync-live-freshness",
       "script": "bench:live-freshness",
+      "baseline": "baselines/sync-live-freshness.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -285,6 +292,7 @@
     {
       "id": "sync-api-load",
       "script": "bench:api-load",
+      "baseline": "baselines/sync-api-load.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -303,6 +311,7 @@
     {
       "id": "sync-quick-start",
       "script": "bench:quick-start",
+      "baseline": "baselines/sync-quick-start.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -321,6 +330,7 @@
     {
       "id": "sync-steady",
       "script": "bench:steady",
+      "baseline": "baselines/sync-steady.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -339,6 +349,7 @@
     {
       "id": "sync-throttled",
       "script": "bench:throttled",
+      "baseline": "baselines/sync-throttled.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -357,6 +368,7 @@
     {
       "id": "sync-interactive",
       "script": "bench:interactive",
+      "baseline": "baselines/sync-interactive.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -375,6 +387,7 @@
     {
       "id": "sync-source",
       "script": "bench:source",
+      "baseline": "baselines/sync-source.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -403,6 +416,7 @@
     {
       "id": "sync-slot-wait",
       "script": "bench:slot-wait",
+      "baseline": "baselines/sync-slot-wait.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -421,6 +435,7 @@
     {
       "id": "sync-queue",
       "script": "bench:queue",
+      "baseline": "baselines/sync-queue.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -439,6 +454,7 @@
     {
       "id": "sync-quarantine",
       "script": "bench:quarantine",
+      "baseline": "baselines/sync-quarantine.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -457,6 +473,7 @@
     {
       "id": "sync-source-lognormal",
       "script": "bench:source-lognormal",
+      "baseline": "baselines/sync-source-lognormal.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -475,6 +492,7 @@
     {
       "id": "sync-push",
       "script": "bench:push",
+      "baseline": "baselines/sync-push.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -493,6 +511,7 @@
     {
       "id": "sync-backfill",
       "script": "bench:backfill",
+      "baseline": "baselines/sync-backfill.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -511,6 +530,7 @@
     {
       "id": "sync-renew",
       "script": "bench:renew",
+      "baseline": "baselines/sync-renew.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -529,6 +549,7 @@
     {
       "id": "sync-run",
       "script": "bench:sync-run",
+      "baseline": "baselines/sync-run.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -547,6 +568,7 @@
     {
       "id": "sync-progress",
       "script": "bench:progress",
+      "baseline": "baselines/sync-progress.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -565,6 +587,7 @@
     {
       "id": "sync-retry",
       "script": "bench:retry",
+      "baseline": "baselines/sync-retry.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -583,6 +606,7 @@
     {
       "id": "sync-connection-wait",
       "script": "bench:connection-wait",
+      "baseline": "baselines/sync-connection-wait.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -611,6 +635,7 @@
     {
       "id": "sync-runner",
       "script": "bench:runner",
+      "baseline": "baselines/sync-runner.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -629,6 +654,7 @@
     {
       "id": "sync-timeout",
       "script": "bench:timeout",
+      "baseline": "baselines/sync-timeout.json",
       "tolerance": 0.2,
       "track": [
         {

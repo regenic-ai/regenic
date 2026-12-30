@@ -1,0 +1,105 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-progress",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "streams": [
+      32,
+      128,
+      512
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "streams": 32,
+        "scan": {
+          "samples": 10,
+          "mean_ms": 0.034,
+          "p50_ms": 0.029,
+          "p95_ms": 0.063,
+          "p99_ms": 0.063,
+          "max_ms": 0.063,
+          "mad_ms": 0.004,
+          "cv": 0.338
+        },
+        "discovered": 32,
+        "remaining_streams": 20,
+        "unseeded": 8,
+        "backfilling": 8,
+        "media_pending": 4,
+        "eta_low_ms": 10000,
+        "eta_high_ms": 3600000,
+        "control_remaining": 0,
+        "control_eta": null
+      },
+      {
+        "streams": 128,
+        "scan": {
+          "samples": 10,
+          "mean_ms": 0.063,
+          "p50_ms": 0.058,
+          "p95_ms": 0.1,
+          "p99_ms": 0.1,
+          "max_ms": 0.1,
+          "mad_ms": 0.006,
+          "cv": 0.225
+        },
+        "discovered": 128,
+        "remaining_streams": 80,
+        "unseeded": 32,
+        "backfilling": 32,
+        "media_pending": 16,
+        "eta_low_ms": 40000,
+        "eta_high_ms": 3600000,
+        "control_remaining": 0,
+        "control_eta": null
+      },
+      {
+        "streams": 512,
+        "scan": {
+          "samples": 10,
+          "mean_ms": 0.15,
+          "p50_ms": 0.133,
+          "p95_ms": 0.239,
+          "p99_ms": 0.239,
+          "max_ms": 0.239,
+          "mad_ms": 0.029,
+          "cv": 0.262
+        },
+        "discovered": 512,
+        "remaining_streams": 320,
+        "unseeded": 128,
+        "backfilling": 128,
+        "media_pending": 64,
+        "eta_low_ms": 190000,
+        "eta_high_ms": 5400000,
+        "control_remaining": 0,
+        "control_eta": null
+      }
+    ],
+    "scan_p50_growth": 4.586,
+    "remaining_streams": 320,
+    "eta_low_ms": 190000,
+    "eta_high_ms": 5400000,
+    "control_remaining": 0,
+    "control_eta": null
+  },
+  "limitations": [
+    "summarizeSyncProgress plus estimateSyncReadiness on an in-memory catalog.",
+    "ETA is a low/high millisecond range from remaining streams; never a percentage of records.",
+    "Empty catalog is the control and must have remaining 0 and eta null.",
+    "Does not run a live poller, Nest, or the 10,000-stream soak."
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "ranked-scope",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759402496
+  },
+  "workload": {
+    "events": [
+      2048,
+      8192,
+      32768
+    ],
+    "thread_events": 200,
+    "dimensions": 64,
+    "warmup": 2,
+    "samples": 10,
+    "limit": 10,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "events": 2048,
+        "lexical_p50_ms": 2.994,
+        "vector_p50_ms": 1.818
+      },
+      {
+        "events": 8192,
+        "lexical_p50_ms": 2.953,
+        "vector_p50_ms": 2.749
+      },
+      {
+        "events": 32768,
+        "lexical_p50_ms": 6.688,
+        "vector_p50_ms": 6.435
+      }
+    ],
+    "lexical_p50_growth": 2.234,
+    "vector_p50_growth": 3.54,
+    "lexical_scoped_to_unscoped": 2.876,
+    "vector_scoped_to_unscoped": 0.609
+  },
+  "limitations": [
+    "Measures ranked lexical and vector queries directly. Embedding inference is not included.",
+    "The broad time predicate is recorded and is not a pass/fail budget.",
+    "thread-2 holds every event outside the measured thread. Compare thread-1 across corpus sizes.",
+    "Synthetic events share one content hash and one chunk. This is not a WildChat quality run.",
+    "alpha occurs only on the measured thread. report occurs on every event and has no pass/fail budget.",
+    "zzzz_no_match_7f3a is the lexical control query and must return no matches.",
+    "Vector width defaults to 64. Pass --dimensions 768 for the production embedding width.",
+    "Unscoped vector search stops at 4096 nearest candidates, the sqlite-vec k limit."
+  ]
+}

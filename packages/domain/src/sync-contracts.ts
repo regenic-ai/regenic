@@ -146,7 +146,14 @@ export interface SyncCatalogHead {
 export interface SyncStore {
   getSyncCatalog(installationId: string): Promise<SyncCatalogView>;
   getSyncCatalogHead(installationId: string): Promise<SyncCatalogHead>;
-  applySyncCatalogPage(input: ApplySyncCatalogPageInput): Promise<SyncCatalogView>;
+  /**
+   * Apply one directory page and return the stored snapshot. The member list is
+   * read separately with `getSyncCatalog`, so a census page does not copy every
+   * member found so far.
+   */
+  applySyncCatalogPage(
+    input: ApplySyncCatalogPageInput,
+  ): Promise<SyncCatalogSnapshot | null>;
   noteSyncCatalogStream(input: NoteSyncCatalogStreamInput): Promise<void>;
   listSyncStates(installationId: string): Promise<SyncStreamState[]>;
   listSyncPhaseHeads(installationId: string): Promise<SyncPhaseHead[]>;

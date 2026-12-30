@@ -1,5 +1,7 @@
 import {
-  applySyncCatalogMembers,
+  syncCatalogMemberSeen,
+  syncCatalogPageGeneration,
+  syncCatalogSnapshotAfterPage,
   catalogLaneOpen,
   emptySyncCatalog,
   noteSyncCatalogStream,
@@ -8,6 +10,7 @@ import {
 import type {
   SyncCatalogHead,
   SyncCatalogMember,
+  SyncCatalogSnapshot,
   SyncCatalogView,
   SyncPageOutcome,
   SyncPhaseHead,
@@ -81,7 +84,7 @@ export class SyncEngine {
     if (!input.source.listDirectory) {
       return this.store.getSyncCatalog(input.installation_id);
     }
-    let view = await this.store.getSyncCatalog(input.installation_id);
+    const view = await this.store.getSyncCatalog(input.installation_id);
     const pages =
       input.pages === 0 ? 0 : Math.max(1, input.pages ?? 1);
     if (pages === 0) {
@@ -90,10 +93,13 @@ export class SyncEngine {
     if (!input.force && this.catalogFresh(view)) {
       return view;
     }
+    // Only the page token carries over between pages. Reading the whole member
+    // list back after every page makes a full census quadratic in its size.
+    let snapshot = view.catalog;
     for (let page = 0; page < pages; page += 1) {
-      const cursor = view.catalog?.complete ? null : (view.catalog?.cursor ?? null);
+      const cursor = snapshot?.complete ? null : (snapshot?.cursor ?? null);
       const listed = await input.source.listDirectory(cursor);
-      view = await this.store.applySyncCatalogPage({
+      snapshot = await this.store.applySyncCatalogPage({
         installation_id: input.installation_id,
         members: listed.members,
         now: this.now(),
@@ -106,7 +112,7 @@ export class SyncEngine {
       }
       await yieldToEventLoop();
     }
-    return view;
+    return this.store.getSyncCatalog(input.installation_id);
   }
 
   async plan(input: SyncPlanInput): Promise<SyncWorkItem[]> {
@@ -320,12 +326,25 @@ export class SyncEngine {
   }
 }
 
+interface StoredCatalog {
+  members: Map<string, SyncCatalogMember>;
+  catalog: SyncCatalogSnapshot | null;
+}
+
+function storedCatalogView(stored: StoredCatalog | undefined): SyncCatalogView {
+  if (!stored) {
+    return emptySyncCatalog("");
+  }
+  return { members: [...stored.members.values()], catalog: stored.catalog };
+}
+
 export class MemorySyncStore implements SyncStore {
-  private readonly catalogs = new Map<string, SyncCatalogView>();
+  private readonly catalogs = new Map<string, StoredCatalog>();
   private readonly states = new Map<string, SyncStreamState>();
 
   async getSyncCatalog(installationId: string): Promise<SyncCatalogView> {
-    return cloneCatalog(this.catalogs.get(installationId) ?? emptySyncCatalog(installationId));
+    const stored = this.catalogs.get(installationId);
+    return stored ? cloneCatalog(storedCatalogView(stored)) : emptySyncCatalog(installationId);
   }
 
   async getSyncCatalogHead(installationId: string): Promise<SyncCatalogHead> {
@@ -347,18 +366,44 @@ export class MemorySyncStore implements SyncStore {
 
   async applySyncCatalogPage(
     input: Parameters<SyncStore["applySyncCatalogPage"]>[0],
-  ): Promise<SyncCatalogView> {
-    const current = await this.getSyncCatalog(input.installation_id);
-    const next = applySyncCatalogMembers(current, input);
-    this.catalogs.set(input.installation_id, next);
-    return cloneCatalog(next);
+  ): Promise<SyncCatalogSnapshot | null> {
+    const stored = this.catalogs.get(input.installation_id)
+      ?? { members: new Map<string, SyncCatalogMember>(), catalog: null };
+    // Stored members are never handed out or edited in place, so a page only
+    // touches the members it lists. Rewriting the whole census on every page
+    // made a full directory walk quadratic.
+    const { generation } = syncCatalogPageGeneration(stored.catalog, input);
+    for (const incoming of input.members) {
+      const streamKey = incoming.stream_key.trim();
+      if (!streamKey) {
+        continue;
+      }
+      stored.members.set(
+        streamKey,
+        syncCatalogMemberSeen(stored.members.get(streamKey), incoming, input, generation),
+      );
+    }
+    if (input.complete) {
+      for (const [streamKey, member] of stored.members) {
+        if (member.generation !== generation) {
+          stored.members.delete(streamKey);
+        }
+      }
+    }
+    stored.catalog = syncCatalogSnapshotAfterPage(input, generation);
+    this.catalogs.set(input.installation_id, stored);
+    return stored.catalog ? { ...stored.catalog } : null;
   }
 
   async noteSyncCatalogStream(
     input: Parameters<SyncStore["noteSyncCatalogStream"]>[0],
   ): Promise<void> {
-    const current = await this.getSyncCatalog(input.installation_id);
-    this.catalogs.set(input.installation_id, noteSyncCatalogStream(current, input));
+    const current = storedCatalogView(this.catalogs.get(input.installation_id));
+    const next = noteSyncCatalogStream(current, input);
+    this.catalogs.set(input.installation_id, {
+      members: new Map(next.members.map((member) => [member.stream_key, member])),
+      catalog: next.catalog,
+    });
     const syncState = syncStateNotedWith(input);
     if (syncState) {
       await this.putSyncState(syncState);
@@ -419,8 +464,10 @@ export class MemorySyncStore implements SyncStore {
     if (!current) {
       return;
     }
+    const members = new Map(current.members);
+    members.delete(streamKey);
     this.catalogs.set(installationId, {
-      members: current.members.filter((member) => member.stream_key !== streamKey),
+      members,
       catalog: current.catalog ? { ...current.catalog } : null,
     });
   }

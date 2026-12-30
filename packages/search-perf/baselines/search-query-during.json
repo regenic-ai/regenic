@@ -1,0 +1,144 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "search-query-during",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759402496
+  },
+  "workload": {
+    "documents": [
+      32,
+      128,
+      512
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "documents": 32,
+        "query": {
+          "samples": 10,
+          "mean_ms": 2.441,
+          "p50_ms": 2.428,
+          "p95_ms": 2.772,
+          "p99_ms": 2.772,
+          "max_ms": 2.772,
+          "mad_ms": 0.04,
+          "cv": 0.061
+        },
+        "idle": {
+          "samples": 10,
+          "mean_ms": 0.59,
+          "p50_ms": 0.571,
+          "p95_ms": 0.682,
+          "p99_ms": 0.682,
+          "max_ms": 0.682,
+          "mad_ms": 0.021,
+          "cv": 0.07
+        },
+        "writer_to_idle": 4.252,
+        "matched": 32,
+        "control_matched": 0,
+        "control": {
+          "samples": 10,
+          "mean_ms": 0.444,
+          "p50_ms": 0.433,
+          "p95_ms": 0.484,
+          "p99_ms": 0.484,
+          "max_ms": 0.484,
+          "mad_ms": 0.007,
+          "cv": 0.047
+        }
+      },
+      {
+        "documents": 128,
+        "query": {
+          "samples": 10,
+          "mean_ms": 7.783,
+          "p50_ms": 7.471,
+          "p95_ms": 9.222,
+          "p99_ms": 9.222,
+          "max_ms": 9.222,
+          "mad_ms": 0.16,
+          "cv": 0.07
+        },
+        "idle": {
+          "samples": 10,
+          "mean_ms": 1.197,
+          "p50_ms": 1.19,
+          "p95_ms": 1.278,
+          "p99_ms": 1.278,
+          "max_ms": 1.278,
+          "mad_ms": 0.007,
+          "cv": 0.026
+        },
+        "writer_to_idle": 6.278,
+        "matched": 128,
+        "control_matched": 0,
+        "control": {
+          "samples": 10,
+          "mean_ms": 1.258,
+          "p50_ms": 0.827,
+          "p95_ms": 3.437,
+          "p99_ms": 3.437,
+          "max_ms": 3.437,
+          "mad_ms": 0.008,
+          "cv": 0.699
+        }
+      },
+      {
+        "documents": 512,
+        "query": {
+          "samples": 10,
+          "mean_ms": 29.68,
+          "p50_ms": 29.249,
+          "p95_ms": 33.252,
+          "p99_ms": 33.252,
+          "max_ms": 33.252,
+          "mad_ms": 1.482,
+          "cv": 0.071
+        },
+        "idle": {
+          "samples": 10,
+          "mean_ms": 4.356,
+          "p50_ms": 4.335,
+          "p95_ms": 4.506,
+          "p99_ms": 4.506,
+          "max_ms": 4.506,
+          "mad_ms": 0.032,
+          "cv": 0.015
+        },
+        "writer_to_idle": 6.747,
+        "matched": 512,
+        "control_matched": 0,
+        "control": {
+          "samples": 10,
+          "mean_ms": 2.568,
+          "p50_ms": 2.542,
+          "p95_ms": 2.678,
+          "p99_ms": 2.678,
+          "max_ms": 2.678,
+          "mad_ms": 0.018,
+          "cv": 0.02
+        }
+      }
+    ],
+    "query_p50_growth": 12.047,
+    "writer_to_idle": 6.747,
+    "matched": 512,
+    "control_matched": 0
+  },
+  "limitations": [
+    "Queries matchAuthorized on a seeded batch while upsertDocuments cycles on the same SQLite connection.",
+    "better-sqlite3 serializes; writer_to_idle is the wait signal, not true overlapping I/O.",
+    "zzzz_no_match_7f3a is the control and must return no matches."
+  ]
+}

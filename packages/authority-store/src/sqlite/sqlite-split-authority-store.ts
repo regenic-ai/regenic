@@ -88,6 +88,7 @@ import type {
   ApplySyncCatalogPageInput,
   NoteSyncCatalogStreamInput,
   SyncCatalogHead,
+  SyncCatalogSnapshot,
   SyncCatalogView,
   SyncPhaseHead,
   SyncStreamState,
@@ -939,7 +940,7 @@ export class SqliteSplitAuthorityStore
 
   async applySyncCatalogPage(
     input: ApplySyncCatalogPageInput,
-  ): Promise<SyncCatalogView> {
+  ): Promise<SyncCatalogSnapshot | null> {
     return this.writer.call("applySyncCatalogPage", [input]);
   }
 

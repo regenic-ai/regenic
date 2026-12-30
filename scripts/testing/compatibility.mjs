@@ -1,9 +1,9 @@
 import {
-  cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { delimiter, dirname, join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
 import compatibilityEvidence from "./compatibility-evidence.cjs";
 import {
   hash, isolatedEnvironment, packedArtifact, pnpm, provenance, repo,
@@ -31,6 +31,47 @@ if (!connector) throw new Error(`Unknown connector: ${id}`);
 const expectedSdk = connector[`${sdk}_sdk`];
 if (!expectedSdk) throw new Error(`${id} does not declare ${sdk} contract compatibility`);
 const consumerMode = connector.consumer_mode ?? "packed-npm";
+
+function sourceScripts(source, packageJson, root) {
+  const rootManifest = join(source, "package.json");
+  const rootJson = existsSync(rootManifest) ? JSON.parse(readFileSync(rootManifest, "utf8")) : {};
+  const declared = [rootJson.packageManager, packageJson.packageManager]
+    .find((value) => typeof value === "string") ?? "";
+  const pinned = /^pnpm@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(declared);
+  // These connector lockfiles were written by pnpm 9, which kept overrides in
+  // package.json. A repository that does not pin pnpm still needs that reader.
+  const lockfile = join(source, "pnpm-lock.yaml");
+  const lockfileV9 = existsSync(lockfile) && /^lockfileVersion: ['"]?9\./m.test(readFileSync(lockfile, "utf8"));
+  const version = pinned ? pinned[1] : lockfileV9 ? "9.15.0" : undefined;
+  if (existsSync(lockfile)) {
+    let command = pnpm;
+    let prefix = [];
+    // Scripts read `env` when they run, after REGENIC_ROOT is set for linking.
+    if (version) {
+      // Connector test scripts call `pnpm` again, so the pinned version has to
+      // be the `pnpm` those scripts find on PATH as well.
+      const bin = join(root, "connector-pnpm-bin");
+      mkdirSync(bin, { recursive: true });
+      const shim = join(bin, "pnpm");
+      writeFileSync(shim, `#!/bin/sh\nexec corepack pnpm@${version} "$@"\n`);
+      chmodSync(shim, 0o755);
+      command = "corepack";
+      prefix = [`pnpm@${version}`];
+      env.PATH = `${bin}${delimiter}${env.PATH ?? ""}`;
+    }
+    const invoke = (args) => run(command, [...prefix, ...args], { cwd: source, env });
+    return {
+      run: invoke,
+      runScript: (name) => invoke(["-r", "--if-present", "run", name]),
+    };
+  }
+  return {
+    run: (args) => run("npm", args, { cwd: source, env }),
+    runScript: (name) => {
+      if (packageJson.scripts?.[name]) run("npm", ["run", name], { cwd: source, env });
+    },
+  };
+}
 
 function packageInfo(requireFn, spec) {
   let root = dirname(requireFn.resolve(spec));
@@ -73,6 +114,76 @@ function packageRoot(packagePath) {
     current = dirname(current);
   }
   return current;
+}
+
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function packInstalledPackage(packageDir, destination, env) {
+  mkdirSync(destination, { recursive: true });
+  const output = run("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", destination], {
+    cwd: packageDir,
+    env,
+    capture: true,
+  });
+  const packed = JSON.parse(output)[0];
+  return {
+    filename: packed.filename,
+    path: join(destination, packed.filename),
+  };
+}
+
+function startFrozenRegistry(sourceRequire, root, env) {
+  const packages = [];
+  const packDir = join(root, "frozen-sdk-packs");
+  for (const name of ["plugin-host", "connector-contract", "connector-test-utils"]) {
+    let info;
+    try {
+      info = packageInfo(sourceRequire, `@regenic/${name}`);
+    } catch {
+      continue;
+    }
+    const packed = packInstalledPackage(dirname(info.manifest_realpath), packDir, env);
+    packages.push({
+      name: `@regenic/${name}`,
+      version: info.version,
+      manifest: JSON.parse(readFileSync(info.manifest_path, "utf8")),
+      tarball: packed.path,
+      filename: packed.filename,
+    });
+  }
+  if (packages.length === 0) {
+    throw new Error("Frozen source install did not provide any host SDK packages");
+  }
+  const configPath = join(root, "frozen-registry.json");
+  const readyPath = join(root, "frozen-registry.url");
+  writeFileSync(configPath, `${JSON.stringify({ packages }, null, 2)}\n`);
+  const child = spawn(process.execPath, [
+    join(repo, "scripts/testing/frozen-registry.mjs"),
+    configPath,
+    readyPath,
+  ], {
+    env,
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  const started = Date.now();
+  while (!existsSync(readyPath)) {
+    if (child.exitCode !== null) {
+      throw new Error(`Frozen registry exited before listening (${child.exitCode})`);
+    }
+    if (Date.now() - started > 10_000) {
+      child.kill("SIGTERM");
+      throw new Error("Frozen registry did not start");
+    }
+    sleepMs(50);
+  }
+  return {
+    url: readFileSync(readyPath, "utf8").trim(),
+    close() {
+      if (child.exitCode === null) child.kill("SIGTERM");
+    },
+  };
 }
 
 function candidateSdkArtifacts(directory, env) {
@@ -162,6 +273,7 @@ const record = {
 };
 
 let stage = "fetch";
+let frozenRegistry;
 try {
   run("git", ["init", "--quiet", source]);
   run("git", ["-C", source, "remote", "add", "origin", `https://github.com/${connector.repository}.git`]);
@@ -179,8 +291,11 @@ try {
   }
 
   stage = "frozen-install";
+  // Connector repositories pin their own package manager and lockfile. Installing
+  // or running scripts with the host pnpm rewrites their overrides and lockfile.
+  const scripts = sourceScripts(source, packageJson, root);
   if (existsSync(join(source, "pnpm-lock.yaml"))) {
-    run(pnpm, ["install", "--frozen-lockfile"], { cwd: source, env });
+    scripts.run(["install", "--frozen-lockfile"]);
   } else if (existsSync(join(source, "package-lock.json"))) {
     run("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: source, env });
   } else {
@@ -213,17 +328,28 @@ try {
       : hash(join(source, "package-lock.json")),
   };
 
+  // Connector tests may npm-install the packed plugin without a lockfile.
+  // Keep those installs on the frozen source SDK instead of whatever the
+  // public registry currently tags as latest inside the declared range.
+  frozenRegistry = startFrozenRegistry(sourceRequire, root, env);
+  env.npm_config_registry = frozenRegistry.url;
+  env.NPM_CONFIG_REGISTRY = frozenRegistry.url;
+
   stage = "build";
-  run(pnpm, ["-r", "--if-present", "run", "build"], { cwd: source, env });
+  scripts.runScript("build");
   stage = "typecheck";
-  run(pnpm, ["-r", "--if-present", "run", "typecheck"], { cwd: source, env });
+  scripts.runScript("typecheck");
   stage = "connector-tests";
-  run(pnpm, ["-r", "--if-present", "run", "test"], { cwd: source, env });
+  scripts.runScript("test");
   const after = packageInfo(sourceRequire, "@regenic/connector-contract");
   assertPackageVersion(after, connector.frozen_source_sdk, "Connector source after tests");
   if (after.manifest_realpath !== frozenContract.manifest_realpath) {
     throw new Error("Source SDK identity changed during build/typecheck/test");
   }
+  frozenRegistry.close();
+  frozenRegistry = undefined;
+  delete env.npm_config_registry;
+  delete env.NPM_CONFIG_REGISTRY;
 
   stage = "core-loader-build";
   run(pnpm, ["--filter", "@regenic/api...", "run", "build"], { env });
@@ -353,6 +479,7 @@ try {
     : hash(join(source, "package-lock.json"));
   record.status = "passed";
 } finally {
+  frozenRegistry?.close();
   rmSync(shortTmp, { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
   const output = join(repo, "coverage/test-evidence");

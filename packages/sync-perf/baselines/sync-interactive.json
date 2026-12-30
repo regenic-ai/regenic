@@ -1,0 +1,85 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "sync-interactive",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "streams": [
+      1000,
+      10000,
+      100000
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "preferred_thread_id": "slack:C0",
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "streams": 1000,
+        "refresh": {
+          "samples": 10,
+          "mean_ms": 1.118,
+          "p50_ms": 1.039,
+          "p95_ms": 2.354,
+          "p99_ms": 2.354,
+          "max_ms": 2.354,
+          "mad_ms": 0.213,
+          "cv": 0.417
+        },
+        "interactive": 1,
+        "live": 999,
+        "control_interactive": 0
+      },
+      {
+        "streams": 10000,
+        "refresh": {
+          "samples": 10,
+          "mean_ms": 11.57,
+          "p50_ms": 9.56,
+          "p95_ms": 16.187,
+          "p99_ms": 16.187,
+          "max_ms": 16.187,
+          "mad_ms": 0.851,
+          "cv": 0.259
+        },
+        "interactive": 1,
+        "live": 9999,
+        "control_interactive": 0
+      },
+      {
+        "streams": 100000,
+        "refresh": {
+          "samples": 10,
+          "mean_ms": 118.921,
+          "p50_ms": 115.493,
+          "p95_ms": 143.922,
+          "p99_ms": 143.922,
+          "max_ms": 143.922,
+          "mad_ms": 5.81,
+          "cv": 0.108
+        },
+        "interactive": 1,
+        "live": 99999,
+        "control_interactive": 0
+      }
+    ],
+    "refresh_p50_growth": 111.158,
+    "interactive": 1,
+    "live": 99999,
+    "control_interactive": 0
+  },
+  "limitations": [
+    "Measures planDueSyncWork on the steady plane with every stream already live.",
+    "Does not open a thread in the API or poll the preferred stream.",
+    "Control is the same catalog with preferredThreadId unset (all live, no interactive)."
+  ]
+}

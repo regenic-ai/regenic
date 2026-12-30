@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "automation-schedule",
+  "source_sha": "374af50855ae24f54fc6515f5ef9b2a6c5597319",
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.12.0",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "logical_cpus": 4,
+    "total_memory_bytes": 16759398400
+  },
+  "workload": {
+    "recipes": [
+      100,
+      1000,
+      10000
+    ],
+    "samples": 10,
+    "warmup": 2,
+    "overdue_ms": 5000,
+    "profile": "nightly"
+  },
+  "measurements": {
+    "points": [
+      {
+        "recipes": 100,
+        "overdue_ms": 5000,
+        "scan": {
+          "samples": 10,
+          "mean_ms": 0.103,
+          "p50_ms": 0.075,
+          "p95_ms": 0.234,
+          "p99_ms": 0.234,
+          "max_ms": 0.234,
+          "mad_ms": 0.018,
+          "cv": 0.588
+        },
+        "due_before": 0,
+        "due_after": 100,
+        "max_abs_drift_ms": 0,
+        "overdue_lag_p95_ms": 5000,
+        "overdue_lag_max_ms": 5000
+      },
+      {
+        "recipes": 1000,
+        "overdue_ms": 5000,
+        "scan": {
+          "samples": 10,
+          "mean_ms": 0.561,
+          "p50_ms": 0.517,
+          "p95_ms": 0.934,
+          "p99_ms": 0.934,
+          "max_ms": 0.934,
+          "mad_ms": 0.01,
+          "cv": 0.224
+        },
+        "due_before": 0,
+        "due_after": 1000,
+        "max_abs_drift_ms": 0,
+        "overdue_lag_p95_ms": 5000,
+        "overdue_lag_max_ms": 5000
+      },
+      {
+        "recipes": 10000,
+        "overdue_ms": 5000,
+        "scan": {
+          "samples": 10,
+          "mean_ms": 4.872,
+          "p50_ms": 4.49,
+          "p95_ms": 7.808,
+          "p99_ms": 7.808,
+          "max_ms": 7.808,
+          "mad_ms": 0.033,
+          "cv": 0.202
+        },
+        "due_before": 0,
+        "due_after": 10000,
+        "max_abs_drift_ms": 0,
+        "overdue_lag_p95_ms": 5000,
+        "overdue_lag_max_ms": 5000
+      }
+    ],
+    "scan_p50_growth": 59.867,
+    "max_abs_drift_ms": 0,
+    "overdue_lag_p95_ms": 5000,
+    "overdue_lag_max_ms": 5000,
+    "due_before": 0
+  },
+  "limitations": [
+    "Scans isPullDue on an injected clock. Wall time is not read.",
+    "overdue_lag_ms is now minus next_run_at for due recipes; max_abs_drift_ms is next_run identity.",
+    "Does not enqueue work items or start executors."
+  ]
+}

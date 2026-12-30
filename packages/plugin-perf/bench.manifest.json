@@ -4,6 +4,7 @@
     {
       "id": "plugin-mount",
       "script": "bench:mount",
+      "baseline": "baselines/plugin-mount.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -50,6 +51,7 @@
     {
       "id": "plugin-hot-reload",
       "script": "bench:hot-reload",
+      "baseline": "baselines/plugin-hot-reload.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -68,6 +70,7 @@
     {
       "id": "plugin-cold-load",
       "script": "bench:cold-load",
+      "baseline": "baselines/plugin-cold-load.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -86,6 +89,7 @@
     {
       "id": "plugin-tarball",
       "script": "bench:tarball",
+      "baseline": "baselines/plugin-tarball.json",
       "tolerance": 0.2,
       "track": [
         {
@@ -104,6 +108,7 @@
     {
       "id": "plugin-watch",
       "script": "bench:watch",
+      "baseline": "baselines/plugin-watch.json",
       "tolerance": 0.2,
       "samples": 8,
       "confirm": 2,
@@ -124,6 +129,7 @@
     {
       "id": "plugin-inventory",
       "script": "bench:inventory",
+      "baseline": "baselines/plugin-inventory.json",
       "tolerance": 0.2,
       "track": [
         {
