@@ -93,3 +93,12 @@ test('admin and execution credentials are separately stored and both removed', a
     assert.equal(secrets.size,0);
   } finally {setKeychainStoreForTests();}
 });
+
+test('application previews do not read cloud credentials', async () => {
+  const service = Object.create(PersonalConnectorService.prototype);
+  service.runtime = {orgId:()=> 'o',requireHost:()=>({get:()=>({listInstallations:async()=>[{id:'a',org_id:'o',plugin_id:'app',connector_type:'ordinary',status:'enabled'}],findInstallation:async()=>{throw new Error('cloud account must not be read');}})})};
+  service.drivers = {get:()=>({observeOperation:async()=>({permission:'allowed',billing:'included',requirements:[{key:'send',demand:1,remaining:1,reserved:0}]})})};
+  const result = await service.previewAccountOperation('app','send');
+  assert.equal(result.decision.account_id,'a');
+  assert.deepEqual(result.openai_observations,[]);
+});

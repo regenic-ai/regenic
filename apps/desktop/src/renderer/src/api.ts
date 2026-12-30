@@ -975,10 +975,10 @@ export async function removeOpenAIAccount(id: string): Promise<void> {
   if (!response.ok) throw new Error(`account unlink ${response.status}`);
 }
 
-export async function previewAccountOperation(pluginId: string, operation: string, allowPaid: boolean): Promise<{ decision: { account_id?: string; reason: string }; openai_observations?: Array<{ installation_id: string; authentication: string; model_visibility: string; project?: { project_model_policy: string; rate_ceiling: { requests_per_minute: number; tokens_per_minute: number } | null; spend_limit: { cents: number; currency: string; enforcement: string } | null; reported_cost: { usd: number; since: string; observed_at: string } | null } }> }> {
+export async function previewAccountOperation(pluginId: string, operation: string, allowPaid: boolean, kind: "application" | "model"): Promise<{ decision: { account_id?: string; reason: string }; openai_observations?: Array<{ installation_id: string; authentication: string; model_visibility: string; project?: { project_model_policy: string; rate_ceiling: { requests_per_minute: number; tokens_per_minute: number } | null; spend_limit: { cents: number; currency: string; enforcement: string } | null; reported_cost: { usd: number; since: string; observed_at: string } | null } }> }> {
   const response = await kernelFetch("/v1/me/account-routing-preview/operation", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ plugin_id: pluginId, operation, allow_paid: allowPaid }), signal: AbortSignal.timeout(ENGINE_FETCH_MS),
+    body: JSON.stringify({ plugin_id: pluginId, operation, allow_paid: allowPaid, operation_kind: kind }), signal: AbortSignal.timeout(ENGINE_FETCH_MS),
   });
   if (!response.ok) throw new Error(`operation preview ${response.status}`);
   return await response.json();

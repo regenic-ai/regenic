@@ -1,6 +1,6 @@
-import { bindOpenAIAccount, readOpenAIAccount, removeOpenAIAccount } from "./cloud-account-binding";
-import { observeOpenAIModel, observeOpenAIProject } from "@regenic/model-provider";
-import { previewOperation } from "@regenic/domain";
+import { bindOpenAIAccount, removeOpenAIAccount } from "./cloud-account-binding";
+import { observeOpenAIInstallation } from "./openai-installation-observation";
+import { previewInstallationOperations } from "./installation-operation-preview";
 import { accountRoutingPreview } from "./account-routing-preview";
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
 import { connectorTrafficAllowed } from "@regenic/plugin-manager";
@@ -355,34 +355,18 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     return { removed: true };
   }
 
-  async previewAccountOperation(pluginId: string, operation: string, allowPaid = false) {
+  async previewAccountOperation(pluginId: string, operation: string, allowPaid = false, kind: "application" | "model" = "application") {
     const orgId = this.runtime.orgId();
     const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
-    const candidates = await Promise.all(installations.filter((row) => row.org_id === orgId && row.plugin_id === pluginId).map(async (row) => {
-      const binding = await readOpenAIAccount(this.runtime.requireHost().get("authority"), orgId, row.id);
-      const observation = binding ? await observeOpenAIModel({ ...binding, model: operation }) : undefined;
-      const projectObservation = binding?.admin_key ? await observeOpenAIProject({ admin_key: binding.admin_key, project_id: binding.project_id, model: operation }) : undefined;
-      let evidence: import("@regenic/connector-contract").OperationPreviewEvidence | undefined;
-      try { evidence = await this.drivers.get(row.connector_type)?.observeOperation?.(row, operation); } catch { /* unavailable evidence */ }
-      const requirements = new Map<string, number>();
-      const snapshots = new Map<string, { remaining: number | null; reserved: number }>();
-      let valid = Array.isArray(evidence?.requirements) && evidence.requirements.length > 0 && evidence.requirements.length <= 32;
-      for (const bucket of valid ? evidence!.requirements : []) {
-        if (!bucket || typeof bucket.key !== "string" || !bucket.key.trim() || requirements.has(bucket.key)) { valid = false; break; }
-        requirements.set(bucket.key, bucket.demand);
-        snapshots.set(bucket.key, { remaining: bucket.remaining, reserved: bucket.reserved });
-      }
-      return {
-        org_id: orgId, account_id: row.id, enabled: row.status === "enabled" && !row.plugin_mark,
-        priority: 0, billing: evidence?.billing === "included" ? "included" as const : "paid" as const,
-        permission: valid && evidence?.permission === "allowed" ? "allowed" as const : "unknown" as const,
-        requirements, snapshots, budget: evidence?.budget,
-        observation: observation ? { installation_id: row.id, ...observation, ...(projectObservation ? { project: projectObservation } : {}) } : undefined,
-      };
-    }));
-    return { operation, decision: previewOperation({ org_id: orgId, allow_paid: allowPaid }, candidates),
-      openai_observations: candidates.flatMap((candidate) => candidate.observation ? [candidate.observation] : []) };
-
+    const store = this.runtime.requireHost().get("authority");
+    const result = await previewInstallationOperations({
+      org_id: orgId, plugin_id: pluginId, operation, allow_paid: allowPaid, installations,
+      readEvidence: async (row, action) => this.drivers.get(row.connector_type)?.observeOperation?.(row, action),
+      readObservation: kind === "model" ? (row, action) => observeOpenAIInstallation(store, orgId, row.id, action) : undefined,
+    });
+    // Preserve the published preview response while provider adapters evolve independently.
+    return { operation: result.operation, decision: result.decision,
+      openai_observations: result.observations.map(({ installation_id, detail }) => ({ installation_id, ...detail })) };
   }
 
   private async startLivePushes(): Promise<void> {
