@@ -914,25 +914,6 @@ export class PersonalController {
     return this.guard(() => this.connectors.getAccountRoutingPreview());
   }
 
-  @Put("connectors/:id/openai-account")
-  bindOpenAIAccount(@Param("id") id: string, @Body() body: { project_id?: unknown; api_key?: unknown; admin_key?: unknown } | undefined) {
-    const project = typeof body?.project_id === "string" ? body.project_id.trim() : "";
-    const key = typeof body?.api_key === "string" ? body.api_key.trim() : "";
-    if (!/^proj_[A-Za-z0-9_-]{1,128}$/.test(project) || !/^sk-[A-Za-z0-9_-]{10,500}$/.test(key)) {
-      throw new HttpException({ error: { code: "invalid_config", message: "Invalid OpenAI project or API key" } }, HttpStatus.BAD_REQUEST);
-    }
-    const admin = body?.admin_key;
-    if (admin !== undefined && (typeof admin !== "string" || !/^sk-admin-[A-Za-z0-9_-]{10,500}$/.test(admin))) {
-      throw new HttpException({ error: { code: "invalid_config", message: "Invalid OpenAI admin key" } }, HttpStatus.BAD_REQUEST);
-    }
-    return this.guard(() => this.connectors.bindOpenAIAccount(id, project, key, admin as string | undefined));
-  }
-
-  @Delete("connectors/:id/openai-account")
-  removeOpenAIAccount(@Param("id") id: string) {
-    return this.guard(() => this.connectors.removeOpenAIAccount(id));
-  }
-
   @Post("account-routing-preview/operation")
   previewAccountOperation(@Body() body: { plugin_id?: unknown; operation?: unknown; allow_paid?: unknown; operation_kind?: unknown } | undefined) {
     const plugin = typeof body?.plugin_id === "string" ? body.plugin_id.trim() : "";

@@ -1,5 +1,4 @@
-import { bindOpenAIAccount, readOpenAIAccount, removeOpenAIAccount } from "./cloud-account-binding";
-import { observeOpenAIInstallation } from "./openai-installation-observation";
+import { removeLegacyCloudAccount } from "./legacy-cloud-cleanup";
 import { previewInstallationOperations } from "./installation-operation-preview";
 import { accountRoutingPreview } from "./account-routing-preview";
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
@@ -331,8 +330,14 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       }
       const quotas = (Array.isArray(observation?.quotas) ? observation.quotas : []).slice(0, 20).flatMap((quota) => {
         if (!quota || typeof quota.kind !== "string" || !/^[a-zA-Z0-9_.-]{1,80}$/.test(quota.kind) || typeof quota.unlimited !== "boolean") return [];
-        if (quota.remaining_percent !== null && (typeof quota.remaining_percent !== "number" || !Number.isFinite(quota.remaining_percent) || quota.remaining_percent < 0 || quota.remaining_percent > 100)) return [];
-        return [{ kind: quota.kind, remaining_percent: quota.remaining_percent, unlimited: quota.unlimited,
+        if (quota.remaining_percent !== undefined && quota.remaining_percent !== null && (typeof quota.remaining_percent !== "number" || !Number.isFinite(quota.remaining_percent) || quota.remaining_percent < 0 || quota.remaining_percent > 100)) return [];
+        if ([quota.remaining, quota.limit].some((value) => value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0))) return [];
+        if (quota.unit !== undefined && (typeof quota.unit !== "string" || !/^[a-zA-Z0-9_.-]{1,40}$/.test(quota.unit))) return [];
+        return [{ kind: quota.kind, unlimited: quota.unlimited,
+          ...(quota.remaining_percent !== undefined ? { remaining_percent: quota.remaining_percent } : {}),
+          ...(quota.remaining !== undefined ? { remaining: quota.remaining } : {}),
+          ...(quota.limit !== undefined ? { limit: quota.limit } : {}),
+          ...(quota.unit ? { unit: quota.unit } : {}),
           ...(quota.reset_at && !Number.isNaN(Date.parse(quota.reset_at)) ? { reset_at: new Date(quota.reset_at).toISOString() } : {}) }];
       });
       return {
@@ -346,32 +351,14 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     });
   }
 
-  async bindOpenAIAccount(id: string, project: string, apiKey: string, adminKey?: string) {
-    return this.changeInstallation(() => bindOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), id, project, apiKey, adminKey));
-  }
-
-  async removeOpenAIAccount(id: string) {
-    await this.changeInstallation(() => removeOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), id));
-    return { removed: true };
-  }
-
   async previewAccountOperation(pluginId: string, operation: string, allowPaid = false, kind: "application" | "model" = "application") {
     const orgId = this.runtime.orgId();
     const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
-    const store = this.runtime.requireHost().get("authority");
     const result = await previewInstallationOperations({
       org_id: orgId, plugin_id: pluginId, operation, allow_paid: allowPaid, installations,
-      readEvidence: async (row, action) => {
-        // A linked OpenAI credential is a separate identity from the app driver.
-        // Its observation cannot be authorized by the app's operation evidence.
-        if (kind === "model" && await readOpenAIAccount(store, orgId, row.id)) return undefined;
-        return this.drivers.get(row.connector_type)?.observeOperation?.(row, action);
-      },
-      readObservation: kind === "model" ? (row, action) => observeOpenAIInstallation(store, orgId, row.id, action) : undefined,
+      readEvidence: async (row, action) => this.drivers.get(row.connector_type)?.observeOperation?.(row, action, { kind }),
     });
-    // Preserve the published preview response while provider adapters evolve independently.
-    return { operation: result.operation, decision: result.decision,
-      openai_observations: result.observations.map(({ installation_id, detail }) => ({ installation_id, ...detail })) };
+    return { operation: result.operation, decision: result.decision, assessments: result.assessments };
   }
 
   private async startLivePushes(): Promise<void> {
@@ -829,7 +816,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
 
   async uninstall(installationId: string): Promise<{ id: string; removed: true }> {
     const removed = await this.changeInstallation(async () => {
-      await removeOpenAIAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), installationId);
+      await removeLegacyCloudAccount(this.runtime.requireHost().get("authority"), this.runtime.orgId(), installationId);
       return connectorInstall.uninstall(this.connectorState(), installationId);
     });
     await this.executors?.removeConnectorExecutors(installationId).catch((error: unknown) => {

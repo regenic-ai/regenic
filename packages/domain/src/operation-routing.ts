@@ -9,6 +9,7 @@ export interface OperationCandidate {
   priority: number;
   billing: "included" | "paid";
   permission: "allowed" | "denied" | "unknown";
+  quota_mode?: "bounded" | "unlimited";
   requirements: ReadonlyMap<string, number>;
   snapshots: ReadonlyMap<string, CapacitySnapshot>;
   budget?: { remaining: number | null; reserved: number; estimated_cost: number | null };
@@ -31,7 +32,7 @@ export function previewOperation(input: {
     return {
       org_id: item.org_id, account_id: item.account_id, enabled: item.enabled,
       priority: item.priority, billing: item.billing,
-      availability: projectAccountCapacity(item.requirements, item.snapshots),
+      availability: item.quota_mode === "unlimited" && item.requirements.size === 0 ? "available" : projectAccountCapacity(item.requirements, item.snapshots),
       ...(item.billing === "paid" || item.budget ? { budget } : {}),
     };
   }));

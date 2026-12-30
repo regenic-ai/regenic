@@ -31,3 +31,29 @@ test('exposes observed provider quota while keeping selection separate', async (
   assert.equal(result.apps[0].accounts[0].provider_quotas[0].remaining_percent, 42);
   assert.equal(result.apps[0].decision.reason, 'no_eligible_account');
 });
+
+test('projects connector-provided Agent quota and sign-in without granting operation permission', async () => {
+  const { PersonalConnectorService } = require('../dist/personal-connector.service');
+  const service = Object.create(PersonalConnectorService.prototype);
+  const row = { id:'x',org_id:'o',plugin_id:'agent',connector_type:'agent',status:'enabled',config:{} };
+  const store = {listInstallations:async()=>[row],findInstallation:async()=>row};
+  service.runtime = {orgId:()=> 'o',requireHost:()=>({get:()=>store})};
+  service.drivers = {get:()=>({installCatalog:()=>({fields:[]}), observeAccountQuota:async()=>({authorization:'authenticated',quotas:[{kind:'premium_interactions',remaining_percent:45,unlimited:false,reset_at:'2027-01-01T00:00:00Z'}]})})};
+  service.connectorState = ()=>({runtime:service.runtime,drivers:service.drivers,requireInstallation:async()=>row});
+  const result = await service.getAccountRoutingPreview();
+  assert.equal(result.apps[0].accounts[0].provider_authorization,'authenticated');
+  assert.equal(result.apps[0].accounts[0].provider_quotas[0].remaining_percent,45);
+  assert.equal(result.apps[0].decision.reason,'no_eligible_account');
+});
+
+test('preserves an application connector quota in its original unit', async () => {
+  const { PersonalConnectorService } = require('../dist/personal-connector.service');
+  const service = Object.create(PersonalConnectorService.prototype);
+  const row = {id:'x',org_id:'o',plugin_id:'chat',connector_type:'chat',status:'enabled',config:{}};
+  const store = {listInstallations:async()=>[row],findInstallation:async()=>row};
+  service.runtime = {orgId:()=> 'o',requireHost:()=>({get:()=>store})};
+  service.drivers = {get:()=>({installCatalog:()=>({fields:[]}),observeAccountQuota:async()=>({authorization:'authenticated',quotas:[{kind:'messages',remaining:8,limit:10,unit:'requests',unlimited:false}]})})};
+  service.connectorState = ()=>({runtime:service.runtime,drivers:service.drivers,requireInstallation:async()=>row});
+  const result=await service.getAccountRoutingPreview();
+  assert.deepEqual(result.apps[0].accounts[0].provider_quotas,[{kind:'messages',remaining:8,limit:10,unit:'requests',unlimited:false}]);
+});

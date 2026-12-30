@@ -10,7 +10,7 @@ export interface AccountEvidence {
   snapshots: ReadonlyMap<string, CapacitySnapshot>;
   budget?: AccountAvailability;
   provider_authorization?: "authenticated" | "unauthenticated" | "unknown";
-  provider_quotas?: Array<{ kind: string; remaining_percent: number | null; unlimited: boolean; reset_at?: string }>;
+  provider_quotas?: Array<{ kind: string; remaining_percent?: number | null; remaining?: number | null; limit?: number | null; unit?: string; unlimited: boolean; reset_at?: string }>;
 }
 export type AccountEvidenceReader = (installation: ConnectorInstallation) => Promise<AccountEvidence>;
 

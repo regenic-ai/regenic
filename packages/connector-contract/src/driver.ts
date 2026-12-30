@@ -601,7 +601,11 @@ export interface AccountQuotaObservation {
   authorization: "authenticated" | "unauthenticated" | "unknown";
   quotas: Array<{
     kind: string;
-    remaining_percent: number | null;
+    remaining_percent?: number | null;
+    /** Raw counts retain their provider-defined unit and are not converted into percentages. */
+    remaining?: number | null;
+    limit?: number | null;
+    unit?: string;
     unlimited: boolean;
     reset_at?: string;
   }>;
@@ -609,8 +613,13 @@ export interface AccountQuotaObservation {
 
 /** Evidence for one named operation, supplied by the installation's provider adapter. */
 export interface OperationPreviewEvidence {
+  /** Snapshot timestamps in ISO 8601; expired evidence is not admitted. */
+  observed_at: string;
+  expires_at: string;
   permission: "allowed" | "denied" | "unknown";
   billing: "included" | "paid";
+  /** Explicitly unlimited operations need no numeric quota buckets. */
+  quota_mode?: "bounded" | "unlimited";
   requirements: Array<{ key: string; demand: number; remaining: number | null; reserved: number }>;
   budget?: { remaining: number | null; reserved: number; estimated_cost: number | null };
 }
@@ -758,7 +767,7 @@ export interface ChannelDriver
   /** Provider account status and quota, without credentials or user identifiers. */
   observeAccountQuota?(installation: ConnectorInstallation): Promise<AccountQuotaObservation>;
   /** The operation is a provider-defined model or application action. */
-  observeOperation?(installation: ConnectorInstallation, operation: string): Promise<OperationPreviewEvidence>;
+  observeOperation?(installation: ConnectorInstallation, operation: string, context: { kind: "application" | "model" }): Promise<OperationPreviewEvidence>;
   clearCatalogCredential?(installation: ConnectorInstallation, field: string): Promise<void>;
   resolveConversationLabels?(
     installation: ConnectorInstallation,

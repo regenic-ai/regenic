@@ -459,7 +459,7 @@ test("delete drains forwarded-message persistence after egress returns", async (
   assert.deepEqual(f.calls, ["start", "forward-persisted", "stop:delete:old", "delete", "snapshots"]);
 });
 
-test('uninstall retains the installation when OpenAI credential deletion fails', async (t) => {
+test('uninstall retains the installation when legacy credential deletion fails', async (t) => {
   const f = fixture();
   setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{ throw new Error('keychain locked'); }});
   t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));

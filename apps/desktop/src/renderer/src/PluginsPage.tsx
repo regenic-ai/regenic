@@ -9,8 +9,6 @@ import {
   fetchEngine,
   fetchAccountRoutingPreview,
   previewAccountOperation,
-  bindOpenAIAccount,
-  removeOpenAIAccount,
   type AccountRoutingPreview,
   fetchPluginCatalog,
   fetchPluginState,
@@ -1722,12 +1720,6 @@ function ConnectionPanel({
   const [operationKind, setOperationKind] = useState<"application" | "model">("application");
   const [allowPaidPreview, setAllowPaidPreview] = useState(false);
   const [operationResult, setOperationResult] = useState<string | null>(null);
-  const [bindingId, setBindingId] = useState<string | null>(null);
-  const [projectId, setProjectId] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [adminKey, setAdminKey] = useState("");
-
-
   const previewKey = installations.map((item) => `${item.id}:${item.status}`).join(",");
   useEffect(() => {
     let cancelled = false;
@@ -1772,19 +1764,17 @@ function ConnectionPanel({
         <label>{t("plugins.operationLabel")} <input value={operation} maxLength={128} onChange={(event) => { setOperation(event.target.value); setOperationResult(null); }} /></label>
         <label><input type="checkbox" checked={allowPaidPreview} onChange={(event) => { setAllowPaidPreview(event.target.checked); setOperationResult(null); }} />{t("plugins.operationAllowPaid")}</label>
         <button type="button" className="ghost" disabled={!operation.trim() || !preview} onClick={() => {
-          const app = preview?.apps.find((entry) => entry.accounts.some((account) => installations.some((item) => item.id === account.installation_id)));
-          if (!app) { setOperationResult(t("plugins.routingUnavailable")); return; }
+          const apps = preview?.apps.filter((entry) => entry.accounts.some((account) => installations.some((item) => item.id === account.installation_id))) ?? [];
+          if (apps.length !== 1) { setOperationResult(t("plugins.routingUnavailable")); return; }
+          const app = apps[0]!;
           void previewAccountOperation(app.plugin_id, operation.trim(), allowPaidPreview, operationKind).then((result) => {
             const match = installations.find((item) => item.id === result.decision.account_id);
-            const observations = (result.openai_observations ?? []).map((entry) => {
-              const name = installations.find((item) => item.id === entry.installation_id)?.label ?? entry.installation_id;
-              const status = entry.authentication === "rejected" ? t("plugins.openaiRejected") : entry.model_visibility === "visible" ? t("plugins.openaiVisible") : t("plugins.openaiUnknown");
-              const project = entry.project;
-              const details = project ? ` · ${t("plugins.openaiPolicy")}: ${project.project_model_policy}${project.rate_ceiling ? ` · RPM ${project.rate_ceiling.requests_per_minute}, TPM ${project.rate_ceiling.tokens_per_minute}` : ""}${project.spend_limit ? ` · ${t("plugins.openaiLimit")}: ${project.spend_limit.cents / 100} ${project.spend_limit.currency} (${project.spend_limit.enforcement})` : ""}${project.reported_cost ? ` · ${t("plugins.openaiCost")}: ${project.reported_cost.usd.toFixed(4)} USD (${project.reported_cost.observed_at})` : ""}` : "";
-              return `${name}: ${status}${details}`;
+            const explanation = result.assessments.map((item) => {
+              const name = installations.find((installation) => installation.id === item.installation_id)?.label ?? item.installation_id;
+              const key = item.reason === "disabled" ? "plugins.assessmentDisabled" : item.reason === "permission_denied" ? "plugins.assessmentDenied" : item.reason === "policy_blocked" ? "plugins.assessmentBlocked" : item.reason === "eligible" ? "plugins.assessmentEligible" : "plugins.assessmentUnknown";
+              return `${name}: ${t(key)}`;
             });
-            setOperationResult([match ? t("plugins.operationSelected", { name: match.label }) : t("plugins.operationUnavailable"), ...observations].join(" · "));
-
+            setOperationResult([match ? t("plugins.operationSelected", { name: match.label }) : t("plugins.operationUnavailable"), ...explanation].join(" · "));
           }).catch(() => setOperationResult(t("plugins.routingUnavailable")));
         }}>{t("plugins.operationPreview")}</button>
       </div>
@@ -1873,22 +1863,9 @@ function ConnectionPanel({
                           if (!account) return <span className="muted">{t(previewError || preview ? "plugins.routingUnavailable" : "plugins.routingLoading")}</span>;
                           const credentialKey = account.credential_status === "configured" ? "plugins.routingCredentialConfigured" : account.credential_status === "missing" ? "plugins.routingCredentialMissing" : "plugins.routingCredentialUnknown";
                           const quotaKey = account.availability === "available" ? "plugins.routingQuotaAvailable" : account.availability === "blocked" ? "plugins.routingQuotaBlocked" : "plugins.routingQuotaUnknown";
-                          return <span className="muted">{t(credentialKey)} · {t(account.provider_authorization === "authenticated" ? "plugins.routingAuthenticated" : account.provider_authorization === "unauthenticated" ? "plugins.routingUnauthenticated" : "plugins.routingAuthUnknown")} · {t(quotaKey)} · {t(account.decision.account_id === installation.id ? "plugins.routingSelected" : account.authorized ? "plugins.routingNotSelected" : "plugins.routingNoDecision")}{(account.provider_quotas ?? []).map((quota) => <span key={quota.kind}> · {quota.kind}: {quota.unlimited ? t("plugins.routingUnlimited") : quota.remaining_percent === null ? t("plugins.routingQuotaUnknown") : `${quota.remaining_percent}%`}{quota.reset_at ? ` (${quota.reset_at})` : ""}</span>)}</span>;
+                          return <span className="muted">{t(credentialKey)} · {t(account.provider_authorization === "authenticated" ? "plugins.routingAuthenticated" : account.provider_authorization === "unauthenticated" ? "plugins.routingUnauthenticated" : "plugins.routingAuthUnknown")} · {t(quotaKey)} · {t(account.decision.account_id === installation.id ? "plugins.routingSelected" : account.authorized ? "plugins.routingNotSelected" : "plugins.routingNoDecision")}{(account.provider_quotas ?? []).map((quota) => <span key={quota.kind}> · {quota.kind}: {quota.unlimited ? t("plugins.routingUnlimited") : quota.remaining_percent != null ? `${quota.remaining_percent}%` : quota.remaining != null ? `${quota.remaining}${quota.limit != null ? ` / ${quota.limit}` : ""}${quota.unit ? ` ${quota.unit}` : ""}` : t("plugins.routingQuotaUnknown")}{quota.reset_at ? ` (${quota.reset_at})` : ""}</span>)}</span>;
                         })()}
 
-                      </div>
-                      <div>
-                        {bindingId === installation.id ? <div>
-                          <input aria-label={t("plugins.openaiProject")} placeholder="proj_..." value={projectId} onChange={(event) => setProjectId(event.target.value)} />
-                          <input aria-label={t("plugins.openaiKey")} type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} />
-                          <input aria-label={t("plugins.openaiAdminKey")} type="password" autoComplete="off" value={adminKey} onChange={(event) => setAdminKey(event.target.value)} />
-                          <button type="button" disabled={busy !== null || !projectId.trim() || !apiKey.trim()} onClick={() => void run(`openai:${installation.id}`, async () => {
-                            await bindOpenAIAccount(installation.id, projectId.trim(), apiKey.trim(), adminKey.trim() || undefined);
-                            setApiKey(""); setAdminKey(""); setProjectId(""); setBindingId(null);
-                          })}>{t("plugins.openaiSave")}</button>
-                          <button type="button" onClick={() => { setBindingId(null); setApiKey(""); setAdminKey(""); setProjectId(""); }}>{t("plugins.cancel")}</button>
-                          <button type="button" disabled={busy !== null} onClick={() => void run(`openai-unlink:${installation.id}`, async () => { await removeOpenAIAccount(installation.id); setBindingId(null); setApiKey(""); setAdminKey(""); setProjectId(""); })}>{t("plugins.openaiUnlink")}</button>
-                        </div> : <button type="button" className="ghost" onClick={() => setBindingId(installation.id)}>{t("plugins.openaiBind")}</button>}
                       </div>
                       <div className="plugins-config-actions">
                         <button
