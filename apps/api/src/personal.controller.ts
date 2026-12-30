@@ -717,6 +717,35 @@ export class PersonalController {
     return this.guard(() => this.work.getRunAnswer(id, requestId));
   }
 
+  @Get("workspace")
+  getWorkspace() {
+    return this.guard(() => this.work.getWorkspace());
+  }
+
+  @Put("workspace")
+  putWorkspace(@Body() body: unknown) {
+    return this.guard(() => this.work.putWorkspace(body));
+  }
+
+  @Get("worktrees/:name/diff")
+  worktreeDiff(
+    @Param("name") name: string,
+    @Query("cursor") cursor?: string,
+    @Query("limit") limit?: string,
+  ) {
+    return this.guard(() => this.work.worktreeDiff(name, cursor, limit));
+  }
+
+  @Post("worktrees/:name/merge")
+  mergeWorktree(@Param("name") name: string, @Body() body: unknown) {
+    return this.guard(() => this.work.mergeWorktree(name, body));
+  }
+
+  @Post("worktrees/:name/abandon")
+  abandonWorktree(@Param("name") name: string, @Body() body: unknown) {
+    return this.guard(() => this.work.abandonWorktree(name, body));
+  }
+
   @Get("executors")
   listExecutors(
     @Query("locale") locale?: string,
