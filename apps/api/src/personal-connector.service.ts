@@ -1,3 +1,4 @@
+import { accountRoutingPreview } from "./account-routing-preview";
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
 import { connectorTrafficAllowed } from "@regenic/plugin-manager";
 import {
@@ -311,6 +312,12 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     const next = settings ?? defaultSyncSettings();
     this.state.dueWorkLimiters.steady = new DueWorkClaimLimiter(1, 128, next.steady_claim_limit);
     this.state.dueWorkLimiters.bootstrap = new DueWorkClaimLimiter(1, 128, next.bootstrap_claim_limit);
+  }
+
+  async getAccountRoutingPreview() {
+    const orgId = this.runtime.orgId();
+    const installations = await this.runtime.requireHost().get("authority").listInstallations(orgId);
+    return accountRoutingPreview(orgId, installations);
   }
 
   private async startLivePushes(): Promise<void> {

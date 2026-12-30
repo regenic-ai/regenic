@@ -909,6 +909,11 @@ export class PersonalController {
     return this.guard(() => this.work.putPrefs(body ?? {}));
   }
 
+  @Get("account-routing-preview")
+  getAccountRoutingPreview() {
+    return this.guard(() => this.connectors.getAccountRoutingPreview());
+  }
+
   @Post("connectors")
   installConnector(
     @Body()
