@@ -461,6 +461,7 @@ test("delete drains forwarded-message persistence after egress returns", async (
 
 test('uninstall retains the installation when legacy credential deletion fails', async (t) => {
   const f = fixture();
+  f.store.getUiPref = async () => JSON.stringify({ project_id: 'proj_legacy' });
   setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{ throw new Error('keychain locked'); }});
   t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));
   await assert.rejects(f.service.uninstall('installation'), /keychain locked/);
@@ -468,5 +469,24 @@ test('uninstall retains the installation when legacy credential deletion fails',
   assert.equal(f.calls.includes('delete'), false);
   setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}});
   await f.service.uninstall('installation');
+  assert.equal(f.current, null);
+});
+
+
+test('uninstalling an ordinary installation does not touch legacy keychain entries', async (t) => {
+  const f = fixture();
+  setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{ throw new Error('unexpected keychain access'); }});
+  t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));
+  await f.service.uninstall('installation');
+  assert.equal(f.current, null);
+});
+
+test('a legacy null marker still triggers credential cleanup', async (t) => {
+  const f = fixture(); let removed = 0;
+  f.store.getUiPref = async () => 'null';
+  setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{removed++;}});
+  t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));
+  await f.service.uninstall('installation');
+  assert.equal(removed, 2);
   assert.equal(f.current, null);
 });
