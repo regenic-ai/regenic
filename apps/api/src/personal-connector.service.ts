@@ -1,4 +1,4 @@
-import { bindOpenAIAccount, removeOpenAIAccount } from "./cloud-account-binding";
+import { bindOpenAIAccount, readOpenAIAccount, removeOpenAIAccount } from "./cloud-account-binding";
 import { observeOpenAIInstallation } from "./openai-installation-observation";
 import { previewInstallationOperations } from "./installation-operation-preview";
 import { accountRoutingPreview } from "./account-routing-preview";
@@ -361,7 +361,12 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     const store = this.runtime.requireHost().get("authority");
     const result = await previewInstallationOperations({
       org_id: orgId, plugin_id: pluginId, operation, allow_paid: allowPaid, installations,
-      readEvidence: async (row, action) => this.drivers.get(row.connector_type)?.observeOperation?.(row, action),
+      readEvidence: async (row, action) => {
+        // A linked OpenAI credential is a separate identity from the app driver.
+        // Its observation cannot be authorized by the app's operation evidence.
+        if (kind === "model" && await readOpenAIAccount(store, orgId, row.id)) return undefined;
+        return this.drivers.get(row.connector_type)?.observeOperation?.(row, action);
+      },
       readObservation: kind === "model" ? (row, action) => observeOpenAIInstallation(store, orgId, row.id, action) : undefined,
     });
     // Preserve the published preview response while provider adapters evolve independently.

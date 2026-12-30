@@ -102,3 +102,17 @@ test('application previews do not read cloud credentials', async () => {
   assert.equal(result.decision.account_id,'a');
   assert.deepEqual(result.openai_observations,[]);
 });
+
+test('linked model credentials cannot inherit an unrelated app authorization', async () => {
+  const { setKeychainStoreForTests } = require('@regenic/domain');
+  setKeychainStoreForTests({read:async (_service, account)=>account.endsWith(':api-key') ? 'sk-123456789012' : undefined,write:()=>{},delete:()=>{}});
+  try {
+    const service = Object.create(PersonalConnectorService.prototype);
+    const row = {id:'a',org_id:'o',plugin_id:'app',connector_type:'ordinary',status:'enabled'};
+    const store = {listInstallations:async()=>[row],findInstallation:async()=>row,getUiPref:async()=>JSON.stringify({project_id:'proj_123'})};
+    service.runtime = {orgId:()=> 'o',requireHost:()=>({get:()=>store})};
+    service.drivers = {get:()=>({observeOperation:async()=>({permission:'allowed',billing:'included',requirements:[{key:'send',demand:1,remaining:1,reserved:0}]})})};
+    assert.equal((await service.previewAccountOperation('app','../invalid',false,'model')).decision.reason,'no_eligible_account');
+    assert.equal((await service.previewAccountOperation('app','send',false,'application')).decision.account_id,'a');
+  } finally { setKeychainStoreForTests(); }
+});
