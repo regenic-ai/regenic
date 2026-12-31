@@ -144,3 +144,29 @@ test("only the exhausted window can reopen admission, with a single trial after 
   trial.finish({ kind: "accepted" });
   assert.equal(router.inspect("org", row).status, "ready");
 });
+
+test("a late successful start cannot clear a newer fault from another in-flight start", () => {
+  let now = 100;
+  const router = new AgentPoolRouter(() => now, () => 0);
+  const row = member("a", 0, 3);
+  const late = router.acquire("org", [row]);
+  const fault = router.acquire("org", [row]);
+  fault.finish({ kind: "throttled", retry_after_ms: 60000 });
+  late.finish({ kind: "accepted" });
+  assert.equal(router.inspect("org", row).status, "cooldown");
+  assert.equal(router.health("org", row.installation_id).retryAt, now + 60000);
+  now += 60000;
+  const trial = router.acquire("org", [row]);
+  trial.finish({ kind: "accepted" });
+  assert.equal(router.inspect("org", row).status, "ready");
+});
+
+test("concurrent configuration faults take precedence over credential faults", () => {
+  const router = new AgentPoolRouter();
+  const row = member("a", 0, 3);
+  const one = router.acquire("org", [row]);
+  const two = router.acquire("org", [row]);
+  one.finish({ kind: "credentials" });
+  two.finish({ kind: "configuration" });
+  assert.equal(router.inspect("org", row).status, "configuration");
+});

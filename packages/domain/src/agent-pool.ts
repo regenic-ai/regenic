@@ -59,6 +59,7 @@ export interface AgentHealth {
 interface MemberState extends AgentHealth {
   starting: number;
   last: number;
+  revision: number;
 }
 
 export interface AgentCandidate extends AgentPoolMember {
@@ -114,7 +115,7 @@ export class AgentPoolRouter {
         retryAt < 0 || (blocked !== undefined && blocked !== "configuration" && blocked !== "credentials")) {
       throw new Error("Invalid Agent health snapshot");
     }
-    this.states.set(key, { failures, retryAt, blocked, exhausted: health.exhausted, last: 0, starting: 0 });
+    this.states.set(key, { failures, retryAt, blocked, exhausted: health.exhausted, last: 0, starting: 0, revision: 0 });
   }
 
   health(org: string, installation: string): AgentHealth {
@@ -132,7 +133,7 @@ export class AgentPoolRouter {
   observe(org: string, member: AgentCandidate) {
     const key = this.key(org, member.installation_id);
     const state: MemberState = this.states.get(key) ??
-      { starting: 0, failures: 0, retryAt: 0, last: 0 };
+      { starting: 0, failures: 0, retryAt: 0, last: 0, revision: 0 };
     const account = capacity(member, 0, this.now(), state.exhausted);
     const blocked = account.unauthorized && !state.blocked ? "credentials" : state.blocked;
     // Replenishment permits one trial. Keep that gate across restarts until a start succeeds.
@@ -141,6 +142,7 @@ export class AgentPoolRouter {
     const { exhausted } = account;
     if (blocked === state.blocked && retryAt === state.retryAt && exhausted.join() === (state.exhausted ?? []).join()) return false;
     Object.assign(state, { blocked, retryAt, exhausted });
+    state.revision++;
     this.states.set(key, state);
     return true;
   }
@@ -195,13 +197,13 @@ export class AgentPoolRouter {
     if (!view) return;
     const key = this.key(org, view.installation_id);
     const state: MemberState = this.states.get(key) ??
-      { starting: 0, failures: 0, retryAt: 0, last: 0 };
+      { starting: 0, failures: 0, retryAt: 0, last: 0, revision: 0 };
     this.states.set(key, state);
     state.starting++;
     state.last = ++this.turn;
     const probe = view.status === "probe";
     const retryAt = state.retryAt;
-    const blocked = state.blocked;
+    const revision = state.revision;
     let finished = false;
     return {
       member: view,
@@ -209,14 +211,18 @@ export class AgentPoolRouter {
         if (finished) return;
         finished = true;
         state.starting--;
-        if (!signal || state.blocked !== blocked) return;
-        if (probe) state.blocked = undefined;
+        if (!signal) return;
+        // A success observed before a newer fault cannot heal that fault.
+        if (signal.kind === "accepted" && state.revision !== revision) return;
+        if (probe && state.revision === revision && state.blocked === "credentials") state.blocked = undefined;
+        if (signal.kind !== "accepted") state.revision++;
         if (signal.kind === "credentials" || signal.kind === "configuration") {
-          state.blocked = signal.kind;
+          if (state.blocked !== "configuration" || signal.kind === "configuration") state.blocked = signal.kind;
           state.retryAt = signal.kind === "credentials" ? Math.max(state.retryAt, this.now() + 30_000) : 0;
         } else if (signal.kind === "accepted") {
           if ((probe && state.retryAt === retryAt) || !state.retryAt) state.retryAt = state.failures = 0;
         } else {
+          if (state.blocked) return;
           state.failures++;
           if (signal.kind === "transient" && !probe && state.failures < 2) return;
           const delay = Math.min(300_000, 5000 * 2 ** Math.min(6, state.failures - 1));
