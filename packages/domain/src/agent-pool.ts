@@ -214,7 +214,7 @@ export class AgentPoolRouter {
         if (!signal) return;
         // A success observed before a newer fault cannot heal that fault.
         if (signal.kind === "accepted" && state.revision !== revision) return;
-        if (probe && state.revision === revision && state.blocked === "credentials") state.blocked = undefined;
+        if (probe && signal.kind === "accepted" && state.blocked === "credentials") state.blocked = undefined;
         if (signal.kind !== "accepted") state.revision++;
         if (signal.kind === "credentials" || signal.kind === "configuration") {
           if (state.blocked !== "configuration" || signal.kind === "configuration") state.blocked = signal.kind;
@@ -222,7 +222,7 @@ export class AgentPoolRouter {
         } else if (signal.kind === "accepted") {
           if ((probe && state.retryAt === retryAt) || !state.retryAt) state.retryAt = state.failures = 0;
         } else {
-          if (state.blocked) return;
+          if (state.blocked === "configuration") return;
           state.failures++;
           if (signal.kind === "transient" && !probe && state.failures < 2) return;
           const delay = Math.min(300_000, 5000 * 2 ** Math.min(6, state.failures - 1));

@@ -170,3 +170,25 @@ test("concurrent configuration faults take precedence over credential faults", (
   two.finish({ kind: "configuration" });
   assert.equal(router.inspect("org", row).status, "configuration");
 });
+
+test("a failed credential recovery keeps its authorization requirement through cooldown and restart", () => {
+  let now = 100;
+  const router = new AgentPoolRouter(() => now, () => 0);
+  const row = member("a", 0, 3);
+  const authenticated = account(row, 5);
+  router.acquire("org", [row]).finish({ kind: "credentials" });
+  now += 30000;
+  router.acquire("org", [authenticated]).finish({ kind: "transient" });
+  const saved = router.health("org", row.installation_id);
+  assert.equal(saved.blocked, "credentials");
+  assert.ok(saved.retryAt > now);
+  const restarted = new AgentPoolRouter(() => now, () => 0);
+  restarted.restore("org", row.installation_id, saved);
+  now = saved.retryAt;
+  assert.equal(restarted.acquire("org", [row]), undefined);
+  const trial = restarted.acquire("org", [authenticated]);
+  assert.equal(trial.member.status, "probe");
+  assert.equal(restarted.acquire("org", [authenticated]), undefined);
+  trial.finish({ kind: "accepted" });
+  assert.equal(restarted.inspect("org", row).status, "ready");
+});
