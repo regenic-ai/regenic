@@ -45,3 +45,15 @@ test("no identity or observer means no probe, failures remain unknown", async ()
   assert.equal(calls, 0);
   assert.deepEqual(await fixture("isolated", fail).connectionObservation("new"), { authorization: "unknown", quotas: [] });
 });
+
+test("decimal wallet values are display-only and preserve precision across the API", async () => {
+  const service = fixture("isolated", async () => ({ authorization: "authenticated", quotas: [
+    { kind: "bonus", remaining_decimal: "1.23450000000000000001", unit: "USD", unlimited: false },
+    { kind: "other", remaining_decimal: "private identifier", unlimited: false },
+  ] }));
+  const { quotas } = await service.connectionObservation("one");
+  assert.deepEqual(quotas, [
+    { kind: "bonus", remaining_decimal: "1.23450000000000000001", unit: "USD", unlimited: false },
+    { kind: "other", unlimited: false },
+  ]);
+});

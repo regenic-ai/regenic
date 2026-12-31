@@ -1724,6 +1724,7 @@ function ConnectionStatus({ id }: { id: string }) {
     {t(label)}
     {status.quotas?.map((quota, index) => {
       const value = quota.unlimited ? t("plugins.routingUnlimited")
+        : quota.remaining_decimal != null ? [quota.remaining_decimal, quota.unit].join(" ")
         : quota.remaining_percent != null ? `${quota.remaining_percent}%`
         : quota.remaining != null ? `${quota.remaining}${quota.limit != null ? ` / ${quota.limit}` : ""}${quota.unit ? ` ${quota.unit}` : ""}`
         : t("plugins.routingQuotaUnknown");

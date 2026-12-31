@@ -3,11 +3,10 @@ const { test } = require("node:test");
 const { join } = require("node:path");
 const { createRoot, startPersonalApi, startDshWebStub } = require("./personal-api-harness.cjs");
 
-test("two DSH endpoints share new chains while replays and existing chains stay pinned", async () => {
+async function poolFixture(options, second = {}) {
   const root = await createRoot();
-  const options = {};
   const a = await startDshWebStub(options);
-  const b = await startDshWebStub();
+  const b = await startDshWebStub(second);
   const { app, origin } = await startPersonalApi(join(root, "authority.db"), join(root, "blobs"));
   async function request(path, body, expected = body ? 201 : 200) {
     const response = await fetch(origin + "/v1/me/" + path, body ? {
@@ -17,15 +16,59 @@ test("two DSH endpoints share new chains while replays and existing chains stay 
     assert.equal(response.status, expected, path + " " + JSON.stringify(result));
     return result;
   }
-  async function install(server) {
+  async function install(server, wallet) {
     const row = await request("connectors", {
-      connector_type: "dsh-session", config: { transport: "web", base_url: server.origin },
+      connector_type: "dsh-session", config: { transport: "web", base_url: server.origin, ...(wallet ? { platform_wallet: "on" } : {}) },
     });
     const mounted = (await request("executors")).find(entry => entry.installation_id === row.id);
     if (mounted) return mounted.executor_type;
     const pinned = await request("executors", { kind: "local_connector", config: { installation_id: row.id } });
     return pinned.id;
   }
+  return { app, request, install, a, b };
+}
+
+test("DSH wallet refill and a real HTTP 429 control the next start without replay", {
+  skip: !require("@regenic-ai/dsh-connector").dshSessionDriver.observeConnection && "needs the wallet-aware DSH connector",
+}, async () => {
+  const first = { wallet: { reads: 0, amount: "0.00" } };
+  const other = { wallet: { reads: 0, amount: "0.00000001" } };
+  const { app, request, install, a, b } = await poolFixture(first, other);
+  try {
+    const x = await install(a, true);
+    const y = await install(b, true);
+    const pool = "agent-pools/wallet";
+    await request(pool, { members: [x, y].map(executor_id => ({ executor_id, max_active: 4 })) });
+    const run = (id, expected = 201) => request("runs", { app_id: "fixture", mode: "interactive",
+      agent_pool_id: "wallet", task: "hello", chain_id: id, client_request_id: id }, expected);
+    const preview = await request(pool + "/preview?mode=interactive");
+    assert.equal(preview.members[0].status, "exhausted");
+    assert.equal(preview.members[1].observation.quotas[1].remaining_decimal, other.wallet.amount);
+    assert.equal(preview.selected_executor_id, y);
+    assert.equal((await run("one")).executor_id, y);
+    first.wallet.amount = "2.50";
+    assert.equal((await request(pool + "/preview")).members[0].status, "probe");
+    first.retryAfter = "6";
+    const before = Date.now();
+    await run("limited", 409);
+    const cooling = (await request(pool)).members[0];
+    assert.equal(cooling.status, "cooldown");
+    assert.ok(cooling.retry_at >= before + 6000);
+    assert.deepEqual([a.prompts.length, b.prompts.length], [0, 1]);
+    const reads = first.wallet.reads;
+    assert.equal((await run("next")).executor_id, y);
+    assert.equal(first.wallet.reads, reads);
+    first.retryAfter = undefined;
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, cooling.retry_at - Date.now() + 20)));
+    assert.equal((await run("recovered")).executor_id, x);
+    assert.equal((await request(pool)).members[0].status, "ready");
+    assert.deepEqual([a.prompts.length, b.prompts.length], [1, 2]);
+  } finally { await app.close(); }
+});
+
+test("two DSH endpoints share new chains while replays and existing chains stay pinned", async () => {
+  const options = {};
+  const { app, request, install, a, b } = await poolFixture(options);
   try {
     const x = await install(a);
     const y = await install(b);

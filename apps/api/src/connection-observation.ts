@@ -8,6 +8,9 @@ export function connectionObservationView(observation?: ConnectionObservation): 
     if ([quota.remaining, quota.limit].some((value) => value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0))) return [];
     if (quota.unit !== undefined && (typeof quota.unit !== "string" || !/^[a-zA-Z0-9_.-]{1,40}$/.test(quota.unit))) return [];
     return [{ kind: quota.kind, unlimited: quota.unlimited,
+      ...(typeof quota.remaining_decimal === "string" && quota.remaining_decimal.length <= 80 &&
+        /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(quota.remaining_decimal)
+        ? { remaining_decimal: quota.remaining_decimal } : {}),
       ...(quota.scope === "agent_start" ? { scope: "agent_start" as const } : {}),
       ...(quota.remaining_percent !== undefined ? { remaining_percent: quota.remaining_percent } : {}),
       ...(quota.remaining !== undefined ? { remaining: quota.remaining } : {}),

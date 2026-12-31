@@ -181,7 +181,19 @@ async function startDshWebStub(options = {}) {
         );
         return;
       }
+      if (url.includes("/api/account/getBalance") && options.wallet) {
+        options.wallet.reads++;
+        response.end(JSON.stringify({ type: "server-response", rpcId: body.rpcId, result: {
+          ok: true, value: { status: "ready", value: [{ currency: "CNY", balance: options.wallet.amount }], bonusWallets: [] },
+        } }));
+        return;
+      }
       if (url.includes("/api/session/create")) {
+        if (options.retryAfter) {
+          response.writeHead(429, { "retry-after": options.retryAfter });
+          response.end("{}");
+          return;
+        }
         if (options.rejectCreate) {
           response.writeHead(401);
           response.end("{}");

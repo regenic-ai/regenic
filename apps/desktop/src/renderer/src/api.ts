@@ -957,6 +957,8 @@ export interface ConnectionObservation {
     kind: string;
     /** Only explicit Agent start windows constrain admission. */
     scope?: "agent_start";
+    /** Exact display amount in the reported unit. No implicit conversion to requests. */
+    remaining_decimal?: string;
     remaining_percent?: number | null;
     remaining?: number | null;
     limit?: number | null;

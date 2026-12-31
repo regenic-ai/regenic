@@ -19,7 +19,7 @@ Only eligible Agent installations receive on-demand `observeConnection` reads du
 - Lowest concurrency utilization wins. If all tied members have comparable fractions and none is recovering, prefer the largest minimum remaining fraction across windows. Break other ties by least recent use. These are snapshots without billing or distributed quota reservations.
 - A credential failure at start requires at least 30 seconds and fresh authenticated evidence. Refill, cooldown expiry and reauthentication permit one real trial start. Acceptance restores service. No scheduled jobs or synthetic prompts. Repair and reset configuration faults or credentials that cannot be verified.
 
-DSH 0.1.12 supplies no balance observation and does not map HTTP 429 to a structured throttle. Core never derives these from error text.
+[DSH connector #12](https://github.com/regenic-ai/dsh-connector/pull/12) adds Agent pool funding on unpinned Web installations. For platform accounts choose Check DeepSeek platform credit (`platform_wallet: "on"`). Other providers should keep the default off. Purchased and bonus balances retain their currencies. Any positive wallet meets the credit condition. Amounts do not imply a task count. Failed reads stay unknown and cannot lift prior holds. HTTP 429 feedback works independently of the wallet option. Version 0.1.12 predates both features.
 
 ## Two DSH installations
 
