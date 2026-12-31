@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
 import {
   advanceRecipePull,
   WORK_FILE_FETCH_LIMIT,
@@ -1401,7 +1402,22 @@ export class PersonalWorkDispatch {
       ...ctx,
       spawnSysout: async (options) => {
         const expected = await current();
-        const thread = await ctx.spawnSysout(options);
+        const worktreeCwd = typeof run.executor_config?.workspace_path === "string"
+          ? run.executor_config.workspace_path
+          : undefined;
+        if (worktreeCwd) {
+          const present = await stat(worktreeCwd).then((info) => info.isDirectory()).catch(() => false);
+          if (!present) {
+            throw new PersonalConnectorError(
+              "worktree_failed",
+              "This run did not start. The worktree is missing.",
+              409,
+            );
+          }
+        }
+        const thread = await ctx.spawnSysout(
+          worktreeCwd ? { ...options, cwd: worktreeCwd } : options,
+        );
         if (startGuard) startGuard.sessionCreated = true;
         const sysoutId = `${thread.source}:${thread.target}`;
         await this.checkpointStart({

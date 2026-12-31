@@ -58,7 +58,13 @@ running | waiting_human --POST input，执行器无 steer--> 409 steer_unsupport
   "context": {},
   "deliver": { "kind": "none" },
   "continue": false,
-  "client_request_id": "可选，1 到 128 字符"
+  "client_request_id": "可选，1 到 128 字符",
+  "workspace": {
+    "kind": "git-worktree",
+    "repo": ".",
+    "base": "HEAD",
+    "name": "group-step"
+  }
 }
 ```
 
@@ -88,6 +94,10 @@ running | waiting_human --POST input，执行器无 steer--> 409 steer_unsupport
 
 交互运行的任务说明不追加无人值守规则。执行器只看到内核拼好的最终文本。`continue` 缺省为 false。它参与幂等比较：同一把钥匙改了 `continue`，返回 409 `request_conflict`。是否真的续接了，看响应里的 `continued`。
 
+`workspace` 可选。`kind` 必须是 `git-worktree`。`repo` 是会话工作区根内的相对路径，`.` 表示该根目录本身。工作区根优先取 `REGENIC_WORKSPACE_ROOT`，否则取 `PUT /v1/me/workspace` 保存的绝对路径。`GET /v1/me/workspace` 返回 `{ root, ready }`。未配置或根目录不是 git 检出时，本地执行器也不声明 `worktree`。内核在派发前创建 worktree 和分支，并把运行工作目录指到该检出。同一 `name` 重复启动得到同一目录。创建失败则启动失败，不退回共享目录。`continue` 沿用同一 worktree。执行器未声明 `capabilities.worktree` 时，带 `workspace` 的启动返回 409 `worktree_unsupported`。成功快照带 `workspace { path, branch, base, head, target }`。`target` 是创建时源仓库所在分支，合并时作为目标分支。
+
+`GET /v1/me/worktrees/:name/diff?cursor=&limit=` 返回相对创建时 `base` 的变更文件和统一 diff，按行分页。`POST /v1/me/worktrees/:name/merge` 需要 `target`、`expected_head` 和 `client_request_id`；`head` 已变化时返回 409 `worktree_head_changed`。合并前若工作区还有未提交改动，内核先把这些改动提交到该 worktree 分支，再合并，避免审阅过的文件在删除检出时丢失。`POST /v1/me/worktrees/:name/abandon` 删除 worktree 与分支。合并和放弃都按 `client_request_id` 幂等。同一仓库同时打开的 worktree 数由 `REGENIC_WORKTREE_LIMIT` 限制，缺省 8，超出返回 409 `worktree_limit`。
+
 ### 3.2 读取与停止
 
 `GET /v1/me/runs/:id` 返回同一份视图。不是应用链上的运行返回 404。
@@ -112,6 +122,7 @@ running | waiting_human --POST input，执行器无 steer--> 409 steer_unsupport
 | `prompts` | 能结构化提问 | 声明为 true，并且绑定的连接器也支持时才为 true |
 | `continue` | 能接着上一轮 Agent 会话 | 未声明则为 false |
 | `mcp` | 能把调用方的 MCP 交给这次运行 | 未声明则为 false |
+| `worktree` | 内核会为这次运行建隔离 git worktree | 本地执行器且已配置可用的 git 工作区根时为 true，否则为 false |
 
 自动选择解析到上面的安装 id。应用按这些字段降级，不按执行器名字分支。
 
