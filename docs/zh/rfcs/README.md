@@ -21,6 +21,7 @@ Phase 0 先以已接纳的 RFC 定模型，再写业务代码。
 | [0012](0012-conversation-attributes.md) | 会话属性与运行用量 | Draft |
 | [0013](0013-application-runs.md) | 应用运行链 | Draft |
 | [0014](0014-writable-addresses.md) | 可写外部地址 | Draft |
+| [0015](0015-version-management.md) | 版本管理 | Draft |
 
 相关文档：
 
