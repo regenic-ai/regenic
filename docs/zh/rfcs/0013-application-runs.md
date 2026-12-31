@@ -96,7 +96,7 @@ running | waiting_human --POST input，执行器无 steer--> 409 steer_unsupport
 
 `workspace` 可选。`kind` 必须是 `git-worktree`。`repo` 是会话工作区根内的相对路径，`.` 表示该根目录本身。工作区根优先取 `REGENIC_WORKSPACE_ROOT`，否则取 `PUT /v1/me/workspace` 保存的绝对路径。`GET /v1/me/workspace` 返回 `{ root, ready }`。未配置或根目录不是 git 检出时，本地执行器也不声明 `worktree`。内核在派发前创建 worktree 和分支，并把运行工作目录指到该检出。同一 `name` 重复启动得到同一目录。创建失败则启动失败，不退回共享目录。`continue` 沿用同一 worktree。执行器未声明 `capabilities.worktree` 时，带 `workspace` 的启动返回 409 `worktree_unsupported`。成功快照带 `workspace { path, branch, base, head, target }`。`target` 是创建时源仓库所在分支，合并时作为目标分支。
 
-`GET /v1/me/worktrees/:name/diff?cursor=&limit=` 返回相对创建时 `base` 的变更文件和统一 diff，按行分页。`POST /v1/me/worktrees/:name/merge` 需要 `target`、`expected_head` 和 `client_request_id`；`head` 已变化时返回 409 `worktree_head_changed`。合并前若工作区还有未提交改动，内核先把这些改动提交到该 worktree 分支，再合并，避免审阅过的文件在删除检出时丢失。`POST /v1/me/worktrees/:name/abandon` 删除 worktree 与分支。合并和放弃都按 `client_request_id` 幂等。同一仓库同时打开的 worktree 数由 `REGENIC_WORKTREE_LIMIT` 限制，缺省 8，超出返回 409 `worktree_limit`。
+`GET /v1/me/worktrees/:name/diff?cursor=&limit=` 返回相对创建时 `base` 的变更文件和统一 diff，按行分页。`POST /v1/me/worktrees/:name/merge` 需要 `target`、`expected_head` 和 `client_request_id`；`head` 已变化时返回 409 `worktree_head_changed`。合并前若工作区还有未提交改动，内核先把这些改动提交到该 worktree 分支，再合并，避免审阅过的文件在删除检出时丢失。目标检出有未提交改动时返回 409 `worktree_target_dirty`。与目标分支冲突时，内核中止这次合并、保持目标分支干净并保留该 worktree，返回 409 `worktree_merge_conflict`，`error.details.files` 列出冲突文件；调用方可以放弃它，或先保留后手动处理。已合并的 worktree 不能再放弃，返回 409 `worktree_closed`。`POST /v1/me/worktrees/:name/abandon` 删除 worktree 与分支。合并和放弃都按 `client_request_id` 幂等。同一仓库同时打开的 worktree 数由 `REGENIC_WORKTREE_LIMIT` 限制，缺省 8，超出返回 409 `worktree_limit`。
 
 ### 3.2 读取与停止
 

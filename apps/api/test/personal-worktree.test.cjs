@@ -134,7 +134,7 @@ describe("personal worktrees", { concurrency: 1 }, () => {
         expected_head: blockedSnap.head,
         client_request_id: "merge-blocked",
       }),
-      { code: "worktree_merge_failed" },
+      { code: "worktree_target_dirty" },
     );
     assert.equal(await readFile(join(blocked.path, "blocked.txt"), "utf8"), "blocked\n");
 
@@ -146,6 +146,45 @@ describe("personal worktrees", { concurrency: 1 }, () => {
     assert.equal(first.abandoned, true);
     assert.equal(second.abandoned, true);
     await assert.rejects(() => readFile(join(abandoned.path, "shared.txt"), "utf8"));
+  });
+
+  it("names conflicted files, leaves the target clean, and keeps the conflicting worktree", async () => {
+    const fixture = await repoFixture();
+    const store = fixture.store;
+    const first = await store.ensure({
+      kind: "git-worktree", repo: ".", base: "HEAD", name: "group-first",
+    });
+    const second = await store.ensure({
+      kind: "git-worktree", repo: ".", base: "HEAD", name: "group-second",
+    });
+    await writeFile(join(first.path, "shared.txt"), "first\n");
+    await writeFile(join(second.path, "shared.txt"), "second\n");
+    await store.merge("group-first", {
+      target: fixture.branch,
+      expected_head: (await store.snapshot("group-first")).head,
+      client_request_id: "merge-first",
+    });
+    await assert.rejects(
+      () => store.merge("group-second", {
+        target: fixture.branch,
+        expected_head: second.base_commit,
+        client_request_id: "merge-second",
+      }),
+      (error) => {
+        assert.equal(error.code, "worktree_merge_conflict");
+        assert.deepEqual(error.details, { files: ["shared.txt"] });
+        return true;
+      },
+    );
+    assert.equal(await readFile(join(fixture.repo, "shared.txt"), "utf8"), "first\n");
+    assert.equal((await git(fixture.repo, ["status", "--porcelain"])).trim(), "");
+    assert.equal(await readFile(join(second.path, "shared.txt"), "utf8"), "second\n");
+    await assert.rejects(
+      () => store.abandon("group-first", { client_request_id: "drop-first" }),
+      { code: "worktree_closed" },
+    );
+    const dropped = await store.abandon("group-second", { client_request_id: "drop-second" });
+    assert.equal(dropped.abandoned, true);
   });
 
   it("fails closed when the repository is missing or outside the workspace root", async () => {

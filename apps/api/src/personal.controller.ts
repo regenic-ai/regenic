@@ -1239,6 +1239,7 @@ export class PersonalController {
               code: error.code,
               message: error.message,
               ...(error.retryAfterMs === undefined ? {} : { retry_after_ms: error.retryAfterMs }),
+              ...(error.details === undefined ? {} : { details: error.details }),
             },
           },
           error.httpStatus,
