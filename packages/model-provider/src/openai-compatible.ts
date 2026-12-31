@@ -1,4 +1,5 @@
 import {
+  type InferenceCapacity,
   ModelTimeoutError,
   ModelUpstreamError,
   readEnvCredential,
@@ -58,7 +59,7 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
   readonly inferenceBilling = "paid" as const;
   private active = 0;
   private generation = 0;
-  private sample?: { at: number; requests: number | null; tokens: number | null };
+  private sample?: { at: number; capacity: InferenceCapacity };
 
   inferenceCapacity() {
     const sample = this.sample;
@@ -66,7 +67,7 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
     if (!sample || age < 0 || age >= 60_000) {
       return { access: "unknown" as const, requests: null, tokens: null };
     }
-    return { access: "allowed" as const, requests: sample.requests, tokens: sample.tokens };
+    return sample.capacity;
   }
 
   async complete(request: ModelCompletionRequest): Promise<ModelCompletionResult> {
@@ -140,10 +141,15 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
     }
     const completion = parseCompletion(body, this.inferenceModel);
     if (generation === this.generation) {
+      const meter = responseMeter(response.headers, body);
       this.sample = {
         at: Date.now(),
-        requests: remaining(response.headers, "requests"),
-        tokens: remaining(response.headers, "tokens"),
+        capacity: {
+          access: "allowed",
+          requests: remaining(response.headers, "requests"),
+          tokens: remaining(response.headers, "tokens"),
+          ...(meter ? { meter } : {}),
+        },
       };
     }
     return completion;
@@ -156,6 +162,25 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
       model: this.inferenceModel,
     };
   }
+}
+
+// Optional metadata from a LiteLLM-compatible gateway. Spend already includes this call.
+// Keep the wire format local to the adapter and never retain the response body.
+function responseMeter(headers: Headers, body: unknown): InferenceCapacity["meter"] {
+  function amount(key: string) {
+    const raw = headers.get(key);
+    return raw && /^\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(raw) && Number.isFinite(Number(raw))
+      ? Number(raw) : null;
+  }
+  const cap = amount("x-litellm-key-max-budget");
+  const spent = amount("x-litellm-key-spend");
+  const cost = amount("x-litellm-response-cost");
+  const tokens = asRecord(asRecord(body).usage).total_tokens;
+  const rate = cost && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
+    ? cost / tokens : null;
+  if (!headers.has("x-litellm-key-max-budget") && !rate) return undefined;
+  const remaining = cap === 0 ? 0 : cap !== null && spent !== null ? Math.max(0, cap - spent) : null;
+  return { unit: "USD", remaining, rate, per: "token" };
 }
 
 function remaining(headers: Headers, unit: string): number | null {

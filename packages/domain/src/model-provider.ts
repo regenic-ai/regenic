@@ -1,3 +1,5 @@
+export type { InferenceCapacity } from "@regenic/connector-contract";
+
 export type ModelCompletionFormat = "text" | "json";
 
 export interface ModelMessage {

@@ -50,7 +50,10 @@ Local verification combined simulated CLI responses with the real ingestion serv
 1. Choose up to eight interchangeable alternatives in priority order. Supply one model ID, total requests and estimated total tokens. An optional pin restricts probes and selection to one resource without fallback.
 2. Copilot checks login and model policy. Divide remaining included premium requests by a positive model multiplier and round down. Never infer counts from percentages or include paid overage.
 3. The existing loopback API adapter matches its configured model. A successful call within 60 seconds supplies access evidence. The adapter reads `x-ratelimit-remaining-requests` and `x-ratelimit-remaining-tokens` from that response. These are rate limits for the current window. They do not establish cash balance. Failures, overlapping calls and expiry invalidate samples. Treat API use as paid conservatively.
-4. Paid scenarios require explicit opt-in, total estimated cost and remaining budget. Deduct reservations before comparing, using integer minor units of one currency. These temporary inputs grant no spending authority. Allowing unknown quota cannot bypass access, known limits or budget checks.
+4. Copilot estimates premium interactions from requests and the model multiplier. Where available, the loopback adapter uses [LiteLLM key budget headers](https://docs.litellm.ai/docs/proxy/key_budgets) to subtract cumulative spend including the last call from the cap. It divides the latest successful response's `x-litellm-response-cost` by `usage.total_tokens` and multiplies by estimated tokens. This blended average varies with token mix, cache hits and tools.
+5. Paid use requires explicit opt-in. Optional manual USD cents can fill missing estimates. Use the higher cost and lower budget, then subtract reservations. Unknown cost or budget blocks paid selection. Keep provider units separate. No payment is authorized.
+
+Message routing retains thread ownership. Preview uses resource, model and consumption inputs only. It reads no message bodies and cannot change delivery, retries, sync cursors or approvals.
 
 `GET /v1/me/executors/inference-options` lists current organization resources. `POST /v1/me/executors/inference-preview` accepts the scenario below and returns access, capacity, budget and a P1 decision. Use IDs returned by the first endpoint.
 

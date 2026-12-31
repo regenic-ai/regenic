@@ -37,7 +37,9 @@ export function InferencePreviewDialog({ onClose }: { onClose: () => void }) {
         requests: Number(form.get("requests")), tokens: Number(form.get("tokens")),
         allow_unknown: form.has("unknown"), allow_paid: Boolean(hasPaid && paid),
         ...(hasPaid && paid ? {
-          cost: Number(form.get("cost")), budget: Number(form.get("budget")), reserved: Number(form.get("reserved")),
+          cost: form.get("cost") ? Number(form.get("cost")) : undefined,
+          budget: form.get("budget") ? Number(form.get("budget")) : undefined,
+          reserved: Number(form.get("reserved")),
         } : {}),
       }));
     } catch {
@@ -77,8 +79,8 @@ export function InferencePreviewDialog({ onClose }: { onClose: () => void }) {
         <label><input type="checkbox" name="unknown" /> {t("preview.unknown")}</label>
         {hasPaid && <label><input type="checkbox" checked={paid} onChange={e => setPaid(e.target.checked)} /> {t("preview.paid")}</label>}
         {hasPaid && paid && <div className="inference-fields">
-          <label>{t("preview.cost")}<input name="cost" type="number" min={1} required /></label>
-          <label>{t("preview.budget")}<input name="budget" type="number" min={0} required /></label>
+          <label>{t("preview.cost")}<input name="cost" type="number" min={1} /></label>
+          <label>{t("preview.budget")}<input name="budget" type="number" min={0} /></label>
           <label>{t("preview.reserved")}<input name="reserved" type="number" min={0} defaultValue={0} required /></label>
         </div>}
         <button className="primary" type="submit" disabled={!ids.length}>{t(busy ? "preview.loading" : "preview.run")}</button>
@@ -92,9 +94,17 @@ export function InferencePreviewDialog({ onClose }: { onClose: () => void }) {
         const status = row.access === "denied" ? "preview.denied" : row.access === "unknown" ? "plugins.routingAuthUnknown"
           : row.billing === "paid" && !paid ? "preview.disabled" : row.budget !== undefined && row.budget !== "available" ? "preview.over"
           : row.availability === "blocked" ? "preview.blocked" : row.availability === "unknown" ? "plugins.routingQuotaUnknown" : "preview.available";
+        const estimate = row.estimate;
+        const amount = (n: number | null) => n === null ? "?" : Number(n.toPrecision(8));
         return <p key={row.id}>{label(row.id)} · {t(status)}
           {row.access === "allowed" && <span className="muted"> · {t("preview.remaining")} {row.requests === "unlimited" ? t("plugins.routingUnlimited") : row.requests ?? "?"}
             {row.tokens !== undefined && <> · {row.tokens ?? "?"} tokens</>}</span>}
+          {estimate && <span className="muted"><br />
+            {t("preview.estimate")} {amount(estimate.cost)} {estimate.unit}
+            {" · "}{t(estimate.basis === "token" ? "preview.byToken" : estimate.basis === "request"
+              ? "preview.byRequest" : estimate.basis === "manual" ? "preview.manual" : "preview.noPrice")}
+            {" · "}{t(estimate.observed_budget ? "preview.effective" : "preview.scenario")} {amount(estimate.remaining)} {estimate.unit}
+          </span>}
         </p>;
       })}
     </section>}

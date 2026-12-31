@@ -89,6 +89,12 @@ export async function runInferencePreview(host: Host, org: string, drivers: Chan
     try {
       const sample = await withDeadline(read(body.model.trim()), 12_000, "Inference preview");
       const count = (n: unknown) => n === null || (typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
+      const meter = sample.meter;
+      const amount = (v: unknown) => v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e12);
+      if (meter !== undefined && (!meter || typeof meter.unit !== "string" ||
+          !/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(meter.unit) ||
+          !amount(meter.remaining) || !amount(meter.rate) ||
+          (meter.per !== "request" && meter.per !== "token"))) return { id, billing, capacity: unknown };
       if (["allowed", "denied", "unknown"].includes(sample.access) &&
           (sample.requests === "unlimited" || count(sample.requests)) &&
           (sample.tokens === undefined || count(sample.tokens))) capacity = sample;

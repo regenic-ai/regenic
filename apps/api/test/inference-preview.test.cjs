@@ -95,3 +95,25 @@ test("malformed scenarios and stale IDs fail before provider calls", async () =>
   await assert.rejects(service.previewInference({ ...scenario, ids: ["agent:foreign"] }), { httpStatus: 404 });
   assert.deepEqual(calls, []);
 });
+
+test("provider units and USD budgets stay separate and manual limits cannot expand observed funds", async () => {
+  const { service, samples } = fixture();
+  samples.one.meter = { unit: "credits", rate: 2, per: "request", remaining: 6 };
+  samples.api.meter = { unit: "USD", rate: 0.0001, per: "token", remaining: 0.05 };
+  const input = { ...scenario, cost: undefined, budget: undefined };
+  const result = await service.previewInference(input);
+  assert.deepEqual(result.rows[2].estimate, {
+    unit: "credits", remaining: 6, basis: "request", cost: 4, observed_budget: true,
+  });
+  assert.equal(result.rows[0].budget, "available");
+  assert.equal(result.rows[0].estimate.basis, "token");
+  assert.equal(result.decision.account_id, "agent:one");
+  for (const change of [{ cost: 8 }, { budget: 4 }, { reserved: 3 }]) {
+    const preview = await service.previewInference({ ...input, ...change, pin: "api" });
+    assert.equal(preview.decision.reason, "pin_unavailable");
+  }
+  samples.api.meter.remaining = 0;
+  assert.equal((await service.previewInference({ ...scenario, budget: 999, cost: 1, pin: "api" })).decision.reason, "pin_unavailable");
+  samples.api.meter.rate = -1;
+  assert.equal((await service.previewInference({ ...scenario, pin: "api" })).rows[0].access, "unknown");
+});

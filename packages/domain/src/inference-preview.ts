@@ -17,6 +17,28 @@ export interface InferenceOption {
   capacity: InferenceCapacity;
 }
 
+// Project each provider in its own unit. Manual monetary inputs are USD cents.
+// A manual ceiling can narrow a measured budget, never expand it.
+function estimate(capacity: InferenceCapacity, demand: InferenceDemand, paid: boolean) {
+  const meter = capacity.meter;
+  if (!meter && !paid) return undefined;
+  const unit = meter?.unit ?? "USD";
+  const usd = unit === "USD";
+  const rate = meter?.rate;
+  const measured = rate == null ? undefined : rate * (meter?.per === "token" ? demand.tokens : demand.requests);
+  const manual = usd && paid && demand.cost !== undefined ? demand.cost / 100 : undefined;
+  const cost = Math.max(measured ?? 0, manual ?? 0);
+  const ceiling = usd && paid && demand.budget !== undefined ? demand.budget / 100 : undefined;
+  const remaining = meter?.remaining == null ? ceiling : Math.min(meter.remaining, ceiling ?? Infinity);
+  const reserved = paid && usd ? (demand.reserved ?? 0) / 100 : 0;
+  const effective = remaining === undefined ? null : Math.max(0, remaining - reserved);
+  return {
+    unit, cost: cost || null, remaining: effective,
+    basis: measured !== undefined && measured >= (manual ?? 0) ? meter!.per : manual ? "manual" : "unknown",
+    observed_budget: meter?.remaining != null,
+  };
+}
+
 /** Alternatives for one new task. Never add capacities across accounts. */
 export function previewInference(
   request: AccountRouteRequest,
@@ -37,16 +59,28 @@ export function previewInference(
       snapshots.set("tokens", { remaining: tokens, reserved: 0 });
     }
     const availability = requirements.size ? projectAccountCapacity(requirements, snapshots) : "available";
-    const budget = billing === "paid"
-      ? demand.cost === undefined ? "unknown" : projectAccountCapacity(
-          new Map([["cost", demand.cost]]),
-          new Map([["cost", { remaining: demand.budget ?? null, reserved: demand.reserved ?? 0 }]]),
-        )
-      : undefined;
+    const estimateRow = capacity.access === "allowed" ? estimate(capacity, demand, billing === "paid") : undefined;
+    const budget = billing === "paid" ? paidBudget(estimateRow) : undefined;
     if (capacity.access === "allowed") {
       candidates.push({ org_id: request.org_id, account_id: id, enabled: true, priority, billing, availability, budget });
     }
-    return { id, billing, access: capacity.access, requests, tokens, availability, budget };
+    return { id, billing, access: capacity.access, requests, tokens, availability, budget, estimate: estimateRow };
   });
   return { rows, decision: selectAccount(request, candidates) };
+}
+
+function paidBudget(row: ReturnType<typeof estimate>) {
+  if (!row || row.remaining === null || !row.cost) return "unknown";
+  // Keep fractional prices out of the integer P1 ledger.
+  // Remove floating-point noise at exact micro-unit boundaries before
+  // rounding cost up and spendable funds down.
+  function micro(value: number) {
+    const scaled = value * 1_000_000;
+    const nearest = Math.round(scaled);
+    return Math.abs(scaled - nearest) < 1e-8 && nearest > 0 ? nearest : scaled;
+  }
+  return projectAccountCapacity(
+    new Map([["cost", Math.ceil(micro(row.cost))]]),
+    new Map([["cost", { remaining: Math.floor(micro(row.remaining)), reserved: 0 }]]),
+  );
 }

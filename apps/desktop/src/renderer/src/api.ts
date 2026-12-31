@@ -2538,6 +2538,10 @@ export interface InferencePreview {
     tokens?: number | null;
     availability: "available" | "blocked" | "unknown";
     budget?: "available" | "blocked" | "unknown";
+    estimate?: {
+      unit: string; cost: number | null; remaining: number | null;
+      basis: "request" | "token" | "manual" | "unknown"; observed_budget: boolean;
+    };
   }>;
 }
 

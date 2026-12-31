@@ -209,3 +209,48 @@ test("inference preview reads only selected resources and never dispatches or re
   assert.equal(saved.config.installation_id, installation.id);
   await f.close();
 });
+
+test("loopback model usage reaches preview without resending the prompt or changing message ownership", async t => {
+  const { createServer } = require("node:http");
+  const { OpenAICompatibleModelProvider } = require("@regenic/model-provider");
+  const f = await isolatedHost(t);
+  let calls = 0;
+  const gateway = createServer((req, res) => {
+    calls++;
+    req.resume();
+    res.writeHead(200, {
+      "content-type": "application/json", "x-ratelimit-remaining-requests": "3",
+      "x-ratelimit-remaining-tokens": "1000", "x-litellm-key-max-budget": "1",
+      "x-litellm-key-spend": "0.75", "x-litellm-response-cost": "0.05",
+    });
+    res.end(JSON.stringify({ choices: [{ message: { content: "private-response" } }], usage: { total_tokens: 100 } }));
+  });
+  await new Promise(resolve => gateway.listen(0, "127.0.0.1", resolve));
+  t.after(() => gateway.close());
+  const model = new OpenAICompatibleModelProvider({
+    model: "test", base_url: "http://127.0.0.1:" + gateway.address().port + "/v1",
+  });
+  Object.assign(f.runtime.requireHost().get("model"), {
+    inferenceBilling: model.inferenceBilling, inferenceModel: model.inferenceModel,
+    inferenceCapacity: () => model.inferenceCapacity(),
+  });
+  const driver = f.drivers.get("synthetic-direct");
+  driver.matchesThread = (_, thread) => thread.source === "synthetic-direct";
+  driver.ownsThread = install => install.id === "original";
+  const rows = ["other", "original"].map(id => ({ id, connector_type: "synthetic-direct", status: "enabled" }));
+  const owner = () => f.drivers.findForThread(rows, { source: "synthetic-direct", target: "existing" }).installation.id;
+  assert.equal(owner(), "original");
+  const input = { ids: ["api"], model: "test", requests: 1, tokens: 500, allow_paid: true };
+  const url = "/v1/me/executors/inference-preview";
+  assert.equal((await f.request(url, input)).decision.reason, "no_eligible_account");
+  await model.complete({ format: "text", messages: [{ role: "user", content: "private-prompt" }] });
+  const preview = await f.request(url, input);
+  assert.equal(preview.decision.account_id, "api");
+  assert.equal(preview.rows[0].estimate.cost, 0.25);
+  assert.equal(preview.rows[0].estimate.remaining, 0.25);
+  assert.equal(JSON.stringify(preview).includes("private"), false);
+  assert.equal((await f.request(url, { ...input, tokens: 501 })).rows[0].budget, "blocked");
+  assert.equal(owner(), "original");
+  assert.equal(calls, 1);
+  await f.close();
+});
