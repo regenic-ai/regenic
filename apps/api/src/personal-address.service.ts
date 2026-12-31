@@ -44,13 +44,13 @@ export class PersonalAddressService {
   ) {}
 
   async list(): Promise<{ addresses: AddressView[] }> {
-    const rows = await this.inbox.searchConversationDirectory({ list: "all", limit: 50 });
+    const rows = await this.inbox.searchConversationDirectory({ list: "shown", limit: 50 });
     return {
       addresses: rows
-        .filter((row) => row.can_send)
+        .filter((row) => row.can_send && !row.hidden)
         .map((row) => ({
           id: row.id,
-          label: row.label,
+          label: displayLabel(row.id, row.label),
           accepts: TEXT_ONLY,
         })),
     };
@@ -83,17 +83,28 @@ export class PersonalAddressService {
           409,
         );
       }
-      await this.assertSameBody(prior.recovery_hash, body);
-      return this.fromAttempt(prior, clientRequestId);
+      const same = await this.assertSameBody(prior.recovery_hash, body);
+      if (same === "checking") {
+        return {
+          client_request_id: clientRequestId,
+          address_id: addressId,
+          status: "checking",
+          code: "send_recovery_unavailable",
+        };
+      }
+      // A definite rejection with no delivery evidence may be retried with the same id.
+      if (prior.status !== "rejected" || hasDeliveryEvidence(prior)) {
+        return this.fromAttempt(prior, clientRequestId);
+      }
     }
 
     const directory = await this.inbox.searchConversationDirectory({
       thread_id: addressId,
-      list: "all",
+      list: "shown",
       limit: 1,
     });
     const address = directory.find((row) => row.id === addressId);
-    if (!address?.can_send) {
+    if (!address?.can_send || address.hidden) {
       return {
         client_request_id: clientRequestId,
         address_id: addressId,
@@ -180,8 +191,8 @@ export class PersonalAddressService {
     };
   }
 
-  private async assertSameBody(recoveryHash: string | undefined, body: string): Promise<void> {
-    if (!recoveryHash) return;
+  private async assertSameBody(recoveryHash: string | undefined, body: string): Promise<"ok" | "checking"> {
+    if (!recoveryHash) return "ok";
     try {
       const batch = await loadReplyRecovery(
         this.runtime.requireHost().get("blobs"),
@@ -196,14 +207,29 @@ export class PersonalAddressService {
           409,
         );
       }
+      return "ok";
     } catch (error) {
       if (error instanceof PersonalConnectorError) throw error;
+      return "checking";
     }
   }
 
   private async attempt(clientRequestId: string) {
     return this.runtime.requireHost().get("authority").getOutboundAttempt(this.runtime.orgId(), clientRequestId);
   }
+}
+
+function displayLabel(id: string, label: string): string {
+  const text = label.trim();
+  return !text || text === id ? "未命名会话" : text;
+}
+
+function hasDeliveryEvidence(prior: {
+  event_id?: string | null;
+  receipt?: unknown;
+  channel_message_ids?: unknown;
+}): boolean {
+  return prior.event_id != null || prior.receipt != null || prior.channel_message_ids != null;
 }
 
 function required(value: unknown, name: string): string {

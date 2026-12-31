@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { join } = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
 const { describe, it } = require("node:test");
 const {
   createRoot,
@@ -32,7 +33,7 @@ async function openApi(stubOptions = {}) {
     const inbox = await (await fetch(`${origin}/v1/me/inbox`)).json();
     return inbox.some((item) => item.event.external_id === "sess-a:1");
   });
-  return { app, origin, dsh };
+  return { app, origin, dsh, database };
 }
 
 describe("personal writable addresses", { concurrency: 1 }, () => {
@@ -46,6 +47,8 @@ describe("personal writable addresses", { concurrency: 1 }, () => {
       assert.ok(address, JSON.stringify(directory));
       assert.equal(typeof address.label, "string");
       assert.equal(address.label.length > 0, true);
+      assert.equal(address.label === address.id, false);
+      assert.equal(directory.addresses.every((row) => row.label !== row.id), true);
       assert.deepEqual(address.accepts, { text: true, attachments: false, structured: null });
       assert.equal("source" in address, false);
 
@@ -178,6 +181,43 @@ describe("personal writable addresses", { concurrency: 1 }, () => {
       const replayBody = await replay.json();
       assert.equal(replay.status, 200, JSON.stringify(replayBody));
       assert.equal(replayBody.status, "checking");
+    } finally {
+      await app.close();
+      await dsh.close();
+    }
+  });
+
+  it("retries a definite rejection with the same client request id", async () => {
+    const { app, origin, dsh, database } = await openApi();
+    try {
+      const db = new DatabaseSync(database);
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO outbound_attempts (
+          org_id, client_request_id, thread_id, status, created_at, updated_at
+        ) VALUES (?, ?, ?, 'rejected', ?, ?)
+      `).run("local-owner", "addr-reject", "dsh:sess-a", now, now);
+      db.close();
+
+      const receipt = await fetch(`${origin}/v1/me/addresses/messages/addr-reject`);
+      const receiptBody = await receipt.json();
+      assert.equal(receipt.status, 200, JSON.stringify(receiptBody));
+      assert.equal(receiptBody.status, "rejected");
+
+      const promptsBefore = dsh.prompts.length;
+      const retry = await fetch(`${origin}/v1/me/addresses/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          address_id: "dsh:sess-a",
+          client_request_id: "addr-reject",
+          body: "再发一次",
+        }),
+      });
+      const retryBody = await retry.json();
+      assert.equal(retry.status, 200, JSON.stringify(retryBody));
+      assert.equal(retryBody.status, "accepted");
+      assert.equal(dsh.prompts.length > promptsBefore, true);
     } finally {
       await app.close();
       await dsh.close();

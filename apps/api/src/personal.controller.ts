@@ -488,7 +488,6 @@ export class PersonalController {
         }
       | undefined,
   ) {
-    noteHumanActivity();
     return this.guard(() => this.addresses.send(body ?? {}));
   }
 
