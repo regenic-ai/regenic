@@ -1,3 +1,5 @@
+import { readSqliteQuota, applySqliteQuota } from "../quota-ledger";
+import type { QuotaKey, QuotaCommand, QuotaLedger } from "@regenic/domain";
 import type {
   ListPushWatermarksQuery,
   PushWatermark,
@@ -528,6 +530,7 @@ function sqliteMmapSizeBytes(options: SqliteOpenOptions): number {
 export class SqliteAuthorityStore
   implements
     AuthorityStore,
+    QuotaLedger,
     ConnectorRuntimeStore,
     WorkStore,
     ExecutorStore,
@@ -629,6 +632,15 @@ export class SqliteAuthorityStore
   async claimOutboundAttempt(input: NewOutboundAttempt): Promise<boolean> {
     this.assertWritable();
     return claimOutboundAttempt(this.database, input);
+  }
+
+  async getQuotaOperation(key: QuotaKey): ReturnType<QuotaLedger["getQuotaOperation"]> {
+    return readSqliteQuota(this.database, key);
+  }
+
+  async applyQuota(command: QuotaCommand): ReturnType<QuotaLedger["applyQuota"]> {
+    this.assertWritable();
+    return applySqliteQuota(this.database, command);
   }
 
   async putOutboundAttempt(

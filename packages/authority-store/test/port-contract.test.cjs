@@ -17,7 +17,7 @@ const {
 } = require("@regenic/domain");
 const { FsBlobStore } = require("@regenic/blob-store");
 const { createHost } = require("@regenic/plugin-host");
-const { Client } = require("pg");
+const { isolatedPostgresUrl } = require("./fixtures/isolated-postgres.cjs");
 const { sqliteAuthorityPlugin } = require("../dist/sqlite");
 const { postgresAuthorityPlugin } = require("../dist/postgres");
 
@@ -25,31 +25,6 @@ const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const HASH_C = "c".repeat(64);
 const KEEP = 64;
-
-async function isolatedPostgresUrl(base) {
-  const schema = `s${randomUUID().replaceAll("-", "")}`;
-  const client = new Client({ connectionString: base });
-  await client.connect();
-  try {
-    await client.query(`CREATE SCHEMA ${schema}`);
-  } finally {
-    await client.end();
-  }
-  const url = new URL(base);
-  url.searchParams.set("options", `-csearch_path=${schema}`);
-  return {
-    connectionString: url.toString(),
-    async cleanup() {
-      const cleanupClient = new Client({ connectionString: base });
-      await cleanupClient.connect();
-      try {
-        await cleanupClient.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-      } finally {
-        await cleanupClient.end();
-      }
-    },
-  };
-}
 
 const drivers = [
   {

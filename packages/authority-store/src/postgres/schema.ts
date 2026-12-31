@@ -1,4 +1,6 @@
-export const PG_SCHEMA_VERSION = 116;
+import { QUOTA_SCHEMA } from "../quota-ledger";
+
+export const PG_SCHEMA_VERSION = 117;
 
 /** Applied when an existing postgres authority DB is already at a prior baseline. */
 export const PG_MIGRATIONS = [
@@ -1432,9 +1434,11 @@ ON CONFLICT DO NOTHING;
             AND jsonb_typeof(result_json->'reason') = 'string' AND result_json->>'reason' ~ '\\S');
     `,
   },
+  { version: 117, sql: QUOTA_SCHEMA },
 ] as const;
 
 export const PG_BASELINE_SQL = `
+${QUOTA_SCHEMA}
 CREATE TABLE blobs (
   content_hash TEXT PRIMARY KEY,
   media_type TEXT NOT NULL,
