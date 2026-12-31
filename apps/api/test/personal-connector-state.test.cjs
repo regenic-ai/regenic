@@ -51,7 +51,7 @@ describe("owned connector coordination state", () => {
       config: {},
     };
     const store = {
-      async listInstallations() { return [installation]; },
+      async listInstallations() { return [{ ...installation, id: "sibling" }, installation]; },
       async getSyncState() { return { generation: 7 }; },
       async enqueueSyncWork(input) { enqueued.push(input); },
     };
@@ -60,6 +60,8 @@ describe("owned connector coordination state", () => {
       source: "test",
       capabilities: () => ({ sync: true, reply: false, create: false }),
       matchesThread: () => true,
+      accountBinding: row => row.id,
+      ownsThread: row => row.id === installation.id,
       async resolveThreadStream() {
         return { stream_key: "test:room", label: "Room" };
       },

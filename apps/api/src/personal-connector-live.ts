@@ -58,7 +58,7 @@ export async function followThread(
   const store = host.get("authority");
   const installation = await state.requireInstallation(store, installationId);
   const driver = state.drivers.get(installation.connector_type);
-  if (!driver || !connectorTrafficAllowed(installation)) {
+  if (!driver || !connectorTrafficAllowed(installation) || !driver.capabilities(installation).sync) {
     return;
   }
   await state.resumeReleasedStream(installation.id, threadIdOf(thread));
@@ -359,6 +359,35 @@ function releaseLivePull(state: ConnectorState, threadId: string): void {
   }
 }
 
+// Resolve once, before touching cursors or waking workers. An unavailable
+// stream must never cause another account to be tried.
+async function resolveThreadStream(
+  state: ConnectorState,
+  host: Host,
+  store: ConnectorRuntimeStore,
+  thread: ConversationThread,
+  signal: AbortSignal,
+  generation: number,
+  live?: { requireHydrateCapability: boolean },
+) {
+  const installations = await store.listInstallations(state.runtime.orgId());
+  if (!focusAlive(state, generation, signal)) return;
+  const route = state.drivers.findForThread(installations, thread);
+  if (!route || !connectorTrafficAllowed(route.installation)) return;
+  const { installation, driver } = route;
+  if (live && !driverPolls(driver)) return;
+  if (live?.requireHydrateCapability && !driver.capabilities(installation).hydrate_on_open) return;
+  await state.resumeReleasedStream(installation.id, threadIdOf(thread));
+  try {
+    const stream = await driver.resolveThreadStream(
+      installation, thread, asConnectorHost(host), process.env,
+    );
+    if (focusAlive(state, generation, signal)) return { installation, stream };
+  } catch {
+    return;
+  }
+}
+
 async function runPullOlderThread(
   state: ConnectorState,
   threadId: string,
@@ -377,90 +406,64 @@ async function runPullOlderThread(
   }
   const host = state.runtime.requireHost();
   const store = host.get("authority");
-  const installations = await store.listInstallations(state.runtime.orgId());
-  if (!focusAlive(state, generation, signal)) {
-    return true;
-  }
-  for (const installation of installations) {
-    if (!connectorTrafficAllowed(installation)) {
-      continue;
-    }
-    const driver = state.drivers.get(installation.connector_type);
-    if (!driver?.matchesThread(installation, thread)) {
-      continue;
-    }
-    await state.resumeReleasedStream(installation.id, threadIdOf(thread));
-    let stream: ConnectorStream;
-    try {
-      stream = await driver.resolveThreadStream(
-        installation,
-        thread,
-        asConnectorHost(host),
-        process.env,
-      );
-    } catch {
-      continue;
-    }
-    if (!focusAlive(state, generation, signal)) {
+  const route = await resolveThreadStream(state, host, store, thread, signal, generation);
+  if (!route) return true;
+  const { installation, stream } = route;
+  const key = streamPaceKey(installation.id, stream.stream_key);
+  state.rememberStreamMeta(key, stream);
+  state.streamPulling.add(key);
+  state.streamPullingHistory.add(key);
+  state.publishStreams();
+  try {
+    const pages = await state.exclusiveStream(
+      installation.id,
+      stream.stream_key,
+      () => {
+        if (!focusAlive(state, generation, signal)) {
+          return Promise.resolve([]);
+        }
+        return runInSyncLane("interactive", () =>
+          pollStream(
+            host,
+            store,
+            installation,
+            stream,
+            1,
+            {
+              older: true,
+              before: anchor?.before,
+              before_external_id: anchor?.before_external_id,
+            },
+            state.quota,
+          ),
+        );
+      },
+      { plane: "open" },
+    )
+    if (pages === undefined || !focusAlive(state, generation, signal)) {
       return true;
     }
-    const key = streamPaceKey(installation.id, stream.stream_key);
-    state.rememberStreamMeta(key, stream);
-    state.streamPulling.add(key);
-    state.streamPullingHistory.add(key);
+    state.rememberStreamPace({
+      key,
+      pages,
+      pagesBudget: 1,
+      idleMs: streamIdleMs(stream, installation.config),
+    });
+    return historyPendingFromRuns(pages);
+  } catch (error) {
+    state.rememberStreamPace({
+      key,
+      pages: [],
+      pagesBudget: 1,
+      idleMs: streamIdleMs(stream, installation.config),
+      error,
+    });
+    throw error;
+  } finally {
+    state.streamPulling.delete(key);
+    state.streamPullingHistory.delete(key);
     state.publishStreams();
-    try {
-      const pages = await state.exclusiveStream(
-        installation.id,
-        stream.stream_key,
-        () => {
-          if (!focusAlive(state, generation, signal)) {
-            return Promise.resolve([]);
-          }
-          return runInSyncLane("interactive", () =>
-            pollStream(
-              host,
-              store,
-              installation,
-              stream,
-              1,
-              {
-                older: true,
-                before: anchor?.before,
-                before_external_id: anchor?.before_external_id,
-              },
-              state.quota,
-            ),
-          );
-        },
-        { plane: "open" },
-      )
-      if (pages === undefined || !focusAlive(state, generation, signal)) {
-        return true;
-      }
-      state.rememberStreamPace({
-        key,
-        pages,
-        pagesBudget: 1,
-        idleMs: streamIdleMs(stream, installation.config),
-      });
-      return historyPendingFromRuns(pages);
-    } catch (error) {
-      state.rememberStreamPace({
-        key,
-        pages: [],
-        pagesBudget: 1,
-        idleMs: streamIdleMs(stream, installation.config),
-        error,
-      });
-      throw error;
-    } finally {
-      state.streamPulling.delete(key);
-      state.streamPullingHistory.delete(key);
-      state.publishStreams();
-    }
   }
-  return true;
 }
 
 async function runRecentLiveForThread(
@@ -484,97 +487,56 @@ async function runRecentLiveForThread(
   }
   const host = state.runtime.requireHost();
   const store = host.get("authority");
-  const installations = await store.listInstallations(state.runtime.orgId());
-  if (!focusAlive(state, generation, signal)) {
-    return;
-  }
-  if (
-    options.requireHydrateCapability &&
-    !state.drivers.hydrateOnOpen(installations, thread)
-  ) {
-    return;
-  }
-  for (const installation of installations) {
-    if (!connectorTrafficAllowed(installation)) {
-      continue;
+  const route = await resolveThreadStream(state, host, store, thread, signal, generation, options);
+  if (!route) return;
+  const { installation, stream } = route;
+  const key = streamPaceKey(installation.id, stream.stream_key);
+  state.rememberStreamMeta(key, stream);
+  try {
+    if (!state.ownsLiveRuntime()) {
+      await enqueueInteractiveWake(state, installation.id, stream.stream_key);
+      state.hydrateCooldown.set(threadId, Date.now() + options.cooldownMs);
+      state.liveKickCooldown.set(threadId, Date.now() + options.cooldownMs);
+      return;
     }
-    const driver = state.drivers.get(installation.connector_type);
-    if (!driver?.matchesThread(installation, thread)) {
-      continue;
-    }
-    if (!driverPolls(driver)) {
-      continue;
-    }
-    if (
-      options.requireHydrateCapability &&
-      !driver.capabilities(installation).hydrate_on_open
-    ) {
-      continue;
-    }
-    await state.resumeReleasedStream(installation.id, threadIdOf(thread));
-    let stream: ConnectorStream;
-    try {
-      stream = await driver.resolveThreadStream(
-        installation,
-        thread,
-        asConnectorHost(host),
-        process.env,
-      );
-    } catch {
-      continue;
-    }
+    state.streamPulling.add(key);
+    state.publishStreams();
+    await ensureConnectorLivePush(state, installation.id);
     if (!focusAlive(state, generation, signal)) {
       return;
     }
-    const key = streamPaceKey(installation.id, stream.stream_key);
-    state.rememberStreamMeta(key, stream);
-    try {
-      if (!state.ownsLiveRuntime()) {
-        await enqueueInteractiveWake(state, installation.id, stream.stream_key);
-        state.hydrateCooldown.set(threadId, Date.now() + options.cooldownMs);
-        state.liveKickCooldown.set(threadId, Date.now() + options.cooldownMs);
-        return;
-      }
-      state.streamPulling.add(key);
-      state.publishStreams();
-      await ensureConnectorLivePush(state, installation.id);
-      if (!focusAlive(state, generation, signal)) {
-        return;
-      }
-      const nudged = await asConnectorHost(host).livePush?.nudge(
-        installation.id,
-        stream.stream_key,
-        { skipIfBusy: true },
-      ) ?? false;
-      if (!focusAlive(state, generation, signal)) {
-        return;
-      }
-      state.rememberStreamPace({
-        key,
-        pages: [],
-        pagesBudget: 1,
-        idleMs: streamIdleMs(stream, installation.config),
-      });
-      if (nudged) {
-        state.hydrateCooldown.set(threadId, Date.now() + options.cooldownMs);
-        state.liveKickCooldown.set(threadId, Date.now() + options.cooldownMs);
-        state.inbox.publishThreadUpdated(threadId);
-        state.inbox.touchInboxDigest();
-      }
-    } catch (error) {
-      state.rememberStreamPace({
-        key,
-        pages: [],
-        pagesBudget: 1,
-        idleMs: streamIdleMs(stream, installation.config),
-        error,
-      });
-      throw error;
-    } finally {
-      state.streamPulling.delete(key);
-      state.publishStreams();
+    const nudged = await asConnectorHost(host).livePush?.nudge(
+      installation.id,
+      stream.stream_key,
+      { skipIfBusy: true },
+    ) ?? false;
+    if (!focusAlive(state, generation, signal)) {
+      return;
     }
-    return;
+    state.rememberStreamPace({
+      key,
+      pages: [],
+      pagesBudget: 1,
+      idleMs: streamIdleMs(stream, installation.config),
+    });
+    if (nudged) {
+      state.hydrateCooldown.set(threadId, Date.now() + options.cooldownMs);
+      state.liveKickCooldown.set(threadId, Date.now() + options.cooldownMs);
+      state.inbox.publishThreadUpdated(threadId);
+      state.inbox.touchInboxDigest();
+    }
+  } catch (error) {
+    state.rememberStreamPace({
+      key,
+      pages: [],
+      pagesBudget: 1,
+      idleMs: streamIdleMs(stream, installation.config),
+      error,
+    });
+    throw error;
+  } finally {
+    state.streamPulling.delete(key);
+    state.publishStreams();
   }
 }
 
@@ -596,89 +558,63 @@ async function runDrainMediaThread(
   }
   const host = state.runtime.requireHost();
   const store = host.get("authority");
-  const installations = await store.listInstallations(state.runtime.orgId());
-  if (!focusAlive(state, generation, signal)) {
-    return;
-  }
-  for (const installation of installations) {
-    if (!connectorTrafficAllowed(installation)) {
-      continue;
-    }
-    const driver = state.drivers.get(installation.connector_type);
-    if (!driver?.matchesThread(installation, thread)) {
-      continue;
-    }
-    await state.resumeReleasedStream(installation.id, threadIdOf(thread));
-    let stream: ConnectorStream;
-    try {
-      stream = await driver.resolveThreadStream(
-        installation,
-        thread,
-        asConnectorHost(host),
-        process.env,
-      );
-    } catch {
-      continue;
-    }
-    if (!focusAlive(state, generation, signal)) {
+  const route = await resolveThreadStream(state, host, store, thread, signal, generation);
+  if (!route) return;
+  const { installation, stream } = route;
+  const key = streamPaceKey(installation.id, stream.stream_key);
+  state.rememberStreamMeta(key, stream);
+  state.streamPulling.add(key);
+  state.streamPullingMedia.add(key);
+  state.publishStreams();
+  try {
+    const pages = await state.exclusiveStream(
+      installation.id,
+      stream.stream_key,
+      () => {
+        if (!focusAlive(state, generation, signal)) {
+          return Promise.resolve([]);
+        }
+        return runInSyncLane("interactive", () =>
+          pollStream(
+            host,
+            store,
+            installation,
+            stream,
+            3,
+            { media: true, ...(before?.trim() ? { before: before.trim() } : {}) },
+            state.quota,
+          ),
+        );
+      },
+      { plane: "media" },
+    );
+    if (pages === undefined || !focusAlive(state, generation, signal)) {
       return;
     }
-    const key = streamPaceKey(installation.id, stream.stream_key);
-    state.rememberStreamMeta(key, stream);
-    state.streamPulling.add(key);
-    state.streamPullingMedia.add(key);
-    state.publishStreams();
-    try {
-      const pages = await state.exclusiveStream(
-        installation.id,
-        stream.stream_key,
-        () => {
-          if (!focusAlive(state, generation, signal)) {
-            return Promise.resolve([]);
-          }
-          return runInSyncLane("interactive", () =>
-            pollStream(
-              host,
-              store,
-              installation,
-              stream,
-              3,
-              { media: true, ...(before?.trim() ? { before: before.trim() } : {}) },
-              state.quota,
-            ),
-          );
-        },
-        { plane: "media" },
-      );
-      if (pages === undefined || !focusAlive(state, generation, signal)) {
-        return;
-      }
-      const accepted = summarizeRuns(pages).accepted_count;
-      state.rememberStreamPace({
-        key,
-        pages,
-        pagesBudget: 3,
-        idleMs: streamIdleMs(stream, installation.config),
-      });
-      if (accepted > 0) {
-        state.inbox.publishThreadUpdated(threadId);
-        state.inbox.touchInboxDigest();
-      }
-    } catch (error) {
-      state.rememberStreamPace({
-        key,
-        pages: [],
-        pagesBudget: 3,
-        idleMs: streamIdleMs(stream, installation.config),
-        error,
-      });
-      throw error;
-    } finally {
-      state.streamPulling.delete(key);
-      state.streamPullingMedia.delete(key);
-      state.publishStreams();
+    const accepted = summarizeRuns(pages).accepted_count;
+    state.rememberStreamPace({
+      key,
+      pages,
+      pagesBudget: 3,
+      idleMs: streamIdleMs(stream, installation.config),
+    });
+    if (accepted > 0) {
+      state.inbox.publishThreadUpdated(threadId);
+      state.inbox.touchInboxDigest();
     }
-    return;
+  } catch (error) {
+    state.rememberStreamPace({
+      key,
+      pages: [],
+      pagesBudget: 3,
+      idleMs: streamIdleMs(stream, installation.config),
+      error,
+    });
+    throw error;
+  } finally {
+    state.streamPulling.delete(key);
+    state.streamPullingMedia.delete(key);
+    state.publishStreams();
   }
 }
 

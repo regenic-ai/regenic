@@ -14,6 +14,15 @@ The `message-route` module narrows organization-scoped installations by any exis
 
 A separate service composes preview sources. API-only previews skip installations and executors. Agent-only previews skip the model provider. The preview policy receives selected resources and has no message store access. Existing `/executors/inference-*` paths remain compatible. New resource adapters require no change to message drivers or P1.
 
+### One group chat visible to two accounts
+
+Independent Feishu and DingTalk connections scope local conversation and message IDs by installation. Identical native IDs deduplicate independently and retain separate histories and sync state. Shared legacy threads keep their original IDs. The current login cannot establish ownership of old messages.
+
+- Creating a bound conversation requires an installation. Concurrent creates are keyed by organization, installation, source and request ID. Verify ownership before seeding the returned thread.
+- Opening a thread, loading history or media and replying use the same owner lookup. Stop on ambiguous ownership or a disabled binding.
+- Quotes stay in the current thread. An explicit forward uses the destination owner and must match any requested installation. Record the source trace only under a known source installation.
+- After a confirmed rejection, retry with the installation stored in the original batch. Never automatically resend an uncertain delivery. Adapters check the installation and supplied conversation scope before using native IDs with the provider.
+
 ## Independent decisions
 
 | Question | Owner | Example |
