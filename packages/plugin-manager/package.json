@@ -1,6 +1,6 @@
 {
   "name": "@regenic/plugin-manager",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "description": "Kernel plugin directory, state, boot protection, and locks from the marketplace design.",
   "license": "SEE LICENSE IN LICENSE",

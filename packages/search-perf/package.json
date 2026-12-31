@@ -1,6 +1,6 @@
 {
   "name": "@regenic/search-perf",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "description": "Isolated performance measurements for ranked search, incremental lexical indexing, query-while-indexing, lexical authorization-set cost, authorization-hash cache reuse, HTTP hybrid e2e, and in-process hybrid stages. Not used by production code.",
   "main": "./dist/index.js",

@@ -23,6 +23,7 @@ const host = () => run(process.execPath, ["--test",
 try {
   if (lane === "pr") {
     run(process.execPath, ["scripts/connectors/check-official-market-index.mjs"], { env });
+    command(["release:verify"]);
     command(["test:tooling"]);
     command(["check:boundaries"]);
     command(["build"]);
