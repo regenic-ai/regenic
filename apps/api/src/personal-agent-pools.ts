@@ -1,6 +1,6 @@
 import type { ConnectionObservation } from "@regenic/connector-contract";
 import {
-  ACTIVE_WORK_STATUSES, AgentPoolRouter, agentPoolTarget, pinnedAgent, ruleAgentIds,
+  ACTIVE_WORK_STATUSES, AgentPoolRouter, agentPoolTarget, agentSourceTarget, pinnedAgent, ruleAgentIds,
   type AgentCandidate, type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry, type Recipe, type WorkItem,
 } from "@regenic/domain";
 import type { ExecutorStartObserver } from "./personal-work-dispatch";
@@ -106,7 +106,7 @@ export class PersonalAgentPools {
       const id = key.slice(prefix.length);
       const pool = await this.read(id);
       const members = await this.candidates(pool, catalog, undefined, load);
-      return { id, target: agentPoolTarget(id), source: pool.source,
+      return { id, target: agentPoolTarget(id), source: pool.source, source_target: agentSourceTarget(pool.source),
         members: members.map(m => this.router.inspect(this.runtime.orgId(), m)) };
     }));
     return { agents, pools, unpinned: await this.executors.unpinnedAgents(catalog) };
@@ -246,7 +246,7 @@ export class PersonalAgentPools {
       await lease.release();
       throw new PersonalConnectorError("agent_pool_unavailable", "Agent installation changed", 409);
     }
-    return { ...lease, executor };
+    return { ...lease, executor, poolId: id };
   }
 
   async acquire(id: string, catalog: ExecutorCatalogEntry[], input: Requirements, eligible?: Set<string>) {

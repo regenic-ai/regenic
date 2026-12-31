@@ -101,14 +101,15 @@ test("two DSH endpoints share new chains while replays and existing chains stay 
     assert.equal(next.executor_id, y);
     const { pools, agents } = await request("agent-pools");
     assert.equal(pools[0].id, "build");
+    assert.equal(pools[0].source_target, "agent-source:dsh");
     assert.ok(agents.some(agent => agent.executor_id === y));
     const flow = await request("flows", { name: "pool test", config: {
       source: { installations: "all" },
       scope: { kind: "new_messages", match: { thread_id: "dsh:sess-a" } },
-      handler: { kind: "agent", executor_type: pools[0].target, task: "verify pool" },
+      handler: { kind: "agent", executor_type: "agent-source:dsh", task: "verify pool" },
       trigger: { kind: "push", coalesce: true }, enabled: false, include_context: false, hide_on_success: false,
     } });
-    assert.equal(flow.config.handler.executor_type, pools[0].target);
+    assert.equal(flow.config.handler.executor_type, "agent-source:dsh");
     const trial = await request("flows/" + flow.id + "/try", { thread_id: "dsh:sess-a" });
     assert.equal(trial.run.executor_type, y);
     assert.equal(trial.run.executor_config.agent_pool_id, "build");

@@ -2,7 +2,7 @@ import { PersonalAgentPools } from "./personal-agent-pools";
 import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  agentPoolId,
+  agentPoolId, agentSourceId,
   ChannelDriverError,
   ChannelDriverRegistry,
   resolveExecutorCatalog,
@@ -2865,9 +2865,11 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const recipe = normalizeRecipe(input, orgId, now, expected ?? undefined);
     const pool = agentPoolId(recipe.executor_type);
+    const source = agentSourceId(recipe.executor_type);
     if (pool !== undefined) await this.agentPools.read(pool);
-    const executor = pool === undefined ? host.get("executors").get(recipe.executor_type) : undefined;
-    if (!executor && pool === undefined) {
+    if (source !== undefined) await this.agentPools.poolForSource(source);
+    const executor = pool === undefined && source === undefined ? host.get("executors").get(recipe.executor_type) : undefined;
+    if (!executor && pool === undefined && source === undefined) {
       throw new PersonalConnectorError(
         "invalid_config",
         `Unknown executor: ${recipe.executor_type}`,

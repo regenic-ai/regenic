@@ -20,6 +20,10 @@ export type AgentStartSignal = { kind: "accepted" } | AgentStartFailure;
 
 /** Rules store this logical target. Runs store the concrete executor instead. */
 export const agentPoolTarget = (id: string) => "agent-pool:" + id;
+export const agentSourceTarget = (source: string) => "agent-source:" + source;
+export function agentSourceId(target: string) {
+  return target.startsWith("agent-source:") ? target.slice("agent-source:".length) : undefined;
+}
 export function agentPoolId(target: string) {
   return target.startsWith("agent-pool:") ? target.slice("agent-pool:".length) : undefined;
 }

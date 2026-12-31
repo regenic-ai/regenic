@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  agentPoolId,
+  agentPoolId, agentSourceId,
   advanceRecipePull,
   WORK_FILE_FETCH_LIMIT,
   composeWorkConversation,
@@ -100,7 +100,7 @@ function persistedExecutorConfig(
   return freezeReportConfig(base, receiptForAttempt(priorRuns, recipe.report_to)) as WorkRun["executor_config"];
 }
 
-type RulePools = Pick<import("./personal-agent-pools").PersonalAgentPools, "acquireRule">;
+type RulePools = Pick<import("./personal-agent-pools").PersonalAgentPools, "acquireRule" | "poolForSource">;
 
 export type ExecutorStartObserver = (result: { accepted: true } | { accepted: false; error: unknown }) => void;
 
@@ -939,9 +939,11 @@ export class PersonalWorkDispatch {
       }
       return undefined;
     }
+    const source = agentSourceId(recipe.executor_type);
     const pool = agentPoolId(recipe.executor_type);
-    const executor = pool === undefined ? options?.executor ?? host.get("executors").get(recipe.executor_type) : undefined;
-    if (!executor && pool === undefined) {
+    const pooled = pool !== undefined || source !== undefined;
+    const executor = !pooled ? options?.executor ?? host.get("executors").get(recipe.executor_type) : undefined;
+    if (!executor && !pooled) {
       await this.noteStartFailed(item, recipe, "Unknown executor", mode, options?.rebind);
       if (mode !== "auto") {
         throw new PersonalConnectorError("invalid_config", `Unknown executor: ${recipe.executor_type}`, 400);
@@ -991,9 +993,10 @@ export class PersonalWorkDispatch {
     }
     let lease: Awaited<ReturnType<RulePools["acquireRule"]>> | undefined;
     try {
-      if (pool !== undefined && this.pools) {
+      if (pooled && this.pools) {
         try {
-          lease = await this.pools.acquireRule(pool, item, recipe);
+          const selectedPool = pool ?? await this.pools.poolForSource(source!);
+          lease = await this.pools.acquireRule(selectedPool, item, recipe);
         } catch (error) {
           // Leave work open for the next tick. Never turn saturation into a failed run.
           if (mode === "auto" && error instanceof PersonalConnectorError &&
@@ -1004,7 +1007,7 @@ export class PersonalWorkDispatch {
           ...options, onExecutorStart: lease.observe, expected_agent_pool: lease.expectedPool,
           executor_config: {
             ...(options?.executor_config ?? recipe.executor_config),
-            agent_pool_id: pool, agent_pool_installation_id: lease.member.installation_id,
+            agent_pool_id: lease.poolId, agent_pool_installation_id: lease.member.installation_id,
           },
         };
       }

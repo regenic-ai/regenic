@@ -8,7 +8,7 @@ Ordinary app accounts can receive concurrently. Replies and write-back use the i
 
 New Agent conversations and independent tasks may pass `agent_source` (for example `dsh`) to the app-runs API. Core chooses an account from that source's pool. Exactly one pool must be configured for the source. Zero or multiple matches return 409. `agent_source`, `agent_pool_id`, and `executor_id` are mutually exclusive. Example: `{"app_id":"assistant","agent_source":"dsh","mode":"interactive","task":"Hello"}`. Omitting `chain_id` creates a new chain.
 
-Subsequent turns on the same `chain_id` retain the concrete executor and installation. A different source or unavailable installation stops the request. Accepted or uncertain work is never automatically resent to another account. A deliberate account change requires a new conversation and user-approved transferable context. The desktop assistant and automation application selectors do not yet pass this parameter. Explicit pool configuration remains available.
+Subsequent turns on the same `chain_id` retain the concrete executor and installation. A different source or unavailable installation stops the request. Accepted or uncertain work is never automatically resent to another account. A deliberate account change requires a new conversation and user-approved transferable context. The automation rule editor can select an Agent source and resolve its pool when dispatching. The standalone assistant application has not yet adopted source selection. Explicit pool configuration remains available.
 
 ## Desktop and automation
 

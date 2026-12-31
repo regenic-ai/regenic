@@ -2586,7 +2586,7 @@ export interface PoolDirectory {
   agents: PoolAgent[];
   unpinned: Omit<PoolAgent, "executor_id">[];
   pools: {
-    id: string; target: string; source: string;
+    id: string; target: string; source: string; source_target: string;
     members: (PoolMember & {
       installation_id: string; active: number; starting: number; failures: number; retry_at?: number;
       status: "ready" | "busy" | "probe" | "draining" | "configuration" | "credentials" | "unavailable" | "cooldown" | "exhausted" | "rate_limited";
@@ -2630,5 +2630,10 @@ export async function fetchRuleExecutors(): Promise<ExecutorCatalogEntry[]> {
     executor_type: pool.target, label: t("pool.option", { id: pool.id }),
     description: t("pool.rule"), fields: [],
   })) ?? [];
-  return [...executors, ...pools];
+  const uniqueSources = [...new Set(directory?.pools.map(pool => pool.source).filter(Boolean) ?? [])];
+  const sources = uniqueSources.filter(source => directory!.pools.filter(pool => pool.source === source).length === 1 &&
+    Boolean(directory!.pools.find(pool => pool.source === source)?.source_target))
+    .map(source => ({ executor_type: directory!.pools.find(pool => pool.source === source)!.source_target, label: t("pool.sourceOption", { source }),
+      description: t("pool.rule"), fields: [] }));
+  return [...sources, ...executors, ...pools];
 }
