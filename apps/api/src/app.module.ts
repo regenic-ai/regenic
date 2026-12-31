@@ -34,6 +34,7 @@ import { PersonalController } from "./personal.controller";
 import { PersonalInboxService } from "./personal-inbox.service";
 import { PersonalForwardService } from "./personal-forward.service";
 import { PersonalReplyService } from "./personal-reply.service";
+import { PersonalAddressService } from "./personal-address.service";
 import { KernelRuntimeService } from "./kernel-runtime.service";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { PersonalPluginService } from "./personal-plugin.service";
@@ -92,6 +93,7 @@ import { PluginMarketService } from "./plugin-market.service";
     PersonalContextProjectionService,
     PersonalInboxService,
     PersonalReplyService,
+    PersonalAddressService,
     PersonalForwardService,
     PersonalWorkService,
     PersonalStoreMaintenanceService,
