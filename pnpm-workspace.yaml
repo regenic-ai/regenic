@@ -16,4 +16,4 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - "@regenic-ai/cursor-connector@0.1.9"
-  - "@regenic-ai/dsh-connector@0.1.12"
+  - "@regenic-ai/dsh-connector@0.1.12 || 0.1.13"

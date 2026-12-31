@@ -263,8 +263,8 @@ importers:
         version: 8.22.1
     optionalDependencies:
       '@regenic-ai/dsh-connector':
-        specifier: ^0.1.12
-        version: 0.1.12(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)
+        specifier: ^0.1.13
+        version: 0.1.13(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)
 
   apps/desktop:
     dependencies:
@@ -481,8 +481,8 @@ importers:
         specifier: ^0.1.9
         version: 0.1.9(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)(zod@4.6.7)
       '@regenic-ai/dsh-connector':
-        specifier: ^0.1.12
-        version: 0.1.12(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)
+        specifier: ^0.1.13
+        version: 0.1.13(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)
       '@regenicapi/feishu-connector':
         specifier: ^0.1.3
         version: 0.1.3
@@ -603,8 +603,8 @@ importers:
   packages/local-cli:
     dependencies:
       '@regenic-ai/dsh-connector':
-        specifier: ^0.1.12
-        version: 0.1.12(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)
+        specifier: ^0.1.13
+        version: 0.1.13(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)
       '@regenic/authority-store':
         specifier: workspace:*
         version: link:../authority-store
@@ -1358,8 +1358,8 @@ packages:
     bundledDependencies:
       - zod
 
-  '@regenic-ai/dsh-connector@0.1.12':
-    resolution: {integrity: sha512-J249FR8XVJTtDlwexfgT/0ylmH7KKj9h4CAACDelPimRdGZvKNxXKF1MZ3HHun5ozhOEqZe5l52VfVMsctzstg==}
+  '@regenic-ai/dsh-connector@0.1.13':
+    resolution: {integrity: sha512-ZQwOsnJM2NvTAdIoab719ZUowvBWAdpAmfsUP7K7VT+SCLD8cfLly4QIrr5RTq2bCDKtpXTIr/mgMy6j8pd2uQ==}
     engines: {node: '>=20'}
     peerDependencies:
       '@regenic/connector-contract': workspace:*
@@ -3078,7 +3078,7 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
-  '@regenic-ai/dsh-connector@0.1.12(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)':
+  '@regenic-ai/dsh-connector@0.1.13(@regenic/connector-contract@packages+connector-contract)(@regenic/plugin-host@packages+plugin-host)':
     dependencies:
       '@regenic/connector-contract': link:packages/connector-contract
       '@regenic/plugin-host': link:packages/plugin-host
