@@ -1402,3 +1402,23 @@ describe("channel driver registry", () => {
     });
   });
 });
+
+it("resolves a frozen message route without execution, authorization or quota probes", () => {
+  const { messageInstallations, resolveMessageRoute } = require("../dist");
+  const installations = ["first", "owner"].map(id => ({ id, status: "enabled", connector_type: "chat" }));
+  const unavailable = () => { throw new Error("routing must stay local"); };
+  const driver = {
+    accountBinding: row => row.id,
+    matchesThread: () => true,
+    ownsThread: row => row.id === "owner",
+    capabilities: unavailable, observeConnection: unavailable, inferenceCapacity: unavailable,
+  };
+  const route = pin => resolveMessageRoute(messageInstallations(installations, pin),
+    { source: "chat", target: "conversation" }, () => driver);
+  assert.equal(route().installation.id, "owner");
+  assert.equal(route("first"), undefined);
+  assert.equal(route("deleted"), undefined);
+  assert.equal(route("owner").installation.id, "owner");
+  installations[1].status = "disabled";
+  assert.equal(route("owner"), undefined);
+});

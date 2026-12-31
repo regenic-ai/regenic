@@ -1,9 +1,8 @@
 import type { InferenceCapacity } from "@regenic/connector-contract";
 import {
-  executorConfigText, previewInference, withDeadline,
-  type ChannelDriverRegistry, type InferenceDemand, type InferenceOption,
+  previewInference, withDeadline,
+  type InferenceDemand, type InferenceOption,
 } from "@regenic/domain";
-import type { Host } from "@regenic/plugin-host";
 import { PersonalConnectorError } from "./personal-errors";
 
 interface PreviewInput extends InferenceDemand {
@@ -31,7 +30,7 @@ function validate(value: unknown): asserts value is PreviewInput {
   }
 }
 
-interface Resource {
+export interface Resource {
   id: string;
   label: string;
   kind: "agent" | "api";
@@ -39,52 +38,25 @@ interface Resource {
   read(model: string): Promise<InferenceCapacity>;
 }
 
-function billingMode(value: unknown): value is Resource["billing"] {
-  return value === "paid" || value === "included";
-}
-
 const unknown: InferenceCapacity = { access: "unknown", requests: null };
 
-// Build from existing host bindings only. No mounts, discovery calls or credential reads.
-export async function inferenceResources(host: Host, org: string, drivers: ChannelDriverRegistry) {
-  const store = host.get("authority");
-  const [rows, installs] = await Promise.all([store.listExecutorInstallations(org), store.listInstallations(org)]);
-  const resources: Resource[] = [];
-  for (const row of rows) {
-    if (row.org_id !== org || row.kind !== "local_connector" || row.status !== "enabled") continue;
-    const pin = executorConfigText(row.config, "installation_id");
-    const install = installs.find(item => item.id === pin && item.org_id === org);
-    if (!install || install.status !== "enabled" || install.plugin_mark) continue;
-    const driver = drivers.get(install.connector_type);
-    if (!driver?.inferenceCapacity || !billingMode(driver.inferenceBilling) || !driver.capabilities(install).execute ||
-        !host.get("executors").get(row.id)?.capabilities().start) continue;
-    resources.push({
-      id: "agent:" + row.id, kind: "agent", label: row.name, billing: driver.inferenceBilling,
-      read: model => driver.inferenceCapacity!(install, model),
-    });
-  }
-  const provider = host.get("model");
-  const model = provider.inferenceModel;
-  if (model && provider.inferenceCapacity && billingMode(provider.inferenceBilling)) resources.push({
-    id: "api", kind: "api", label: model, billing: provider.inferenceBilling,
-    async read(name) {
-      if (model !== name) return { access: "denied", requests: null };
-      return provider.inferenceCapacity?.() ?? unknown;
-    },
-  });
-  return resources;
-}
-
-export async function runInferencePreview(host: Host, org: string, drivers: ChannelDriverRegistry, body: unknown) {
+export async function runInferencePreview(
+  org: string,
+  body: unknown,
+  resolve: (ids: ReadonlySet<string>) => Promise<Resource[]>,
+) {
   validate(body);
-  const resources = await inferenceResources(host, org, drivers);
   const ids = body.pin ? [body.pin] : body.ids;
-  const selected = ids.map(id => resources.find(item => item.id === id));
-  if (selected.some(item => !item)) {
-    throw new PersonalConnectorError("not_found", "Inference resource unavailable", 404);
-  }
+  const resources = await resolve(new Set(ids));
+  const selected = ids.map(id => {
+    const matches = resources.filter(item => item.id === id);
+    if (matches.length !== 1) {
+      throw new PersonalConnectorError("not_found", "Inference resource unavailable", 404);
+    }
+    return matches[0];
+  });
   const options = await Promise.all(selected.map(async item => {
-    const { id, billing, read } = item!;
+    const { id, billing, read } = item;
     let capacity = unknown;
     try {
       const sample = await withDeadline(read(body.model.trim()), 12_000, "Inference preview");

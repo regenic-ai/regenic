@@ -1,3 +1,4 @@
+import { InferenceResourcesService } from "./inference-resources.service";
 import { Module } from "@nestjs/common";
 import { APP_INTERCEPTOR } from "@nestjs/core";
 import { PluginMutationInterceptor } from "./plugin-mutation.interceptor";
@@ -96,6 +97,7 @@ import { PluginMarketService } from "./plugin-market.service";
     PersonalWorkService,
     PersonalStoreMaintenanceService,
     PersonalExecutorService,
+    InferenceResourcesService,
     PersonalConnectorService,
     PersonalEventsService,
     PersonalApiGuard,

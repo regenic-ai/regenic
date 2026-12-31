@@ -9,6 +9,7 @@ export * from "./actor";
 export * from "./content-parts";
 export * from "./content-resolution";
 export * from "./channel-driver";
+export * from "./message-route";
 export * from "./copy-catalog";
 export * from "./connector-host";
 export * from "./readiness-gap";

@@ -598,20 +598,6 @@ export interface ConnectorConnectionContext {
   };
 }
 
-/** Provider-normalized limits for one model. Unknown access never grants eligibility. */
-export interface InferenceCapacity {
-  /** Optional observed budget and rate, both in the same provider unit. */
-  meter?: {
-    unit: string;
-    remaining: number | null;
-    rate: number | null;
-    per: "token" | "request";
-  };
-  access: "allowed" | "denied" | "unknown";
-  requests: number | "unlimited" | null;
-  tokens?: number | null;
-}
-
 /** Read-only provider data for the identity used by an installation. */
 export interface ConnectionObservation {
   authorization: "authenticated" | "unauthenticated" | "unknown";
@@ -775,10 +761,6 @@ export interface ChannelDriver
   catalogCredentialStatus?(installation: ConnectorInstallation): Promise<Record<string, boolean>>;
   /** Provider account status and quota, without credentials or user identifiers. */
   observeConnection?(installation: ConnectorInstallation): Promise<ConnectionObservation>;
-  /** Billing path covered by the inference estimate. No automatic paid overage. */
-  inferenceBilling?: "included" | "paid";
-  /** Optional read-only estimate for a new inference, independent of connection status. */
-  inferenceCapacity?(installation: ConnectorInstallation, model: string): Promise<InferenceCapacity>;
   clearCatalogCredential?(installation: ConnectorInstallation, field: string): Promise<void>;
   resolveConversationLabels?(
     installation: ConnectorInstallation,

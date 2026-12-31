@@ -2,6 +2,18 @@
 
 P2 is in progress. Connection settings show identity scope and optional sign-in observations. Installations of one plugin never form an implicit pool. A read-only preview compares alternatives for new inference. Existing messages and tasks retain their bindings.
 
+## Message flow and optional capabilities
+
+```text
+Message → installation → ingestion and deduplication → thread → reply, forward or write-back
+                                                       ↳ rule → task → pinned executor
+New inference scenario → explicit resources → Agent or model provider → P1 → recommendation
+```
+
+The `message-route` module narrows organization-scoped installations by any existing pin before asking the driver about ownership. An unavailable pin stops routing. Replies, retries and approvals do not consult inference permissions, prices or budgets. Messaging works without an executor.
+
+A separate service composes preview sources. API-only previews skip installations and executors. Agent-only previews skip the model provider. The preview policy receives selected resources and has no message store access. Existing `/executors/inference-*` paths remain compatible. New resource adapters require no change to message drivers or P1.
+
 ## Independent decisions
 
 | Question | Owner | Example |

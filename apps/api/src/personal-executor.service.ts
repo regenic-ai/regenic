@@ -31,7 +31,6 @@ import {
   type ExecutorKind,
   type JsonValue,
 } from "@regenic/domain";
-import { inferenceResources, runInferencePreview } from "./inference-preview";
 import { PersonalWorkChannel } from "./personal-work-channel";
 import { EXECUTOR_INSTALL_DOCS, type CatalogDocRef } from "./install-docs";
 import { PersonalConnectorError } from "./personal-errors";
@@ -137,15 +136,6 @@ export class PersonalExecutorService {
         return;
       }
     }
-  }
-
-  async inferenceOptions() {
-    const resources = await inferenceResources(this.runtime.requireHost(), this.runtime.orgId(), this.drivers);
-    return resources.map(({ id, label, kind, billing }) => ({ id, label, kind, billing }));
-  }
-
-  previewInference(body: unknown) {
-    return runInferencePreview(this.runtime.requireHost(), this.runtime.orgId(), this.drivers, body);
   }
 
   async listCatalog(locale: CopyLocale = DEFAULT_COPY_LOCALE): Promise<ExecutorCatalogEntry[]> {

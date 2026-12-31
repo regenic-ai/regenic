@@ -10,6 +10,7 @@ import {
   channelRecord,
   deliveryChannelReceipt,
   isAbandonedWorkItem,
+  messageInstallations,
   matchWriteBackPrompt,
   parseConversationThread,
   recipeWantsWriteBack,
@@ -85,7 +86,7 @@ export class PersonalWorkChannel {
       : undefined;
     const sessionInstallations = async () => {
       const rows = await this.runtime.requireHost().get("authority").listInstallations(this.runtime.orgId());
-      return installationId ? rows.filter(row => row.id === installationId) : rows;
+      return messageInstallations(rows, installationId);
     };
     return {
       org_id: this.runtime.orgId(),
@@ -226,7 +227,7 @@ export class PersonalWorkChannel {
       .get("authority")
       .listInstallations(this.runtime.orgId());
     const found = this.drivers.findForThread(
-      options?.installationId ? installations.filter((row) => row.id === options.installationId) : installations,
+      messageInstallations(installations, options?.installationId),
       thread,
     );
     if (!found || !driverCanReply(found.driver, found.installation)) {
@@ -338,10 +339,7 @@ export class PersonalWorkChannel {
     const available = await host
       .get("authority")
       .listInstallations(item.org_id);
-    const frozenTarget = delivery?.target;
-    const installations = frozenTarget
-      ? available.filter((row) => row.id === frozenTarget.installation_id)
-      : available;
+    const installations = messageInstallations(available, delivery?.target?.installation_id);
     const found = this.drivers.findForThread(installations, thread);
     if (delivery?.target && !found) {
       throw new WorkDeliveryNotSentError("no_sender", "Frozen write-back installation is unavailable", 409);

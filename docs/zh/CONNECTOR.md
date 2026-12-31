@@ -559,4 +559,4 @@ API 把凭据清除操作与驱动输入分离，只有可见且通过校验的�
 
 ### 可选推理预览
 
-只有支持新推理的驱动才声明 `inferenceBilling`（`included` 或 `paid`）并实现 `inferenceCapacity(installation, model)`。按指定安装和模型检查访问，返回 `access`、可供该模型使用的整次请求数 `requests` 和可选的 `tokens`。无上限用 `"unlimited"` 表示请求数，未知用 `null`。省略 `tokens` 表示该路径没有单独的 Token 限制。禁止提交任务或暴露账号、密钥及原始响应。该调用受安装停用和卸载保护。
+普通消息驱动只需实现 `ChannelDriver`。支持新推理的驱动可额外实现 `AgentInferenceSource`，声明 `inferenceBilling`（`included` 或 `paid`）并实现 `inferenceCapacity(installation, model)`。按指定安装和模型检查访问，返回 `access`、可供该模型使用的整次请求数 `requests` 和可选的 `tokens`。无上限用 `"unlimited"` 表示请求数，未知用 `null`。省略 `tokens` 表示该路径没有单独的 Token 限制。禁止提交任务或暴露账号、密钥及原始响应。该调用受安装停用和卸载保护。

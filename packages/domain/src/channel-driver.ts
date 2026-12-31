@@ -1,3 +1,4 @@
+import { accountBinding, resolveMessageRoute } from "./message-route";
 import {
   ChannelDriverError,
   SendNotAcceptedError,
@@ -77,7 +78,6 @@ import type {
   ConnectorInstallation,
   ConnectorSourceMode,
   IngestBatch,
-  NewConnectorInstallation,
 } from "./ingestion";
 import type { SyncCatalogMember, SyncSource } from "./sync-contracts";
 import type {
@@ -212,19 +212,6 @@ export function requireWebhookPorts(driver: ChannelDriver): {
     );
   }
   return { bindWebhook: driver.bindWebhook.bind(driver) };
-}
-
-/** Keep private identity keys out of catalogs, executor configs and observations. */
-export function accountBinding(
-  driver: ChannelDriver,
-  row: NewConnectorInstallation,
-): string | null {
-  if (!driver.accountBinding) return null;
-  const key = driver.accountBinding(row);
-  if (key !== null && (typeof key !== "string" || !key.trim())) {
-    throw new ChannelDriverError("invalid_config", "Invalid account binding");
-  }
-  return key;
 }
 
 export class ChannelDriverRegistry {
@@ -530,29 +517,7 @@ export class ChannelDriverRegistry {
     installations: ConnectorInstallation[],
     thread: ConversationThread,
   ): { installation: ConnectorInstallation; driver: ChannelDriver } | undefined {
-    const matches = installations.flatMap((installation) => {
-      const driver = this.get(installation.connector_type);
-      if (
-        !driver ||
-        installation.status !== "enabled" ||
-        !driver.matchesThread(installation, thread)
-      ) {
-        return [];
-      }
-      return [{ installation, driver }];
-    });
-    // Bound accounts must explicitly own the target. A broad legacy matcher
-    // cannot break a tie between independent owners.
-    const bound = matches.filter(({ driver, installation }) =>
-      accountBinding(driver, installation) !== null,
-    );
-    if (bound.length) {
-      const owners = matches.filter(({ driver, installation }) => driver.ownsThread(installation, thread));
-      return owners.length === 1 && bound.includes(owners[0]) ? owners[0] : undefined;
-    }
-    return matches.find(({ driver, installation }) =>
-      driver.ownsThread(installation, thread),
-    ) ?? matches[0];
+    return resolveMessageRoute(installations, thread, type => this.get(type));
   }
 
   private readThreadCapability<T>(

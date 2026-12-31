@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { ChannelDriverRegistry } = require("@regenic/domain");
-const { PersonalExecutorService } = require("../dist/personal-executor.service");
+const { InferenceResourcesService } = require("../dist/inference-resources.service");
 
 function fixture() {
   const calls = [];
@@ -32,8 +32,8 @@ function fixture() {
     model: { inferenceModel: "model", inferenceBilling: "paid", inferenceCapacity: () => samples.api },
   };
   const host = { get: name => services[name] };
-  const service = new PersonalExecutorService({ orgId: () => "org", requireHost: () => host }, drivers);
-  return { service, calls, samples, installs };
+  const service = new InferenceResourcesService({ orgId: () => "org", requireHost: () => host }, drivers);
+  return { service, calls, samples, installs, services };
 }
 
 const scenario = {
@@ -116,4 +116,14 @@ test("provider units and USD budgets stay separate and manual limits cannot expa
   assert.equal((await service.previewInference({ ...scenario, budget: 999, cost: 1, pin: "api" })).decision.reason, "pin_unavailable");
   samples.api.meter.rate = -1;
   assert.equal((await service.previewInference({ ...scenario, pin: "api" })).rows[0].access, "unknown");
+});
+
+test("only the selected resource source is required, even when another source is unavailable", async () => {
+  const { service, services } = fixture();
+  const unavailable = () => { throw new Error("unrelated service accessed"); };
+  Object.defineProperty(services, "model", { get: unavailable });
+  assert.equal((await service.previewInference({ ...scenario, pin: "agent:one" })).decision.account_id, "agent:one");
+  const api = fixture();
+  Object.defineProperty(api.services, "authority", { get: unavailable });
+  assert.equal((await api.service.previewInference({ ...scenario, pin: "api" })).decision.account_id, "api");
 });
