@@ -1,7 +1,7 @@
 # 个人代理
 
 - **状态：** 方案草案
-- **相关：** [产品说明](PRODUCT.md) · [扩展协议](EXTENSION.md) · [执行器](EXECUTOR.md) · [执行观测](RUN_OBSERVATION.md) · [人工介入与关口](INSIGHTS_AND_INTERVENTION.md) · [桌面端](DESKTOP.md) · [桌面设计规范](DESKTOP_DESIGN.html) · RFC [0009](rfcs/0009-work-orchestration.md)、[0011](rfcs/0011-conversation-lifecycle.md)
+- **相关：** [产品说明](PRODUCT.md) · [扩展协议](EXTENSION.md) · [执行器](EXECUTOR.md) · [执行观测](RUN_OBSERVATION.md) · [人工介入与关口](INSIGHTS_AND_INTERVENTION.md) · [桌面端](DESKTOP.md) · [桌面设计规范](DESKTOP_DESIGN.html) · RFC [0009](rfcs/0009-work-orchestration.md)、[0011](rfcs/0011-conversation-lifecycle.md)、[0014](rfcs/0014-writable-addresses.md)
 
 个人代理是一个应用插件（`kind: app`），在桌面端侧栏里提供一条主聊天。人在这里交代事情、看进度、回答问题，也在这里确认要发出去的消息。应用自己保存聊天、记忆、目标和技能。代理的每一轮工作，都通过内核的**运行**来完成：应用开跑、看过程、追加一句、停止、回答问题。运行交给哪个执行器（DSH、Cursor、HTTP Agent……）由人选择，可以随时切换，应用的代码不随执行器变化。
 
@@ -114,9 +114,9 @@
 | --- | --- | --- |
 | 跨渠道检索 | `POST /v1/me/context/search`、`/search/expand`（带上下文、可续页） | `apps/api/src/personal-context.controller.ts:48-75` |
 | 读一段会话 | `POST /v1/me/context/search/window`（`read_epoch` 变化时 409） | `personal-context.controller.ts:77-95` |
-| 按名字找会话 | `GET /v1/me/inbox/directory?q=` | `apps/api/src/personal.controller.ts:156-170` |
+| 按名字找会话 | `GET /v1/me/inbox/directory?q=` | `apps/api/src/personal.controller.ts:174-188` |
 | 回复 | `POST /v1/me/replies`：`{thread_id, text, reply_to_event_id?, attachments?, client_request_id?}`，持久化幂等 | `apps/api/src/personal-reply.service.ts:62-69,141-372` |
-| 可写地址 | `GET /v1/me/addresses`，`POST /v1/me/addresses/messages`，`GET /v1/me/addresses/messages/:client_request_id` | [RFC 0014](rfcs/0014-writable-addresses.md) |
+| 可写地址 | `GET /v1/me/addresses`，`POST /v1/me/addresses/messages`，`GET /v1/me/addresses/messages/:client_request_id`。目录列出当前可见、可发送的地址，最多 50 条，和按名字找会话不是同一份清单。发送按地址编号查找，不要求它出现在这份目录里 | `apps/api/src/personal.controller.ts:473-497`、`personal-address.service.ts`，见 [RFC 0014](rfcs/0014-writable-addresses.md) |
 | 转发 | `POST /v1/me/forwards`，只有内存去重 | `apps/api/src/personal-forward.service.ts:48-55,121-147` |
 | 新消息通知 | 变更流 `GET /v1/extension/feed/wait`（应用令牌，SQLite 内核；不含正文） | `apps/api/src/extension-feed.controller.ts:47-63` |
 | 渠道显示名 | `GET /v1/extension/sources` | `apps/api/src/extension-sources.controller.ts:14-46` |
@@ -174,7 +174,7 @@ flowchart TB
     Ctx[检索与窗口]
     Ev[SSE /v1/me/events]
     Feed[变更流]
-    Deliver[回复 · 转发 · 投递账本]
+    Deliver[回复 · 转发 · 按地址发送 · 投递账本]
     Flows[链路]
   end
   subgraph Agents[执行器 N 个]
@@ -630,6 +630,7 @@ $REGENIC_EXTENSION_DATA_DIR/
 | 读窗口 | `POST /v1/me/context/search/window` | 现有；渠道监视用 |
 | 按名找会话 | `GET /v1/me/inbox/directory?q=` | 现有；工具 `find_conversation` |
 | 发到渠道 | `POST /v1/me/replies`；`POST /v1/me/forwards` | 现有；发送卡确认后由 `outbox` 发出 |
+| 发到可写地址 | `GET /v1/me/addresses`，`POST /v1/me/addresses/messages`，`GET /v1/me/addresses/messages/:client_request_id` | [RFC 0014](rfcs/0014-writable-addresses.md)；助手按显示名选择地址，需要确认时等用户批准后再发出 |
 | 渠道显示名 | `GET /v1/extension/sources?locale=zh` | 现有 |
 | 新消息 | `GET /v1/extension/feed/wait?after=&timeout_ms=60000` | 现有；410 时走 `snapshot` 重建游标 |
 | 直接发到渠道的目标 | `POST /v1/me/flows`、`POST /v1/me/flows/:id`、`POST /v1/me/flows/:id/try` | 现有 |

@@ -26,6 +26,7 @@ export interface AddressReceipt {
 }
 
 const TEXT_ONLY: AddressAccepts = { text: true, attachments: false, structured: null };
+const ADDRESS_DIRECTORY_LIMIT = 50;
 
 /**
  * Platform-neutral writable addresses. Callers see an opaque id, a display
@@ -44,10 +45,14 @@ export class PersonalAddressService {
   ) {}
 
   async list(): Promise<{ addresses: AddressView[] }> {
-    const rows = await this.inbox.searchConversationDirectory({ list: "shown", limit: 50 });
+    const rows = await this.inbox.searchConversationDirectory({
+      list: "shown",
+      uncapped: true,
+    });
     return {
       addresses: rows
         .filter((row) => row.can_send && !row.hidden)
+        .slice(0, ADDRESS_DIRECTORY_LIMIT)
         .map((row) => ({
           id: row.id,
           label: displayLabel(row.id, row.label),
@@ -137,7 +142,10 @@ export class PersonalAddressService {
       // reply code must not look like a definite rejection.
       const current = await this.attempt(clientRequestId);
       if (current) return this.fromAttempt(current, clientRequestId);
-      if (error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 409) {
+      if (
+        error.httpStatus === 501 ||
+        (error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 409)
+      ) {
         return {
           client_request_id: clientRequestId,
           address_id: addressId,

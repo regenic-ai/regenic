@@ -2,6 +2,9 @@ const assert = require("node:assert/strict");
 const { join } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { describe, it } = require("node:test");
+const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+const { FsBlobStore } = require("@regenic/blob-store");
+const { INGEST_SCHEMA_VERSION, IngestionService } = require("@regenic/domain");
 const {
   createRoot,
   ingestActionable,
@@ -34,6 +37,36 @@ async function openApi(stubOptions = {}) {
     return inbox.some((item) => item.event.external_id === "sess-a:1");
   });
   return { app, origin, dsh, database };
+}
+
+async function ingestUnsendable(database, blobRoot, count) {
+  const authority = new SqliteAuthorityStore(database);
+  const blobs = new FsBlobStore(blobRoot);
+  const service = new IngestionService(blobs, authority);
+  await service.ingest({
+    schema_version: INGEST_SCHEMA_VERSION,
+    connector_id: "native-local",
+    org_id: "local-owner",
+    delivery_id: "delivery-unsendable",
+    received_at: "2026-08-22T00:00:00.000Z",
+    records: Array.from({ length: count }, (_, index) => ({
+      operation: "create",
+      source: "regenic",
+      external_id: `mute-${index}`,
+      occurred_at: "2026-08-22T00:00:00.000Z",
+      actor: { id: "local-owner" },
+      scope: { id: "personal" },
+      type: "text",
+      content: [
+        {
+          role: "body",
+          media_type: "text/plain",
+          text: `Read only ${index}.`,
+        },
+      ],
+    })),
+  });
+  authority.close();
 }
 
 describe("personal writable addresses", { concurrency: 1 }, () => {
@@ -142,6 +175,46 @@ describe("personal writable addresses", { concurrency: 1 }, () => {
       assert.equal(receipt.status, 200, JSON.stringify(receiptBody));
       assert.equal(receiptBody.status, "accepted");
       assert.equal(receiptBody.address_id, "dsh:sess-a");
+    } finally {
+      await app.close();
+      await dsh.close();
+    }
+  });
+
+  it("lists a sendable address after newer conversations that cannot send", async () => {
+    const root = await createRoot();
+    const database = join(root, "authority.db");
+    const blobRoot = join(root, "blobs");
+    await ingestActionable(database, blobRoot);
+    await ingestUnsendable(database, blobRoot, 50);
+    const dsh = await startDshWebStub();
+    const { app, origin } = await startPersonalApi(database, blobRoot, {
+      REGENIC_CONNECTOR_PULL_MS: "1000",
+    });
+    try {
+      const created = await fetch(`${origin}/v1/me/connectors`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          connector_type: "dsh-session",
+          config: { transport: "web", base_url: dsh.origin },
+        }),
+      });
+      const createdBody = await created.json();
+      assert.equal(created.status, 201, JSON.stringify(createdBody));
+      await waitUntil("dsh sess-a after install", async () => {
+        const inbox = await (await fetch(`${origin}/v1/me/inbox`)).json();
+        return inbox.some((item) => item.event.external_id === "sess-a:1");
+      });
+
+      const shown = await (await fetch(`${origin}/v1/me/inbox?heads=1&list=shown`)).json();
+      assert.equal(shown.length > 50, true, JSON.stringify(shown.map((row) => row.thread_id)));
+
+      const listed = await fetch(`${origin}/v1/me/addresses`);
+      const directory = await listed.json();
+      assert.equal(listed.status, 200, JSON.stringify(directory));
+      assert.equal(directory.addresses.some((row) => row.id === "dsh:sess-a"), true, JSON.stringify(directory));
+      assert.equal(directory.addresses.some((row) => row.id === "regenic:mute-0"), false);
     } finally {
       await app.close();
       await dsh.close();

@@ -25,15 +25,15 @@ Our goal is to make what you can do with a message independent of where it came 
 | Analyze related conversations | Choose an installed executor in Search to answer from retrieved conversations—for example, to summarize project updates or check commitments—with citations. |
 | Move context between channels | Forward selected messages or a conversation to another send-capable conversation, editing the content before sending. |
 | Delegate work to agents | Use Recipes to select an executor for matching tasks, then start runs in the workbench, track their status, and respond to requests for human input. |
-| Integrate your own tools | External AI tools can retrieve conversations through read-only MCP; scripts and other systems can integrate through the API. |
+| Integrate your own tools | External AI tools can retrieve conversations through read-only MCP; scripts and other systems can integrate through the API, including sending to a currently writable conversation by opaque address. |
 
-These features operate on connected, authorized data. Search answers require an available executor; sending, forwarding, and execution depend on connector and executor capabilities and permissions. See [executors](docs/en/EXECUTOR.md), and [MCP](docs/en/CONTEXT_SEARCH_MCP.md).
+These features operate on connected, authorized data. Search answers require an available executor; sending, forwarding, address sends, and execution depend on connector and executor capabilities and permissions. See [executors](docs/en/EXECUTOR.md), [MCP](docs/en/CONTEXT_SEARCH_MCP.md), and [RFC 0014](docs/en/rfcs/0014-writable-addresses.md).
 
 ## Features
 
 - **One message format.** Messages from every channel are normalized, then stored, searched, and processed the same way.
 - **Extensible sources.** Connectors follow an open standard and support file imports, webhooks, and polling. Install an existing plugin or build a connector for another source.
-- **Extensible processing.** Search, reply, and forward in the workbench, use executors to process search results and tasks, or integrate your own tools through the API and MCP.
+- **Extensible processing.** Search, reply, and forward in the workbench, use executors to process search results and tasks, or integrate your own tools through the API and MCP. The API can also send to a currently writable conversation by opaque address.
 - **Traceable answers.** Every result carries its channel, conversation, and message IDs, so you can always go back to the source.
 - **Sending is opt-in.** Reading and sending are authorized separately, and sending also depends on the connector.
 - **Your data stays local.** Messages are stored on your machine and can be exported as Markdown or JSONL. If you use an external AI, retrieved content is sent to that provider.
