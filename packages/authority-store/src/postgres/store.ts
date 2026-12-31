@@ -1,3 +1,5 @@
+import { readPgQuota, applyPgQuota } from "../quota-ledger";
+import type { QuotaKey, QuotaCommand, QuotaLedger } from "@regenic/domain";
 import {
   types,
   Pool,
@@ -487,6 +489,7 @@ types.setTypeParser(1114, (value: string) => new Date(value).toISOString());
 export class PostgresAuthorityStore
   implements
     AuthorityStore,
+    QuotaLedger,
     ConnectorRuntimeStore,
     WorkStore,
     ExecutorStore,
@@ -582,6 +585,14 @@ export class PostgresAuthorityStore
 
   async claimOutboundAttempt(input: NewOutboundAttempt): Promise<boolean> {
     return claimOutboundAttempt(this.sql, input);
+  }
+
+  async getQuotaOperation(key: QuotaKey): ReturnType<QuotaLedger["getQuotaOperation"]> {
+    return readPgQuota(this.sql, key);
+  }
+
+  async applyQuota(command: QuotaCommand): ReturnType<QuotaLedger["applyQuota"]> {
+    return applyPgQuota(this.sql, command);
   }
 
   async putOutboundAttempt(

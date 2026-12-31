@@ -1,3 +1,4 @@
+import type { QuotaKey, QuotaCommand, QuotaLedger } from "@regenic/domain";
 import type {
   ListPushWatermarksQuery,
   PushWatermark,
@@ -253,6 +254,7 @@ class AuthorityReadPool {
 export class SqliteSplitAuthorityStore
   implements
     AuthorityStore,
+    QuotaLedger,
     ConnectorRuntimeStore,
     WorkStore,
     ExecutorStore,
@@ -366,6 +368,14 @@ export class SqliteSplitAuthorityStore
 
   async claimOutboundAttempt(input: NewOutboundAttempt): Promise<boolean> {
     return this.writer.call("claimOutboundAttempt", [input]);
+  }
+
+  async getQuotaOperation(key: QuotaKey): ReturnType<QuotaLedger["getQuotaOperation"]> {
+    return this.reader.call("getQuotaOperation", [key]);
+  }
+
+  async applyQuota(command: QuotaCommand): ReturnType<QuotaLedger["applyQuota"]> {
+    return this.writer.call("applyQuota", [command]);
   }
 
   async putOutboundAttempt(

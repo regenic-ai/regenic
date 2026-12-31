@@ -1,4 +1,6 @@
-export const LATEST_SCHEMA_VERSION = 118;
+import { QUOTA_SCHEMA } from "../quota-ledger";
+
+export const LATEST_SCHEMA_VERSION = 119;
 
 export const PRE_MERGE_LIFECYCLE_REPAIR_SQL = `
   ALTER TABLE work_items ADD COLUMN current_run_id TEXT REFERENCES work_runs(id);
@@ -2606,4 +2608,5 @@ export const MIGRATIONS = [
       );
     `,
   },
+  { version: 119, sql: QUOTA_SCHEMA },
 ] as const;
