@@ -1,6 +1,6 @@
 {
   "name": "@regenic/automation-perf",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "description": "Isolated measurements for recipe matching, attribute-change candidate scans, trigger opening (match and open stages), pull schedules, executor start, HTTP child start, pinned local dispatch, inbound-to-delivery pipeline, write-back, dead letters, admission wait, concurrency, and cancel. Not used by production code.",
   "main": "./dist/index.js",
