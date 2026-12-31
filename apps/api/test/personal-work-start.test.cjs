@@ -3936,3 +3936,30 @@ describe("durable executor start", () => {
     assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "running");
   });
 });
+
+it("automatic work stays open while its pool drains and starts exactly once after reactivation", async t => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const f = await fixture(t, 1);
+  const entry = { executor_type: "agent-x", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-x", fields: [] };
+  const executor = createSessionTaskExecutor({ executor_type: entry.executor_type, source: entry.source });
+  executor.catalog = () => entry;
+  f.setExecutor(executor);
+  const pools = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  const dispatch = new PersonalWorkDispatch(f.runtime, f.channel, f.supervise(), { attach() {} },
+    undefined, undefined, undefined, pools);
+  const setDrain = draining => pools.save("build", { members: [{ executor_id: entry.executor_type, draining }] });
+  await setDrain(true);
+  await f.ports.authority.putRecipe({ ...f.recipe, executor_type: "agent-pool:build" });
+  await dispatch.fillOpenSlots();
+  assert.equal((await f.ports.authority.getWorkItem(ORG, f.item.id)).status, "open");
+  assert.deepEqual(await f.ports.authority.listWorkRuns(ORG, f.item.id), []);
+  await setDrain(false);
+  await dispatch.fillOpenSlots();
+  await dispatch.fillOpenSlots();
+  const runs = await f.ports.authority.listWorkRuns(ORG, f.item.id);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].executor_type, entry.executor_type);
+  assert.equal(runs[0].executor_config.agent_pool_installation_id, entry.installation_id);
+  assert.equal(f.calls.stdin, 1);
+});

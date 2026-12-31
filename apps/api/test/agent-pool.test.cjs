@@ -52,6 +52,20 @@ test("two DSH endpoints share new chains while replays and existing chains stay 
     assert.equal(b.prompts.length, 1);
     const next = await request("runs", { ...run, chain_id: "next", client_request_id: "next" });
     assert.equal(next.executor_id, y);
+    const { pools, agents } = await request("agent-pools");
+    assert.equal(pools[0].id, "build");
+    assert.ok(agents.some(agent => agent.executor_id === y));
+    const flow = await request("flows", { name: "pool test", config: {
+      source: { installations: "all" },
+      scope: { kind: "new_messages", match: { thread_id: "dsh:sess-a" } },
+      handler: { kind: "agent", executor_type: pools[0].target, task: "verify pool" },
+      trigger: { kind: "push", coalesce: true }, enabled: false, include_context: false, hide_on_success: false,
+    } });
+    assert.equal(flow.config.handler.executor_type, pools[0].target);
+    const trial = await request("flows/" + flow.id + "/try", { thread_id: "dsh:sess-a" });
+    assert.equal(trial.run.executor_type, y);
+    assert.equal(trial.run.executor_config.agent_pool_id, "build");
+    assert.equal(trial.run.executor_config.agent_pool_installation_id, pools[0].members[1].installation_id);
     options.rejectCreate = false;
     await request(pool + "/members/" + x + "/reset", {});
     assert.equal((await request(pool)).members[0].status, "ready");
@@ -59,7 +73,7 @@ test("two DSH endpoints share new chains while replays and existing chains stay 
     assert.deepEqual((await request(pool)).members.map(m => m.status), ["draining", "draining"]);
     assert.equal((await request("runs", run)).run_id, first.run_id);
     await request("runs", { ...run, chain_id: "three", client_request_id: "three" }, 409);
-    assert.deepEqual([a.prompts.length, b.prompts.length], [1, 2]);
+    assert.deepEqual([a.prompts.length, b.prompts.length], [1, 3]);
   } finally {
     await app.close();
   }
@@ -74,7 +88,7 @@ test("pool management excludes ordinary connectors and node-wide aliases", async
     { executor_type: "first", source: "agent", kind: "local_connector", agent: true, installation_id: "i2" },
     { executor_type: "second", source: "other", kind: "local_connector", agent: true, installation_id: "i3" },
   ];
-  const pools = new PersonalAgentPools({}, { listCatalog: async () => entries });
+  const pools = new PersonalAgentPools({ orgId: () => "org", requireHost: () => ({ get: () => ({ getUiPref: async () => null }) }) }, { listCatalog: async () => entries });
   for (const ids of [["chat"], ["default"], ["first", "second"]]) {
     await assert.rejects(pools.save("sample", { members: ids.map(executor_id => ({ executor_id })) }),
       { code: "invalid_config" });
@@ -84,4 +98,54 @@ test("pool management excludes ordinary connectors and node-wide aliases", async
     { kind: "throttled", retry_after_ms: 9000 });
   assert.equal(startFailureSignal({ code: "unauthorized" }).kind, "credentials");
   assert.equal(startFailureSignal({ cause: { code: "ECONNREFUSED" } }).kind, "transient");
+});
+
+test("pool membership, quarantine, cooldown and reset survive SQLite reopen without phantom starts", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const path = join(await createRoot(), "pool.db");
+  const catalog = ["a", "b"].map(id => ({
+    executor_type: id, kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-" + id, fields: [], label: id,
+  }));
+  const registry = { get: id => ({
+    catalog: () => catalog.find(e => e.executor_type === id), capabilities: () => ({ start: true }),
+  }) };
+  const executors = { listCatalog: async () => catalog, unpinnedAgents: async () => [] };
+  let store;
+  function open(org = "org") {
+    store?.close();
+    store = new SqliteAuthorityStore(path);
+    const host = { get: key => key === "authority" ? store : registry };
+    return new PersonalAgentPools({ requireHost: () => host, orgId: () => org }, executors);
+  }
+  try {
+    let pools = open();
+    await pools.save("dev", { members: catalog.map(e => ({ executor_id: e.executor_type })) });
+    await pools.save("backup", { members: [{ executor_id: "a" }] });
+    for (const code of ["unauthorized", "throttled"]) {
+      const lease = await pools.acquire("dev", catalog, {});
+      lease.observe({ accepted: false, error: { code, retryAfterMs: 60000 } });
+      await lease.release();
+    }
+    pools = open();
+    const directory = await pools.list();
+    assert.deepEqual(directory.pools.map(p => p.id), ["backup", "dev"]);
+    const [one, two] = directory.pools[1].members;
+    assert.equal(one.status, "credentials");
+    assert.equal(two.status, "cooldown");
+    assert.equal(two.starting, 0);
+    assert.ok(two.retry_at > Date.now());
+    await assert.rejects(pools.acquire("backup", catalog, {}), { code: "agent_pool_unavailable" });
+    await pools.reset("backup", "a");
+    pools = open();
+    assert.equal((await pools.inspect("dev")).members[0].status, "ready");
+    const prior = { recipe_id: "r", executor_type: "b", executor_config: {
+      agent_pool_id: "dev", agent_pool_installation_id: "install-b",
+    } };
+    store.listWorkRuns = async () => [prior];
+    await assert.rejects(pools.acquireRule("dev", { org_id: "org", id: "work" }, { id: "r", executor_config: {} }),
+      { code: "agent_pool_unavailable" });
+    assert.deepEqual((await open("other").list()).pools, []);
+  } finally { store.close(); }
 });

@@ -1489,6 +1489,10 @@ export class SqliteSplitAuthorityStore
     return this.writer.call("transitionWorkDelivery", [input]);
   }
 
+  async listUiPrefKeys(orgId: string, prefix: string): Promise<string[]> {
+    return this.reader.call("listUiPrefKeys", [orgId, prefix]);
+  }
+
   async getUiPref(orgId: string, key: string): Promise<string | null> {
     return this.reader.call("getUiPref", [orgId, key]);
   }

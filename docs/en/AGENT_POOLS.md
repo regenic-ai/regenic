@@ -1,6 +1,12 @@
 # Agent executor pools
 
-Only new application run chains opt in. Chat messages, forwards and write-back retain their original installation. Agents keep their concrete executor for continuation, approval, cancellation and replay. Singletons and ordinary connectors never join a pool implicitly. Inference budgets and billing have no role in message delivery.
+New application runs and automation rules can opt in. Chat messages, forwards and write-back retain their original installation. Agents keep their concrete executor for continuation, approval, cancellation and replay. Singletons and ordinary connectors never join a pool implicitly. Inference budgets and billing have no role in message delivery.
+
+## Desktop and automation
+
+1. Open Apps → Mine → Agent pools. Pin an Agent to an installation, choose members from one source, set concurrency and save. `GET /v1/me/agent-pools` lists pools and candidates.
+2. Select the pool in the automation rule's executor picker. Rules store the logical target returned by Core, such as `agent-pool:build`. First dispatch records the concrete executor and installation. When full, paused or isolated, automatic dispatch waits for the next cycle without falling back to a default executor.
+3. Drain a member before maintenance. Existing runs continue. Refresh to inspect load and failures. Reset health after repairing credentials. A retry needs its original member, even if the rule changes pools.
 
 ## Two DSH installations
 
@@ -23,7 +29,7 @@ Configure two DSH Web installations that can create sessions. Check their endpoi
 
 ## Failure protocol
 
-Core filters by installation, source, mode and tool support. The least utilized member wins, counting active runs and pending starts relative to max_active. Ties rotate by least recent assignment. No eligible member returns 409. A failed attempt never causes automatic resubmission to a different account.
+Core filters by installation, source, mode and tool support. The least utilized member wins, counting active runs and pending starts relative to max_active. Ties rotate by least recent assignment. Application run requests return 409 when no member is available. A failed attempt never causes automatic resubmission to a different account.
 
 Executors may throw an `AgentStartError` with a structured `agent_start_failure` signal. Explicit legacy codes are also recognized. No classification depends on task output or exception text.
 
@@ -31,6 +37,6 @@ Executors may throw an `AgentStartError` with a structured `agent_start_failure`
 - throttled immediately backs off and respects retry_after_ms. Two consecutive transient failures trigger jittered exponential backoff capped locally at five minutes. Admit a single recovery start after cooldown.
 - Task failures, cancellation and unknown errors do not establish an account fault. Uncertain delivery stays with the original recovery path.
 
-Configuration persists per organization. Active load comes from work records. Pending starts and passive health live in one API process and reset on restart. Limits guide local admission and do not enforce distributed concurrency. Only the application runs API opts in. Rules and desktop configuration remain unchanged.
+Configuration persists per organization. Failure counts, cooldown deadlines and isolation reasons restore on demand per organization and installation. Active load comes from work records. Pending starts and recovery locks are process-local. Limits do not enforce distributed concurrency. Health write failures are logged without replaying work.
 
 Design references include [Envoy outlier detection](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier), [HAProxy health thresholds](https://www.haproxy.com/documentation/haproxy-configuration-tutorials/reliability/health-checks/) and [scrapy-rotating-proxies backoff](https://github.com/TeamHG-Memex/scrapy-rotating-proxies).

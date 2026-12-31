@@ -2562,3 +2562,54 @@ export async function previewInference(input: {
   if (!response.ok) throw new Error("Inference preview unavailable");
   return response.json();
 }
+
+export interface PoolAgent {
+  installation_id: string;
+  executor_id: string;
+  label: string;
+  source: string;
+}
+
+export interface PoolMember {
+  executor_id: string;
+  max_active: number;
+  draining: boolean;
+}
+
+export interface PoolDirectory {
+  agents: PoolAgent[];
+  unpinned: Omit<PoolAgent, "executor_id">[];
+  pools: {
+    id: string; target: string; source: string;
+    members: (PoolMember & {
+      installation_id: string; active: number; starting: number; failures: number; retry_at?: number;
+      status: "ready" | "busy" | "probe" | "draining" | "configuration" | "credentials" | "unavailable" | "cooldown";
+    })[];
+  }[];
+}
+
+export async function fetchAgentPools(): Promise<PoolDirectory> {
+  const response = await kernelFetch("/v1/me/agent-pools");
+  if (!response.ok) throw new Error(t("pool.loadError"));
+  return response.json();
+}
+
+export async function updateAgentPool(id: string, change: PoolMember[] | { reset: string }) {
+  const reset = "reset" in change;
+  const suffix = reset ? "/members/" + encodeURIComponent(change.reset) + "/reset" : "";
+  const response = await kernelFetch("/v1/me/agent-pools/" + encodeURIComponent(id) + suffix, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(reset ? {} : { members: change }),
+  });
+  if (!response.ok) throw new Error(t("pool.saveError"));
+}
+
+/** Logical targets belong to the rule picker only. Never advertise them as installed executors. */
+export async function fetchRuleExecutors(): Promise<ExecutorCatalogEntry[]> {
+  const [executors, directory] = await Promise.all([fetchExecutors(), fetchAgentPools().catch(() => undefined)]);
+  const pools = directory?.pools.map(pool => ({
+    executor_type: pool.target, label: t("pool.option", { id: pool.id }),
+    description: t("pool.rule"), fields: [],
+  })) ?? [];
+  return [...executors, ...pools];
+}

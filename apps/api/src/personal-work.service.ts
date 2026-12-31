@@ -2,6 +2,7 @@ import { PersonalAgentPools } from "./personal-agent-pools";
 import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  agentPoolId,
   ChannelDriverError,
   ChannelDriverRegistry,
   resolveExecutorCatalog,
@@ -362,6 +363,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       contextAccess,
       (workItemId) => this.publishCommittedWorkUpdate(workItemId),
       () => runtime.getOptions()?.database ? 1 : undefined,
+      this.agentPools,
     );
     this.flush = new PersonalWorkFlush(
       runtime,
@@ -1536,7 +1538,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       const executor = selectAppExecutor(catalog, { ...input, executorId });
       return await this.startAppChain(input, workItemId, threadId, executor, lease?.observe);
     } finally {
-      lease?.release();
+      await lease?.release();
     }
   }
 
@@ -2857,8 +2859,10 @@ export class PersonalWorkService implements OnModuleDestroy {
       throw new PersonalConnectorError("recipe_conflict", "Recipe identity changed.", 409);
     }
     const recipe = normalizeRecipe(input, orgId, now, expected ?? undefined);
-    const executor = host.get("executors").get(recipe.executor_type);
-    if (!executor) {
+    const pool = agentPoolId(recipe.executor_type);
+    if (pool !== undefined) await this.agentPools.read(pool);
+    const executor = pool === undefined ? host.get("executors").get(recipe.executor_type) : undefined;
+    if (!executor && pool === undefined) {
       throw new PersonalConnectorError(
         "invalid_config",
         `Unknown executor: ${recipe.executor_type}`,
@@ -2875,7 +2879,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         400,
       );
     }
-    const missing = missingCatalogFields(
+    const missing = executor && missingCatalogFields(
       resolveExecutorCatalog(executor.catalog(), executor.locales?.() ?? [])
         .fields.filter(
           (field) => field.key !== "prompt" && field.key !== "instruction",

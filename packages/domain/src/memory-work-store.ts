@@ -1512,6 +1512,11 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     return structuredClone(result);
   }
 
+  async listUiPrefKeys(orgId: string, prefix: string): Promise<string[]> {
+    const scope = orgId + "\0";
+    return [...this.uiPrefs.keys()].filter(k => k.startsWith(scope + prefix)).map(k => k.slice(scope.length)).sort();
+  }
+
   async getUiPref(orgId: string, key: string): Promise<string | null> {
     return this.uiPrefs.get(`${orgId}\0${key}`) ?? null;
   }

@@ -680,6 +680,11 @@ export class PersonalController {
     return this.guard(() => this.work.tryRecipe(id, body ?? {}));
   }
 
+  @Get("agent-pools")
+  agentPools() {
+    return this.guard(() => this.work.agentPools.list());
+  }
+
   @Post("agent-pools/:id")
   saveAgentPool(@Param("id") id: string, @Body() body: unknown) {
     return this.guard(() => this.work.agentPools.save(id, body));

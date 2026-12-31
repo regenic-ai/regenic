@@ -1,6 +1,6 @@
 import {
-  ACTIVE_WORK_STATUSES, AgentPoolRouter,
-  type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry,
+  ACTIVE_WORK_STATUSES, AgentPoolRouter, agentPoolTarget, pinnedAgent, ruleAgentIds,
+  type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry, type Recipe, type WorkItem,
 } from "@regenic/domain";
 import type { ExecutorStartObserver } from "./personal-work-dispatch";
 import type { ParsedAppRunCreate } from "./personal-app-runs";
@@ -12,13 +12,11 @@ function invalid(message: string): never {
   throw new PersonalConnectorError("invalid_config", message, 400);
 }
 
+const prefix = "agent_pool_v1:";
+type Requirements = Partial<Pick<ParsedAppRunCreate, "mode" | "clientTools">>;
 function poolKey(id: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)) invalid("Invalid agent pool id");
-  return "agent_pool_v1:" + id;
-}
-
-function pinnedAgent(entry?: ExecutorCatalogEntry) {
-  return entry?.kind === "local_connector" && entry.agent === true && entry.source && entry.installation_id;
+  return prefix + id;
 }
 
 export function startFailureSignal(error: unknown): AgentStartFailure | undefined {
@@ -43,26 +41,76 @@ export class PersonalAgentPools {
 
   constructor(private readonly runtime: PersonalRuntimeService, private readonly executors: PersonalExecutorService) {}
 
+  private readonly hydrated = new Map<string, Promise<void>>();
+  private readonly writes = new Map<string, Promise<void>>();
+
+  private hydrate(installation: string) {
+    const org = this.runtime.orgId();
+    const key = JSON.stringify([org, installation]);
+    let loaded = this.hydrated.get(key);
+    if (!loaded) {
+      loaded = this.runtime.requireHost().get("authority")
+        .getUiPref(org, "agent_health_v1:" + installation)
+        .then(raw => { if (raw) this.router.restore(org, installation, JSON.parse(raw)); })
+        .catch(error => { this.hydrated.delete(key); throw error; });
+      this.hydrated.set(key, loaded);
+    }
+    return loaded;
+  }
+
+  private persist(org: string, installation: string) {
+    const key = JSON.stringify([org, installation]);
+    const store = this.runtime.requireHost().get("authority");
+    const snapshot = JSON.stringify(this.router.health(org, installation));
+    const write = (this.writes.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      await store.putUiPref(org, "agent_health_v1:" + installation, snapshot, new Date().toISOString());
+    });
+    this.writes.set(key, write);
+    return write.finally(() => { if (this.writes.get(key) === write) this.writes.delete(key); });
+  }
+
+  async list() {
+    const keys = await this.runtime.requireHost().get("authority").listUiPrefKeys(this.runtime.orgId(), prefix);
+    const catalog = await this.executors.listCatalog();
+    const agents = catalog.filter(pinnedAgent).map(entry => ({
+      executor_id: entry.executor_type, installation_id: entry.installation_id, source: entry.source, label: entry.label,
+    }));
+    const load = await this.activeLoad(catalog);
+    const pools = await Promise.all(keys.map(async key => {
+      const id = key.slice(prefix.length);
+      const pool = await this.read(id);
+      const members = await this.candidates(pool, catalog, undefined, load);
+      return { id, target: agentPoolTarget(id), source: pool.source,
+        members: members.map(m => this.router.inspect(this.runtime.orgId(), m)) };
+    }));
+    return { agents, pools, unpinned: await this.executors.unpinnedAgents(catalog) };
+  }
+
   async save(id: string, body: unknown) {
     const key = poolKey(id);
     const rows = (body as { members?: unknown })?.members;
     if (!Array.isArray(rows) || rows.length > 32) invalid("Expected up to 32 agent pool members");
     const catalog = await this.executors.listCatalog();
+    const raw = await this.runtime.requireHost().get("authority").getUiPref(this.runtime.orgId(), key);
+    const prior: AgentPool | undefined = raw ? JSON.parse(raw) : undefined;
     const seen = new Set<string>();
-    const pool: AgentPool = { source: "", members: [] };
+    const pool: AgentPool = { source: prior?.source ?? "", members: [] };
     for (const row of rows) {
       const entry = catalog.find(e => e.executor_type === row?.executor_id);
-      if (!entry || !pinnedAgent(entry) || !entry.installation_id || !entry.source ||
-          (pool.source && pool.source !== entry.source) || seen.has(entry.installation_id)) {
+      const saved = prior?.members.find(m => m.executor_id === row?.executor_id);
+      const pin = entry ? pinnedAgent(entry) && entry.installation_id : saved?.installation_id;
+      const source = entry?.source ?? prior?.source;
+      if (!pin || !source || (saved && saved.installation_id !== pin) ||
+          (pool.source && pool.source !== source) || seen.has(pin)) {
         invalid("Select distinct installation-bound Agents of one source");
       }
       const max = row.max_active ?? 1;
       if (!Number.isSafeInteger(max) || max < 1 || max > 100 ||
           (row.draining !== undefined && typeof row.draining !== "boolean")) invalid("Invalid member limits");
-      seen.add(entry.installation_id);
-      pool.source = entry.source;
+      seen.add(pin);
+      pool.source = source;
       pool.members.push({
-        executor_id: entry.executor_type, installation_id: entry.installation_id,
+        executor_id: row.executor_id, installation_id: pin,
         max_active: max, draining: row.draining === true,
       });
     }
@@ -72,13 +120,13 @@ export class PersonalAgentPools {
     return { id, ...pool };
   }
 
-  private async read(id: string): Promise<AgentPool> {
+  async read(id: string): Promise<AgentPool> {
     const raw = await this.runtime.requireHost().get("authority").getUiPref(this.runtime.orgId(), poolKey(id));
     if (!raw) throw new PersonalConnectorError("not_found", "Agent pool not configured", 404);
     return JSON.parse(raw);
   }
 
-  private async candidates(pool: AgentPool, catalog: ExecutorCatalogEntry[], request?: ParsedAppRunCreate) {
+  private async activeLoad(catalog: ExecutorCatalogEntry[]) {
     const host = this.runtime.requireHost();
     const store = host.get("authority");
     const org = this.runtime.orgId();
@@ -87,9 +135,18 @@ export class PersonalAgentPools {
     const byId = new Map(catalog.map(e => [e.executor_type, e]));
     const load = new Map<string, number>();
     for (const run of runs) {
-      const pin = byId.get(run.executor_type)?.installation_id;
+      const saved = run.executor_config?.agent_pool_installation_id;
+      const pin = typeof saved === "string" ? saved : byId.get(run.executor_type)?.installation_id;
       if (pin) load.set(pin, (load.get(pin) ?? 0) + 1);
     }
+    return load;
+  }
+
+  private async candidates(pool: AgentPool, catalog: ExecutorCatalogEntry[], request?: Requirements, counts?: Map<string, number>) {
+    const host = this.runtime.requireHost();
+    const byId = new Map(catalog.map(e => [e.executor_type, e]));
+    const load = counts ?? await this.activeLoad(catalog);
+    await Promise.all(pool.members.map(m => this.hydrate(m.installation_id)));
     return pool.members.map(member => {
       const entry = byId.get(member.executor_id);
       const live = host.get("executors").get(member.executor_id);
@@ -113,19 +170,43 @@ export class PersonalAgentPools {
   async reset(id: string, executor: string) {
     const member = (await this.read(id)).members.find(m => m.executor_id === executor);
     if (!member) throw new PersonalConnectorError("not_found", "Unknown pool member", 404);
+    await this.hydrate(member.installation_id);
     if (!this.router.reset(this.runtime.orgId(), member.installation_id)) {
       throw new PersonalConnectorError("executor_busy", "An Agent start is pending", 409);
     }
+    await this.persist(this.runtime.orgId(), member.installation_id);
     return this.inspect(id);
   }
 
-  async acquire(id: string, catalog: ExecutorCatalogEntry[], input: ParsedAppRunCreate) {
+  async acquireRule(id: string, item: WorkItem, recipe: Recipe) {
+    const host = this.runtime.requireHost();
+    const runs = await host.get("authority").listWorkRuns(item.org_id, item.id);
+    const catalog = await this.executors.listCatalog();
+    const lease = await this.acquire(id, catalog, {}, ruleAgentIds(id, recipe, catalog, runs));
+    const executor = host.get("executors").get(lease.member.executor_id);
+    if (!executor || executor.catalog().installation_id !== lease.member.installation_id) {
+      await lease.release();
+      throw new PersonalConnectorError("agent_pool_unavailable", "Agent installation changed", 409);
+    }
+    return { ...lease, executor };
+  }
+
+  async acquire(id: string, catalog: ExecutorCatalogEntry[], input: Requirements, eligible?: Set<string>) {
     const candidates = await this.candidates(await this.read(id), catalog, input);
-    const lease = this.router.acquire(this.runtime.orgId(), candidates);
+    const org = this.runtime.orgId();
+    const lease = this.router.acquire(org, candidates.filter(c => !eligible || eligible.has(c.executor_id)));
     if (!lease) throw new PersonalConnectorError("agent_pool_unavailable", "No available Agent in this pool", 409);
-    const observe: ExecutorStartObserver = result => lease.finish(
-      result.accepted ? { kind: "accepted" } : startFailureSignal(result.error),
-    );
-    return { member: lease.member, observe, release: () => lease.finish() };
+    let saved: Promise<void> | undefined;
+    const observe: ExecutorStartObserver = result => {
+      const signal = result.accepted ? { kind: "accepted" } as const : startFailureSignal(result.error);
+      const before = this.router.health(org, lease.member.installation_id);
+      lease.finish(signal);
+      if (signal && (signal.kind !== "accepted" || before.failures)) {
+        // Accounting for a start must never turn a delivered task into a retry.
+        saved = this.persist(org, lease.member.installation_id)
+          .catch(error => console.error("Agent health persistence failed", error));
+      }
+    };
+    return { member: lease.member, observe, release: async () => { lease.finish(); await saved; } };
   }
 }

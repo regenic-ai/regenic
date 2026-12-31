@@ -1981,6 +1981,13 @@ export class PostgresAuthorityStore
     return transitionWorkDelivery(this.sql, input);
   }
 
+  async listUiPrefKeys(orgId: string, prefix: string): Promise<string[]> {
+    const rows = await this.sql.query<{ key: string }>(
+      "SELECT key FROM ui_prefs WHERE org_id = $1 AND starts_with(key, $2) ORDER BY key", [orgId, prefix],
+    );
+    return rows.map(row => row.key);
+  }
+
   async getUiPref(orgId: string, key: string): Promise<string | null> {
     return getUiPref(this.sql, orgId, key);
   }

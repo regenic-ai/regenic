@@ -647,6 +647,7 @@ export interface WorkStore {
   ): Promise<WorkDelivery | null>;
   /** Atomic claim, fenced settlement, expiry recovery or cancellation of one delivery. */
   transitionWorkDelivery(input: WorkDeliveryCommand): Promise<WorkDeliveryCommandResult>;
+  listUiPrefKeys(orgId: string, prefix: string): Promise<string[]>;
   getUiPref(orgId: string, key: string): Promise<string | null>;
   putUiPref(
     orgId: string,

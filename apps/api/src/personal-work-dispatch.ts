@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  agentPoolId,
   advanceRecipePull,
   WORK_FILE_FETCH_LIMIT,
   composeWorkConversation,
@@ -99,6 +100,8 @@ function persistedExecutorConfig(
   return freezeReportConfig(base, receiptForAttempt(priorRuns, recipe.report_to)) as WorkRun["executor_config"];
 }
 
+type RulePools = Pick<import("./personal-agent-pools").PersonalAgentPools, "acquireRule">;
+
 export type ExecutorStartObserver = (result: { accepted: true } | { accepted: false; error: unknown }) => void;
 
 interface RunStartOptions {
@@ -147,6 +150,7 @@ export class PersonalWorkDispatch {
     },
     private readonly onCommittedWorkUpdate?: (workItemId: string) => void,
     private readonly completionPolicyVersion?: () => 1 | undefined,
+    private readonly pools?: RulePools,
   ) {}
 
   /** Start atomically observed open work up to each recipe's concurrency cap. */
@@ -934,8 +938,9 @@ export class PersonalWorkDispatch {
       }
       return undefined;
     }
-    const executor = options?.executor ?? host.get("executors").get(recipe.executor_type);
-    if (!executor) {
+    const pool = agentPoolId(recipe.executor_type);
+    const executor = pool === undefined ? options?.executor ?? host.get("executors").get(recipe.executor_type) : undefined;
+    if (!executor && pool === undefined) {
       await this.noteStartFailed(item, recipe, "Unknown executor", mode, options?.rebind);
       if (mode !== "auto") {
         throw new PersonalConnectorError("invalid_config", `Unknown executor: ${recipe.executor_type}`, 400);
@@ -983,17 +988,31 @@ export class PersonalWorkDispatch {
     if (!acquired) {
       return undefined;
     }
+    let lease: Awaited<ReturnType<RulePools["acquireRule"]>> | undefined;
     try {
-      return await this.startClaimedItem(
-        item,
-        recipe,
-        executor,
-        evidenceText,
-        mode,
-        options,
-      );
+      if (pool !== undefined && this.pools) {
+        try {
+          lease = await this.pools.acquireRule(pool, item, recipe);
+        } catch (error) {
+          // Leave work open for the next tick. Never turn saturation into a failed run.
+          if (mode === "auto" && error instanceof PersonalConnectorError &&
+              (error.code === "agent_pool_unavailable" || error.code === "not_found")) return;
+          throw error;
+        }
+        options = {
+          ...options, onExecutorStart: lease.observe,
+          executor_config: {
+            ...(options?.executor_config ?? recipe.executor_config),
+            agent_pool_id: pool, agent_pool_installation_id: lease.member.installation_id,
+          },
+        };
+      }
+      const selected = lease?.executor ?? executor;
+      if (!selected) throw new PersonalConnectorError("agent_pool_unavailable", "No Agent pool available", 409);
+      return await this.startClaimedItem(item, recipe, selected, evidenceText, mode, options);
     } finally {
       this.starting.delete(item.id);
+      await lease?.release();
     }
   }
 
@@ -1209,6 +1228,7 @@ export class PersonalWorkDispatch {
     const authority = host.get("authority");
     const frozenRecipe = {
       ...recipe,
+      executor_type: run.executor_type,
       executor_config: visibleExecutorConfig(run.executor_config ?? recipe.executor_config) ?? {},
       include_context: run.include_context ?? recipeWantsContext(recipe),
     };

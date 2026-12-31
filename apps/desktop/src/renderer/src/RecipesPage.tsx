@@ -1,7 +1,7 @@
 import {
   deleteRecipe,
   dismissWorkItem,
-  fetchExecutors,
+  fetchRuleExecutors,
   fetchInbox,
   fetchRecipeActivity,
   fetchRecipes,
@@ -260,14 +260,14 @@ export function RecipesPage({
         .catch((caught: unknown) => {
           recipesError = caught;
         }),
-      fetchExecutors()
+      fetchRuleExecutors()
         .then(async (nextExecutors) => {
           if (seq !== reloadSeq.current) {
             return;
           }
           if (nextExecutors.length === 0 && !executorEmptyConfirmed.current) {
             try {
-              const again = await fetchExecutors();
+              const again = await fetchRuleExecutors();
               if (seq !== reloadSeq.current) {
                 return;
               }

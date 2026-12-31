@@ -119,6 +119,7 @@ export const AUTHORITY_READ_METHODS = [
   "getWorkDelivery",
   "getWorkDeliveryByItem",
   "listCancellationJobs",
+  "listUiPrefKeys",
   "getUiPref",
   "listExecutorInstallations",
   "getExecutorInstallation",

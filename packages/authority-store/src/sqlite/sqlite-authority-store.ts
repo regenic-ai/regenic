@@ -2041,6 +2041,11 @@ export class SqliteAuthorityStore
     return transitionWorkDelivery(this.database, input);
   }
 
+  async listUiPrefKeys(orgId: string, prefix: string): Promise<string[]> {
+    return this.database.prepare("SELECT key FROM ui_prefs WHERE org_id = ? AND instr(key, ?) = 1 ORDER BY key")
+      .pluck().all(orgId, prefix) as string[];
+  }
+
   async getUiPref(orgId: string, key: string): Promise<string | null> {
     return getUiPref(this.database, orgId, key);
   }

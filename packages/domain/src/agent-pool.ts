@@ -1,4 +1,5 @@
-import type { AgentStartFailure } from "@regenic/connector-contract";
+import type { Recipe, WorkRun } from "./work";
+import type { AgentStartFailure, ExecutorCatalogEntry } from "@regenic/connector-contract";
 export { AgentStartError, type AgentStartFailure } from "@regenic/connector-contract";
 
 /** Pool membership is explicit. An installation, never an alias, owns the load. */
@@ -17,11 +18,45 @@ export interface AgentPool {
 /** Signals describe a start handshake, never a task's answer or exit status. */
 export type AgentStartSignal = { kind: "accepted" } | AgentStartFailure;
 
-interface MemberState {
-  starting: number;
+/** Rules store this logical target. Runs store the concrete executor instead. */
+export const agentPoolTarget = (id: string) => "agent-pool:" + id;
+export function agentPoolId(target: string) {
+  return target.startsWith("agent-pool:") ? target.slice("agent-pool:".length) : undefined;
+}
+
+export function pinnedAgent(entry: ExecutorCatalogEntry): entry is ExecutorCatalogEntry & {
+  installation_id: string; source: string;
+} {
+  return entry.kind === "local_connector" && entry.agent === true && !!entry.source && !!entry.installation_id;
+}
+
+/** A rule can choose a pool, but a retry may only use its original member. */
+export function ruleAgentIds(
+  pool: string,
+  recipe: Recipe,
+  catalog: ExecutorCatalogEntry[],
+  runs: WorkRun[],
+) {
+  const previous = runs.filter(r => r.recipe_id === recipe.id && r.executor_config?.agent_pool_id);
+  const eligible = catalog.filter(pinnedAgent).filter(entry =>
+    previous.every(run => run.executor_config?.agent_pool_id === pool &&
+      run.executor_type === entry.executor_type && run.executor_config.agent_pool_installation_id === entry.installation_id) &&
+    entry.fields.every(field => {
+      if (!field.required || field.key === "prompt" || field.key === "instruction") return true;
+      const value = recipe.executor_config[field.key];
+      return typeof value === "string" && value.trim();
+    }));
+  return new Set(eligible.map(entry => entry.executor_type));
+}
+
+export interface AgentHealth {
   failures: number;
   retryAt: number;
   blocked?: "credentials" | "configuration";
+}
+
+interface MemberState extends AgentHealth {
+  starting: number;
   last: number;
 }
 
@@ -41,6 +76,23 @@ export class AgentPoolRouter {
     return JSON.stringify([org, installation]);
   }
 
+  // Process-local starts and tie-breaking order never survive a restart.
+  restore(org: string, installation: string, health: AgentHealth) {
+    const key = this.key(org, installation);
+    if (this.states.has(key)) return;
+    const { failures, retryAt, blocked } = health;
+    if (!Number.isSafeInteger(failures) || failures < 0 || !Number.isSafeInteger(retryAt) ||
+        retryAt < 0 || (blocked !== undefined && blocked !== "configuration" && blocked !== "credentials")) {
+      throw new Error("Invalid Agent health snapshot");
+    }
+    this.states.set(key, { failures, retryAt, blocked, last: 0, starting: 0 });
+  }
+
+  health(org: string, installation: string): AgentHealth {
+    const state = this.states.get(this.key(org, installation));
+    return { failures: state?.failures ?? 0, retryAt: state?.retryAt ?? 0, blocked: state?.blocked };
+  }
+
   reset(org: string, installation: string) {
     const state = this.states.get(this.key(org, installation));
     if (state && !state.starting) this.states.delete(this.key(org, installation));
@@ -56,7 +108,7 @@ export class AgentPoolRouter {
       : state?.blocked ? state.blocked : retry > this.now() ? "cooldown"
       : load >= member.max_active || (retry && starting) ? "busy"
       : retry ? "probe" : "ready";
-    return { ...member, starting, status, ...(retry ? { retry_at: retry } : {}) };
+    return { ...member, starting, status, failures: state?.failures ?? 0, ...(retry ? { retry_at: retry } : {}) };
   }
 
   acquire(org: string, candidates: AgentCandidate[]) {
@@ -95,7 +147,7 @@ export class AgentPoolRouter {
           const retry = signal.kind === "throttled" ? signal.retry_after_ms : undefined;
           state.retryAt = Math.max(state.retryAt, this.now() + Math.max(
             Math.ceil(delay * (0.5 + this.random() / 2)),
-            retry && Number.isFinite(retry) ? retry : 0,
+            retry && Number.isFinite(retry) ? Math.min(8.64e15 - this.now(), Math.ceil(retry)) : 0,
           ));
         }
       },

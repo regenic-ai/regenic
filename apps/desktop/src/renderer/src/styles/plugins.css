@@ -769,3 +769,27 @@
   width: 100%;
   box-sizing: border-box;
 }
+
+.plugins-toolbar-end:has(> .ghost) { flex-wrap: wrap; }
+.dialog-wide:has(.pool-editor) { max-width: calc(100vw - 48px); }
+.pool-editor { display: grid; gap: 12px; min-width: 0; padding: 0; margin: 16px 0; border: 0; }
+.pool-row, .pool-controls, .pool-agent { display: flex; align-items: center; gap: 10px; }
+.pool-row { padding: 12px; flex-wrap: wrap; border: 1px solid var(--line); border-radius: var(--radius-row); }
+.pool-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.pool-agent { min-width: 0; flex: 1 1 140px; overflow-wrap: anywhere; }
+.pool-agent input { flex: none; }
+.pool-controls { justify-content: flex-end; margin-left: auto; font-size: 12px; flex-wrap: wrap; }
+.pool-controls input[type=number] { width: 62px; }
+.pool-health { min-width: 165px; font-size: 12px; }
+.pool-health:is([data-state=credentials], [data-state=configuration]) strong { color: var(--danger); }
+.pool-health[data-state=ready] strong { color: var(--blue-text); }
+.pool-editor :is(select, input:not([type=checkbox])) {
+  padding: 5px 8px;
+  border: 1px solid var(--line-12);
+  border-radius: var(--radius-control);
+  background: var(--elevated);
+  color: var(--text);
+  font: inherit;
+  box-sizing: border-box;
+}
+.pool-editor input[type=checkbox] { accent-color: var(--blue); }
