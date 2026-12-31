@@ -36,6 +36,7 @@ export interface ParsedAppRunCreate {
   chainProvided: boolean;
   executorId?: string;
   poolId?: string;
+  agentSource?: string;
   mode: ExecutorRunMode;
   task: string;
   context?: JsonValue;
@@ -96,7 +97,9 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
   const executorId = optionalId(record.executor_id, "executor_id");
   const poolId = record.agent_pool_id === undefined ? undefined
     : requiredId(record.agent_pool_id, "agent_pool_id", /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
-  if (poolId && executorId) throw invalid("Choose either agent_pool_id or executor_id");
+  const agentSource = optionalId(record.agent_source, "agent_source");
+  if ([poolId, executorId, agentSource].filter(Boolean).length > 1)
+    throw invalid("Choose one Agent source, pool or executor");
   if (record.mode !== "interactive" && record.mode !== "unattended") {
     throw invalid("mode must be interactive or unattended");
   }
@@ -122,6 +125,7 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     chainProvided,
     ...(executorId ? { executorId } : {}),
     ...(poolId ? { poolId } : {}),
+    ...(agentSource ? { agentSource } : {}),
     mode: record.mode,
     task: record.task.trim(),
     ...(context !== undefined ? { context } : {}),

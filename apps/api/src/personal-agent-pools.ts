@@ -112,6 +112,15 @@ export class PersonalAgentPools {
     return { agents, pools, unpinned: await this.executors.unpinnedAgents(catalog) };
   }
 
+  async poolForSource(source: string): Promise<string> {
+    const keys = await this.runtime.requireHost().get("authority").listUiPrefKeys(this.runtime.orgId(), prefix);
+    const pools = await Promise.all(keys.map(async key => ({ id: key.slice(prefix.length), pool: await this.read(key.slice(prefix.length)) })));
+    const matches = pools.filter(entry => entry.pool.source === source);
+    if (matches.length !== 1) throw new PersonalConnectorError("agent_pool_unavailable",
+      matches.length ? "More than one pool is configured for this Agent source" : "No pool configured for this Agent source", 409);
+    return matches[0].id;
+  }
+
   async save(id: string, body: unknown) {
     const key = poolKey(id);
     const rows = (body as { members?: unknown })?.members;

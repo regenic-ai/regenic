@@ -1523,13 +1523,16 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
+    const catalog = await this.listExecutors();
+    if (boundExecutor && input.agentSource &&
+        !catalog.some(entry => entry.executor_type === boundExecutor && entry.agent === true && entry.source === input.agentSource)) {
+      throw new PersonalConnectorError("executor_mismatch", "This chain belongs to a different Agent source", 409);
+    }
     if (existing && input.clientRequestId) {
       const replay = await this.replayAppRun(existing, input);
-      if (replay) {
-        return replay;
-      }
+      if (replay) return replay;
     }
-    const catalog = await this.listExecutors();
+    if (!boundExecutor && input.agentSource) input.poolId = await this.agentPools.poolForSource(input.agentSource);
     const lease = !boundExecutor && input.poolId
       ? await this.agentPools.acquire(input.poolId, catalog, input)
       : undefined;

@@ -2,6 +2,14 @@
 
 New application runs and automation rules can opt in. Chat messages, forwards and write-back retain their original installation. Agents keep their concrete executor for continuation, approval, cancellation and replay. Singletons and ordinary connectors never join a pool implicitly. Inference budgets and billing have no role in message delivery.
 
+## Conversation routing
+
+Ordinary app accounts can receive concurrently. Replies and write-back use the installation and account that own the conversation.
+
+New Agent conversations and independent tasks may pass `agent_source` (for example `dsh`) to the app-runs API. Core chooses an account from that source's pool. Exactly one pool must be configured for the source. Zero or multiple matches return 409. `agent_source`, `agent_pool_id`, and `executor_id` are mutually exclusive. Example: `{"app_id":"assistant","agent_source":"dsh","mode":"interactive","task":"Hello"}`. Omitting `chain_id` creates a new chain.
+
+Subsequent turns on the same `chain_id` retain the concrete executor and installation. A different source or unavailable installation stops the request. Accepted or uncertain work is never automatically resent to another account. A deliberate account change requires a new conversation and user-approved transferable context. The desktop assistant and automation application selectors do not yet pass this parameter. Explicit pool configuration remains available.
+
 ## Desktop and automation
 
 1. Open Apps → Mine → Agent pools. Pin an Agent to an installation, choose members from one source, set concurrency and save. `GET /v1/me/agent-pools` lists pools and candidates.

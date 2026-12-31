@@ -126,6 +126,35 @@ test("two DSH endpoints share new chains while replays and existing chains stay 
   }
 });
 
+test("Agent source routes new chains through its pool while retaining existing bindings", async () => {
+  const { app, request, install, a, b } = await poolFixture({});
+  try {
+    const x = await install(a);
+    const y = await install(b);
+    await request("agent-pools/build", { members: [x, y].map(executor_id => ({ executor_id, max_active: 4 })) });
+    const requestRun = { app_id: "fixture", agent_source: "dsh", mode: "interactive", task: "hello" };
+    const first = await request("runs", { ...requestRun, chain_id: "first", client_request_id: "one" });
+    const second = await request("runs", { ...requestRun, chain_id: "second", client_request_id: "two" });
+    assert.equal(first.executor_id, x);
+    assert.equal(second.executor_id, y);
+    await request("runs/" + first.run_id + "/stop", {});
+    let stopped;
+    for (let i = 0; i < 100; i++) {
+      stopped = await request("runs/" + first.run_id);
+      if (stopped.status === "cancelled") break;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    assert.equal(stopped.status, "cancelled");
+    const follow = await request("runs", { ...requestRun, chain_id: "first", client_request_id: "follow", continue: true });
+    assert.equal(follow.executor_id, x);
+    await request("runs", { ...requestRun, agent_source: "wrong", chain_id: "first", client_request_id: "one" }, 409);
+    await request("runs", { ...requestRun, agent_pool_id: "build", chain_id: "third" }, 400);
+    await request("agent-pools/another", { members: [{ executor_id: y }] });
+    await request("runs", { ...requestRun, chain_id: "third" }, 409);
+    assert.deepEqual([a.prompts.length, b.prompts.length], [2, 1]);
+  } finally { await app.close(); }
+});
+
 test("pool management excludes ordinary connectors and node-wide aliases", async () => {
   const { PersonalAgentPools, startFailureSignal } = require("../dist/personal-agent-pools");
   const { AgentStartError } = require("@regenic/domain");
