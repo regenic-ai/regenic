@@ -182,6 +182,11 @@ async function startDshWebStub(options = {}) {
         return;
       }
       if (url.includes("/api/session/create")) {
+        if (options.rejectCreate) {
+          response.writeHead(401);
+          response.end("{}");
+          return;
+        }
         createdCount += 1;
         const sessionId = `created-${createdCount}`;
         created.push(sessionId);

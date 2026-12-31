@@ -2,6 +2,8 @@
 
 P2 is in progress. Connection settings show identity scope and optional sign-in observations. Installations of one plugin never form an implicit pool. A read-only preview compares alternatives for new inference. Existing messages and tasks retain their bindings.
 
+[Agent executor pools](AGENT_POOLS.md) select an executor only for new chains that explicitly request a pool.
+
 ## Message flow and optional capabilities
 
 ```text

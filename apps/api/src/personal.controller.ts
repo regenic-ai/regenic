@@ -680,6 +680,21 @@ export class PersonalController {
     return this.guard(() => this.work.tryRecipe(id, body ?? {}));
   }
 
+  @Post("agent-pools/:id")
+  saveAgentPool(@Param("id") id: string, @Body() body: unknown) {
+    return this.guard(() => this.work.agentPools.save(id, body));
+  }
+
+  @Get("agent-pools/:id")
+  agentPool(@Param("id") id: string) {
+    return this.guard(() => this.work.agentPools.inspect(id));
+  }
+
+  @Post("agent-pools/:id/members/:executor/reset")
+  resetAgentMember(@Param("id") id: string, @Param("executor") executor: string) {
+    return this.guard(() => this.work.agentPools.reset(id, executor));
+  }
+
   @Post("runs")
   createRun(@Body() body: unknown) {
     return this.guard(() => this.work.createAppRun(body));

@@ -99,6 +99,8 @@ function persistedExecutorConfig(
   return freezeReportConfig(base, receiptForAttempt(priorRuns, recipe.report_to)) as WorkRun["executor_config"];
 }
 
+export type ExecutorStartObserver = (result: { accepted: true } | { accepted: false; error: unknown }) => void;
+
 interface RunStartOptions {
   write_back?: boolean;
   write_back_thread_id?: string;
@@ -113,6 +115,7 @@ interface RunStartOptions {
     issued_at: string;
   };
   onReplay?: () => void;
+  onExecutorStart?: ExecutorStartObserver;
   executor?: TaskExecutor;
   /** Reuse this agent session instead of opening a new one. */
   continue_thread_id?: string;
@@ -1278,7 +1281,9 @@ export class PersonalWorkDispatch {
           && !saved.agent_thread_id,
         );
       });
+      options?.onExecutorStart?.({ accepted: true });
     } catch (error) {
+      options?.onExecutorStart?.({ accepted: false, error });
       const saved = await authority.getWorkRun(item.org_id, run.id);
       const latestItem = await authority.getWorkItem(item.org_id, item.id);
       const definite = startGuard.sessionCreated

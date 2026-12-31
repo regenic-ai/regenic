@@ -563,6 +563,18 @@ export function handleFromWait(
   };
 }
 
+/** Optional machine-readable start failure. Never infer account health from task output. */
+export type AgentStartFailure =
+  | { kind: "credentials" | "configuration" | "transient" }
+  | { kind: "throttled"; retry_after_ms?: number };
+
+export class AgentStartError extends Error {
+  constructor(message: string, readonly agent_start_failure: AgentStartFailure) {
+    super(message);
+    this.name = "AgentStartError";
+  }
+}
+
 export interface TaskExecutor {
   readonly executor_type: string;
   locales?(): readonly PluginLocaleTable[];

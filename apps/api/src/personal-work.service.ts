@@ -1,3 +1,4 @@
+import { PersonalAgentPools } from "./personal-agent-pools";
 import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -44,6 +45,7 @@ import {
   type CancellationJob,
   type RetryCancellationJobResult,
   type ExecutorRunHandle,
+  type ExecutorCatalogEntry,
   type InboxListView,
   type InboxSortMode,
   type FlowConfig,
@@ -93,7 +95,7 @@ import { PersonalConnectorService } from "./personal-connector.service";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { backgroundSyncReleased } from "./personal-interactive-gate";
 import { PersonalWorkChannel } from "./personal-work-channel";
-import { PersonalWorkDispatch } from "./personal-work-dispatch";
+import { PersonalWorkDispatch, type ExecutorStartObserver } from "./personal-work-dispatch";
 import { workInboxFaces, type WorkInboxFace } from "./personal-work-faces";
 import { PersonalWorkFlush } from "./personal-work-flush";
 import { normalizeMatch, normalizeRecipe, type RecipeInput } from "./personal-work-recipe";
@@ -319,6 +321,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   /** Per sealed run: the last event page already scanned, and whether it ended. */
   private evidenceScan = new Map<string, { afterId?: string; done: boolean }>();
   private readonly steerChains = new Map<string, Promise<unknown>>();
+  readonly agentPools: PersonalAgentPools;
   private readonly channel: PersonalWorkChannel;
   private readonly dispatch: PersonalWorkDispatch;
   private readonly supervise: PersonalWorkSupervise;
@@ -343,6 +346,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     @Inject(ClientToolService)
     private readonly clientTools: ClientToolService,
   ) {
+    this.agentPools = new PersonalAgentPools(runtime, executors);
     this.channel = new PersonalWorkChannel(runtime, drivers);
     this.supervise = new PersonalWorkSupervise(runtime, this.channel, () => {
       this.inbox.touchInboxDigest();
@@ -1523,10 +1527,28 @@ export class PersonalWorkService implements OnModuleDestroy {
         return replay;
       }
     }
-    const executor = selectAppExecutor(
-      await this.listExecutors(),
-      boundExecutor ? { ...input, executorId: boundExecutor } : input,
-    );
+    const catalog = await this.listExecutors();
+    const lease = !boundExecutor && input.poolId
+      ? await this.agentPools.acquire(input.poolId, catalog, input)
+      : undefined;
+    try {
+      const executorId = boundExecutor ?? lease?.member.executor_id ?? input.executorId;
+      const executor = selectAppExecutor(catalog, { ...input, executorId });
+      return await this.startAppChain(input, workItemId, threadId, executor, lease?.observe);
+    } finally {
+      lease?.release();
+    }
+  }
+
+  private async startAppChain(
+    input: ParsedAppRunCreate,
+    workItemId: string,
+    threadId: string,
+    executor: ExecutorCatalogEntry,
+    onExecutorStart?: ExecutorStartObserver,
+  ): Promise<AppRunView> {
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
     const prepared = await this.prepareAppRunChain({
       id: workItemId,
       threadId,
@@ -1546,6 +1568,13 @@ export class PersonalWorkService implements OnModuleDestroy {
       );
     }
     const priorRuns = await authority.listWorkRuns(orgId, prepared.work_item.id);
+    const pinned = priorRuns.find(run => run.executor_config?.agent_pool_installation_id)?.executor_config;
+    if (pinned && pinned.agent_pool_installation_id !== executor.installation_id) {
+      throw new PersonalConnectorError("executor_mismatch", "The original Agent installation is unavailable", 409);
+    }
+    if (input.poolId && priorRuns.length && pinned?.agent_pool_id !== input.poolId) {
+      throw new PersonalConnectorError("executor_mismatch", "This chain belongs to a different Agent selection", 409);
+    }
     if (!input.clientTools && input.continue) {
       const prior = priorRuns
         .slice()
@@ -1562,6 +1591,13 @@ export class PersonalWorkService implements OnModuleDestroy {
       JSON.stringify(input.clientTools ?? []),
       new Date().toISOString(),
     );
+    // A remount during chain preparation must not redirect the selected installation.
+    const bound = onExecutorStart || pinned
+      ? this.runtime.requireHost().get("executors").get(executor.executor_type)
+      : undefined;
+    if ((onExecutorStart || pinned) && (!bound || bound.catalog().installation_id !== executor.installation_id)) {
+      throw new PersonalConnectorError("executor_mismatch", "The selected Agent installation changed", 409);
+    }
     const continueThreadId = continueAgentThread(
       input.continue,
       executor.capabilities?.continue === true,
@@ -1580,7 +1616,15 @@ export class PersonalWorkService implements OnModuleDestroy {
             ? { write_back_thread_id: input.deliver.thread_id }
             : {}),
           run_mode: input.mode,
-          executor_config: appRunConfig(input, continueThreadId !== undefined),
+          onExecutorStart,
+          ...(bound ? { executor: bound } : {}),
+          executor_config: {
+            ...appRunConfig(input, continueThreadId !== undefined),
+            ...(onExecutorStart || pinned ? {
+              agent_pool_id: input.poolId ?? pinned?.agent_pool_id,
+              agent_pool_installation_id: executor.installation_id,
+            } : {}),
+          },
           ...(continueThreadId ? { continue_thread_id: continueThreadId } : {}),
           own_context: true,
         },

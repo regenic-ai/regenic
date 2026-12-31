@@ -35,6 +35,7 @@ export interface ParsedAppRunCreate {
   chainId: string;
   chainProvided: boolean;
   executorId?: string;
+  poolId?: string;
   mode: ExecutorRunMode;
   task: string;
   context?: JsonValue;
@@ -93,6 +94,9 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     ? requiredId(record.chain_id, "chain_id", CHAIN_ID)
     : randomUUID();
   const executorId = optionalId(record.executor_id, "executor_id");
+  const poolId = record.agent_pool_id === undefined ? undefined
+    : requiredId(record.agent_pool_id, "agent_pool_id", /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
+  if (poolId && executorId) throw invalid("Choose either agent_pool_id or executor_id");
   if (record.mode !== "interactive" && record.mode !== "unattended") {
     throw invalid("mode must be interactive or unattended");
   }
@@ -117,6 +121,7 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     chainId,
     chainProvided,
     ...(executorId ? { executorId } : {}),
+    ...(poolId ? { poolId } : {}),
     mode: record.mode,
     task: record.task.trim(),
     ...(context !== undefined ? { context } : {}),
@@ -179,6 +184,7 @@ export function appRunConfig(
 ): Record<string, JsonValue> {
   return {
     prompt: input.task,
+    ...(input.poolId ? { agent_pool_id: input.poolId } : {}),
     app_id: input.appId,
     chain_id: input.chainId,
     ...(input.clientRequestId ? { client_request_id: input.clientRequestId } : {}),
@@ -311,6 +317,7 @@ function sameAppRunRequest(run: WorkRun, input: ParsedAppRunCreate): boolean {
     && config.deliver_thread_id === deliverThread
     && canonicalContextJson(config.context ?? null) === canonicalContextJson(input.context ?? null)
     && canonicalContextJson(config.client_tools ?? null) === canonicalContextJson(input.clientTools ?? null)
+    && (input.poolId === undefined || config.agent_pool_id === input.poolId)
     && (input.executorId === undefined || run.executor_type === input.executorId);
 }
 
