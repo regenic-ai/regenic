@@ -242,3 +242,19 @@ export class AgentPoolRouter {
     };
   }
 }
+
+/** Validate the member selected for an atomic work reservation. */
+export function validAgentPoolReservation(input: import("./work").WorkRunStartClaim): boolean {
+  const expected = input.expected_agent_pool;
+  if (!expected) return true;
+  if (!expected.key.startsWith("agent_pool_v1:") || !Number.isSafeInteger(expected.max_active) || expected.max_active < 1 ||
+      !expected.executor_ids.includes(input.run.executor_type) ||
+      input.run.executor_config?.agent_pool_installation_id !== expected.installation_id ||
+      input.run.executor_config?.agent_pool_id !== expected.key.slice("agent_pool_v1:".length)) return false;
+  try {
+    const pool: AgentPool = JSON.parse(expected.value);
+    return Array.isArray(pool.members) && pool.members.some(member =>
+      member.executor_id === input.run.executor_type && member.installation_id === expected.installation_id &&
+      member.max_active === expected.max_active && member.draining === false);
+  } catch { return false; }
+}

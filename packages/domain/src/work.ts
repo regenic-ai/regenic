@@ -401,6 +401,8 @@ export interface WorkFace {
 }
 
 export interface WorkRunStartClaim {
+  /** Optional configuration snapshot checked atomically with the run reservation. */
+  expected_agent_pool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[] };
   run: WorkRun & { status: "running"; start_state: "pending" };
   /** Recipe configuration used to prepare the execution; validated in the reservation transaction. */
   expected_recipe?: Recipe;

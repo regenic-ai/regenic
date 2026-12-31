@@ -1536,7 +1536,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     try {
       const executorId = boundExecutor ?? lease?.member.executor_id ?? input.executorId;
       const executor = selectAppExecutor(catalog, { ...input, executorId });
-      return await this.startAppChain(input, workItemId, threadId, executor, lease?.observe);
+      return await this.startAppChain(input, workItemId, threadId, executor, lease?.observe, lease?.expectedPool);
     } finally {
       await lease?.release();
     }
@@ -1548,6 +1548,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     threadId: string,
     executor: ExecutorCatalogEntry,
     onExecutorStart?: ExecutorStartObserver,
+    expectedAgentPool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[] },
   ): Promise<AppRunView> {
     const authority = this.runtime.requireHost().get("authority");
     const orgId = this.runtime.orgId();
@@ -1619,6 +1620,7 @@ export class PersonalWorkService implements OnModuleDestroy {
             : {}),
           run_mode: input.mode,
           onExecutorStart,
+          expected_agent_pool: expectedAgentPool,
           ...(bound ? { executor: bound } : {}),
           executor_config: {
             ...appRunConfig(input, continueThreadId !== undefined),

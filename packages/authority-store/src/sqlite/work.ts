@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
+  validAgentPoolReservation,
   flowConfigFromRecipe,
   parseFlowConfig,
   recipeFieldsFromFlow,
@@ -1902,7 +1903,22 @@ export async function getWorkRunStartReplay(
 
 export async function claimWorkRunStart(db: Database.Database, input: WorkRunStartClaim): Promise<boolean> {
   const { run, max_concurrent } = input;
+  if (!validAgentPoolReservation(input)) return false;
   return db.transaction(() => {
+    if (input.expected_agent_pool) {
+      const pool = db.prepare("SELECT value FROM ui_prefs WHERE org_id = ? AND key = ?")
+        .get(run.org_id, input.expected_agent_pool.key) as { value: string } | undefined;
+      if (pool?.value !== input.expected_agent_pool.value) return false;
+      const { installation_id, executor_ids, max_active } = input.expected_agent_pool;
+      const count = db.prepare(`SELECT COUNT(*) AS count FROM work_items w JOIN work_runs r
+        ON r.org_id = w.org_id AND r.id = w.current_run_id
+        WHERE w.org_id = ? AND w.status IN ('running', 'waiting_human') AND
+          (json_extract(r.executor_config_json, '$.agent_pool_installation_id') = ? OR
+            (json_extract(r.executor_config_json, '$.agent_pool_installation_id') IS NULL AND
+             r.executor_type IN (SELECT value FROM json_each(?))))`)
+        .get(run.org_id, installation_id, JSON.stringify(executor_ids)) as { count: number };
+      if (count.count >= max_active) return false;
+    }
     const command = workRunStartCommand(input);
     if (command && db.prepare(
       "SELECT id FROM conversation_lifecycle_events WHERE org_id = ? AND command_id = ?",

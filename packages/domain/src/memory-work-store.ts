@@ -1,3 +1,4 @@
+import { validAgentPoolReservation } from "./agent-pool";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutorInstallation, ExecutorStore } from "./executor-installation";
@@ -1264,6 +1265,18 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
 
   async claimWorkRunStart(input: WorkRunStartClaim): Promise<boolean> {
     const { run, max_concurrent } = input;
+    if (!validAgentPoolReservation(input)) return false;
+    if (input.expected_agent_pool && this.uiPrefs.get(`${run.org_id}\0${input.expected_agent_pool.key}`) !== input.expected_agent_pool.value) return false;
+    if (input.expected_agent_pool) {
+      const pool = input.expected_agent_pool;
+      const occupied = [...this.items.values()].filter(item => item.org_id === run.org_id &&
+        (item.status === "running" || item.status === "waiting_human") && item.current_run_id && (() => {
+          const current = this.runs.get(item.current_run_id!);
+          return current && (current.executor_config?.agent_pool_installation_id === pool.installation_id ||
+            (current.executor_config?.agent_pool_installation_id == null && pool.executor_ids.includes(current.executor_type)));
+        })()).length;
+      if (occupied >= pool.max_active) return false;
+    }
     assertWorkRunSnapshot(run);
     const command = workRunStartCommand(input);
     const commandKey = command ? `${command.org_id}\0${command.command_id}` : undefined;

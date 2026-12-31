@@ -119,6 +119,7 @@ interface RunStartOptions {
   };
   onReplay?: () => void;
   onExecutorStart?: ExecutorStartObserver;
+  expected_agent_pool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[] };
   executor?: TaskExecutor;
   /** Reuse this agent session instead of opening a new one. */
   continue_thread_id?: string;
@@ -1000,7 +1001,7 @@ export class PersonalWorkDispatch {
           throw error;
         }
         options = {
-          ...options, onExecutorStart: lease.observe,
+          ...options, onExecutorStart: lease.observe, expected_agent_pool: lease.expectedPool,
           executor_config: {
             ...(options?.executor_config ?? recipe.executor_config),
             agent_pool_id: pool, agent_pool_installation_id: lease.member.installation_id,
@@ -1146,6 +1147,7 @@ export class PersonalWorkDispatch {
     };
     const claimed = await authority.claimWorkRunStart({
       run,
+      ...(options?.expected_agent_pool ? { expected_agent_pool: options.expected_agent_pool } : {}),
       expected_recipe: recipe,
       expected_item: item,
       ...(options?.command ? {

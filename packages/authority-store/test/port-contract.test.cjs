@@ -199,6 +199,7 @@ for (const driver of drivers) {
       teardowns.push(() => host.dispose());
       return {
         store: host.get("authority"),
+        binding,
         blobs: new FsBlobStore(binding.blobRoot),
         orgId: `org-${randomUUID()}`,
       };
@@ -1613,6 +1614,52 @@ for (const driver of drivers) {
         expected_item: created.item,
         expected_recipe: currentRecipe,
       }), true);
+    });
+
+    it("atomically checks Agent pool configuration and shared member capacity", async () => {
+      const { store, orgId, binding } = await openBoundStore();
+      const now = "2026-08-24T00:00:00.000Z";
+      const key = "agent_pool_v1:test";
+      const config = JSON.stringify({ source: "agent", members: [{ executor_id: "agent-a", installation_id: "install-a", max_active: 1, draining: false }] });
+      await store.putUiPref(orgId, key, config, now);
+      const claims = [];
+      for (let index = 0; index < 4; index++) {
+        const recipeId = `recipe-${randomUUID()}`;
+        await store.putRecipe({ id: recipeId, org_id: orgId, name: "pool", match: { record_class: "task" },
+          trigger: { kind: "push" }, executor_type: "agent-a", executor_config: {}, include_context: false,
+          can_write_back: false, enabled: true, created_at: now, updated_at: now });
+        const { item } = await createTestWorkItem(store, { id: `work-${randomUUID()}`, org_id: orgId,
+          recipe_id: recipeId, thread_id: `feishu:pool-${index}`, unit_key: `task-${index}`,
+          record_class: "task", thread_facet: "ticket", status: "open", created_at: now, updated_at: now });
+        claims.push({ run: { id: `run-${randomUUID()}`, org_id: orgId, work_item_id: item.id,
+          recipe_id: recipeId, executor_type: "agent-a", executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" },
+          status: "running", start_state: "pending", created_at: now, updated_at: now }, expected_item: item,
+          expected_agent_pool: { key, value: config, installation_id: "install-a", max_active: 1, executor_ids: ["agent-a"] } });
+      }
+      await store.putUiPref(orgId, key, config + " ", now);
+      assert.equal(await store.claimWorkRunStart(claims[0]), false);
+      await store.putUiPref(orgId, key, config, now);
+      const { fork } = require("node:child_process");
+      const workers = claims.map(() => fork(join(__dirname, "pool-reservation-worker.cjs"), [], { stdio: ["ignore", "ignore", "ignore", "ipc"] }));
+      const wait = worker => new Promise((resolve, reject) => {
+        worker.once("message", message => message.error ? reject(Error(message.error)) : resolve(message));
+        worker.once("error", reject);
+      });
+      const ready = workers.map(worker => wait(worker));
+      workers.forEach(worker => worker.send({ kind: "open", driver: driver.name, config: binding.config }));
+      await Promise.all(ready);
+      const outcomes = workers.map(worker => wait(worker));
+      workers.forEach((worker, index) => worker.send({ kind: "claim", claim: claims[index], keep: true }));
+      const results = (await Promise.all(outcomes)).map(outcome => outcome.result);
+      assert.equal(results.filter(Boolean).length, 1);
+      const winningIndex = results.indexOf(true);
+      const winner = claims[winningIndex];
+      const exited = new Promise(resolve => workers[winningIndex].once("exit", resolve));
+      workers[winningIndex].kill("SIGKILL");
+      await exited;
+      assert.equal((await store.getActiveWorkRun(orgId, winner.run.work_item_id)).id, winner.run.id);
+      const loser = claims[results.indexOf(false)];
+      assert.equal(await store.claimWorkRunStart(loser), false);
     });
 
     it("atomically reserves executor runs and recipe slots before external start", async () => {

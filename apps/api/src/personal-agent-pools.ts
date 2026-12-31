@@ -246,7 +246,10 @@ export class PersonalAgentPools {
     const changed = candidates.filter(m => this.router.observe(org, m));
     await Promise.all(changed.map(m => this.persist(org, m.installation_id)));
     // A member may have been drained or filled while reading an external account.
-    const current = await this.candidates(await this.read(id), catalog, input);
+    const key = poolKey(id);
+    const value = await this.runtime.requireHost().get("authority").getUiPref(org, key);
+    if (!value) throw new PersonalConnectorError("agent_pool_unavailable", "Agent pool unavailable", 409);
+    const current = await this.candidates(JSON.parse(value) as AgentPool, catalog, input);
     const assessed = new Map<string, AgentCandidate>(candidates
       .filter(m => "observation" in m).map(m => [m.executor_id, m]));
     const lease = this.router.acquire(org, current.flatMap(member => {
@@ -266,6 +269,6 @@ export class PersonalAgentPools {
           .catch(error => console.error("Agent health persistence failed", error));
       }
     };
-    return { member: lease.member, observe, release: async () => { lease.finish(); await saved; } };
+    return { member: lease.member, expectedPool: { key, value, installation_id: lease.member.installation_id, max_active: lease.member.max_active, executor_ids: catalog.filter(e => pinnedAgent(e) && e.installation_id === lease.member.installation_id).map(e => e.executor_type) }, observe, release: async () => { lease.finish(); await saved; } };
   }
 }
