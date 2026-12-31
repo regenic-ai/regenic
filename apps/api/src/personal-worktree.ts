@@ -537,7 +537,7 @@ async function mergeInto(
     const dirty = await git(repoPath, ["status", "--porcelain"]);
     if (dirty) {
       throw new PersonalConnectorError(
-        "worktree_merge_failed",
+        "worktree_target_dirty",
         "The target checkout has uncommitted changes.",
         409,
       );
@@ -545,12 +545,7 @@ async function mergeInto(
     try {
       await git(repoPath, ["merge", "--no-edit", branch]);
     } catch (error) {
-      await git(repoPath, ["merge", "--abort"]).catch(() => undefined);
-      throw new PersonalConnectorError(
-        "worktree_merge_failed",
-        `The worktree could not be merged. ${gitMessage(error)}`,
-        409,
-      );
+      throw await mergeFailure(repoPath, target, error);
     }
     return;
   }
@@ -558,9 +553,13 @@ async function mergeInto(
   await mkdir(dirname(tmp), { recursive: true });
   try {
     await git(repoPath, ["worktree", "add", tmp, target]);
-    await git(tmp, ["merge", "--no-edit", branch]);
+    try {
+      await git(tmp, ["merge", "--no-edit", branch]);
+    } catch (error) {
+      throw await mergeFailure(tmp, target, error);
+    }
   } catch (error) {
-    await git(tmp, ["merge", "--abort"]).catch(() => undefined);
+    if (error instanceof PersonalConnectorError) throw error;
     throw new PersonalConnectorError(
       "worktree_merge_failed",
       `The worktree could not be merged. ${gitMessage(error)}`,
@@ -570,6 +569,31 @@ async function mergeInto(
     await git(repoPath, ["worktree", "remove", "--force", tmp]).catch(() => undefined);
     await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/** Aborts the half-done merge in `cwd` and names the conflicted files when git left any. */
+async function mergeFailure(
+  cwd: string,
+  target: string,
+  error: unknown,
+): Promise<PersonalConnectorError> {
+  const conflicted = await git(cwd, ["diff", "--name-only", "--diff-filter=U"]).catch(() => "");
+  await git(cwd, ["merge", "--abort"]).catch(() => undefined);
+  const files = conflicted.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (files.length) {
+    return new PersonalConnectorError(
+      "worktree_merge_conflict",
+      `The worktree conflicts with ${target} in ${files.join(", ")}.`,
+      409,
+      undefined,
+      { files },
+    );
+  }
+  return new PersonalConnectorError(
+    "worktree_merge_failed",
+    `The worktree could not be merged. ${gitMessage(error)}`,
+    409,
+  );
 }
 
 async function changedFiles(
