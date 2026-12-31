@@ -85,7 +85,7 @@ describe("personal writable addresses", { concurrency: 1 }, () => {
           address_id: "dsh:sess-a",
           client_request_id: "addr-payload",
           body: "表格",
-          payload: { rows: [{ sku: "A" }] },
+          payload: { note: "表格" },
         }),
       });
       const structuredBody = await structured.json();

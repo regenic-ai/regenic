@@ -128,26 +128,27 @@ export class PersonalAddressService {
     } catch (error) {
       if (!(error instanceof PersonalConnectorError)) throw error;
       if (
-        error.code === "send_uncertain" ||
-        error.code === "send_rejection_pending" ||
-        error.code === "send_recovery_unavailable" ||
-        error.code === "send_recovery_pending" ||
-        error.code === "send_in_progress"
+        (error.code === "invalid_reply" || error.code === "request_conflict") &&
+        error.httpStatus === 409
       ) {
+        throw new PersonalConnectorError("request_conflict", error.message, 409);
+      }
+      // Prefer the durable attempt over the thrown code. A new uncertain
+      // reply code must not look like a definite rejection.
+      const current = await this.attempt(clientRequestId);
+      if (current) return this.fromAttempt(current, clientRequestId);
+      if (error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 409) {
         return {
           client_request_id: clientRequestId,
           address_id: addressId,
-          status: "checking",
+          status: "rejected",
           code: error.code,
         };
-      }
-      if (error.code === "invalid_reply" && error.httpStatus === 409) {
-        throw new PersonalConnectorError("request_conflict", error.message, 409);
       }
       return {
         client_request_id: clientRequestId,
         address_id: addressId,
-        status: "rejected",
+        status: "checking",
         code: error.code,
       };
     }

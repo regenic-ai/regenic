@@ -54,8 +54,8 @@
 | status | 含义 |
 | --- | --- |
 | `accepted` | 已受理。可带 `external_id` |
-| `rejected` | 明确拒绝。`code` 例如 `address_unavailable`、`send_failed` |
-| `checking` | 内核也不能确定是否送达。调用方用同一编号查回执，不换编号重发 |
+| `rejected` | 明确拒绝。地址不可用、正文无效，或内核已记下这次发送被拒绝 |
+| `checking` | 内核也不能确定是否送达，包括发送进行中、回执未知，以及没有留下明确拒绝记录的失败。调用方用同一编号查回执，不换编号重发 |
 
 缺少必填字段返回 `400 invalid_message`。
 
