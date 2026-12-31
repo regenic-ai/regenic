@@ -123,9 +123,15 @@ export class AgentPoolRouter {
     return { failures: state?.failures ?? 0, retryAt: state?.retryAt ?? 0, blocked: state?.blocked, ...(state?.exhausted?.length ? { exhausted: [...state.exhausted] } : {}) };
   }
 
+  revision(org: string, installation: string) {
+    return this.states.get(this.key(org, installation))?.revision ?? 0;
+  }
+
   reset(org: string, installation: string) {
     const state = this.states.get(this.key(org, installation));
-    if (state && !state.starting) this.states.delete(this.key(org, installation));
+    if (state && !state.starting) this.states.set(this.key(org, installation), {
+      starting: 0, failures: 0, retryAt: 0, last: 0, revision: state.revision + 1,
+    });
     return !state?.starting;
   }
 

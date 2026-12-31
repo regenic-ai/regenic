@@ -192,7 +192,12 @@ export class PersonalAgentPools {
     const all = await this.candidates(pool, catalog, input);
     return Promise.all(all.filter(m => !eligible || eligible.has(m.executor_id)).map(async member => {
       if (!this.router.shouldObserve(this.runtime.orgId(), member)) return member;
-      return { ...member, observation: await this.observation(member.installation_id) };
+      const org = this.runtime.orgId();
+      const revision = this.router.revision(org, member.installation_id);
+      const observation = await this.observation(member.installation_id);
+      // A slow read cannot reopen a member that changed while the request was in flight.
+      if (revision !== this.router.revision(org, member.installation_id)) return { ...member, available: false };
+      return { ...member, observation };
     }));
   }
 
@@ -246,7 +251,7 @@ export class PersonalAgentPools {
       .filter(m => "observation" in m).map(m => [m.executor_id, m]));
     const lease = this.router.acquire(org, current.flatMap(member => {
       const prior = assessed.get(member.executor_id);
-      if (prior?.installation_id !== member.installation_id) return [];
+      if (!prior?.available || prior.installation_id !== member.installation_id) return [];
       return [{ ...member, observation: prior.observation }];
     }));
     if (!lease) throw new PersonalConnectorError("agent_pool_unavailable", "No available Agent in this pool", 409);

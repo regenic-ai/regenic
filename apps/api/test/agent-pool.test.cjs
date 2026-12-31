@@ -244,3 +244,27 @@ test("pool reads only eligible Agents and recovers after a fresh quota observati
   await lease.release();
   assert.equal(reads.includes("chat"), false);
 });
+
+test("a delayed account read cannot dispatch after a concurrent health reset", async () => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const entry = { executor_type: "a", kind: "local_connector", agent: true, source: "fixture", installation_id: "i", fields: [] };
+  const prefs = new Map();
+  const store = {
+    getUiPref: async (_, key) => prefs.get(key),
+    putUiPref: async (_, key, value) => prefs.set(key, value),
+    listWorkItems: async () => [], listWorkRunsByIds: async () => [],
+  };
+  const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
+  const host = { get: key => key === "authority" ? store : registry };
+  let complete, started;
+  const requested = new Promise(resolve => { started = resolve; });
+  const pools = new PersonalAgentPools({ requireHost: () => host, orgId: () => "org" },
+    { listCatalog: async () => [entry] }, () => new Promise(resolve => { complete = resolve; started(); }));
+  await pools.save("test", { members: [{ executor_id: "a" }] });
+  prefs.set("agent_health_v1:i", JSON.stringify({ failures: 0, retryAt: 1, blocked: "credentials" }));
+  const pending = pools.acquire("test", [entry], {});
+  await requested;
+  await pools.reset("test", "a");
+  complete({ authorization: "authenticated" });
+  await assert.rejects(pending, { code: "agent_pool_unavailable" });
+});

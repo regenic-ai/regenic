@@ -192,3 +192,35 @@ test("a failed credential recovery keeps its authorization requirement through c
   trial.finish({ kind: "accepted" });
   assert.equal(restarted.inspect("org", row).status, "ready");
 });
+
+test("reset invalidates in-flight observation generations", () => {
+  const router = new AgentPoolRouter();
+  const row = member("a");
+  const initial = router.revision("org", row.installation_id);
+  router.acquire("org", [row]).finish({ kind: "credentials" });
+  const failed = router.revision("org", row.installation_id);
+  assert.notEqual(failed, initial);
+  assert.equal(router.reset("org", row.installation_id), true);
+  assert.notEqual(router.revision("org", row.installation_id), failed);
+  assert.deepEqual(router.health("org", row.installation_id), { failures: 0, retryAt: 0, blocked: undefined });
+});
+
+test("extended transient outage repeatedly backs off and admits only one recovery", () => {
+  let now = 1;
+  const router = new AgentPoolRouter(() => now, () => 1);
+  const row = member("a", 0, 8);
+  for (let i = 0; i < 30; i++) {
+    const lease = router.acquire("org", [row]);
+    assert.ok(lease);
+    if (i > 1) assert.equal(router.acquire("org", [row]), undefined);
+    lease.finish({ kind: "transient" });
+    const retry = router.health("org", row.installation_id).retryAt;
+    if (retry > now) {
+      assert.ok(retry - now <= 300000);
+      assert.equal(router.acquire("org", [row]), undefined);
+      now = retry;
+    }
+  }
+  router.acquire("org", [row]).finish({ kind: "accepted" });
+  assert.equal(router.inspect("org", row).status, "ready");
+});
