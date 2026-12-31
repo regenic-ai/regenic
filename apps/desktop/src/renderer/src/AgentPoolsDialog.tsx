@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "./Dialog";
 import { useLocale } from "./LocaleContext";
-import { fetchAgentPools, installExecutor, updateAgentPool, type PoolDirectory, type PoolMember } from "./api";
+import { previewAgentPool, type AgentPoolPreview, fetchAgentPools, installExecutor, updateAgentPool, type PoolDirectory, type PoolMember } from "./api";
 
 export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
   const { t } = useLocale();
@@ -11,6 +11,9 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
   const [members, setMembers] = useState<PoolMember[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [preview, setPreview] = useState<AgentPoolPreview>();
+  const [interactive, setInteractive] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const pool = data?.pools.find(p => p.id === selected);
   const id = selected || name.trim();
@@ -28,6 +31,8 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
   function choose(directory: PoolDirectory, value: string) {
     setName("");
     setSelected(value);
+    setPreview(undefined);
+    setDirty(false);
     setMembers((directory.pools.find(p => p.id === value)?.members ?? [])
       .map(({ executor_id, max_active, draining }) => ({ executor_id, max_active, draining })));
     setSaved(false);
@@ -44,8 +49,19 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
     return () => { active = false; };
   }, []);
 
+  async function plan() {
+    setBusy(true);
+    setError("");
+    setSaved(false);
+    setPreview(undefined);
+    try { setPreview(await previewAgentPool(selected, interactive)); }
+    catch { setError(t("pool.loadError")); }
+    finally { setBusy(false); }
+  }
+
   async function run(action?: () => Promise<unknown>, save = false) {
     setBusy(true);
+    setPreview(undefined);
     setError("");
     setSaved(false);
     try {
@@ -63,6 +79,8 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
   function edit(next: PoolMember[]) {
     setSaved(false);
     setMembers(next);
+    setDirty(true);
+    setPreview(undefined);
   }
   return <Dialog title={t("pool.title")} onClose={onClose} dismissible={!busy} closeLabel={t("plugins.cancel")} wide
     actions={<>
@@ -84,12 +102,23 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
         </label>}
       </div>
       {!selected && <small className="muted">{duplicate ? t("pool.duplicate") : t("pool.naming")}</small>}
+      {pool && <div className="pool-plan">
+        <button className="ghost" disabled={dirty} onClick={() => void plan()}>{t("pool.preview")}</button>
+        <label><input type="checkbox" checked={interactive} onChange={e => {
+          setInteractive(e.target.checked);
+          setPreview(undefined);
+        }} /> {t("pool.interactive")}</label>
+        {dirty && <small className="muted">{t("pool.saveFirst")}</small>}
+        {preview && <span role="status">{preview.selected_executor_id
+          ? t("pool.next", { name: choices.get(preview.selected_executor_id)?.label ?? preview.selected_executor_id })
+          : t("pool.wait")}</span>}
+      </div>}
       <strong>{t("pool.members", { count: members.length })}</strong>
       {!choices.size && !data.unpinned.length && <p>{t("pool.empty")}</p>}
       {[...choices.values()].map(agent => {
         const key = agent.executor_id;
         const member = members.find(m => m.executor_id === key);
-        const live = pool?.members.find(m => m.executor_id === key);
+        const live = (preview ?? pool)?.members.find(m => m.executor_id === key);
         const patch = (change: Partial<PoolMember>) => edit(members.map(m => m === member ? { ...m, ...change } : m));
         return <div className="pool-row" key={key}>
           <label className="pool-agent">
@@ -101,14 +130,21 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
           {live && <div className="pool-health" data-state={live.status}>
             <strong>{t(`pool.${live.status}`)}</strong>
             <small>{t("pool.load", { active: live.active, starting: live.starting, failures: live.failures })}</small>
-            {live.retry_at && live.status === "cooldown" && <small>{t("pool.retry")} {new Date(live.retry_at).toLocaleTimeString()}</small>}
+            {live.retry_at && live.retry_at > Date.now() && <small>{t("pool.retry")} {new Date(live.retry_at).toLocaleString()}</small>}
+            {live.observation?.quotas?.map((q, index) => <small key={index}>
+              {q.kind} · {q.unlimited ? t("plugins.routingUnlimited") : q.remaining != null
+                ? [q.remaining, q.unit].join(" ") : q.remaining_percent != null
+                  ? q.remaining_percent + "%" : t("plugins.routingQuotaUnknown")}
+              {q.scope !== "agent_start" && " · " + t("pool.info")}
+            </small>)}
+            {live.observation?.authorization === "unknown" && <small>{t("plugins.routingAuthUnknown")}</small>}
           </div>}
           {member && <div className="pool-controls">
             <label>{t("pool.max")} <input type="number" min={1} max={100} value={member.max_active || ""}
               onChange={e => patch({ max_active: Number(e.target.value) })} /></label>
             <label><input type="checkbox" checked={member.draining}
               onChange={e => patch({ draining: e.target.checked })} /> {t("pool.drain")}</label>
-            {live && ["credentials", "configuration", "cooldown"].includes(live.status) &&
+            {live && ["credentials", "configuration", "cooldown", "exhausted"].includes(live.status) &&
               <button className="ghost" onClick={() => void run(() => updateAgentPool(selected, { reset: key }))}>{t("pool.reset")}</button>}
           </div>}
         </div>;

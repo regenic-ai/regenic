@@ -1,5 +1,5 @@
 import type { Recipe, WorkRun } from "./work";
-import type { AgentStartFailure, ExecutorCatalogEntry } from "@regenic/connector-contract";
+import type { ConnectionObservation, AgentStartFailure, ExecutorCatalogEntry } from "@regenic/connector-contract";
 export { AgentStartError, type AgentStartFailure } from "@regenic/connector-contract";
 
 /** Pool membership is explicit. An installation, never an alias, owns the load. */
@@ -52,6 +52,7 @@ export function ruleAgentIds(
 export interface AgentHealth {
   failures: number;
   retryAt: number;
+  exhausted?: string[];
   blocked?: "credentials" | "configuration";
 }
 
@@ -63,6 +64,30 @@ interface MemberState extends AgentHealth {
 export interface AgentCandidate extends AgentPoolMember {
   active: number;
   available: boolean;
+  observation?: ConnectionObservation;
+}
+
+// A quota for a model or another operation is informational unless the driver
+// explicitly declares it a limit on every Agent start on this installation.
+function capacity(member: AgentCandidate, starting: number, now: number, previous: string[] = []) {
+  const observation = member.observation;
+  const windows = observation?.quotas?.filter(q => q.scope === "agent_start" && !q.unlimited) ?? [];
+  const empty = windows.filter(q => q.remaining != null ? q.remaining === 0 : q.remaining_percent === 0);
+  const restored = new Set(observation?.quotas?.filter(q => q.scope === "agent_start" &&
+    (q.unlimited || (q.remaining ?? q.remaining_percent ?? 0) > 0)).map(q => q.kind));
+  const exhausted = [...new Set([...previous.filter(kind => !restored.has(kind)), ...empty.map(q => q.kind)])].sort();
+  const reset = empty.map(q => Date.parse(q.reset_at ?? ""));
+  const retry = Date.parse(observation?.agent_retry_at ?? "");
+  const remaining = windows.flatMap(q => q.remaining != null && q.limit && q.limit > 0
+    ? [q.remaining / q.limit] : q.remaining_percent != null ? [q.remaining_percent / 100] : []);
+  return {
+    unauthorized: observation?.authorization === "unauthenticated",
+    limited: retry > now ? retry : 0,
+    exhausted,
+    reset: reset.length && reset.every(t => t > now) ? Math.max(...reset) : 0,
+    reserved: windows.some(q => q.unit === "requests" && q.remaining != null && q.remaining <= starting),
+    fraction: remaining.length ? Math.min(1, ...remaining) : undefined,
+  };
 }
 
 /** One host owns pending starts. Durable active runs are supplied by the work store. */
@@ -81,16 +106,20 @@ export class AgentPoolRouter {
     const key = this.key(org, installation);
     if (this.states.has(key)) return;
     const { failures, retryAt, blocked } = health;
+    if (health.exhausted !== undefined && (!Array.isArray(health.exhausted) ||
+        !health.exhausted.every(k => typeof k === "string" && /^[a-zA-Z0-9_.-]{1,80}$/.test(k)))) {
+      throw new Error("Invalid Agent quota snapshot");
+    }
     if (!Number.isSafeInteger(failures) || failures < 0 || !Number.isSafeInteger(retryAt) ||
         retryAt < 0 || (blocked !== undefined && blocked !== "configuration" && blocked !== "credentials")) {
       throw new Error("Invalid Agent health snapshot");
     }
-    this.states.set(key, { failures, retryAt, blocked, last: 0, starting: 0 });
+    this.states.set(key, { failures, retryAt, blocked, exhausted: health.exhausted, last: 0, starting: 0 });
   }
 
   health(org: string, installation: string): AgentHealth {
     const state = this.states.get(this.key(org, installation));
-    return { failures: state?.failures ?? 0, retryAt: state?.retryAt ?? 0, blocked: state?.blocked };
+    return { failures: state?.failures ?? 0, retryAt: state?.retryAt ?? 0, blocked: state?.blocked, ...(state?.exhausted?.length ? { exhausted: [...state.exhausted] } : {}) };
   }
 
   reset(org: string, installation: string) {
@@ -99,34 +128,80 @@ export class AgentPoolRouter {
     return !state?.starting;
   }
 
+  /** Retain explicit denials across an inconclusive read. A preview never commits evidence. */
+  observe(org: string, member: AgentCandidate) {
+    const key = this.key(org, member.installation_id);
+    const state: MemberState = this.states.get(key) ??
+      { starting: 0, failures: 0, retryAt: 0, last: 0 };
+    const account = capacity(member, 0, this.now(), state.exhausted);
+    const blocked = account.unauthorized && !state.blocked ? "credentials" : state.blocked;
+    // Replenishment permits one trial. Keep that gate across restarts until a start succeeds.
+    const replenished = !!state.exhausted?.length && !account.exhausted.length;
+    const retryAt = Math.max(state.retryAt, account.limited, replenished ? this.now() : 0);
+    const { exhausted } = account;
+    if (blocked === state.blocked && retryAt === state.retryAt && exhausted.join() === (state.exhausted ?? []).join()) return false;
+    Object.assign(state, { blocked, retryAt, exhausted });
+    this.states.set(key, state);
+    return true;
+  }
+
   inspect(org: string, member: AgentCandidate) {
     const state = this.states.get(this.key(org, member.installation_id));
     const starting = state?.starting ?? 0;
     const load = member.active + starting;
-    const retry = state?.retryAt ?? 0;
+    const now = this.now();
+    const account = capacity(member, starting, now, state?.exhausted);
+    const retry = Math.max(state?.retryAt ?? 0, account.limited);
+    const credentials = state?.blocked === "credentials";
+    const trial = !!(retry || credentials || state?.exhausted?.length);
     const status = !member.available ? "unavailable" : member.draining ? "draining"
-      : state?.blocked ? state.blocked : retry > this.now() ? "cooldown"
-      : load >= member.max_active || (retry && starting) ? "busy"
-      : retry ? "probe" : "ready";
-    return { ...member, starting, status, failures: state?.failures ?? 0, ...(retry ? { retry_at: retry } : {}) };
+      : state?.blocked === "configuration" ? "configuration"
+      : account.unauthorized || (credentials && (member.observation?.authorization !== "authenticated" ||
+        (state?.retryAt ?? 0) > now)) ? "credentials"
+      : account.limited ? "rate_limited" : retry > now ? "cooldown"
+      : account.exhausted.length ? "exhausted"
+      : load >= member.max_active || account.reserved || (trial && starting) ? "busy"
+      : trial ? "probe" : "ready";
+    const deadline = status === "exhausted" ? account.reset : retry;
+    return { ...member, starting, status, failures: state?.failures ?? 0,
+      ...(account.fraction !== undefined ? { remaining_fraction: account.fraction } : {}),
+      ...(deadline ? { retry_at: deadline } : {}) };
+  }
+
+  shouldObserve(org: string, member: AgentCandidate) {
+    const { status, retry_at } = this.inspect(org, member);
+    return status === "ready" || status === "probe" || status === "exhausted" ||
+      (status === "credentials" && (!retry_at || retry_at <= this.now()));
+  }
+
+  preview(org: string, candidates: AgentCandidate[]) {
+    const members = candidates.map(m => this.inspect(org, m));
+    const choices = members.filter(m => m.status === "ready" || m.status === "probe").map(view => ({
+      view, load: (view.active + view.starting) / view.max_active,
+      last: this.states.get(this.key(org, view.installation_id))?.last ?? 0,
+    }));
+    // Only compare headroom when every tied member reports a comparable ratio.
+    const lowest = Math.min(...choices.map(c => c.load));
+    const tied = choices.filter(c => c.load === lowest);
+    const compareQuota = tied.every(c => c.view.remaining_fraction !== undefined && c.view.status !== "probe");
+    tied.sort((a, b) => (compareQuota ? b.view.remaining_fraction! - a.view.remaining_fraction! : 0)
+      || a.last - b.last);
+    return { members, selected_executor_id: tied[0]?.view.executor_id ?? null };
   }
 
   acquire(org: string, candidates: AgentCandidate[]) {
-    const choices = candidates.map(member => {
-      const key = this.key(org, member.installation_id);
-      const state = this.states.get(key) ??
-        { starting: 0, failures: 0, retryAt: 0, last: 0 };
-      const view = this.inspect(org, member);
-      return { key, state, view, load: (view.active + view.starting) / view.max_active };
-    }).filter(({ view }) => view.status === "ready" || view.status === "probe");
-    choices.sort((a, b) => a.load - b.load || a.state.last - b.state.last);
-    const choice = choices[0];
-    if (!choice) return;
-    const { state, key, view } = choice;
+    const { members, selected_executor_id } = this.preview(org, candidates);
+    const view = members.find(m => m.executor_id === selected_executor_id);
+    if (!view) return;
+    const key = this.key(org, view.installation_id);
+    const state: MemberState = this.states.get(key) ??
+      { starting: 0, failures: 0, retryAt: 0, last: 0 };
     this.states.set(key, state);
     state.starting++;
     state.last = ++this.turn;
     const probe = view.status === "probe";
+    const retryAt = state.retryAt;
+    const blocked = state.blocked;
     let finished = false;
     return {
       member: view,
@@ -134,15 +209,16 @@ export class AgentPoolRouter {
         if (finished) return;
         finished = true;
         state.starting--;
-        if (!signal || state.blocked) return;
+        if (!signal || state.blocked !== blocked) return;
+        if (probe) state.blocked = undefined;
         if (signal.kind === "credentials" || signal.kind === "configuration") {
           state.blocked = signal.kind;
-          state.retryAt = 0;
+          state.retryAt = signal.kind === "credentials" ? Math.max(state.retryAt, this.now() + 30_000) : 0;
         } else if (signal.kind === "accepted") {
-          if (probe || !state.retryAt) state.retryAt = state.failures = 0;
+          if ((probe && state.retryAt === retryAt) || !state.retryAt) state.retryAt = state.failures = 0;
         } else {
           state.failures++;
-          if (signal.kind === "transient" && state.failures < 2) return;
+          if (signal.kind === "transient" && !probe && state.failures < 2) return;
           const delay = Math.min(300_000, 5000 * 2 ** Math.min(6, state.failures - 1));
           const retry = signal.kind === "throttled" ? signal.retry_after_ms : undefined;
           state.retryAt = Math.max(state.retryAt, this.now() + Math.max(

@@ -1,6 +1,7 @@
+import type { ConnectionObservation } from "@regenic/connector-contract";
 import {
   ACTIVE_WORK_STATUSES, AgentPoolRouter, agentPoolTarget, pinnedAgent, ruleAgentIds,
-  type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry, type Recipe, type WorkItem,
+  type AgentCandidate, type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry, type Recipe, type WorkItem,
 } from "@regenic/domain";
 import type { ExecutorStartObserver } from "./personal-work-dispatch";
 import type { ParsedAppRunCreate } from "./personal-app-runs";
@@ -13,7 +14,7 @@ function invalid(message: string): never {
 }
 
 const prefix = "agent_pool_v1:";
-type Requirements = Partial<Pick<ParsedAppRunCreate, "mode" | "clientTools">>;
+type Requirements = Partial<Pick<ParsedAppRunCreate, "mode" | "clientTools">> & { requireTools?: boolean };
 function poolKey(id: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)) invalid("Invalid agent pool id");
   return prefix + id;
@@ -21,7 +22,7 @@ function poolKey(id: string) {
 
 export function startFailureSignal(error: unknown): AgentStartFailure | undefined {
   const fault = error as {
-    agent_start_failure?: AgentStartFailure; code?: string; retryAfterMs?: number; cause?: { code?: string };
+    agent_start_failure?: AgentStartFailure; code?: string; retryAfterMs?: number; retry_after_ms?: number; cause?: { code?: string };
   } | null;
   const signal = fault?.agent_start_failure;
   if (signal && ["credentials", "configuration", "transient", "throttled"].includes(signal.kind)) return signal;
@@ -29,7 +30,8 @@ export function startFailureSignal(error: unknown): AgentStartFailure | undefine
   switch (fault?.code ?? fault?.cause?.code) {
     case "unauthorized": case "missing_credentials": return { kind: "credentials" };
     case "wrong_target": case "helper_outdated": return { kind: "configuration" };
-    case "throttled": return { kind: "throttled", retry_after_ms: fault?.retryAfterMs };
+    case "rate_limited": case "throttled":
+      return { kind: "throttled", retry_after_ms: fault?.retry_after_ms ?? fault?.retryAfterMs };
     case "ECONNRESET": case "ETIMEDOUT": case "ECONNREFUSED": case "unavailable":
       return { kind: "transient" };
     default: return undefined;
@@ -39,7 +41,31 @@ export function startFailureSignal(error: unknown): AgentStartFailure | undefine
 export class PersonalAgentPools {
   private readonly router = new AgentPoolRouter();
 
-  constructor(private readonly runtime: PersonalRuntimeService, private readonly executors: PersonalExecutorService) {}
+  constructor(
+    private readonly runtime: PersonalRuntimeService,
+    private readonly executors: PersonalExecutorService,
+    private readonly observeConnection?: (installation: string) => Promise<ConnectionObservation | null>,
+  ) {}
+
+  // Share a single read per installation. A slow connector cannot stall the entire pool.
+  private readonly reads = new Map<string, Promise<ConnectionObservation | undefined>>();
+  private async observation(installation: string) {
+    if (!this.observeConnection) return;
+    const key = JSON.stringify([this.runtime.orgId(), installation]);
+    const unknown = { authorization: "unknown" as const };
+    let read = this.reads.get(key);
+    if (!read) {
+      read = this.observeConnection(installation).then(value => value ?? undefined, () => unknown)
+        .finally(() => this.reads.delete(key));
+      this.reads.set(key, read);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([read, new Promise<typeof unknown>(resolve => {
+        timer = setTimeout(() => resolve(unknown), 3000);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
 
   private readonly hydrated = new Map<string, Promise<void>>();
   private readonly writes = new Map<string, Promise<void>>();
@@ -75,7 +101,7 @@ export class PersonalAgentPools {
     const agents = catalog.filter(pinnedAgent).map(entry => ({
       executor_id: entry.executor_type, installation_id: entry.installation_id, source: entry.source, label: entry.label,
     }));
-    const load = await this.activeLoad(catalog);
+    const load = keys.length ? await this.activeLoad(catalog) : new Map<string, number>();
     const pools = await Promise.all(keys.map(async key => {
       const id = key.slice(prefix.length);
       const pool = await this.read(id);
@@ -156,9 +182,27 @@ export class PersonalAgentPools {
           entry.installation_id === member.installation_id && live?.capabilities().start &&
           live.catalog().installation_id === member.installation_id &&
           (request?.mode !== "interactive" || entry.capabilities?.interactive) &&
-          (!request?.clientTools?.length || entry.capabilities?.client_tools)),
+          (!(request?.requireTools || request?.clientTools?.length) || entry.capabilities?.client_tools)),
       };
     });
+  }
+
+  private async assessed(id: string, catalog: ExecutorCatalogEntry[], input: Requirements, eligible?: Set<string>) {
+    const pool = await this.read(id);
+    const all = await this.candidates(pool, catalog, input);
+    return Promise.all(all.filter(m => !eligible || eligible.has(m.executor_id)).map(async member => {
+      if (!this.router.shouldObserve(this.runtime.orgId(), member)) return member;
+      return { ...member, observation: await this.observation(member.installation_id) };
+    }));
+  }
+
+  async preview(id: string, mode?: string, tools?: string) {
+    if (mode && mode !== "interactive" && mode !== "unattended") invalid("Invalid Agent mode");
+    if (tools && tools !== "true" && tools !== "false") invalid("Invalid client tools flag");
+    const candidates = await this.assessed(id, await this.executors.listCatalog(), {
+      mode: mode === "interactive" ? mode : "unattended", requireTools: tools === "true",
+    });
+    return { id, ...this.router.preview(this.runtime.orgId(), candidates) };
   }
 
   async inspect(id: string) {
@@ -192,16 +236,26 @@ export class PersonalAgentPools {
   }
 
   async acquire(id: string, catalog: ExecutorCatalogEntry[], input: Requirements, eligible?: Set<string>) {
-    const candidates = await this.candidates(await this.read(id), catalog, input);
+    const candidates = await this.assessed(id, catalog, input, eligible);
     const org = this.runtime.orgId();
-    const lease = this.router.acquire(org, candidates.filter(c => !eligible || eligible.has(c.executor_id)));
+    const changed = candidates.filter(m => this.router.observe(org, m));
+    await Promise.all(changed.map(m => this.persist(org, m.installation_id)));
+    // A member may have been drained or filled while reading an external account.
+    const current = await this.candidates(await this.read(id), catalog, input);
+    const assessed = new Map<string, AgentCandidate>(candidates
+      .filter(m => "observation" in m).map(m => [m.executor_id, m]));
+    const lease = this.router.acquire(org, current.flatMap(member => {
+      const prior = assessed.get(member.executor_id);
+      if (prior?.installation_id !== member.installation_id) return [];
+      return [{ ...member, observation: prior.observation }];
+    }));
     if (!lease) throw new PersonalConnectorError("agent_pool_unavailable", "No available Agent in this pool", 409);
     let saved: Promise<void> | undefined;
     const observe: ExecutorStartObserver = result => {
       const signal = result.accepted ? { kind: "accepted" } as const : startFailureSignal(result.error);
       const before = this.router.health(org, lease.member.installation_id);
       lease.finish(signal);
-      if (signal && (signal.kind !== "accepted" || before.failures)) {
+      if (signal && (signal.kind !== "accepted" || before.failures || before.blocked || before.retryAt)) {
         // Accounting for a start must never turn a delivered task into a retry.
         saved = this.persist(org, lease.member.installation_id)
           .catch(error => console.error("Agent health persistence failed", error));

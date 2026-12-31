@@ -65,3 +65,82 @@ test("transient failures back off, honor retry-after and admit one recovery star
   assert.equal(inspect().status, "ready");
   assert.equal(inspect().retry_at, undefined);
 });
+
+const account = (m, remaining, extra = {}) => ({ ...m, observation: {
+  authorization: "authenticated",
+  quotas: [{ kind: "runs", scope: "agent_start", remaining, limit: 10, unit: "requests", unlimited: false }],
+  ...extra,
+} });
+
+test("preview and admission use the same load and quota ordering without consuming a turn", () => {
+  const r = new AgentPoolRouter();
+  const rows = [account(a, 2), account(b, 9)];
+  for (let i = 0; i < 3; i++) assert.equal(r.preview("o", rows).selected_executor_id, "b");
+  assert.equal(r.preview("o", [a, b]).selected_executor_id, "a");
+  const lease = r.acquire("o", rows);
+  assert.equal(lease.member.executor_id, "b");
+  assert.equal(r.preview("o", rows).selected_executor_id, "a");
+  lease.finish({ kind: "accepted" });
+  assert.equal(r.preview("o", [rows[0], account(member("b", 1, 4), 10)]).selected_executor_id, "a");
+  assert.equal(r.preview("o", [account(a, 0), b]).selected_executor_id, "b");
+  assert.equal(r.inspect("o", account(a, 0, { quotas: [
+    { kind: "other", unlimited: false, remaining: 0 },
+    { scope: "agent_start", kind: "runs", unlimited: true, remaining: 0 },
+  ] })).status, "ready");
+  const last = account(member("a", 0, 5), 1);
+  const pending = r.acquire("o", [last]);
+  assert.equal(r.acquire("o", [last]), undefined);
+  pending.finish();
+});
+
+test("denials survive unknown reads, require fresh evidence and allow one recovery trial", () => {
+  let now = 100;
+  const r = new AgentPoolRouter(() => now, () => 0);
+  const candidate = member("a", 0, 4);
+  const ok = account(candidate, 4);
+  const empty = account(candidate, 0);
+  r.observe("o", empty);
+  assert.equal(r.inspect("o", candidate).status, "exhausted");
+  assert.equal(r.inspect("other", candidate).status, "ready");
+  r.observe("o", account(candidate, 0, { agent_retry_at: new Date(9000).toISOString() }));
+  assert.equal(r.inspect("o", candidate).status, "cooldown");
+  assert.equal(r.shouldObserve("o", candidate), false);
+  now = 9000;
+  assert.equal(r.shouldObserve("o", candidate), true);
+  r.observe("o", ok);
+  const attempt = r.acquire("o", [ok]);
+  assert.equal(attempt.member.status, "probe");
+  assert.equal(r.acquire("o", [ok]), undefined);
+  attempt.finish({ kind: "credentials" });
+  assert.equal(r.acquire("o", [ok]), undefined);
+  now += 30000;
+  assert.equal(r.acquire("o", [candidate]), undefined);
+  const trial = r.acquire("o", [ok]);
+  assert.equal(trial.member.status, "probe");
+  assert.equal(r.acquire("o", [ok]), undefined);
+  trial.finish({ kind: "accepted" });
+  assert.equal(r.inspect("o", candidate).status, "ready");
+  r.observe("o", account(candidate, 1, { authorization: "unauthenticated" }));
+  assert.equal(r.acquire("o", [candidate]), undefined);
+  r.acquire("o", [ok]).finish({ kind: "configuration" });
+  assert.equal(r.acquire("o", [ok]), undefined);
+});
+
+test("only the exhausted window can reopen admission, with a single trial after refill", () => {
+  const router = new AgentPoolRouter();
+  const row = member("a", 0, 3);
+  router.observe("org", account(row, 0));
+  const unrelated = account(row, 2, { quotas: [
+    { kind: "other", scope: "agent_start", remaining: 2, unlimited: false },
+  ] });
+  router.observe("org", unrelated);
+  assert.equal(router.inspect("org", row).status, "exhausted");
+  const refilled = account(row, 3);
+  assert.equal(router.preview("org", [refilled]).members[0].status, "probe");
+  router.observe("org", refilled);
+  const trial = router.acquire("org", [refilled]);
+  assert.equal(trial.member.status, "probe");
+  assert.equal(router.acquire("org", [refilled]), undefined);
+  trial.finish({ kind: "accepted" });
+  assert.equal(router.inspect("org", row).status, "ready");
+});

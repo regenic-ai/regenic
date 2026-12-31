@@ -8,6 +8,19 @@ New application runs and automation rules can opt in. Chat messages, forwards an
 2. Select the pool in the automation rule's executor picker. Rules store the logical target returned by Core, such as `agent-pool:build`. First dispatch records the concrete executor and installation. When full, paused or isolated, automatic dispatch waits for the next cycle without falling back to a default executor.
 3. Drain a member before maintenance. Existing runs continue. Refresh to inspect load and failures. Reset health after repairing credentials. A retry needs its original member, even if the rule changes pools.
 
+## Preview the next dispatch
+
+Save the pool and choose Preview dispatch. The default is unattended work. Select Interactive to require interactive support. For example, `GET /v1/me/agent-pools/build/preview?mode=interactive&client_tools=true` returns member states and `selected_executor_id` (null if none). Preview neither starts work nor reserves capacity, advances rotation or writes health. Dispatch rechecks membership and load. Rule parameters and existing bindings can further restrict selection.
+
+Only eligible Agent installations receive on-demand `observeConnection` reads during preview or admission. Concurrent reads share a request per organization and installation with a three-second wait limit. Ordinary apps, draining members and members in cooldown are skipped. Unsupported connectors use load and start feedback. Unknown results never lift recorded denials.
+
+- Only quota windows marked `scope: "agent_start"` gate admission. Each needs a stable `kind`. Other balances are for display. Zero holds an installation until that window reports positive or unlimited capacity. A reset timestamp alone cannot confirm refill.
+- `agent_retry_at` specifies the earliest allowed start. A rejected start can also supply `throttled` with `retry_after_ms`. Neither affects message routing.
+- Lowest concurrency utilization wins. If all tied members have comparable fractions and none is recovering, prefer the largest minimum remaining fraction across windows. Break other ties by least recent use. These are snapshots without billing or distributed quota reservations.
+- A credential failure at start requires at least 30 seconds and fresh authenticated evidence. Refill, cooldown expiry and reauthentication permit one real trial start. Acceptance restores service. No scheduled jobs or synthetic prompts. Repair and reset configuration faults or credentials that cannot be verified.
+
+DSH 0.1.12 supplies no balance observation and does not map HTTP 429 to a structured throttle. Core never derives these from error text.
+
 ## Two DSH installations
 
 Configure two DSH Web installations that can create sessions. Check their endpoints and credentials separately. A shared token or global endpoint override can point both installations at one account. Distinct installation IDs do not establish separate billing identities.
@@ -29,11 +42,11 @@ Configure two DSH Web installations that can create sessions. Check their endpoi
 
 ## Failure protocol
 
-Core filters by installation, source, mode and tool support. The least utilized member wins, counting active runs and pending starts relative to max_active. Ties rotate by least recent assignment. Application run requests return 409 when no member is available. A failed attempt never causes automatic resubmission to a different account.
+Core filters by installation, source, mode and tool support. The least utilized member wins, counting active runs and pending starts relative to max_active. Ties use the quota and rotation rules above. Application run requests return 409 when no member is available. A failed attempt never causes automatic resubmission to a different account.
 
 Executors may throw an `AgentStartError` with a structured `agent_start_failure` signal. Explicit legacy codes are also recognized. No classification depends on task output or exception text.
 
-- credentials or configuration isolates one installation across its organization's pools. After repair, use `POST /v1/me/agent-pools/build/members/{executor_id}/reset`.
+- credentials or configuration isolates one installation across its organization's pools. After repair, manual recovery is available through `POST /v1/me/agent-pools/build/members/{executor_id}/reset`.
 - throttled immediately backs off and respects retry_after_ms. Two consecutive transient failures trigger jittered exponential backoff capped locally at five minutes. Admit a single recovery start after cooldown.
 - Task failures, cancellation and unknown errors do not establish an account fault. Uncertain delivery stays with the original recovery path.
 

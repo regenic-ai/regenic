@@ -793,3 +793,6 @@
   box-sizing: border-box;
 }
 .pool-editor input[type=checkbox] { accent-color: var(--blue); }
+.pool-plan { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; }
+.pool-plan [role=status] { flex-basis: 100%; font-weight: 600; overflow-wrap: anywhere; }
+.pool-health small { overflow-wrap: anywhere; }

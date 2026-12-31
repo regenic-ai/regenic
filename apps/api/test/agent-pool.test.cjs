@@ -37,6 +37,10 @@ test("two DSH endpoints share new chains while replays and existing chains stay 
     const run = { app_id: "fixture", mode: "interactive", agent_pool_id: "build",
       task: "hello", chain_id: "one", client_request_id: "one" };
     await request("runs", { ...run, executor_id: x }, 400);
+    await request(pool + "/preview?mode=invalid", undefined, 400);
+    const plan = await request(pool + "/preview?mode=interactive");
+    assert.equal(plan.selected_executor_id, x);
+    assert.deepEqual([a.prompts.length, b.prompts.length], [0, 0]);
     const first = await request("runs", run);
     assert.equal(first.executor_id, x);
     assert.equal((await request("runs", { ...run, chain_id: "two", client_request_id: "two" })).executor_id, y);
@@ -148,4 +152,52 @@ test("pool membership, quarantine, cooldown and reset survive SQLite reopen with
       { code: "agent_pool_unavailable" });
     assert.deepEqual((await open("other").list()).pools, []);
   } finally { store.close(); }
+});
+
+test("pool reads only eligible Agents and recovers after a fresh quota observation", async () => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const { connectionObservationView } = require("../dist/connection-observation");
+  const catalog = ["a", "b", "chat"].map(id => ({
+    executor_type: id, kind: "local_connector", agent: id !== "chat", source: "fixture",
+    installation_id: id, fields: [], capabilities: { interactive: id === "a" },
+  }));
+  const prefs = new Map();
+  const store = {
+    getUiPref: async (_, key) => prefs.get(key),
+    putUiPref: async (_, key, value) => prefs.set(key, value),
+    listWorkItems: async () => [], listWorkRunsByIds: async () => [],
+  };
+  const registry = { get: id => ({
+    catalog: () => catalog.find(e => e.executor_type === id), capabilities: () => ({ start: true }),
+  }) };
+  const host = { get: key => key === "authority" ? store : registry };
+  let remaining = 0;
+  const reads = [];
+  const open = () => new PersonalAgentPools({ requireHost: () => host, orgId: () => "org" },
+    { listCatalog: async () => catalog }, async id => {
+      reads.push(id);
+      if (remaining === null) throw Error("private");
+      return connectionObservationView({ authorization: "authenticated", token: "private",
+        ...(id === "b" ? { agent_retry_at: new Date(Date.now() + 60000).toISOString() } : {}),
+        quotas: [{ kind: "runs", scope: "agent_start", remaining, unlimited: false, secret: "private" }] });
+    });
+  const pools = open();
+  await pools.save("test", { members: ["a", "b"].map(executor_id => ({ executor_id })) });
+  const preview = await pools.preview("test", "interactive");
+  assert.deepEqual(reads, ["a"]);
+  assert.equal(preview.selected_executor_id, null);
+  assert.equal(JSON.stringify(preview).includes("private"), false);
+  assert.equal(prefs.size, 1);
+  assert.deepEqual((await pools.preview("test")).members.map(m => m.status), ["exhausted", "rate_limited"]);
+  await assert.rejects(pools.acquire("test", catalog, {}), { code: "agent_pool_unavailable" });
+  remaining = null;
+  const reopened = open();
+  await assert.rejects(reopened.acquire("test", catalog, {}), { code: "agent_pool_unavailable" });
+  remaining = 12;
+  assert.equal((await reopened.preview("test")).selected_executor_id, "a");
+  const lease = await reopened.acquire("test", catalog, {});
+  assert.equal(lease.member.executor_id, "a");
+  lease.observe({ accepted: true });
+  await lease.release();
+  assert.equal(reads.includes("chat"), false);
 });

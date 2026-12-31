@@ -347,7 +347,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     @Inject(ClientToolService)
     private readonly clientTools: ClientToolService,
   ) {
-    this.agentPools = new PersonalAgentPools(runtime, executors);
+    this.agentPools = new PersonalAgentPools(runtime, executors, id => connectors.connectionObservation(id));
     this.channel = new PersonalWorkChannel(runtime, drivers);
     this.supervise = new PersonalWorkSupervise(runtime, this.channel, () => {
       this.inbox.touchInboxDigest();

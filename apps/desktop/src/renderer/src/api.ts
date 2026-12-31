@@ -951,8 +951,12 @@ export async function fetchCatalogOptionsPage(
 
 export interface ConnectionObservation {
   authorization: "authenticated" | "unauthenticated" | "unknown";
+  /** Earliest permitted Agent start (ISO timestamp). No effect on message delivery. */
+  agent_retry_at?: string;
   quotas?: Array<{
     kind: string;
+    /** Only explicit Agent start windows constrain admission. */
+    scope?: "agent_start";
     remaining_percent?: number | null;
     remaining?: number | null;
     limit?: number | null;
@@ -2583,13 +2587,26 @@ export interface PoolDirectory {
     id: string; target: string; source: string;
     members: (PoolMember & {
       installation_id: string; active: number; starting: number; failures: number; retry_at?: number;
-      status: "ready" | "busy" | "probe" | "draining" | "configuration" | "credentials" | "unavailable" | "cooldown";
+      status: "ready" | "busy" | "probe" | "draining" | "configuration" | "credentials" | "unavailable" | "cooldown" | "exhausted" | "rate_limited";
+      observation?: ConnectionObservation;
     })[];
   }[];
 }
 
 export async function fetchAgentPools(): Promise<PoolDirectory> {
   const response = await kernelFetch("/v1/me/agent-pools");
+  if (!response.ok) throw new Error(t("pool.loadError"));
+  return response.json();
+}
+
+export interface AgentPoolPreview {
+  selected_executor_id: string | null;
+  members: PoolDirectory["pools"][number]["members"];
+}
+
+export async function previewAgentPool(id: string, interactive: boolean): Promise<AgentPoolPreview> {
+  const mode = interactive ? "interactive" : "unattended";
+  const response = await kernelFetch(`/v1/me/agent-pools/${encodeURIComponent(id)}/preview?mode=${mode}`);
   if (!response.ok) throw new Error(t("pool.loadError"));
   return response.json();
 }

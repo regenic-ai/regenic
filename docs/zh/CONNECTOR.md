@@ -553,6 +553,8 @@ API 把凭据清除操作与驱动输入分离，只有可见且通过校验的�
 
 可选的 `observeConnection(installation)` 返回 `authorization` 和可选的 `quotas`。通过 `GET /v1/me/connectors/:id/observation` 读取单个连接。无观察能力、停用、插件缺失或无需身份时，`observation` 为 `null`。探测失败返回 `unknown`。只展示状态，禁止返回凭证和用户标识。详见[应用安装与身份](ACCOUNT_INSTALLATION_DESIGN.md)。
 
+仅对 [Agent 池](AGENT_POOLS.md) 的成员，连接器可以为约束所有新启动的额度窗口声明 `scope: "agent_start"` 和稳定的 `kind`，并用 `agent_retry_at`（ISO 时间）声明限流截止时间。模型专用额度不得标为全局启动约束。
+
 支持独立登录的驱动实现可选纯函数 `accountBinding(installation)`，在安装草稿和持久化实例上返回一致的非空比较键。共享登录返回 `null`。无法解析已绑定身份时应报错。比较键不含密钥，不受令牌轮换影响，不作为额度分组键。未实现该函数的旧版 `isolated` 驱动沿用 `credentials_ref` 变更检查。
 
 驱动需隔离持久化标识、明确实现 `ownsThread` 并在调用服务商前核验当前授权。宿主仅向界面投影 `account_mode`。切换绑定应新建连接，保留历史路由。

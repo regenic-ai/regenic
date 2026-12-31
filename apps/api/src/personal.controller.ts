@@ -695,6 +695,11 @@ export class PersonalController {
     return this.guard(() => this.work.agentPools.inspect(id));
   }
 
+  @Get("agent-pools/:id/preview")
+  previewAgentPool(@Param("id") id: string, @Query("mode") mode?: string, @Query("client_tools") tools?: string) {
+    return this.guard(() => this.work.agentPools.preview(id, mode, tools));
+  }
+
   @Post("agent-pools/:id/members/:executor/reset")
   resetAgentMember(@Param("id") id: string, @Param("executor") executor: string) {
     return this.guard(() => this.work.agentPools.reset(id, executor));
