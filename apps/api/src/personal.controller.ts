@@ -54,6 +54,7 @@ import {
   PersonalReplyService,
   type ReplyInput,
 } from "./personal-reply.service";
+import { PersonalAddressService } from "./personal-address.service";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { PersonalConnectorImportService } from "./personal-connector-import.service";
 import {
@@ -81,6 +82,8 @@ export class PersonalController {
     private readonly connectors: PersonalConnectorService,
     @Inject(PersonalReplyService)
     private readonly replies: PersonalReplyService,
+    @Inject(PersonalAddressService)
+    private readonly addresses: PersonalAddressService,
     @Inject(PersonalForwardService)
     private readonly forwards: PersonalForwardService,
     @Inject(forwardRef(() => PersonalWorkService))
@@ -465,6 +468,33 @@ export class PersonalController {
   sendReply(@Body() body: ReplyInput) {
     noteHumanActivity();
     return this.guard(() => this.replies.send(body ?? {}));
+  }
+
+  @Get("addresses")
+  listAddresses() {
+    return this.guard(() => this.addresses.list());
+  }
+
+  @Post("addresses/messages")
+  @HttpCode(HttpStatus.OK)
+  sendAddressMessage(
+    @Body()
+    body:
+      | {
+          address_id?: string;
+          client_request_id?: string;
+          body?: string;
+          payload?: unknown;
+        }
+      | undefined,
+  ) {
+    noteHumanActivity();
+    return this.guard(() => this.addresses.send(body ?? {}));
+  }
+
+  @Get("addresses/messages/:clientRequestId")
+  addressReceipt(@Param("clientRequestId") clientRequestId: string) {
+    return this.guard(() => this.addresses.receipt(clientRequestId));
   }
 
   @Post("forwards")

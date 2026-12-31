@@ -116,6 +116,7 @@
 | 读一段会话 | `POST /v1/me/context/search/window`（`read_epoch` 变化时 409） | `personal-context.controller.ts:77-95` |
 | 按名字找会话 | `GET /v1/me/inbox/directory?q=` | `apps/api/src/personal.controller.ts:156-170` |
 | 回复 | `POST /v1/me/replies`：`{thread_id, text, reply_to_event_id?, attachments?, client_request_id?}`，持久化幂等 | `apps/api/src/personal-reply.service.ts:62-69,141-372` |
+| 可写地址 | `GET /v1/me/addresses`，`POST /v1/me/addresses/messages`，`GET /v1/me/addresses/messages/:client_request_id` | [RFC 0014](rfcs/0014-writable-addresses.md) |
 | 转发 | `POST /v1/me/forwards`，只有内存去重 | `apps/api/src/personal-forward.service.ts:48-55,121-147` |
 | 新消息通知 | 变更流 `GET /v1/extension/feed/wait`（应用令牌，SQLite 内核；不含正文） | `apps/api/src/extension-feed.controller.ts:47-63` |
 | 渠道显示名 | `GET /v1/extension/sources` | `apps/api/src/extension-sources.controller.ts:14-46` |

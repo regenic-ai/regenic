@@ -1,0 +1,186 @@
+const assert = require("node:assert/strict");
+const { join } = require("node:path");
+const { describe, it } = require("node:test");
+const {
+  createRoot,
+  ingestActionable,
+  startDshWebStub,
+  startPersonalApi,
+  waitUntil,
+} = require("./personal-api-harness.cjs");
+
+async function openApi(stubOptions = {}) {
+  const root = await createRoot();
+  const database = join(root, "authority.db");
+  const blobRoot = join(root, "blobs");
+  await ingestActionable(database, blobRoot);
+  const dsh = await startDshWebStub(stubOptions);
+  const { app, origin } = await startPersonalApi(database, blobRoot, {
+    REGENIC_CONNECTOR_PULL_MS: "1000",
+  });
+  const created = await fetch(`${origin}/v1/me/connectors`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      connector_type: "dsh-session",
+      config: { transport: "web", base_url: dsh.origin },
+    }),
+  });
+  const createdBody = await created.json();
+  assert.equal(created.status, 201, JSON.stringify(createdBody));
+  await waitUntil("dsh sess-a after install", async () => {
+    const inbox = await (await fetch(`${origin}/v1/me/inbox`)).json();
+    return inbox.some((item) => item.event.external_id === "sess-a:1");
+  });
+  return { app, origin, dsh };
+}
+
+describe("personal writable addresses", { concurrency: 1 }, () => {
+  it("lists writable addresses and sends with a durable receipt", async () => {
+    const { app, origin, dsh } = await openApi();
+    try {
+      const listed = await fetch(`${origin}/v1/me/addresses`);
+      const directory = await listed.json();
+      assert.equal(listed.status, 200, JSON.stringify(directory));
+      const address = directory.addresses.find((row) => row.id === "dsh:sess-a");
+      assert.ok(address, JSON.stringify(directory));
+      assert.equal(typeof address.label, "string");
+      assert.equal(address.label.length > 0, true);
+      assert.deepEqual(address.accepts, { text: true, attachments: false, structured: null });
+      assert.equal("source" in address, false);
+
+      const missing = await fetch(`${origin}/v1/me/addresses/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address_id: "dsh:sess-a", body: "缺编号" }),
+      });
+      assert.equal(missing.status, 400);
+
+      const unknown = await fetch(`${origin}/v1/me/addresses/messages/never-sent`);
+      const unknownBody = await unknown.json();
+      assert.equal(unknown.status, 200, JSON.stringify(unknownBody));
+      assert.equal(unknownBody.status, "missing");
+
+      const unavailable = await fetch(`${origin}/v1/me/addresses/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          address_id: "dsh:missing-thread",
+          client_request_id: "addr-missing",
+          body: "不会发出",
+        }),
+      });
+      const unavailableBody = await unavailable.json();
+      assert.equal(unavailable.status, 200, JSON.stringify(unavailableBody));
+      assert.equal(unavailableBody.status, "rejected");
+      assert.equal(unavailableBody.code, "address_unavailable");
+
+      const structured = await fetch(`${origin}/v1/me/addresses/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          address_id: "dsh:sess-a",
+          client_request_id: "addr-payload",
+          body: "表格",
+          payload: { rows: [{ sku: "A" }] },
+        }),
+      });
+      const structuredBody = await structured.json();
+      assert.equal(structured.status, 422, JSON.stringify(structuredBody));
+      assert.equal(structuredBody.error.code, "format_unsupported");
+      assert.equal(structuredBody.error.details.field, "payload");
+
+      const sent = await fetch(`${origin}/v1/me/addresses/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          address_id: "dsh:sess-a",
+          client_request_id: "addr-1",
+          body: "库存已核对",
+        }),
+      });
+      const sentBody = await sent.json();
+      assert.equal(sent.status, 200, JSON.stringify(sentBody));
+      assert.equal(sentBody.status, "accepted");
+      assert.equal(sentBody.client_request_id, "addr-1");
+      assert.equal(sentBody.address_id, "dsh:sess-a");
+      const promptsAfterSend = dsh.prompts.length;
+
+      const replay = await fetch(`${origin}/v1/me/addresses/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          address_id: "dsh:sess-a",
+          client_request_id: "addr-1",
+          body: "库存已核对",
+        }),
+      });
+      const replayBody = await replay.json();
+      assert.equal(replay.status, 200, JSON.stringify(replayBody));
+      assert.equal(replayBody.status, "accepted");
+      assert.equal(dsh.prompts.length, promptsAfterSend);
+
+      const conflict = await fetch(`${origin}/v1/me/addresses/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          address_id: "dsh:sess-a",
+          client_request_id: "addr-1",
+          body: "另一段正文",
+        }),
+      });
+      const conflictBody = await conflict.json();
+      assert.equal(conflict.status, 409, JSON.stringify(conflictBody));
+      assert.equal(conflictBody.error.code, "request_conflict");
+      assert.equal(dsh.prompts.length, promptsAfterSend);
+
+      const receipt = await fetch(`${origin}/v1/me/addresses/messages/addr-1`);
+      const receiptBody = await receipt.json();
+      assert.equal(receipt.status, 200, JSON.stringify(receiptBody));
+      assert.equal(receiptBody.status, "accepted");
+      assert.equal(receiptBody.address_id, "dsh:sess-a");
+    } finally {
+      await app.close();
+      await dsh.close();
+    }
+  });
+
+  it("returns checking when the channel outcome is unknown", async () => {
+    const { app, origin, dsh } = await openApi({ dropPromptResponse: true });
+    try {
+      const sent = await fetch(`${origin}/v1/me/addresses/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          address_id: "dsh:sess-a",
+          client_request_id: "addr-uncertain",
+          body: "结果未知",
+        }),
+      });
+      const sentBody = await sent.json();
+      assert.equal(sent.status, 200, JSON.stringify(sentBody));
+      assert.equal(sentBody.status, "checking");
+
+      const receipt = await fetch(`${origin}/v1/me/addresses/messages/addr-uncertain`);
+      const receiptBody = await receipt.json();
+      assert.equal(receipt.status, 200, JSON.stringify(receiptBody));
+      assert.equal(receiptBody.status, "checking");
+
+      const replay = await fetch(`${origin}/v1/me/addresses/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          address_id: "dsh:sess-a",
+          client_request_id: "addr-uncertain",
+          body: "结果未知",
+        }),
+      });
+      const replayBody = await replay.json();
+      assert.equal(replay.status, 200, JSON.stringify(replayBody));
+      assert.equal(replayBody.status, "checking");
+    } finally {
+      await app.close();
+      await dsh.close();
+    }
+  });
+});
