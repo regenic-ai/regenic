@@ -189,12 +189,20 @@ test("inference preview reads only selected resources and never dispatches or re
   });
   const id = "agent:" + executor.id;
   const list = () => f.request("/v1/me/executors/inference-options");
+  // Background mounting may finish at any time. Explicitly model a missing
+  // runtime binding instead of relying on its timing after installation.
+  const registry = f.runtime.requireHost().get("executors");
+  const getExecutor = registry.get.bind(registry);
+  let hidden = true;
+  t.mock.method(registry, "get", id => hidden && id === executor.id ? undefined : getExecutor(id));
   assert.ok(!(await list()).some(item => item.id === id));
+  hidden = false;
   const stored = await f.store.findInstallation(installation.id);
   await f.store.assignInstallationPlugin({
     id: stored.id, org_id: stored.org_id, plugin_id: "synthetic-plugin",
     plugin_mark: null, updated_at: stored.updated_at,
   });
+  await f.executors.ensureMounted();
   const options = await list();
   assert.ok(options.some(item => item.id === id));
   assert.ok(options.some(item => item.id === "api"));
