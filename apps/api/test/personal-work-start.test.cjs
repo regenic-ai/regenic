@@ -3963,3 +3963,28 @@ it("automatic work stays open while its pool drains and starts exactly once afte
   assert.equal(runs[0].executor_config.agent_pool_installation_id, entry.installation_id);
   assert.equal(f.calls.stdin, 1);
 });
+
+it("question auxiliary execution resolves an Agent source through the shared pool", async t => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const f = await fixture(t);
+  const entry = { executor_type: "agent-x", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-x", fields: [] };
+  const executor = createSessionTaskExecutor({ executor_type: entry.executor_type, source: entry.source });
+  executor.catalog = () => entry;
+  f.setExecutor(executor);
+  const pools = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  await pools.save("questions", { members: [{ executor_id: entry.executor_type }] });
+  const service = f.service();
+  service.agentPools = pools;
+  service.channel = f.channel;
+  service.supervise = f.supervise();
+  service.dispatch = new PersonalWorkDispatch(f.runtime, f.channel, service.supervise, { attach() {} },
+    undefined, undefined, undefined, pools);
+  const prepared = await service.prepareAuxiliaryExecution({ id: "search-answer:source",
+    purpose: "search-answer", executor_type: "agent-source:fixture", prompt: "answer" });
+  const { run } = await service.startPreparedAuxiliaryExecution(prepared, "evidence");
+  assert.equal(run.executor_type, "agent-x");
+  assert.equal(run.executor_config.agent_pool_installation_id, "install-x");
+  assert.equal(run.executor_config.agent_pool_id, "questions");
+  assert.equal(f.calls.stdin, 1);
+});

@@ -2634,6 +2634,6 @@ export async function fetchRuleExecutors(): Promise<ExecutorCatalogEntry[]> {
   const sources = uniqueSources.filter(source => directory!.pools.filter(pool => pool.source === source).length === 1 &&
     Boolean(directory!.pools.find(pool => pool.source === source)?.source_target))
     .map(source => ({ executor_type: directory!.pools.find(pool => pool.source === source)!.source_target, label: t("pool.sourceOption", { source }),
-      description: t("pool.rule"), fields: [] }));
+      description: t("pool.rule"), fields: [], agent: true }));
   return [...sources, ...executors, ...pools];
 }

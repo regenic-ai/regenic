@@ -1276,7 +1276,9 @@ export class PersonalWorkService implements OnModuleDestroy {
       executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
       executorType = executor.executor_type;
     }
-    if (!executorType || !(executor ?? host.get("executors").get(executorType))) {
+    const source = executorType ? agentSourceId(executorType) : undefined;
+    if (source !== undefined) await this.agentPools.poolForSource(source);
+    if (!executorType || (source === undefined && !(executor ?? host.get("executors").get(executorType)))) {
       throw new PersonalConnectorError(
         "invalid_config",
         input.executor_type
