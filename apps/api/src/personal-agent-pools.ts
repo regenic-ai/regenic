@@ -235,9 +235,10 @@ export class PersonalAgentPools {
     return pool.members.map(member => {
       const entry = byId.get(member.executor_id);
       const live = host.get("executors").get(member.executor_id);
+      const uncommitted = this.failedWrites.has(JSON.stringify([this.runtime.orgId(), member.installation_id]));
       return {
         ...member, active: load.get(member.installation_id) ?? 0,
-        available: !!(entry && pinnedAgent(entry) && entry.source === pool.source &&
+        available: !!(!uncommitted && entry && pinnedAgent(entry) && entry.source === pool.source &&
           entry.installation_id === member.installation_id && live?.capabilities().start &&
           live.catalog().installation_id === member.installation_id &&
           (request?.mode !== "interactive" || entry.capabilities?.interactive) &&
@@ -303,8 +304,20 @@ export class PersonalAgentPools {
   }
 
   async acquire(id: string, catalog: ExecutorCatalogEntry[], input: Requirements, eligible?: Set<string>) {
-    const candidates = await this.assessed(id, catalog, input, eligible);
+    // Reconcile unsaved local health only on dispatch, never during a preview.
+    // Merge conservatively because an earlier failed write may have committed.
     const org = this.runtime.orgId();
+    const pool = await this.read(id);
+    await Promise.all(pool.members.map(async member => {
+      const key = JSON.stringify([org, member.installation_id]);
+      if (!this.failedWrites.has(key)) return;
+      try {
+        await this.persist(org, member.installation_id, this.router.health(org, member.installation_id), true);
+      } catch (error) {
+        console.error("Agent health reconciliation failed", error);
+      }
+    }));
+    const candidates = await this.assessed(id, catalog, input, eligible);
     const changed = candidates.flatMap(member => {
       const before = this.router.health(org, member.installation_id);
       return this.router.observe(org, member) ? [{ member, before }] : [];

@@ -364,11 +364,47 @@ test("independent pool routers refresh shared isolation and reset from storage",
     const failedWrite = await first.acquire("test", [entry], {});
     failedWrite.observe({ accepted: false, error: { code: "unauthorized" } });
     await failedWrite.release();
-    assert.equal((await first.inspect("test")).members[0].status, "credentials");
+    assert.equal((await first.inspect("test")).members[0].status, "unavailable");
     await assert.rejects(first.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
     store.compareAndSetUiPref = compare;
     await assert.rejects(first.reset("test", entry.executor_type), { code: "agent_health_conflict" });
     await first.reset("test", entry.executor_type);
+  } finally { store.close(); }
+});
+
+test("failed health persistence fences dispatch until conservative reconciliation succeeds", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const store = new SqliteAuthorityStore(join(await createRoot(), "health-reconciliation.db"));
+  const entry = { executor_type: "agent-a", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-a", fields: [], label: "Agent" };
+  const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
+  const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
+  const pools = new PersonalAgentPools(runtime, { listCatalog: async () => [entry] });
+  try {
+    await pools.save("test", { members: [{ executor_id: entry.executor_type }] });
+    const lease = await pools.acquire("test", [entry], {});
+    const compare = store.compareAndSetUiPref.bind(store);
+    store.compareAndSetUiPref = async () => { throw new Error("store unavailable"); };
+    lease.observe({ accepted: false, error: { code: "ETIMEDOUT" } });
+    await lease.release();
+    assert.equal((await pools.preview("test")).members[0].status, "unavailable");
+    await assert.rejects(pools.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+    store.compareAndSetUiPref = compare;
+    const next = await pools.acquire("test", [entry], {});
+    assert.equal(JSON.parse(await store.getUiPref("org", "agent_health_v1:install-a")).failures, 1);
+    next.observe({ accepted: false, error: { code: "ETIMEDOUT" } });
+    await next.release();
+    assert.equal((await pools.inspect("test")).members[0].status, "cooldown");
+    await pools.reset("test", entry.executor_type);
+    const stale = await pools.acquire("test", [entry], {});
+    store.compareAndSetUiPref = async () => { throw new Error("store unavailable"); };
+    stale.observe({ accepted: false, error: { code: "unauthorized" } });
+    await stale.release();
+    await store.putUiPref("org", "agent_health_v1:install-a", JSON.stringify({ failures: 0, retryAt: 0, blocked: "configuration" }), new Date().toISOString());
+    store.compareAndSetUiPref = compare;
+    await assert.rejects(pools.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+    assert.equal((await pools.inspect("test")).members[0].status, "configuration");
   } finally { store.close(); }
 });
 

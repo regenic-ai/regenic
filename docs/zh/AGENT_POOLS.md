@@ -71,4 +71,6 @@ Core 仅在预览或选池时按需调用合格 Agent 的 `observeConnection`。
 
 池配置按组织保存。失败次数、冷却截止时间和隔离原因按组织和安装持久化，重启后按需恢复。预留工作运行时，存储事务同时检查池配置快照和安装的活动运行数。共享同一数据库的进程不能同时超过本次选中池设置的成员上限。已提交的未确认运行会在进程退出后继续占用名额，由既有运行恢复流程处理。调度前按需刷新数据库中的健康状态，预留事务会拒绝过期的健康快照，并限制同一安装同时只有一个待提交的恢复试探。已提交但结果不明的运行仍保留原有恢复流程。不同进程的健康写入使用原子比较。并发故障保守合并，独立的启动失败分别计数并按相同阈值退避；过期的恢复或手动重置遇到冲突时停止并要求刷新。健康写入失败会记日志，不触发任务重发。
 
+本进程的健康写入失败时，该成员在本进程不可调度；后续调度会尝试与存储中的状态保守合并，成功后才重新评估。预览不会触发写入。尚未写入的健康状态只存在于本进程内，进程退出后不能恢复，其他进程也无法看到；工作运行和外部副作用仍按原有恢复流程处理。
+
 参考 [Envoy 被动故障隔离](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier)、[HAProxy 健康阈值](https://www.haproxy.com/documentation/haproxy-configuration-tutorials/reliability/health-checks/) 和 [scrapy-rotating-proxies 的独立并发与退避](https://github.com/TeamHG-Memex/scrapy-rotating-proxies)。Agent 可能产生外部副作用，因此只为新任务重新选路。
