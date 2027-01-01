@@ -25,7 +25,7 @@ async function poolFixture(options, second = {}) {
     const pinned = await request("executors", { kind: "local_connector", config: { installation_id: row.id } });
     return pinned.id;
   }
-  return { app, request, install, a, b };
+  return { app, origin, request, install, a, b };
 }
 
 test("DSH wallet refill and a real HTTP 429 control the next start without replay", {
@@ -159,6 +159,25 @@ test("Agent source routes new chains through its pool while retaining existing b
     await request("agent-pools/another", { members: [{ executor_id: y }] });
     await request("runs", { ...requestRun, chain_id: "third" }, 409);
     assert.deepEqual([a.prompts.length, b.prompts.length], [2, 1]);
+  } finally { await app.close(); }
+});
+
+test("source-selected receipt remains replayable when its executor disappears", async () => {
+  const { app, origin, request, install, a } = await poolFixture({});
+  try {
+    const executor = await install(a);
+    await request("agent-pools/build", { members: [{ executor_id: executor }] });
+    const body = { app_id: "fixture", agent_source: "dsh", mode: "interactive", task: "once",
+      chain_id: "receipt", client_request_id: "stable" };
+    const first = await request("runs", body);
+    const removed = await fetch(origin + "/v1/me/executors/" + encodeURIComponent(executor), { method: "DELETE" });
+    assert.equal(removed.status, 200, await removed.text());
+    const replay = await request("runs", body);
+    assert.equal(replay.run_id, first.run_id);
+    assert.equal(replay.installation_id, first.installation_id);
+    await request("runs", { ...body, agent_source: "different" }, 409);
+    await request("runs", { ...body, task: "changed" }, 409);
+    assert.equal(a.prompts.length, 1);
   } finally { await app.close(); }
 });
 

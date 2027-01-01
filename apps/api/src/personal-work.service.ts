@@ -1518,7 +1518,6 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   async createAppRun(body: unknown): Promise<AppRunView> {
     const input = parseAppRunCreate(body);
-    await this.executors.ensureMounted();
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const authority = host.get("authority");
@@ -1542,14 +1541,15 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
+    if (existing && input.clientRequestId) {
+      const replay = await this.replayAppRun(existing, input);
+      if (replay) return replay;
+    }
+    await this.executors.ensureMounted();
     const catalog = await this.listExecutors();
     if (boundExecutor && input.agentSource &&
         !catalog.some(entry => entry.executor_type === boundExecutor && entry.agent === true && entry.source === input.agentSource)) {
       throw new PersonalConnectorError("executor_mismatch", "This chain belongs to a different Agent source", 409);
-    }
-    if (existing && input.clientRequestId) {
-      const replay = await this.replayAppRun(existing, input);
-      if (replay) return replay;
     }
     if (!boundExecutor && input.agentSource) input.poolId = await this.agentPools.poolForSource(input.agentSource);
     const lease = !boundExecutor && input.poolId
