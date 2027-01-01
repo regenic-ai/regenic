@@ -415,3 +415,37 @@ test("concurrent health failures merge without clearing newer isolation", async 
     assert.equal(JSON.parse(await store.getUiPref("org", "agent_health_v1:install-a")).blocked, "configuration");
   } finally { store.close(); }
 });
+
+test("concurrent transient failures count separately and isolate the member", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const store = new SqliteAuthorityStore(join(await createRoot(), "health-transient-cas.db"));
+  const entry = { executor_type: "agent-a", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-a", fields: [], label: "Agent" };
+  const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
+  const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
+  const executors = { listCatalog: async () => [entry] };
+  const first = new PersonalAgentPools(runtime, executors);
+  const second = new PersonalAgentPools(runtime, executors);
+  try {
+    await first.save("test", { members: [{ executor_id: entry.executor_type, max_active: 4 }] });
+    const a = await first.acquire("test", [entry], {});
+    const b = await second.acquire("test", [entry], {});
+    const compare = store.compareAndSetUiPref.bind(store);
+    let count = 0, release;
+    const barrier = new Promise(resolve => { release = resolve; });
+    store.compareAndSetUiPref = async (...args) => {
+      if (++count <= 2) { if (count === 2) release(); await barrier; }
+      return compare(...args);
+    };
+    a.observe({ accepted: false, error: { code: "ETIMEDOUT" } });
+    b.observe({ accepted: false, error: { code: "ETIMEDOUT" } });
+    await Promise.all([a.release(), b.release()]);
+    const health = JSON.parse(await store.getUiPref("org", "agent_health_v1:install-a"));
+    assert.equal(health.failures, 2);
+    assert.ok(health.retryAt > Date.now());
+    assert.equal((await first.inspect("test")).members[0].status, "cooldown");
+    assert.equal((await second.inspect("test")).members[0].status, "cooldown");
+    await assert.rejects(first.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+  } finally { store.close(); }
+});

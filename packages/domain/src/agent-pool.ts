@@ -96,6 +96,12 @@ function capacity(member: AgentCandidate, starting: number, now: number, previou
 }
 
 /** One host owns pending starts. Durable active runs are supplied by the work store. */
+/** Jittered backoff shared by local and concurrently merged start failures. */
+export function agentPoolRetryDelay(failures: number, random: number): number {
+  const delay = Math.min(300_000, 5000 * 2 ** Math.min(6, failures - 1));
+  return Math.ceil(delay * (0.5 + random / 2));
+}
+
 export class AgentPoolRouter {
   private readonly states = new Map<string, MemberState>();
   private turn = 0;
@@ -248,10 +254,9 @@ export class AgentPoolRouter {
           if (state.blocked === "configuration") return;
           state.failures++;
           if (signal.kind === "transient" && !probe && state.failures < 2) return;
-          const delay = Math.min(300_000, 5000 * 2 ** Math.min(6, state.failures - 1));
           const retry = signal.kind === "throttled" ? signal.retry_after_ms : undefined;
           state.retryAt = Math.max(state.retryAt, this.now() + Math.max(
-            Math.ceil(delay * (0.5 + this.random() / 2)),
+            agentPoolRetryDelay(state.failures, this.random()),
             retry && Number.isFinite(retry) ? Math.min(8.64e15 - this.now(), Math.ceil(retry)) : 0,
           ));
         }

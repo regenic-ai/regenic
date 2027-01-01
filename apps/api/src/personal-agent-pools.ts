@@ -1,6 +1,6 @@
 import type { ConnectionObservation } from "@regenic/connector-contract";
 import {
-  ACTIVE_WORK_STATUSES, agentHealthMatches, AgentPoolRouter, agentPoolTarget, agentSourceTarget, pinnedAgent, ruleAgentIds,
+  ACTIVE_WORK_STATUSES, agentHealthMatches, AgentPoolRouter, agentPoolRetryDelay, agentPoolTarget, agentSourceTarget, pinnedAgent, ruleAgentIds,
   type AgentCandidate, type AgentHealth, type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry, type Recipe, type WorkItem,
 } from "@regenic/domain";
 import type { ExecutorStartObserver } from "./personal-work-dispatch";
@@ -85,7 +85,7 @@ export class PersonalAgentPools {
     return loaded;
   }
 
-  private persist(org: string, installation: string, before: AgentHealth, conservative: boolean) {
+  private persist(org: string, installation: string, before: AgentHealth, conservative: boolean, failure?: AgentStartFailure) {
     const key = JSON.stringify([org, installation]);
     const pref = "agent_health_v1:" + installation;
     const store = this.runtime.requireHost().get("authority");
@@ -109,7 +109,14 @@ export class PersonalAgentPools {
             const blocked = remote.blocked === "configuration" || next.blocked === "configuration" ? "configuration"
               : remote.blocked || next.blocked ? "credentials" : undefined;
             const exhausted = [...new Set([...(remote.exhausted ?? []), ...(next.exhausted ?? [])])].sort();
-            desired = { failures: Math.max(remote.failures, next.failures), retryAt: Math.max(remote.retryAt, next.retryAt),
+            // Each failed start is a separate event, even when two processes started
+            // from the same snapshot. Preserve both increments on a CAS conflict.
+            const increment = failure ? Math.max(0, next.failures - before.failures) : 0;
+            const failures = Math.max(next.failures, Math.min(Number.MAX_SAFE_INTEGER, remote.failures + increment));
+            const retryAt = Math.max(remote.retryAt, next.retryAt,
+              failure?.kind === "transient" && increment && failures >= 2
+                ? Date.now() + agentPoolRetryDelay(failures, Math.random()) : 0);
+            desired = { failures, retryAt,
               ...(blocked ? { blocked } : {}), ...(exhausted.length ? { exhausted } : {}) };
           }
           if (await store.compareAndSetUiPref(org, pref, raw, JSON.stringify(desired), new Date().toISOString())) {
@@ -323,7 +330,7 @@ export class PersonalAgentPools {
       lease.finish(signal);
       if (signal && (signal.kind !== "accepted" || before.failures || before.blocked || before.retryAt)) {
         // Accounting for a start must never turn a delivered task into a retry.
-        saved = this.persist(org, lease.member.installation_id, before, signal.kind !== "accepted")
+        saved = this.persist(org, lease.member.installation_id, before, signal.kind !== "accepted", signal.kind === "accepted" ? undefined : signal)
           .catch(error => console.error("Agent health persistence failed", error));
       }
     };
