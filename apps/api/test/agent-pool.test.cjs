@@ -138,6 +138,10 @@ test("Agent source routes new chains through its pool while retaining existing b
     const second = await request("runs", { ...requestRun, chain_id: "second", client_request_id: "two" });
     assert.equal(first.executor_id, x);
     assert.equal(second.executor_id, y);
+    assert.equal(first.agent_source, "dsh");
+    const directory = await request("agent-pools");
+    assert.equal(first.installation_id, directory.pools[0].members[0].installation_id);
+    assert.equal(second.installation_id, directory.pools[0].members[1].installation_id);
     await request("runs/" + first.run_id + "/stop", {});
     let stopped;
     for (let i = 0; i < 100; i++) {
@@ -148,6 +152,8 @@ test("Agent source routes new chains through its pool while retaining existing b
     assert.equal(stopped.status, "cancelled");
     const follow = await request("runs", { ...requestRun, chain_id: "first", client_request_id: "follow", continue: true });
     assert.equal(follow.executor_id, x);
+    assert.equal(follow.agent_source, "dsh");
+    assert.equal(follow.installation_id, first.installation_id);
     await request("runs", { ...requestRun, agent_source: "wrong", chain_id: "first", client_request_id: "one" }, 409);
     await request("runs", { ...requestRun, agent_pool_id: "build", chain_id: "third" }, 400);
     await request("agent-pools/another", { members: [{ executor_id: y }] });

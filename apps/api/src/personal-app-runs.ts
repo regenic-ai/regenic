@@ -52,6 +52,8 @@ export interface AppRunView {
   chain_id: string;
   app_id: string;
   executor_id: string;
+  agent_source?: string;
+  installation_id?: string;
   mode: ExecutorRunMode;
   status: WorkRunStatus;
   work_status: WorkItemStatus;
@@ -189,6 +191,7 @@ export function appRunConfig(
   return {
     prompt: input.task,
     ...(input.poolId ? { agent_pool_id: input.poolId } : {}),
+    ...(input.agentSource ? { agent_source: input.agentSource } : {}),
     app_id: input.appId,
     chain_id: input.chainId,
     ...(input.clientRequestId ? { client_request_id: input.clientRequestId } : {}),
@@ -263,6 +266,8 @@ export function appRunView(
     chain_id: parsed.chainId,
     app_id: parsed.appId,
     executor_id: run.executor_type,
+    ...(typeof run.executor_config?.agent_source === "string" ? { agent_source: run.executor_config.agent_source } : {}),
+    ...(typeof run.executor_config?.agent_pool_installation_id === "string" ? { installation_id: run.executor_config.agent_pool_installation_id } : {}),
     mode,
     status: run.status,
     work_status: item.status,
@@ -321,6 +326,7 @@ function sameAppRunRequest(run: WorkRun, input: ParsedAppRunCreate): boolean {
     && config.deliver_thread_id === deliverThread
     && canonicalContextJson(config.context ?? null) === canonicalContextJson(input.context ?? null)
     && canonicalContextJson(config.client_tools ?? null) === canonicalContextJson(input.clientTools ?? null)
+    && (input.agentSource === undefined || config.agent_source === input.agentSource)
     && (input.poolId === undefined || config.agent_pool_id === input.poolId)
     && (input.executorId === undefined || run.executor_type === input.executorId);
 }
