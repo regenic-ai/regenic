@@ -323,3 +323,40 @@ test("a delayed account read cannot dispatch after a concurrent health reset", a
   complete({ authorization: "authenticated" });
   await assert.rejects(pending, { code: "agent_pool_unavailable" });
 });
+
+test("independent pool routers refresh shared isolation and reset from storage", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const store = new SqliteAuthorityStore(join(await createRoot(), "shared-health.db"));
+  const entry = { executor_type: "agent-a", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-a", fields: [], label: "Agent" };
+  const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
+  const host = { get: key => key === "authority" ? store : registry };
+  const runtime = { requireHost: () => host, orgId: () => "org" };
+  const executors = { listCatalog: async () => [entry] };
+  const first = new PersonalAgentPools(runtime, executors);
+  const second = new PersonalAgentPools(runtime, executors);
+  try {
+    await first.save("test", { members: [{ executor_id: entry.executor_type }] });
+    assert.equal((await second.inspect("test")).members[0].status, "ready");
+    const lease = await first.acquire("test", [entry], {});
+    lease.observe({ accepted: false, error: { code: "unauthorized" } });
+    await lease.release();
+    assert.equal((await second.inspect("test")).members[0].status, "credentials");
+    await assert.rejects(second.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+    await first.reset("test", entry.executor_type);
+    assert.equal((await second.inspect("test")).members[0].status, "ready");
+    const put = store.putUiPref.bind(store);
+    store.putUiPref = async (org, key, value, now) => {
+      if (key === "agent_health_v1:install-a") throw new Error("store unavailable");
+      return put(org, key, value, now);
+    };
+    const failedWrite = await first.acquire("test", [entry], {});
+    failedWrite.observe({ accepted: false, error: { code: "unauthorized" } });
+    await failedWrite.release();
+    assert.equal((await first.inspect("test")).members[0].status, "credentials");
+    await assert.rejects(first.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+    store.putUiPref = put;
+    await first.reset("test", entry.executor_type);
+  } finally { store.close(); }
+});

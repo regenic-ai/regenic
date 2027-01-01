@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
-  validAgentPoolReservation,
+  agentHealthAllowsReservation, agentHealthMatches, validAgentPoolReservation,
   flowConfigFromRecipe,
   parseFlowConfig,
   recipeFieldsFromFlow,
@@ -2363,13 +2363,20 @@ export async function claimWorkRunStart(db: PgSql, input: WorkRunStartClaim): Pr
       if (pool?.value !== input.expected_agent_pool.value) return false;
       const { installation_id, executor_ids, max_active } = input.expected_agent_pool;
       await db.queryOne("SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text, 'agent-installation', $2::text)::text, 0))", [run.org_id, installation_id], client);
-      const occupied = await db.queryOne<{ count: string }>(`SELECT COUNT(*) AS count FROM work_items w JOIN work_runs r
+      await db.execute(`INSERT INTO ui_prefs(org_id,key,value,updated_at) VALUES($1,$2,$3,$4)
+        ON CONFLICT(org_id,key) DO NOTHING`, [run.org_id, "agent_health_v1:" + installation_id, '{"failures":0,"retryAt":0}', run.created_at], client);
+      const health = await db.queryOne<{ value: string }>("SELECT value FROM ui_prefs WHERE org_id=$1 AND key=$2 FOR SHARE",
+        [run.org_id, "agent_health_v1:" + installation_id], client);
+      const occupied = await db.queryOne<{ count: string; probes: string }>(`SELECT COUNT(*) AS count,
+        COUNT(*) FILTER (WHERE r.executor_config_json->>'agent_pool_probe' = 'true' AND r.start_state = 'pending') AS probes
+        FROM work_items w JOIN work_runs r
         ON r.org_id = w.org_id AND r.id = w.current_run_id
         WHERE w.org_id = $1 AND w.status IN ('running', 'waiting_human') AND
           (r.executor_config_json->>'agent_pool_installation_id' = $2 OR
            (r.executor_config_json->>'agent_pool_installation_id' IS NULL AND r.executor_type = ANY($3::text[])))`,
         [run.org_id, installation_id, executor_ids], client);
-      if (Number(occupied?.count) >= max_active) return false;
+      if (!agentHealthMatches(health?.value ?? null, input.expected_agent_pool.health) || !agentHealthAllowsReservation(health?.value ?? null, input.expected_agent_pool.recovery_probe === true, Date.parse(run.created_at)) ||
+          Number(occupied?.count) >= max_active || (input.expected_agent_pool.recovery_probe && Number(occupied?.probes) > 0)) return false;
     }
     const command = workRunStartCommand(input);
     if (command) {

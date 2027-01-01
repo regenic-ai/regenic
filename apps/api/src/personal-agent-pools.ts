@@ -69,6 +69,7 @@ export class PersonalAgentPools {
 
   private readonly hydrated = new Map<string, Promise<void>>();
   private readonly writes = new Map<string, Promise<void>>();
+  private readonly failedWrites = new Set<string>();
 
   private hydrate(installation: string) {
     const org = this.runtime.orgId();
@@ -89,7 +90,13 @@ export class PersonalAgentPools {
     const store = this.runtime.requireHost().get("authority");
     const snapshot = JSON.stringify(this.router.health(org, installation));
     const write = (this.writes.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-      await store.putUiPref(org, "agent_health_v1:" + installation, snapshot, new Date().toISOString());
+      try {
+        await store.putUiPref(org, "agent_health_v1:" + installation, snapshot, new Date().toISOString());
+        this.failedWrites.delete(key);
+      } catch (error) {
+        this.failedWrites.add(key);
+        throw error;
+      }
     });
     this.writes.set(key, write);
     return write.finally(() => { if (this.writes.get(key) === write) this.writes.delete(key); });
@@ -181,7 +188,17 @@ export class PersonalAgentPools {
     const host = this.runtime.requireHost();
     const byId = new Map(catalog.map(e => [e.executor_type, e]));
     const load = counts ?? await this.activeLoad(catalog);
-    await Promise.all(pool.members.map(m => this.hydrate(m.installation_id)));
+    await Promise.all(pool.members.map(async m => {
+      await this.hydrate(m.installation_id);
+      const org = this.runtime.orgId();
+      const key = JSON.stringify([org, m.installation_id]);
+      await this.writes.get(key)?.catch(() => undefined);
+      // A failed local isolation write must not be replaced by older durable state.
+      if (this.failedWrites.has(key)) return;
+      const revision = this.router.revision(org, m.installation_id);
+      const raw = await host.get("authority").getUiPref(org, "agent_health_v1:" + m.installation_id);
+      this.router.reload(org, m.installation_id, raw ? JSON.parse(raw) : { failures: 0, retryAt: 0 }, revision);
+    }));
     return pool.members.map(member => {
       const entry = byId.get(member.executor_id);
       const live = host.get("executors").get(member.executor_id);
@@ -280,6 +297,6 @@ export class PersonalAgentPools {
           .catch(error => console.error("Agent health persistence failed", error));
       }
     };
-    return { member: lease.member, expectedPool: { key, value, installation_id: lease.member.installation_id, max_active: lease.member.max_active, executor_ids: catalog.filter(e => pinnedAgent(e) && e.installation_id === lease.member.installation_id).map(e => e.executor_type) }, observe, release: async () => { lease.finish(); await saved; } };
+    return { member: lease.member, expectedPool: { key, value, installation_id: lease.member.installation_id, max_active: lease.member.max_active, health: this.router.health(org, lease.member.installation_id), recovery_probe: lease.member.status === "probe", executor_ids: catalog.filter(e => pinnedAgent(e) && e.installation_id === lease.member.installation_id).map(e => e.executor_type) }, observe, release: async () => { lease.finish(); await saved; } };
   }
 }

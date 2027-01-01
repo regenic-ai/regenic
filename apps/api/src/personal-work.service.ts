@@ -1570,7 +1570,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     threadId: string,
     executor: ExecutorCatalogEntry,
     onExecutorStart?: ExecutorStartObserver,
-    expectedAgentPool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[] },
+    expectedAgentPool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[]; recovery_probe?: boolean; health?: import("@regenic/domain").AgentHealth },
   ): Promise<AppRunView> {
     const authority = this.runtime.requireHost().get("authority");
     const orgId = this.runtime.orgId();
@@ -1649,6 +1649,7 @@ export class PersonalWorkService implements OnModuleDestroy {
             ...(onExecutorStart || pinned ? {
               agent_pool_id: input.poolId ?? pinned?.agent_pool_id,
               agent_pool_installation_id: executor.installation_id,
+              ...(expectedAgentPool?.recovery_probe ? { agent_pool_probe: true } : {}),
             } : {}),
           },
           ...(continueThreadId ? { continue_thread_id: continueThreadId } : {}),

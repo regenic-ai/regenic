@@ -122,6 +122,18 @@ export class AgentPoolRouter {
     this.states.set(key, { failures, retryAt, blocked, exhausted: health.exhausted, last: 0, starting: 0, revision: 0 });
   }
 
+  /** Refresh persisted state only when no local start is in flight. */
+  reload(org: string, installation: string, health: AgentHealth, revision: number): void {
+    const key = this.key(org, installation);
+    const current = this.states.get(key);
+    if ((current?.starting ?? 0) > 0 || (current?.revision ?? 0) !== revision) return;
+    const checked = new AgentPoolRouter();
+    checked.restore(org, installation, health);
+    const next = checked.health(org, installation);
+    if (JSON.stringify(next) === JSON.stringify(this.health(org, installation))) return;
+    this.states.set(key, { ...next, starting: 0, last: current?.last ?? 0, revision: revision + 1 });
+  }
+
   health(org: string, installation: string): AgentHealth {
     const state = this.states.get(this.key(org, installation));
     return { failures: state?.failures ?? 0, retryAt: state?.retryAt ?? 0, blocked: state?.blocked, ...(state?.exhausted?.length ? { exhausted: [...state.exhausted] } : {}) };
@@ -254,11 +266,37 @@ export function validAgentPoolReservation(input: import("./work").WorkRunStartCl
   if (!expected.key.startsWith("agent_pool_v1:") || !Number.isSafeInteger(expected.max_active) || expected.max_active < 1 ||
       !expected.executor_ids.includes(input.run.executor_type) ||
       input.run.executor_config?.agent_pool_installation_id !== expected.installation_id ||
-      input.run.executor_config?.agent_pool_id !== expected.key.slice("agent_pool_v1:".length)) return false;
+      input.run.executor_config?.agent_pool_id !== expected.key.slice("agent_pool_v1:".length) ||
+      (input.run.executor_config?.agent_pool_probe === true) !== (expected.recovery_probe === true)) return false;
   try {
     const pool: AgentPool = JSON.parse(expected.value);
     return Array.isArray(pool.members) && pool.members.some(member =>
       member.executor_id === input.run.executor_type && member.installation_id === expected.installation_id &&
       member.max_active === expected.max_active && member.draining === false);
+  } catch { return false; }
+}
+
+/** Fail closed on persisted isolation until an explicitly selected recovery trial. */
+export function agentHealthAllowsReservation(raw: string | null, probe: boolean, now: number): boolean {
+  if (!raw) return true;
+  try {
+    const router = new AgentPoolRouter();
+    router.restore("org", "installation", JSON.parse(raw));
+    const health = router.health("org", "installation");
+    if (health.blocked === "configuration" || health.exhausted?.length) return false;
+    if (health.retryAt > now) return false;
+    return !health.blocked && !health.retryAt || probe;
+  } catch { return false; }
+}
+
+/** Compare the durable health observed during selection with the reservation snapshot. */
+export function agentHealthMatches(raw: string | null, expected: AgentHealth | undefined): boolean {
+  if (!expected) return true;
+  try {
+    const persisted = new AgentPoolRouter();
+    const selected = new AgentPoolRouter();
+    persisted.restore("org", "installation", raw ? JSON.parse(raw) : { failures: 0, retryAt: 0 });
+    selected.restore("org", "installation", expected);
+    return JSON.stringify(persisted.health("org", "installation")) === JSON.stringify(selected.health("org", "installation"));
   } catch { return false; }
 }

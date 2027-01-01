@@ -121,7 +121,7 @@ interface RunStartOptions {
   eligible_executor_ids?: ReadonlySet<string>;
   validate_executor?: (executor: TaskExecutor) => Promise<boolean>;
   onExecutorStart?: ExecutorStartObserver;
-  expected_agent_pool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[] };
+  expected_agent_pool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[]; recovery_probe?: boolean; health?: import("@regenic/domain").AgentHealth };
   executor?: TaskExecutor;
   /** Reuse this agent session instead of opening a new one. */
   continue_thread_id?: string;
@@ -1010,6 +1010,7 @@ export class PersonalWorkDispatch {
           executor_config: {
             ...(options?.executor_config ?? recipe.executor_config),
             agent_pool_id: lease.poolId, agent_pool_installation_id: lease.member.installation_id,
+            ...(lease.expectedPool.recovery_probe ? { agent_pool_probe: true } : {}),
           },
         };
       }

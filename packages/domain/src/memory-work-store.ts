@@ -1,4 +1,4 @@
-import { validAgentPoolReservation } from "./agent-pool";
+import { agentHealthAllowsReservation, agentHealthMatches, validAgentPoolReservation } from "./agent-pool";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutorInstallation, ExecutorStore } from "./executor-installation";
@@ -1275,7 +1275,15 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
           return current && (current.executor_config?.agent_pool_installation_id === pool.installation_id ||
             (current.executor_config?.agent_pool_installation_id == null && pool.executor_ids.includes(current.executor_type)));
         })()).length;
-      if (occupied >= pool.max_active) return false;
+      const health = this.uiPrefs.get(`${run.org_id}\0agent_health_v1:${pool.installation_id}`) ?? null;
+      const pendingProbe = [...this.items.values()].some(item => item.org_id === run.org_id && item.current_run_id &&
+        (item.status === "running" || item.status === "waiting_human") && (() => {
+          const current = this.runs.get(item.current_run_id!);
+          return current?.executor_config?.agent_pool_installation_id === pool.installation_id &&
+            current.executor_config.agent_pool_probe === true && current.start_state === "pending";
+        })());
+      if (!agentHealthMatches(health, pool.health) || !agentHealthAllowsReservation(health, pool.recovery_probe === true, Date.parse(run.created_at)) ||
+          occupied >= pool.max_active || (pool.recovery_probe && pendingProbe)) return false;
     }
     assertWorkRunSnapshot(run);
     const command = workRunStartCommand(input);
