@@ -1542,6 +1542,13 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     return this.uiPrefs.get(`${orgId}\0${key}`) ?? null;
   }
 
+  async compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, _updatedAt: string): Promise<boolean> {
+    const id = `${orgId}\0${key}`;
+    if ((this.uiPrefs.get(id) ?? null) !== expected) return false;
+    this.uiPrefs.set(id, value);
+    return true;
+  }
+
   async putUiPref(
     orgId: string,
     key: string,

@@ -2052,6 +2052,12 @@ export class SqliteAuthorityStore
 
 
 
+  async compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, updatedAt: string): Promise<boolean> {
+    this.assertWritable();
+    if (expected === null) return this.database.prepare("INSERT INTO ui_prefs(org_id,key,value,updated_at) VALUES(?,?,?,?) ON CONFLICT(org_id,key) DO NOTHING").run(orgId, key, value, updatedAt).changes === 1;
+    return this.database.prepare("UPDATE ui_prefs SET value=?,updated_at=? WHERE org_id=? AND key=? AND value=?").run(value, updatedAt, orgId, key, expected).changes === 1;
+  }
+
   async putUiPref(
     orgId: string,
     key: string,

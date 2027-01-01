@@ -1499,6 +1499,10 @@ export class SqliteSplitAuthorityStore
 
 
 
+  async compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, updatedAt: string): Promise<boolean> {
+    return this.writer.call("compareAndSetUiPref", [orgId, key, expected, value, updatedAt]);
+  }
+
   async putUiPref(
     orgId: string,
     key: string,

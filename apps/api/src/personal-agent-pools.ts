@@ -1,7 +1,7 @@
 import type { ConnectionObservation } from "@regenic/connector-contract";
 import {
-  ACTIVE_WORK_STATUSES, AgentPoolRouter, agentPoolTarget, agentSourceTarget, pinnedAgent, ruleAgentIds,
-  type AgentCandidate, type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry, type Recipe, type WorkItem,
+  ACTIVE_WORK_STATUSES, agentHealthMatches, AgentPoolRouter, agentPoolTarget, agentSourceTarget, pinnedAgent, ruleAgentIds,
+  type AgentCandidate, type AgentHealth, type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry, type Recipe, type WorkItem,
 } from "@regenic/domain";
 import type { ExecutorStartObserver } from "./personal-work-dispatch";
 import type { ParsedAppRunCreate } from "./personal-app-runs";
@@ -85,16 +85,42 @@ export class PersonalAgentPools {
     return loaded;
   }
 
-  private persist(org: string, installation: string) {
+  private persist(org: string, installation: string, before: AgentHealth, conservative: boolean) {
     const key = JSON.stringify([org, installation]);
+    const pref = "agent_health_v1:" + installation;
     const store = this.runtime.requireHost().get("authority");
-    const snapshot = JSON.stringify(this.router.health(org, installation));
+    const next = this.router.health(org, installation);
+    const revision = this.router.revision(org, installation);
     const write = (this.writes.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
       try {
-        await store.putUiPref(org, "agent_health_v1:" + installation, snapshot, new Date().toISOString());
-        this.failedWrites.delete(key);
+        for (let i = 0; i < 8; i++) {
+          const raw = await store.getUiPref(org, pref);
+          const matched = agentHealthMatches(raw, before);
+          if (!matched && !conservative) {
+            const remote = raw ? JSON.parse(raw) as AgentHealth : { failures: 0, retryAt: 0 };
+            if (this.router.reload(org, installation, remote, revision)) this.failedWrites.delete(key);
+            else this.failedWrites.add(key);
+            throw new PersonalConnectorError("agent_health_conflict", "Agent health changed concurrently. Refresh and retry.", 409);
+          }
+          let desired = next;
+          if (!matched) {
+            const remote = raw ? JSON.parse(raw) as AgentHealth : { failures: 0, retryAt: 0 };
+            if (!agentHealthMatches(raw, remote)) throw new Error("Invalid Agent health snapshot");
+            const blocked = remote.blocked === "configuration" || next.blocked === "configuration" ? "configuration"
+              : remote.blocked || next.blocked ? "credentials" : undefined;
+            const exhausted = [...new Set([...(remote.exhausted ?? []), ...(next.exhausted ?? [])])].sort();
+            desired = { failures: Math.max(remote.failures, next.failures), retryAt: Math.max(remote.retryAt, next.retryAt),
+              ...(blocked ? { blocked } : {}), ...(exhausted.length ? { exhausted } : {}) };
+          }
+          if (await store.compareAndSetUiPref(org, pref, raw, JSON.stringify(desired), new Date().toISOString())) {
+            this.router.reload(org, installation, desired, revision);
+            this.failedWrites.delete(key);
+            return;
+          }
+        }
+        throw new Error("Agent health changed repeatedly");
       } catch (error) {
-        this.failedWrites.add(key);
+        if (!(error instanceof PersonalConnectorError && error.code === "agent_health_conflict")) this.failedWrites.add(key);
         throw error;
       }
     });
@@ -246,10 +272,11 @@ export class PersonalAgentPools {
     const member = (await this.read(id)).members.find(m => m.executor_id === executor);
     if (!member) throw new PersonalConnectorError("not_found", "Unknown pool member", 404);
     await this.hydrate(member.installation_id);
+    const before = this.router.health(this.runtime.orgId(), member.installation_id);
     if (!this.router.reset(this.runtime.orgId(), member.installation_id)) {
       throw new PersonalConnectorError("executor_busy", "An Agent start is pending", 409);
     }
-    await this.persist(this.runtime.orgId(), member.installation_id);
+    await this.persist(this.runtime.orgId(), member.installation_id, before, false);
     return this.inspect(id);
   }
 
@@ -271,8 +298,11 @@ export class PersonalAgentPools {
   async acquire(id: string, catalog: ExecutorCatalogEntry[], input: Requirements, eligible?: Set<string>) {
     const candidates = await this.assessed(id, catalog, input, eligible);
     const org = this.runtime.orgId();
-    const changed = candidates.filter(m => this.router.observe(org, m));
-    await Promise.all(changed.map(m => this.persist(org, m.installation_id)));
+    const changed = candidates.flatMap(member => {
+      const before = this.router.health(org, member.installation_id);
+      return this.router.observe(org, member) ? [{ member, before }] : [];
+    });
+    await Promise.all(changed.map(({ member, before }) => this.persist(org, member.installation_id, before, true)));
     // A member may have been drained or filled while reading an external account.
     const key = poolKey(id);
     const value = await this.runtime.requireHost().get("authority").getUiPref(org, key);
@@ -293,7 +323,7 @@ export class PersonalAgentPools {
       lease.finish(signal);
       if (signal && (signal.kind !== "accepted" || before.failures || before.blocked || before.retryAt)) {
         // Accounting for a start must never turn a delivered task into a retry.
-        saved = this.persist(org, lease.member.installation_id)
+        saved = this.persist(org, lease.member.installation_id, before, signal.kind !== "accepted")
           .catch(error => console.error("Agent health persistence failed", error));
       }
     };

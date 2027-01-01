@@ -10,7 +10,9 @@ process.on("message", async message => {
       await handle.ready();
       process.send({ ready: true });
     } else {
-      const result = await host.get("authority").claimWorkRunStart(message.claim);
+      const result = message.kind === "cas"
+        ? await host.get("authority").compareAndSetUiPref(message.org, message.key, message.expected, message.value, message.now)
+        : await host.get("authority").claimWorkRunStart(message.claim);
       if (result && message.keep) {
         process.send({ result });
       } else {

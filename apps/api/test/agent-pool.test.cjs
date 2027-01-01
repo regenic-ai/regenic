@@ -261,8 +261,13 @@ test("pool reads only eligible Agents and recovers after a fresh quota observati
   }));
   const prefs = new Map();
   const store = {
-    getUiPref: async (_, key) => prefs.get(key),
+    getUiPref: async (_, key) => prefs.get(key) ?? null,
     putUiPref: async (_, key, value) => prefs.set(key, value),
+    compareAndSetUiPref: async (_, key, expected, value) => {
+      if ((prefs.get(key) ?? null) !== expected) return false;
+      prefs.set(key, value);
+      return true;
+    },
     listWorkItems: async () => [], listWorkRunsByIds: async () => [],
   };
   const registry = { get: id => ({
@@ -305,8 +310,13 @@ test("a delayed account read cannot dispatch after a concurrent health reset", a
   const entry = { executor_type: "a", kind: "local_connector", agent: true, source: "fixture", installation_id: "i", fields: [] };
   const prefs = new Map();
   const store = {
-    getUiPref: async (_, key) => prefs.get(key),
+    getUiPref: async (_, key) => prefs.get(key) ?? null,
     putUiPref: async (_, key, value) => prefs.set(key, value),
+    compareAndSetUiPref: async (_, key, expected, value) => {
+      if ((prefs.get(key) ?? null) !== expected) return false;
+      prefs.set(key, value);
+      return true;
+    },
     listWorkItems: async () => [], listWorkRunsByIds: async () => [],
   };
   const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
@@ -346,17 +356,62 @@ test("independent pool routers refresh shared isolation and reset from storage",
     await assert.rejects(second.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
     await first.reset("test", entry.executor_type);
     assert.equal((await second.inspect("test")).members[0].status, "ready");
-    const put = store.putUiPref.bind(store);
-    store.putUiPref = async (org, key, value, now) => {
-      if (key === "agent_health_v1:install-a") throw new Error("store unavailable");
-      return put(org, key, value, now);
+    const compare = store.compareAndSetUiPref.bind(store);
+    store.compareAndSetUiPref = async (...args) => {
+      if (args[1] === "agent_health_v1:install-a") throw new Error("store unavailable");
+      return compare(...args);
     };
     const failedWrite = await first.acquire("test", [entry], {});
     failedWrite.observe({ accepted: false, error: { code: "unauthorized" } });
     await failedWrite.release();
     assert.equal((await first.inspect("test")).members[0].status, "credentials");
     await assert.rejects(first.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
-    store.putUiPref = put;
+    store.compareAndSetUiPref = compare;
+    await assert.rejects(first.reset("test", entry.executor_type), { code: "agent_health_conflict" });
     await first.reset("test", entry.executor_type);
+  } finally { store.close(); }
+});
+
+test("concurrent health failures merge without clearing newer isolation", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const store = new SqliteAuthorityStore(join(await createRoot(), "health-cas.db"));
+  const entry = { executor_type: "agent-a", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-a", fields: [], label: "Agent" };
+  const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
+  const host = { get: key => key === "authority" ? store : registry };
+  const runtime = { requireHost: () => host, orgId: () => "org" };
+  const executors = { listCatalog: async () => [entry] };
+  const first = new PersonalAgentPools(runtime, executors);
+  const second = new PersonalAgentPools(runtime, executors);
+  try {
+    await first.save("test", { members: [{ executor_id: entry.executor_type, max_active: 4 }] });
+    const a = await first.acquire("test", [entry], {});
+    const b = await second.acquire("test", [entry], {});
+    const compare = store.compareAndSetUiPref.bind(store);
+    let count = 0, release;
+    const barrier = new Promise(resolve => { release = resolve; });
+    store.compareAndSetUiPref = async (...args) => {
+      if (++count <= 2) { if (count === 2) release(); await barrier; }
+      return compare(...args);
+    };
+    a.observe({ accepted: false, error: { code: "unauthorized" } });
+    b.observe({ accepted: false, error: { code: "wrong_target" } });
+    await Promise.all([a.release(), b.release()]);
+    assert.equal((await first.inspect("test")).members[0].status, "configuration");
+    assert.equal((await second.inspect("test")).members[0].status, "configuration");
+    assert.equal(JSON.parse(await store.getUiPref("org", "agent_health_v1:install-a")).blocked, "configuration");
+    await first.reset("test", entry.executor_type);
+    const slowSuccess = await first.acquire("test", [entry], {});
+    const freshFailure = await second.acquire("test", [entry], {});
+    freshFailure.observe({ accepted: false, error: { code: "unauthorized" } });
+    await freshFailure.release();
+    slowSuccess.observe({ accepted: true });
+    await slowSuccess.release();
+    assert.equal((await first.inspect("test")).members[0].status, "credentials");
+    await store.putUiPref("org", "agent_health_v1:install-a", JSON.stringify({ failures: 0, retryAt: 0, blocked: "configuration" }), new Date().toISOString());
+    await assert.rejects(first.reset("test", entry.executor_type), { code: "agent_health_conflict" });
+    assert.equal((await first.inspect("test")).members[0].status, "configuration");
+    assert.equal(JSON.parse(await store.getUiPref("org", "agent_health_v1:install-a")).blocked, "configuration");
   } finally { store.close(); }
 });

@@ -225,6 +225,7 @@ export const AUTHORITY_WRITE_METHODS = [
   "putAggregateFactCache",
   "deleteSearchAnswer",
   "putUiPref",
+  "compareAndSetUiPref",
   "putExecutorInstallation",
   "deleteExecutorInstallation",
   "assignInstallationPlugin",

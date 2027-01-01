@@ -123,15 +123,16 @@ export class AgentPoolRouter {
   }
 
   /** Refresh persisted state only when no local start is in flight. */
-  reload(org: string, installation: string, health: AgentHealth, revision: number): void {
+  reload(org: string, installation: string, health: AgentHealth, revision: number): boolean {
     const key = this.key(org, installation);
     const current = this.states.get(key);
-    if ((current?.starting ?? 0) > 0 || (current?.revision ?? 0) !== revision) return;
+    if ((current?.starting ?? 0) > 0 || (current?.revision ?? 0) !== revision) return false;
     const checked = new AgentPoolRouter();
     checked.restore(org, installation, health);
     const next = checked.health(org, installation);
-    if (JSON.stringify(next) === JSON.stringify(this.health(org, installation))) return;
+    if (JSON.stringify(next) === JSON.stringify(this.health(org, installation))) return true;
     this.states.set(key, { ...next, starting: 0, last: current?.last ?? 0, revision: revision + 1 });
+    return true;
   }
 
   health(org: string, installation: string): AgentHealth {

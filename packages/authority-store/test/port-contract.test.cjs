@@ -1616,6 +1616,29 @@ for (const driver of drivers) {
       }), true);
     });
 
+    it("compares health versions across independent writers", async () => {
+      const { store, orgId, binding } = await openBoundStore();
+      const now = "2026-08-24T00:00:00.000Z";
+      const key = "agent_health_v1:install";
+      const initial = JSON.stringify({ failures: 0, retryAt: 0 });
+      assert.equal(await store.compareAndSetUiPref(orgId, key, null, initial, now), true);
+      assert.equal(await store.compareAndSetUiPref(orgId, key, null, "lost", now), false);
+      const { fork } = require("node:child_process");
+      const workers = Array.from({ length: 4 }, () => fork(join(__dirname, "pool-reservation-worker.cjs"), [], { stdio: ["ignore", "ignore", "ignore", "ipc"] }));
+      const wait = worker => new Promise((resolve, reject) => {
+        worker.once("message", message => message.error ? reject(Error(message.error)) : resolve(message));
+        worker.once("error", reject);
+      });
+      const ready = workers.map(wait);
+      workers.forEach(worker => worker.send({ kind: "open", driver: driver.name, config: binding.config }));
+      await Promise.all(ready);
+      const outcomes = workers.map(wait);
+      workers.forEach((worker, index) => worker.send({ kind: "cas", org: orgId, key, expected: initial, value: "winner-" + index, now }));
+      assert.equal((await Promise.all(outcomes)).filter(outcome => outcome.result).length, 1);
+      assert.match(await store.getUiPref(orgId, key), /^winner-/);
+      assert.equal(await store.compareAndSetUiPref(orgId, key, initial, "stale", now), false);
+    });
+
     it("atomically checks Agent pool configuration and shared member capacity", async () => {
       const { store, orgId, binding } = await openBoundStore();
       const now = "2026-08-24T00:00:00.000Z";

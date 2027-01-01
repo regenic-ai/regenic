@@ -651,6 +651,7 @@ export interface WorkStore {
   transitionWorkDelivery(input: WorkDeliveryCommand): Promise<WorkDeliveryCommandResult>;
   listUiPrefKeys(orgId: string, prefix: string): Promise<string[]>;
   getUiPref(orgId: string, key: string): Promise<string | null>;
+  compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, updatedAt: string): Promise<boolean>;
   putUiPref(
     orgId: string,
     key: string,

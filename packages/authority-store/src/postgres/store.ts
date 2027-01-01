@@ -1994,6 +1994,13 @@ export class PostgresAuthorityStore
 
 
 
+  async compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, updatedAt: string): Promise<boolean> {
+    const row = expected === null
+      ? await this.sql.queryOne("INSERT INTO ui_prefs(org_id,key,value,updated_at) VALUES($1,$2,$3,$4) ON CONFLICT(org_id,key) DO NOTHING RETURNING key", [orgId, key, value, updatedAt])
+      : await this.sql.queryOne("UPDATE ui_prefs SET value=$3,updated_at=$4 WHERE org_id=$1 AND key=$2 AND value=$5 RETURNING key", [orgId, key, value, updatedAt, expected]);
+    return !!row;
+  }
+
   async putUiPref(
     orgId: string,
     key: string,
