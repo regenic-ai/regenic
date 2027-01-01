@@ -118,6 +118,8 @@ interface RunStartOptions {
     issued_at: string;
   };
   onReplay?: () => void;
+  eligible_executor_ids?: ReadonlySet<string>;
+  validate_executor?: (executor: TaskExecutor) => Promise<boolean>;
   onExecutorStart?: ExecutorStartObserver;
   expected_agent_pool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[] };
   executor?: TaskExecutor;
@@ -996,7 +998,7 @@ export class PersonalWorkDispatch {
       if (pooled && this.pools) {
         try {
           const selectedPool = pool ?? await this.pools.poolForSource(source!);
-          lease = await this.pools.acquireRule(selectedPool, item, recipe);
+          lease = await this.pools.acquireRule(selectedPool, item, recipe, options?.eligible_executor_ids);
         } catch (error) {
           // Leave work open for the next tick. Never turn saturation into a failed run.
           if (mode === "auto" && error instanceof PersonalConnectorError &&
@@ -1013,6 +1015,8 @@ export class PersonalWorkDispatch {
       }
       const selected = lease?.executor ?? executor;
       if (!selected) throw new PersonalConnectorError("agent_pool_unavailable", "No Agent pool available", 409);
+      if (options?.validate_executor && !await options.validate_executor(selected))
+        throw new PersonalConnectorError("executor_session_unavailable", "The selected Agent no longer provides the required capability", 409);
       return await this.startClaimedItem(item, recipe, selected, evidenceText, mode, options);
     } finally {
       this.starting.delete(item.id);

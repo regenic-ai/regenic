@@ -1353,6 +1353,8 @@ export class PersonalWorkService implements OnModuleDestroy {
   async startPreparedAuxiliaryExecution(
     prepared: PreparedAuxiliaryExecution,
     evidenceText: string,
+    eligibleExecutorIds?: ReadonlySet<string>,
+    validateExecutor?: (executor: TaskExecutor) => Promise<boolean>,
   ): Promise<{ work_item: WorkItem; run: WorkRun }> {
     const host = this.runtime.requireHost();
     const run = await this.dispatch.startItem(
@@ -1360,7 +1362,9 @@ export class PersonalWorkService implements OnModuleDestroy {
       prepared.recipe,
       evidenceText,
       "auxiliary",
-      prepared.executor ? { executor: prepared.executor } : undefined,
+      { ...(prepared.executor ? { executor: prepared.executor } : {}),
+        ...(eligibleExecutorIds ? { eligible_executor_ids: eligibleExecutorIds } : {}),
+        ...(validateExecutor ? { validate_executor: validateExecutor } : {}) },
     );
     if (!run) {
       throw new PersonalConnectorError(
@@ -1398,11 +1402,22 @@ export class PersonalWorkService implements OnModuleDestroy {
       throw new PersonalConnectorError("invalid_config", "executor_type is empty", 400);
     }
     const agents = mounted.filter((entry) => entry.catalog().agent === true);
-    let executor = requested ? mounted.find((entry) => entry.executor_type === requested) : undefined;
-    if (requested && !executor) {
+    const source = requested ? agentSourceId(requested) : undefined;
+    const eligible = source === undefined ? undefined : new Set((await Promise.all(
+      agents.filter(entry => entry.catalog().source === source).map(async entry => ({
+        id: entry.executor_type,
+        supported: (await entry.contextSelfServe?.(this.channel.contextFor(entry)).catch(() => false)) === true,
+      })),
+    )).filter(entry => entry.supported).map(entry => entry.id));
+    if (source !== undefined) {
+      await this.agentPools.poolForSource(source);
+      if (!eligible?.size) throw new PersonalConnectorError("executor_session_unavailable", "No Agent in this source has context tools", 409);
+    }
+    let executor = requested && source === undefined ? mounted.find((entry) => entry.executor_type === requested) : undefined;
+    if (requested && source === undefined && !executor) {
       throw new PersonalConnectorError("executor_unavailable", "That agent is not installed", 409);
     }
-    if (!executor) {
+    if (!executor && source === undefined) {
       executor = agents[0] ?? mounted[0];
       for (const entry of agents) {
         const selfServe = await entry.contextSelfServe?.(this.channel.contextFor(entry)).catch(() => false);
@@ -1412,10 +1427,10 @@ export class PersonalWorkService implements OnModuleDestroy {
         }
       }
     }
-    if (!executor) {
+    if (!executor && source === undefined) {
       throw new PersonalConnectorError("executor_unavailable", "No executor is installed", 409);
     }
-    if (requested && executor.catalog().agent !== true) {
+    if (requested && executor && executor.catalog().agent !== true) {
       throw new PersonalConnectorError(
         "executor_session_unavailable",
         "This executor cannot open a session with context tools",
@@ -1424,7 +1439,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     // Cursor attaches the tools when the session is created. DSH mounts the
     // same server from its local profile. Either path is contextSelfServe.
-    const supports = (await executor.contextSelfServe?.(this.channel.contextFor(executor)).catch(() => false)) === true;
+    const supports = source !== undefined || (executor && (await executor.contextSelfServe?.(this.channel.contextFor(executor)).catch(() => false)) === true);
     if (!supports) {
       throw new PersonalConnectorError(
         "executor_session_unavailable",
@@ -1436,7 +1451,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     const prepared = await this.prepareAuxiliaryExecution({
       id,
       purpose: "search-question",
-      executor_type: executor.executor_type,
+      executor_type: source !== undefined ? requested : executor!.executor_type,
       prompt: [
         "Answer QUESTION in the same language as QUESTION. Use only the regenic-context tools.",
         "Search, then read the conversations that matter. Choose search_conversations arguments from the question: newest or oldest when it asks for the latest or earliest message that shares the query words (a paraphrase is missing), and relevance when the wording may differ. Put a time span, source, sender, or conversation in filters instead of leaving those only in the query. Each call is one page; if has_more is true, continue with the returned next_cursor before answering. newest and oldest can keep paging until exhausted. relevance stops at the top 100. When a result is truncated and the missing part could change the answer, keep reading with read_conversation_window and the same read_epoch before answering.",
@@ -1455,7 +1470,9 @@ export class PersonalWorkService implements OnModuleDestroy {
       },
     });
     try {
-      const started = await this.startPreparedAuxiliaryExecution(prepared, query);
+      const started = await this.startPreparedAuxiliaryExecution(prepared, query, eligible,
+        source === undefined ? undefined : async executor =>
+          (await executor.contextSelfServe?.(this.channel.contextFor(executor)).catch(() => false)) === true);
       return contextQuestionView(started.work_item, started.run);
     } catch (error) {
       await this.abortPreparedAuxiliaryExecution(prepared).catch(() => undefined);

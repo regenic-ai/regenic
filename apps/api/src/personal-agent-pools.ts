@@ -236,11 +236,13 @@ export class PersonalAgentPools {
     return this.inspect(id);
   }
 
-  async acquireRule(id: string, item: WorkItem, recipe: Recipe) {
+  async acquireRule(id: string, item: WorkItem, recipe: Recipe, allowed?: ReadonlySet<string>) {
     const host = this.runtime.requireHost();
     const runs = await host.get("authority").listWorkRuns(item.org_id, item.id);
     const catalog = await this.executors.listCatalog();
-    const lease = await this.acquire(id, catalog, {}, ruleAgentIds(id, recipe, catalog, runs));
+    const eligible = ruleAgentIds(id, recipe, catalog, runs);
+    if (allowed) for (const id of eligible) if (!allowed.has(id)) eligible.delete(id);
+    const lease = await this.acquire(id, catalog, {}, eligible);
     const executor = host.get("executors").get(lease.member.executor_id);
     if (!executor || executor.catalog().installation_id !== lease.member.installation_id) {
       await lease.release();

@@ -3988,3 +3988,39 @@ it("question auxiliary execution resolves an Agent source through the shared poo
   assert.equal(run.executor_config.agent_pool_id, "questions");
   assert.equal(f.calls.stdin, 1);
 });
+
+it("context question selects only pool members with context tools", async t => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const f = await fixture(t);
+  const entries = ["a", "b"].map(id => ({ executor_type: id, kind: "local_connector", agent: true,
+    source: "fixture", installation_id: "install-" + id, fields: [] }));
+  const mounted = entries.map((entry, index) => {
+    const executor = createSessionTaskExecutor({ executor_type: entry.executor_type, source: entry.source });
+    executor.catalog = () => entry;
+    executor.contextSelfServe = async () => index === 1;
+    return executor;
+  });
+  f.ports.executors = { list: () => mounted, get: id => mounted.find(entry => entry.executor_type === id) };
+  const pools = new PersonalAgentPools(f.runtime, { listCatalog: async () => entries });
+  await pools.save("questions", { members: entries.map(entry => ({ executor_id: entry.executor_type, max_active: 4 })) });
+  const service = f.service();
+  service.agentPools = pools;
+  service.channel = f.channel;
+  service.supervise = f.supervise();
+  service.dispatch = new PersonalWorkDispatch(f.runtime, f.channel, service.supervise, { attach() {} },
+    undefined, undefined, undefined, pools);
+  const question = await service.startContextQuestion({ query: "find it", executor_type: "agent-source:fixture" });
+  assert.equal(question.executor_type, "b");
+  const runs = await f.ports.authority.listWorkRuns(ORG, question.id);
+  assert.equal(runs[0].executor_config.agent_pool_installation_id, "install-b");
+  assert.equal(f.calls.stdin, 1);
+  let checks = 0;
+  mounted[1].contextSelfServe = async () => ++checks === 1;
+  await assert.rejects(service.startContextQuestion({ query: "changed", executor_type: "agent-source:fixture" }),
+    { code: "executor_session_unavailable" });
+  assert.equal(f.calls.stdin, 1);
+  mounted[1].contextSelfServe = async () => false;
+  await assert.rejects(service.startContextQuestion({ query: "again", executor_type: "agent-source:fixture" }),
+    { code: "executor_session_unavailable" });
+  assert.equal(f.calls.stdin, 1);
+});
