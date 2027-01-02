@@ -921,3 +921,38 @@ test("catalog reads the install record and a mid-refresh write is mounted", asyn
   await mounts.ensureMounted();
   assert.equal(clears, rebuilt);
 });
+
+test("executor prompt, transcript and stdin ports stay pinned after session creation", async () => {
+  const rows = ["other", "pinned"].map(id => ({
+    id, connector_type: "test", org_id: "org", status: "enabled", config: {},
+  }));
+  const host = { get: () => ({ listInstallations: async () => rows }) };
+  const runtime = { requireHost: () => host, orgId: () => "org", getOptions: () => ({}) };
+  const drivers = new ChannelDriverRegistry().register({
+    connector_type: "test", source: "test",
+    accountBinding: row => row.id,
+    matchesThread: () => true, ownsThread: () => true,
+    promptSnapshot: row => row.id,
+  });
+  const channel = new PersonalWorkChannel(runtime, drivers);
+  const context = channel.contextFor({ catalog: () => ({ kind: "local_connector", installation_id: "pinned" }) });
+  const thread = { source: "test", target: "same" };
+  channel.sendText = async (_, text, options) => assert.equal(options.installationId, "pinned");
+  await context.writeStdin(thread, "hello");
+  assert.equal(await context.promptSnapshot(thread), "pinned");
+  rows[1].status = "disabled";
+  assert.equal(await context.promptSnapshot(thread), undefined);
+  assert.equal(await context.readTranscript("test:same"), null);
+  assert.deepEqual(await context.listPrompts(thread), []);
+  await assert.rejects(context.answerPrompt(thread, {}), /cannot answer/);
+});
+
+test("an existing executor cannot transfer its runs to another bound account", async () => {
+  const f = fixture();
+  const store = f.work.runtime.requireHost().get("authority");
+  store.getExecutorInstallation = async () => f.row;
+  store.findInstallation = async id => ({ ...f.connector, id });
+  f.drivers.get("managed").accountBinding = row => row.id;
+  await assert.rejects(f.mounts.update(f.row.id, { config: { installation_id: "other" } }), /new executor/);
+  assert.equal(f.row.config.installation_id, "connector");
+});

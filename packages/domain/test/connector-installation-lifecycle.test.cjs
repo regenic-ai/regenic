@@ -535,3 +535,17 @@ test("cancel during stop keeps its promise and prevents a new generation until c
   f.registry.installationLifecycle.resume(installation.id);
   assert.throws(() => executor.cancel({}, {}), /stale/);
 });
+
+test("account quota observations obey installation lifecycle fencing", async () => {
+  const { driver, calls } = fixture({ observeConnection: async () => ({ authorization: 'authenticated', quotas: [] }) });
+  assert.throws(() => driver.observeConnection({ ...installation, status: 'disabled' }), /stopped/);
+  assert.equal((await driver.observeConnection(installation)).authorization, 'authenticated');
+  assert.deepEqual(calls, ['start']);
+});
+
+test("inference estimates share the installation stop fence", async () => {
+  const { driver, calls } = fixture({ inferenceCapacity: async (_, model) => ({ access: "allowed", requests: model.length }) });
+  assert.throws(() => driver.inferenceCapacity({ ...installation, status: "disabled" }, "x"), /stopped/);
+  assert.deepEqual(await driver.inferenceCapacity(installation, "foo"), { access: "allowed", requests: 3 });
+  assert.deepEqual(calls, ["start"]);
+});

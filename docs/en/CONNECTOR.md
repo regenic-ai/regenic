@@ -737,3 +737,17 @@ Capability tables, kind maps, and setup for DSH / Feishu / Cursor are in
 - OAuth install
 - Connector marketplace
 - Out-of-process / stdio plugin host
+
+## Connection identity
+
+The install catalog may declare `identity: { mode: "none" | "shared" | "isolated" }`. Omission preserves legacy behavior. The independent `singleton` flag limits installations. Drivers own credential selection.
+
+Optional `observeConnection(installation)` returns `authorization` and optional `quotas`. Read one connection through `GET /v1/me/connectors/:id/observation`. Disabled, missing-plugin, identity-free and unsupported connections return a null observation. Probe failures yield `unknown`. Exclude credentials and user identifiers. See [App installations and identity](ACCOUNT_INSTALLATION_DESIGN.md).
+
+Drivers supporting independent accounts implement the optional pure `accountBinding(installation)` hook. Return the same nonempty comparison key for an installation draft and its persisted row, or `null` for shared logins. Throw on malformed bindings. Keep secrets out of the key, keep it stable through token rotation and never use it to group quota. Older `isolated` drivers without the hook retain the `credentials_ref` change check.
+
+Drivers scope stored identifiers, implement explicit `ownsThread` checks and verify authorization before provider operations. The host projects only `account_mode` from the hook. Create another installation to change accounts and preserve historical routes.
+
+### Optional inference preview
+
+Messaging requires only `ChannelDriver`. Drivers offering inference can also implement `AgentInferenceSource`. Declare `inferenceBilling` (`included` or `paid`) and implement `inferenceCapacity(installation, model)`. Verify access for that installation and model. Return `access`, normalized whole model `requests` and optional `tokens`. Use `"unlimited"` for unlimited requests and `null` for unknown limits. Omit tokens when no separate token limit applies. Do not submit tasks or include identities, credentials or raw payloads. The installation lifecycle guards the call.

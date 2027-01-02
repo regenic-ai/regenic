@@ -10,6 +10,7 @@ import {
   channelRecord,
   deliveryChannelReceipt,
   isAbandonedWorkItem,
+  messageInstallations,
   matchWriteBackPrompt,
   parseConversationThread,
   recipeWantsWriteBack,
@@ -83,6 +84,10 @@ export class PersonalWorkChannel {
     const installationId = catalog.kind === "local_connector"
       ? catalog.installation_id?.trim()
       : undefined;
+    const sessionInstallations = async () => {
+      const rows = await this.runtime.requireHost().get("authority").listInstallations(this.runtime.orgId());
+      return messageInstallations(rows, installationId);
+    };
     return {
       org_id: this.runtime.orgId(),
       ...(installationId ? { installation_id: installationId } : {}),
@@ -134,27 +139,22 @@ export class PersonalWorkChannel {
         await this.sendText(
           thread,
           text,
-          options?.idempotency_key ? { idempotency_key: options.idempotency_key } : undefined,
+          { installationId, idempotency_key: options?.idempotency_key },
         );
       },
       listPrompts: async (thread) => {
         const host = this.runtime.requireHost();
-        const installations = await host
-          .get("authority")
-          .listInstallations(this.runtime.orgId());
+        const installations = await sessionInstallations();
         return this.drivers.listPrompts(installations, thread, host);
       },
       promptSnapshot: async (thread) => {
-        const host = this.runtime.requireHost();
-        const installations = await host.get("authority").listInstallations(this.runtime.orgId());
+        const installations = await sessionInstallations();
         const found = this.drivers.findForThread(installations, thread);
         return found?.driver.promptSnapshot?.(found.installation, thread);
       },
       answerPrompt: async (thread, answer) => {
         const host = this.runtime.requireHost();
-        const installations = await host
-          .get("authority")
-          .listInstallations(this.runtime.orgId());
+        const installations = await sessionInstallations();
         return this.drivers.answerPrompt(
           installations,
           thread,
@@ -162,7 +162,12 @@ export class PersonalWorkChannel {
           host,
         );
       },
-      readTranscript: async (sysoutId) => this.readTranscript(sysoutId),
+      readTranscript: async (sysoutId) => {
+        if (installationId && !this.drivers.findForThread(
+          await sessionInstallations(), parseConversationThread(sysoutId),
+        )) return null;
+        return this.readTranscript(sysoutId);
+      },
     };
   }
 
@@ -222,7 +227,7 @@ export class PersonalWorkChannel {
       .get("authority")
       .listInstallations(this.runtime.orgId());
     const found = this.drivers.findForThread(
-      options?.installationId ? installations.filter((row) => row.id === options.installationId) : installations,
+      messageInstallations(installations, options?.installationId),
       thread,
     );
     if (!found || !driverCanReply(found.driver, found.installation)) {
@@ -334,10 +339,7 @@ export class PersonalWorkChannel {
     const available = await host
       .get("authority")
       .listInstallations(item.org_id);
-    const frozenTarget = delivery?.target;
-    const installations = frozenTarget
-      ? available.filter((row) => row.id === frozenTarget.installation_id)
-      : available;
+    const installations = messageInstallations(available, delivery?.target?.installation_id);
     const found = this.drivers.findForThread(installations, thread);
     if (delivery?.target && !found) {
       throw new WorkDeliveryNotSentError("no_sender", "Frozen write-back installation is unavailable", 409);

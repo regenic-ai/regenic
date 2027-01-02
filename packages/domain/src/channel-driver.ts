@@ -1,3 +1,4 @@
+import { accountBinding, resolveMessageRoute } from "./message-route";
 import {
   ChannelDriverError,
   SendNotAcceptedError,
@@ -77,7 +78,6 @@ import type {
   ConnectorInstallation,
   ConnectorSourceMode,
   IngestBatch,
-  NewConnectorInstallation,
 } from "./ingestion";
 import type { SyncCatalogMember, SyncSource } from "./sync-contracts";
 import type {
@@ -517,22 +517,7 @@ export class ChannelDriverRegistry {
     installations: ConnectorInstallation[],
     thread: ConversationThread,
   ): { installation: ConnectorInstallation; driver: ChannelDriver } | undefined {
-    const matches = installations.flatMap((installation) => {
-      const driver = this.get(installation.connector_type);
-      if (
-        !driver ||
-        installation.status !== "enabled" ||
-        !driver.matchesThread(installation, thread)
-      ) {
-        return [];
-      }
-      return [{ installation, driver }];
-    });
-    return (
-      matches.find((item) =>
-        item.driver.ownsThread(item.installation, thread),
-      ) ?? matches[0]
-    );
+    return resolveMessageRoute(installations, thread, type => this.get(type));
   }
 
   private readThreadCapability<T>(
@@ -738,13 +723,17 @@ export class ChannelDriverRegistry {
       if (wanted && driver.source !== wanted) {
         continue;
       }
+      // Source-only requests cannot choose an independently bound account.
+      if (accountBinding(driver, installation) !== null) continue;
       return { installation, driver };
     }
     return undefined;
   }
 
   canCreate(installations: ConnectorInstallation[]): boolean {
-    return Boolean(this.findCreatable(installations));
+    return installations.some(row =>
+      row.status === "enabled" && this.get(row.connector_type)?.capabilities(row).create,
+    );
   }
 
   hydrateOnOpen(

@@ -1,3 +1,5 @@
+export type { InferenceCapacity } from "@regenic/connector-contract";
+
 export type ModelCompletionFormat = "text" | "json";
 
 export interface ModelMessage {
@@ -25,6 +27,10 @@ export interface ModelHealth {
 }
 
 export interface ModelProvider {
+  readonly inferenceModel?: string;
+  readonly inferenceBilling?: "included" | "paid";
+  /** Read the current model's last known limits without running a completion. */
+  inferenceCapacity?(): import("@regenic/connector-contract").InferenceCapacity;
   complete(request: ModelCompletionRequest): Promise<ModelCompletionResult>;
   health(): Promise<ModelHealth>;
 }

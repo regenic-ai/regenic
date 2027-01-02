@@ -1,4 +1,5 @@
 import {
+  type InferenceCapacity,
   ModelTimeoutError,
   ModelUpstreamError,
   readEnvCredential,
@@ -25,7 +26,7 @@ export interface OpenAICompatibleModelProviderOptions {
 
 export class OpenAICompatibleModelProvider implements ModelProvider {
   private readonly endpoint: string;
-  private readonly model: string;
+  readonly inferenceModel: string;
   private readonly apiKey: string | undefined;
   private readonly timeoutMs: number;
   private readonly maxResponseBytes: number;
@@ -33,7 +34,7 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
 
   constructor(options: OpenAICompatibleModelProviderOptions) {
     this.endpoint = completionEndpoint(options.base_url);
-    this.model = requiredString(options.model, "Model name");
+    this.inferenceModel = requiredString(options.model, "Model name");
     this.apiKey = readEnvCredential(options.api_key_ref, options.env ?? process.env);
     if (options.api_key_ref && !this.apiKey) {
       throw new Error("Model API key reference could not be resolved");
@@ -53,8 +54,35 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
     this.request = options.fetch ?? fetch;
   }
 
+  // Keep only a short-lived observation on this provider instance. A concurrent
+  // completion may consume the same limits, so discard overlapping samples.
+  readonly inferenceBilling = "paid" as const;
+  private active = 0;
+  private generation = 0;
+  private sample?: { at: number; capacity: InferenceCapacity };
+
+  inferenceCapacity() {
+    const sample = this.sample;
+    const age = sample ? Date.now() - sample.at : -1;
+    if (!sample || age < 0 || age >= 60_000) {
+      return { access: "unknown" as const, requests: null, tokens: null };
+    }
+    return sample.capacity;
+  }
+
   async complete(request: ModelCompletionRequest): Promise<ModelCompletionResult> {
     validateCompletionRequest(request);
+    this.sample = undefined;
+    const generation = ++this.generation;
+    const exclusive = ++this.active === 1;
+    try {
+      return await this.send(request, exclusive ? generation : undefined);
+    } finally {
+      this.active--;
+    }
+  }
+
+  private async send(request: ModelCompletionRequest, generation?: number): Promise<ModelCompletionResult> {
     const headers: Record<string, string> = {
       accept: "application/json",
       "content-type": "application/json",
@@ -70,7 +98,7 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
         headers,
         signal: AbortSignal.timeout(this.timeoutMs),
         body: JSON.stringify({
-          model: this.model,
+          model: this.inferenceModel,
           messages: request.messages,
           ...(request.format === "json"
             ? { response_format: { type: "json_object" } }
@@ -111,16 +139,53 @@ export class OpenAICompatibleModelProvider implements ModelProvider {
     } catch {
       throw new ModelUpstreamError("Model provider returned invalid JSON");
     }
-    return parseCompletion(body, this.model);
+    const completion = parseCompletion(body, this.inferenceModel);
+    if (generation === this.generation) {
+      const meter = responseMeter(response.headers, body);
+      this.sample = {
+        at: Date.now(),
+        capacity: {
+          access: "allowed",
+          requests: remaining(response.headers, "requests"),
+          tokens: remaining(response.headers, "tokens"),
+          ...(meter ? { meter } : {}),
+        },
+      };
+    }
+    return completion;
   }
 
   async health() {
     return {
       status: "ok" as const,
       driver: "openai_compatible",
-      model: this.model,
+      model: this.inferenceModel,
     };
   }
+}
+
+// Optional metadata from a LiteLLM-compatible gateway. Spend already includes this call.
+// Keep the wire format local to the adapter and never retain the response body.
+function responseMeter(headers: Headers, body: unknown): InferenceCapacity["meter"] {
+  function amount(key: string) {
+    const raw = headers.get(key);
+    return raw && /^\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(raw) && Number.isFinite(Number(raw))
+      ? Number(raw) : null;
+  }
+  const cap = amount("x-litellm-key-max-budget");
+  const spent = amount("x-litellm-key-spend");
+  const cost = amount("x-litellm-response-cost");
+  const tokens = asRecord(asRecord(body).usage).total_tokens;
+  const rate = cost && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
+    ? cost / tokens : null;
+  if (!headers.has("x-litellm-key-max-budget") && !rate) return undefined;
+  const remaining = cap === 0 ? 0 : cap !== null && spent !== null ? Math.max(0, cap - spent) : null;
+  return { unit: "USD", remaining, rate, per: "token" };
+}
+
+function remaining(headers: Headers, unit: string): number | null {
+  const raw = headers.get("x-ratelimit-remaining-" + unit);
+  return raw && /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
 }
 
 function completionEndpoint(baseUrl: string): string {

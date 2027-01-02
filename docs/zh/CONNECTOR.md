@@ -546,3 +546,17 @@ API 把凭据清除操作与驱动输入分离，只有可见且通过校验的�
 - OAuth 安装
 - 连接器市场
 - 出进程 / stdio 插件宿主
+
+## 连接身份
+
+安装目录可声明 `identity: { mode: "none" | "shared" | "isolated" }`。未声明时保留旧行为。`singleton` 独立限制安装数量。身份选择方式由驱动实现。
+
+可选的 `observeConnection(installation)` 返回 `authorization` 和可选的 `quotas`。通过 `GET /v1/me/connectors/:id/observation` 读取单个连接。无观察能力、停用、插件缺失或无需身份时，`observation` 为 `null`。探测失败返回 `unknown`。只展示状态，禁止返回凭证和用户标识。详见[应用安装与身份](ACCOUNT_INSTALLATION_DESIGN.md)。
+
+支持独立登录的驱动实现可选纯函数 `accountBinding(installation)`，在安装草稿和持久化实例上返回一致的非空比较键。共享登录返回 `null`。无法解析已绑定身份时应报错。比较键不含密钥，不受令牌轮换影响，不作为额度分组键。未实现该函数的旧版 `isolated` 驱动沿用 `credentials_ref` 变更检查。
+
+驱动需隔离持久化标识、明确实现 `ownsThread` 并在调用服务商前核验当前授权。宿主仅向界面投影 `account_mode`。切换绑定应新建连接，保留历史路由。
+
+### 可选推理预览
+
+普通消息驱动只需实现 `ChannelDriver`。支持新推理的驱动可额外实现 `AgentInferenceSource`，声明 `inferenceBilling`（`included` 或 `paid`）并实现 `inferenceCapacity(installation, model)`。按指定安装和模型检查访问，返回 `access`、可供该模型使用的整次请求数 `requests` 和可选的 `tokens`。无上限用 `"unlimited"` 表示请求数，未知用 `null`。省略 `tokens` 表示该路径没有单独的 Token 限制。禁止提交任务或暴露账号、密钥及原始响应。该调用受安装停用和卸载保护。

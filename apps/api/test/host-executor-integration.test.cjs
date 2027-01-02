@@ -169,3 +169,96 @@ test("a fresh host reopens persisted installations without activating an owned p
   assert.equal(second.children.length, 1);
   await second.close();
 });
+
+test("inference preview reads only selected resources and never dispatches or rewrites a pin", { timeout: 30_000 }, async t => {
+  const f = await isolatedHost(t);
+  const driver = f.drivers.get("synthetic-direct");
+  const probes = [];
+  driver.inferenceBilling = "included";
+  driver.inferenceCapacity = async (install, model) => {
+    probes.push([install.id, model]);
+    return { access: "allowed", requests: 1 };
+  };
+  const provider = f.runtime.requireHost().get("model");
+  provider.inferenceBilling = "paid";
+  provider.inferenceModel = "test";
+  provider.inferenceCapacity = () => ({ access: "allowed", requests: 5, tokens: 300 });
+  const installation = await f.connectors.install({ connector_type: "synthetic-direct", config: {} });
+  const executor = await f.executors.install({
+    kind: "local_connector", config: { installation_id: installation.id }, name: "Preview",
+  });
+  const id = "agent:" + executor.id;
+  const list = () => f.request("/v1/me/executors/inference-options");
+  // Background mounting may finish at any time. Explicitly model a missing
+  // runtime binding instead of relying on its timing after installation.
+  const registry = f.runtime.requireHost().get("executors");
+  const getExecutor = registry.get.bind(registry);
+  let hidden = true;
+  t.mock.method(registry, "get", id => hidden && id === executor.id ? undefined : getExecutor(id));
+  assert.ok(!(await list()).some(item => item.id === id));
+  hidden = false;
+  const stored = await f.store.findInstallation(installation.id);
+  await f.store.assignInstallationPlugin({
+    id: stored.id, org_id: stored.org_id, plugin_id: "synthetic-plugin",
+    plugin_mark: null, updated_at: stored.updated_at,
+  });
+  await f.executors.ensureMounted();
+  const options = await list();
+  assert.ok(options.some(item => item.id === id));
+  assert.ok(options.some(item => item.id === "api"));
+  assert.deepEqual(f.calls, []);
+  const input = { ids: [id, "api"], model: "test", requests: 2, tokens: 150, allow_paid: true, budget: 4, cost: 4 };
+  const url = "/v1/me/executors/inference-preview";
+  assert.deepEqual((await f.request(url, input)).decision, { account_id: "api", reason: "ranked" });
+  assert.deepEqual((await f.request(url, { ...input, pin: "api" })).decision, { account_id: "api", reason: "pinned" });
+  assert.deepEqual(probes, [[installation.id, "test"]]);
+  assert.deepEqual(f.calls, ["activate:" + installation.id]);
+  const saved = await f.store.getExecutorInstallation(f.runtime.orgId(), executor.id);
+  assert.equal(saved.config.installation_id, installation.id);
+  await f.close();
+});
+
+test("loopback model usage reaches preview without resending the prompt or changing message ownership", async t => {
+  const { createServer } = require("node:http");
+  const { OpenAICompatibleModelProvider } = require("@regenic/model-provider");
+  const f = await isolatedHost(t);
+  let calls = 0;
+  const gateway = createServer((req, res) => {
+    calls++;
+    req.resume();
+    res.writeHead(200, {
+      "content-type": "application/json", "x-ratelimit-remaining-requests": "3",
+      "x-ratelimit-remaining-tokens": "1000", "x-litellm-key-max-budget": "1",
+      "x-litellm-key-spend": "0.75", "x-litellm-response-cost": "0.05",
+    });
+    res.end(JSON.stringify({ choices: [{ message: { content: "private-response" } }], usage: { total_tokens: 100 } }));
+  });
+  await new Promise(resolve => gateway.listen(0, "127.0.0.1", resolve));
+  t.after(() => gateway.close());
+  const model = new OpenAICompatibleModelProvider({
+    model: "test", base_url: "http://127.0.0.1:" + gateway.address().port + "/v1",
+  });
+  Object.assign(f.runtime.requireHost().get("model"), {
+    inferenceBilling: model.inferenceBilling, inferenceModel: model.inferenceModel,
+    inferenceCapacity: () => model.inferenceCapacity(),
+  });
+  const driver = f.drivers.get("synthetic-direct");
+  driver.matchesThread = (_, thread) => thread.source === "synthetic-direct";
+  driver.ownsThread = install => install.id === "original";
+  const rows = ["other", "original"].map(id => ({ id, connector_type: "synthetic-direct", status: "enabled" }));
+  const owner = () => f.drivers.findForThread(rows, { source: "synthetic-direct", target: "existing" }).installation.id;
+  assert.equal(owner(), "original");
+  const input = { ids: ["api"], model: "test", requests: 1, tokens: 500, allow_paid: true };
+  const url = "/v1/me/executors/inference-preview";
+  assert.equal((await f.request(url, input)).decision.reason, "no_eligible_account");
+  await model.complete({ format: "text", messages: [{ role: "user", content: "private-prompt" }] });
+  const preview = await f.request(url, input);
+  assert.equal(preview.decision.account_id, "api");
+  assert.equal(preview.rows[0].estimate.cost, 0.25);
+  assert.equal(preview.rows[0].estimate.remaining, 0.25);
+  assert.equal(JSON.stringify(preview).includes("private"), false);
+  assert.equal((await f.request(url, { ...input, tokens: 501 })).rows[0].budget, "blocked");
+  assert.equal(owner(), "original");
+  assert.equal(calls, 1);
+  await f.close();
+});

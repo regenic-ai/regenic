@@ -13,7 +13,7 @@ const root = temporaryRoot(lane);
 const env = isolatedEnvironment(root);
 if (process.env.REGENIC_TEST_OUTPUT) env.REGENIC_TEST_OUTPUT = process.env.REGENIC_TEST_OUTPUT;
 const metadata = { ...provenance(), lane, status: "failed" };
-const command = (args) => run(pnpm, args, { env });
+const command = (args, options = {}) => run(pnpm, args, { env, ...options });
 const host = () => run(process.execPath, ["--test",
   "test/host-executor-integration.test.cjs",
   "test/connector-installation-lifecycle.test.cjs",
@@ -28,7 +28,9 @@ try {
     command(["check:boundaries"]);
     command(["build"]);
     command(["typecheck"]);
-    command(["test"]);
+    // The full sequential workspace suite can exceed the default 20 minutes on
+    // Node 22 CI runners. Keep a bounded timeout within the 40-minute job.
+    command(["test"], { timeout: 30 * 60_000 });
     command(["test:consumer"]);
   } else if (lane === "desktop") {
     command(["--filter", "@regenic/api...", "build"]);

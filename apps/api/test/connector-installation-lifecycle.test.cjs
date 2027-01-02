@@ -1,3 +1,5 @@
+const { setKeychainStoreForTests } = require("@regenic/domain");
+setKeychainStoreForTests({ read: async () => undefined, write: () => {}, delete: () => {} });
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { setImmediate } = require("node:timers/promises");
@@ -23,6 +25,8 @@ function fixture(overrides = {}) {
     created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z",
   };
   const store = {
+    getUiPref: async () => null,
+    putUiPref: async () => {},
     findInstallation: async (id) => current && (!id || id === current.id) ? structuredClone(current) : null,
     listInstallations: async () => current ? [structuredClone(current)] : [],
     latestAttempt: async () => null,
@@ -453,4 +457,108 @@ test("delete drains forwarded-message persistence after egress returns", async (
   release();
   await Promise.all([sending, deleting]);
   assert.deepEqual(f.calls, ["start", "forward-persisted", "stop:delete:old", "delete", "snapshots"]);
+});
+
+test('uninstall retains the installation when legacy credential deletion fails', async (t) => {
+  const f = fixture();
+  f.store.getUiPref = async () => JSON.stringify({ project_id: 'proj_legacy' });
+  setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{ throw new Error('keychain locked'); }});
+  t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));
+  await assert.rejects(f.service.uninstall('installation'), /keychain locked/);
+  assert.ok(f.current);
+  assert.equal(f.calls.includes('delete'), false);
+  setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}});
+  await f.service.uninstall('installation');
+  assert.equal(f.current, null);
+});
+
+
+test('uninstalling an ordinary installation does not touch legacy keychain entries', async (t) => {
+  const f = fixture();
+  setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{ throw new Error('unexpected keychain access'); }});
+  t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));
+  await f.service.uninstall('installation');
+  assert.equal(f.current, null);
+});
+
+test('a legacy null marker still triggers credential cleanup', async (t) => {
+  const f = fixture(); let removed = 0;
+  f.store.getUiPref = async () => 'null';
+  setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{removed++;}});
+  t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));
+  await f.service.uninstall('installation');
+  assert.equal(removed, 2);
+  assert.equal(f.current, null);
+});
+
+test("credential migration retries partial deletion and skips completed markers", async (t) => {
+  const { migrateInstallationCredentials } = require("../dist/installation-credential-migration");
+  const f = fixture();
+  let marker = "null";
+  let calls = 0;
+  f.store.getUiPref = async () => marker;
+  f.store.putUiPref = async (_org, _key, value) => { marker = value; };
+  setKeychainStoreForTests({read: async () => undefined, write: () => {}, delete: () => {
+    if (++calls === 2) throw Error("locked");
+  }});
+  t.after(() => setKeychainStoreForTests({read:async()=>undefined, write:()=>{}, delete:()=>{}}));
+  const run = () => migrateInstallationCredentials(f.store, f.current.org_id, f.current.id);
+  await assert.rejects(run(), /locked/);
+  assert.equal(marker, "null");
+  await run();
+  await run();
+  assert.equal(calls, 4);
+});
+
+test("an identity change cannot reuse an installation's history or stop its current runtime", async () => {
+  const f = fixture({
+    installCatalog: () => ({ identity: { mode: "isolated" }, fields: [] }),
+    install: () => ({ config: {}, credentials_ref: "keychain:different" }),
+  });
+  f.current.credentials_ref = "keychain:original";
+  await f.activate();
+  await assert.rejects(f.service.updateConfig("installation", {}), /requires a new installation/);
+  assert.equal(f.calls.some(call => call === "config" || call.startsWith("stop:")), false);
+  assert.deepEqual(f.current.config, { endpoint: "old" });
+});
+
+test("a shared credential reference cannot hide a change of principal", async () => {
+  const f = fixture({
+    accountBinding: row => row.config.endpoint ?? null,
+    install: () => ({ config: { endpoint: "new" } }),
+  });
+  await f.activate();
+  await assert.rejects(f.service.updateConfig("installation", {}), /requires a new installation/);
+  assert.equal(f.calls.some(call => call === "config" || call.startsWith("stop:")), false);
+});
+
+test("only explicit owners route bound sessions, and source defaults stay shared", () => {
+  const drivers = new ChannelDriverRegistry().register({
+    connector_type: "test", source: "test",
+    capabilities: () => ({ create: true }),
+    accountBinding: row => row.credentials_ref ?? null,
+    matchesThread: () => true,
+    ownsThread: row => row.config.owner,
+  });
+  const make = (id, key, owner) => ({
+    id, org_id: "org", connector_type: "test", status: "enabled", credentials_ref: key, config: { owner },
+  });
+  const a = make("a", "private-a", true);
+  const b = make("b", "private-b", true);
+  const legacy = make("legacy", null, false);
+  const thread = { source: "test", target: "same" };
+  assert.equal(drivers.findForThread([a, b], thread), undefined);
+  assert.equal(drivers.findForThread([legacy, a], thread).installation.id, "a");
+  a.config.owner = false;
+  assert.equal(drivers.findForThread([a], thread), undefined);
+  assert.equal(drivers.findForThread([a, make("broad", null, true)], thread), undefined);
+  assert.equal(drivers.findForThread([legacy], thread).installation.id, "legacy");
+  assert.equal(drivers.findCreatable([a, b], "test"), undefined);
+  assert.equal(drivers.canCreate([a, b]), true);
+  assert.equal(drivers.findCreatable([a, legacy], "test").installation.id, "legacy");
+  const { toInstallationView } = require("../dist/personal-connector-view");
+  const view = toInstallationView(a, null, drivers);
+  assert.equal(view.account_mode, "isolated");
+  assert.equal(JSON.stringify(view).includes("private-a"), false);
+  assert.equal(toInstallationView(legacy, null, drivers).account_mode, "shared");
 });

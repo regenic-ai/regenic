@@ -123,7 +123,7 @@ export class PersonalForwardService {
       org_id: this.runtime.orgId(),
       source_thread_id: sourceThreadId,
       event_ids: (input.event_ids ?? []).map((id) => id.trim()).filter(Boolean),
-      target: creating ? `create:${installationId}` : targetThreadId,
+      target: JSON.stringify([creating, installationId, targetThreadId]),
       mode,
     });
     const pending = this.inflight.get(key);
@@ -227,7 +227,11 @@ export class PersonalForwardService {
         .listInstallations(this.runtime.orgId());
       const thread = parseConversationThread(input.targetThreadId);
       const matched = this.drivers.findForThread(installations, thread);
-      if (!matched || !driverCanReply(matched.driver, matched.installation)) {
+      if (
+        !matched ||
+        (input.installationId && matched.installation.id !== input.installationId) ||
+        !driverCanReply(matched.driver, matched.installation)
+      ) {
         throw new PersonalConnectorError(
           "no_sender",
           "No enabled connector can send in that conversation",
@@ -347,7 +351,6 @@ export class PersonalForwardService {
           targetThreadId,
           targetSource: found.thread.source,
           eventIds: packet.forwarded_from.event_ids,
-          fallbackConnectorId: found.installation.id,
           host,
           now,
         });
@@ -440,7 +443,6 @@ export class PersonalForwardService {
     targetThreadId: string;
     targetSource: string;
     eventIds: string[];
-    fallbackConnectorId: string;
     host: Host;
     now: string;
   }): Promise<void> {
@@ -452,9 +454,11 @@ export class PersonalForwardService {
         installations,
         input.sourceThread,
       );
+      // Never attribute a source-side trace to the destination installation.
+      if (!matched) return;
       const ingested = await input.host.get("ingest").ingest({
         schema_version: INGEST_SCHEMA_VERSION,
-        connector_id: matched?.installation.id ?? input.fallbackConnectorId,
+        connector_id: matched.installation.id,
         org_id: this.runtime.orgId(),
         delivery_id: `forward-trace:${randomUUID()}`,
         received_at: input.now,

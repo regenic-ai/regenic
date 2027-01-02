@@ -7,6 +7,8 @@ import {
   uninstallConnector,
   updateConnectorConfig,
   fetchEngine,
+  fetchConnectionObservation,
+  type ConnectionObservation,
   fetchPluginCatalog,
   fetchPluginState,
   type PluginCatalog,
@@ -24,8 +26,9 @@ import {
 import { initialConnectorValues } from "./connector-form";
 import type { ConnectorAlert } from "./connector-alerts";
 import { ConnectorSettingsForm, PrerequisiteList, visiblePrerequisites } from "./ConnectorSettings";
+import { InferencePreviewDialog } from "./InferencePreviewDialog";
 import { Dialog } from "./Dialog";
-import { connectionSetupPlan } from "./connector-setup";
+import { canAddConnectorInstallation, connectionSetupPlan } from "./connector-setup";
 import { appIsOnKernel, kernelSurfaces } from "./installed-apps";
 import { installationStatusLabel } from "./format";
 import { MoreIcon } from "./Icons";
@@ -325,6 +328,7 @@ export function PluginsPage({
     () => new Set((engine?.installations ?? []).map((item) => item.connector_type)),
     [engine],
   );
+  const [showPreview, setShowPreview] = useState(false);
   const [agentTypes, setAgentTypes] = useState<Set<string>>(new Set());
   const installationsKey = (engine?.installations ?? [])
     .map((item) => `${item.id}:${item.status}`)
@@ -952,6 +956,9 @@ export function PluginsPage({
           </button>
         </div>
         <div className="plugins-toolbar-end">
+          {tab === "mine" && <button type="button" className="ghost" onClick={() => setShowPreview(true)}>
+            {t("preview.title")}
+          </button>}
           <div className="plugins-search">
             <SearchIcon />
             <input
@@ -981,6 +988,8 @@ export function PluginsPage({
           </button>
         </div>
       </div>
+
+      {showPreview && <InferencePreviewDialog onClose={() => setShowPreview(false)} />}
 
       {applyConfirmIds ? (
         <Dialog
@@ -1208,7 +1217,7 @@ export function PluginsPage({
                         className="ghost"
                         onClick={() => openAccounts(row)}
                       >
-                        {t("plugins.accounts")}
+                        {t("plugins.configLead")}
                       </button>
                     ) : null}
                     {row.added ? (
@@ -1232,7 +1241,7 @@ export function PluginsPage({
                             ) : null}
                             {row.kind !== "app" && (row.entry?.runtime?.connector_types.length ?? 0) > 0 ? (
                               <button type="button" role="menuitem" onClick={() => openAccounts(row)}>
-                                {t("plugins.accounts")}
+                                {t("plugins.configLead")}
                               </button>
                             ) : null}
                             {(row.catalog?.releases.length ?? 0) > 1 ? (
@@ -1297,7 +1306,7 @@ export function PluginsPage({
                         setConfigMode(null);
                       }}
                     >
-                      {t("plugins.accounts")}
+                      {t("plugins.configLead")}
                     </button>
                   </div>
                 ) : null}
@@ -1552,7 +1561,7 @@ export function PluginsPage({
 
       {accountsTarget ? (
         <Dialog
-          title={t("plugins.accounts")}
+          title={t("plugins.configLead")}
           wide
           closeLabel={t("plugins.dismiss")}
           onClose={() => { setAccountsTarget(null); setDetailId(null); setConfigMode(null); }}
@@ -1691,6 +1700,32 @@ function InstallationWarning({ alerts, id }: { alerts: ConnectorAlert[]; id: str
   ) : null;
 }
 
+function ConnectionStatus({ id }: { id: string }) {
+  const { t } = useLocale();
+  const [status, setStatus] = useState<ConnectionObservation | null>(null);
+  useEffect(() => {
+    let active = true;
+    void fetchConnectionObservation(id).then(
+      (result) => { if (active) setStatus(result); },
+      () => { if (active) setStatus({ authorization: "unknown" }); },
+    );
+    return () => { active = false; };
+  }, [id]);
+  if (!status) return null;
+  const label = status.authorization === "authenticated" ? "plugins.routingAuthenticated"
+    : status.authorization === "unauthenticated" ? "plugins.routingUnauthenticated" : "plugins.routingAuthUnknown";
+  return <span className="muted">
+    {t(label)}
+    {status.quotas?.map((quota, index) => {
+      const value = quota.unlimited ? t("plugins.routingUnlimited")
+        : quota.remaining_percent != null ? `${quota.remaining_percent}%`
+        : quota.remaining != null ? `${quota.remaining}${quota.limit != null ? ` / ${quota.limit}` : ""}${quota.unit ? ` ${quota.unit}` : ""}`
+        : t("plugins.routingQuotaUnknown");
+      return <span key={index}> · {quota.kind}: {value}{quota.reset_at ? ` (${quota.reset_at})` : ""}</span>;
+    })}
+  </span>;
+}
+
 function ConnectionPanel({
   kinds,
   alerts,
@@ -1711,7 +1746,6 @@ function ConnectionPanel({
   const [error, setError] = useState<string | null>(null);
   const [pairing, setPairing] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-
   async function run(key: string, action: () => Promise<void>): Promise<void> {
     if (busy) return;
     setBusy(key);
@@ -1744,8 +1778,10 @@ function ConnectionPanel({
               <div>
                 <h3>{kinds.length > 1 ? kind.title : t("plugins.configLead")}</h3>
                 <p className="muted">{t("plugins.configCount", { count: own.length })}</p>
+                {kind.identity?.mode === "shared" ? <p className="muted">{t("plugins.sharedIdentity")}</p> : null}
+                {kind.identity?.mode === "isolated" ? <p className="muted">{t("plugins.independentIdentity")}</p> : null}
               </div>
-              {adding ? null : (
+              {adding || !canAddConnectorInstallation(kind, own.length) ? null : (
                 <button
                   type="button"
                   className="ghost"
@@ -1764,7 +1800,7 @@ function ConnectionPanel({
                     onMode({ kind: "new", connectorType: kind.connector_type });
                   }}
                 >
-                  {t(own.length > 0 ? "plugins.addAccount" : "plugins.addConnection")}
+                  {t("plugins.addConnection")}
                 </button>
               )}
             </header>
@@ -1810,10 +1846,20 @@ function ConnectionPanel({
                     <div className="plugins-config-row">
                       <div className="plugins-config-name">
                         <strong>{installation.label}</strong>
+                        {installation.account_mode && (
+                          <span className="muted">{installation.account_mode === "shared"
+                            ? t("plugins.sharedLogin") : t("plugins.boundLogin")}</span>
+                        )}
+                        {kind.identity?.mode === "isolated" && installation.detail && (
+                          <span className="muted">{installation.detail}</span>
+                        )}
                         <span className={`plugins-pill ${installation.status === "enabled" ? "ok" : installation.status === "needs_attention" ? "warn" : ""}`}>
                           {installationStatusLabel(installation.status)}
                         </span>
                         <InstallationWarning alerts={alerts} id={installation.id} />
+                        {kind.identity?.mode !== "none" && installation.can_observe && (
+                          <ConnectionStatus key={installation.id} id={installation.id} />
+                        )}
                       </div>
                       <div className="plugins-config-actions">
                         <button

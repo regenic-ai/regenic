@@ -85,6 +85,19 @@ async function harness(t) {
 }
 
 describe("durable personal reply delivery", () => {
+  it("does not retry a rejected request through a remaining sibling", async (t) => {
+    const h = await harness(t);
+    h.faults.send = async () => { throw new SendNotAcceptedError("throttled", "queue is full"); };
+    await assert.rejects(h.service().send(REQUEST), errorCode("throttled"));
+    const restarted = h.reopen();
+    h.faults.send = undefined;
+    t.mock.method(h.ports.authority, "listInstallations", async () => [{ id: "sibling" }]);
+    const fallback = restarted.drivers.findForThread;
+    restarted.drivers.findForThread = rows => rows.length ? fallback() : undefined;
+    await assert.rejects(restarted.send(REQUEST), errorCode("no_sender"));
+    assert.equal(h.sent.length, 1);
+  });
+
   it("persists confirmed rejection and safely retries the same key after restart", async (t) => {
     const h = await harness(t);
     h.faults.send = async () => { throw new SendNotAcceptedError("throttled", "queue is full"); };

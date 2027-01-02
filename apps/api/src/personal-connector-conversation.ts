@@ -4,6 +4,7 @@ import {
   DEFAULT_COPY_LOCALE,
   type CopyLocale,
   INGEST_SCHEMA_VERSION,
+  accountBinding,
   asConnectorHost,
   channelRecord,
   driverCanReply,
@@ -35,7 +36,7 @@ export async function createConversation(
     locale?: CopyLocale;
   } = {},
 ): Promise<CreatedConversationView> {
-  const clientKey = createClientKey(state, input.client_request_id);
+  const clientKey = createClientKey(state, input.client_request_id, input.installation_id, input.source);
   if (clientKey) {
     const pending = state.creatingByClient.get(clientKey);
     if (pending) {
@@ -54,9 +55,9 @@ export async function createConversation(
   return run;
 }
 
-function createClientKey(state: ConnectorState, value?: string): string | undefined {
+function createClientKey(state: ConnectorState, value?: string, pin?: string, source?: string): string | undefined {
   const id = value?.trim();
-  return id ? `${state.runtime.orgId()}:${id}` : undefined;
+  return id ? JSON.stringify([state.runtime.orgId(), pin?.trim(), source?.trim(), id]) : undefined;
 }
 
 export async function openCreatedThread(state: ConnectorState, input: {
@@ -85,6 +86,10 @@ export async function openCreatedThread(state: ConnectorState, input: {
           ...(firstTask ? { text: firstTask } : {}),
         },
       );
+      if (accountBinding(found.driver, found.installation) !== null &&
+          !state.drivers.findForThread([found.installation], thread)) {
+        throw new PersonalConnectorError("invalid_config", "Created conversation belongs to another account", 409);
+      }
       if (withTask) {
         void seedCreatedThread(state, found.installation, found.driver, thread, host).catch(
           () => {
@@ -125,7 +130,9 @@ async function resolveCreatable(state: ConnectorState, input: {
       );
     }
     const driver = state.drivers.get(installation.connector_type);
-    if (!driver || !driver.capabilities(installation).create) {
+    if (installation.status !== "enabled" || !driver ||
+        (input.source?.trim() && input.source.trim() !== driver.source) ||
+        !driver.capabilities(installation).create) {
       throw new PersonalConnectorError(
         "unsupported_channel",
         "This connector cannot create a conversation",

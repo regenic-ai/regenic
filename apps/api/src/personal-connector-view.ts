@@ -1,4 +1,5 @@
 import {
+  accountBinding,
   DEFAULT_COPY_LOCALE,
   resolveCopy,
   resolveInstallCatalog,
@@ -99,6 +100,7 @@ export interface ConnectorCatalogItem {
   instance_count: number;
   setup_ready: boolean;
   singleton: boolean;
+  identity?: DriverInstallCatalog["identity"];
   form_version?: 2;
   fields: ConnectorField[];
   prerequisites: ConnectorPrerequisite[];
@@ -144,6 +146,7 @@ interface CatalogDefinition {
   credential_hint: string;
   sync_unavailable_hint?: string;
   singleton?: boolean;
+  identity?: DriverInstallCatalog["identity"];
   form_version?: 2;
   fields: ConnectorField[];
   prerequisites: Omit<ConnectorPrerequisite, "ready">[];
@@ -200,6 +203,7 @@ function catalogDefinitionFromDriver(
     credential_hint: resolved.credential_hint,
     sync_unavailable_hint: resolved.sync_unavailable_hint,
     singleton: resolved.singleton,
+    identity: resolved.identity,
     form_version: resolved.form_version,
     unit_kinds: resolveSubjectKinds(driver.subjectCatalog?.(), tables, locale),
     ...(conversationFields.length > 0 ? { conversation_fields: conversationFields } : {}),
@@ -381,6 +385,8 @@ export interface EngineInstallationView {
   can_create: boolean;
   create_with_task: boolean;
   can_pair: boolean;
+  account_mode?: "shared" | "isolated";
+  can_observe?: boolean;
   channel: string;
   channel_label: string;
   source_mode: "poll" | "webhook" | "hybrid";
@@ -531,6 +537,10 @@ export function toInstallationView(
     can_create: enabled && capabilities.create,
     create_with_task: enabled && capabilities.create === true && capabilities.create_with_task === true,
     can_pair: enabled && capabilities.pairing_code === true,
+    ...(driver?.accountBinding ? {
+      account_mode: accountBinding(driver, installation) === null ? "shared" : "isolated",
+    } : {}),
+    ...(enabled && !installation.plugin_mark && driver?.observeConnection ? { can_observe: true } : {}),
     channel,
     channel_label: sourceLabelFromCatalog(
       channel,

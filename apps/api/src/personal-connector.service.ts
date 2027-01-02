@@ -1,3 +1,5 @@
+import { migrateInstallationCredentials, migrateLegacyCredentials } from "./installation-credential-migration";
+import { connectionObservationView } from "./connection-observation";
 import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
 import { connectorTrafficAllowed } from "@regenic/plugin-manager";
 import {
@@ -247,6 +249,7 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
       );
     });
     if (this.runtime.isReady()) {
+      await migrateLegacyCredentials(this.runtime.requireHost().get("authority"), this.runtime.orgId());
       await this.getSyncSettings();
       await this.ensureReleasedLoaded();
     }
@@ -311,6 +314,18 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
     const next = settings ?? defaultSyncSettings();
     this.state.dueWorkLimiters.steady = new DueWorkClaimLimiter(1, 128, next.steady_claim_limit);
     this.state.dueWorkLimiters.bootstrap = new DueWorkClaimLimiter(1, 128, next.bootstrap_claim_limit);
+  }
+
+  async connectionObservation(id: string) {
+    const installation = await this.requireInstallation(this.runtime.requireHost().get("authority"), id);
+    if (installation.status !== "enabled" || installation.plugin_mark) return null;
+    const driver = this.drivers.get(installation.connector_type);
+    if (!driver?.observeConnection || driver.installCatalog?.({ env: process.env })?.identity?.mode === "none") return null;
+    try {
+      return connectionObservationView(await driver.observeConnection(installation));
+    } catch {
+      return connectionObservationView();
+    }
   }
 
   private async startLivePushes(): Promise<void> {
@@ -767,8 +782,10 @@ export class PersonalConnectorService implements OnModuleDestroy, OnApplicationB
   }
 
   async uninstall(installationId: string): Promise<{ id: string; removed: true }> {
-    const removed = await this.changeInstallation(() =>
-      connectorInstall.uninstall(this.connectorState(), installationId));
+    const removed = await this.changeInstallation(async () => {
+      await migrateInstallationCredentials(this.runtime.requireHost().get("authority"), this.runtime.orgId(), installationId);
+      return connectorInstall.uninstall(this.connectorState(), installationId);
+    });
     await this.executors?.removeConnectorExecutors(installationId).catch((error: unknown) => {
       console.error("connector executor cleanup failed", {
         installation_id: installationId,

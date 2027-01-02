@@ -729,3 +729,43 @@
   margin: 0;
   font-size: 13px;
 }
+
+.inference-preview {
+  border: 0;
+  padding: 0;
+  margin: 16px 0;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.inference-preview legend {
+  padding: 0 0 10px;
+  font-weight: 600;
+}
+
+.inference-preview > label {
+  overflow-wrap: anywhere;
+}
+
+.inference-preview > button {
+  justify-self: start;
+}
+
+.inference-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 10px;
+}
+
+.inference-fields label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.inference-fields :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}

@@ -289,3 +289,48 @@ describe("model providers", () => {
     });
   });
 });
+
+it("projects only recent successful rate limits without another model call", async t => {
+  let now = 100_000;
+  t.mock.method(Date, "now", () => now);
+  let calls = 0;
+  const provider = new OpenAICompatibleModelProvider({
+    model: "example", base_url: "http://127.0.0.1:8080/v1",
+    async fetch() {
+      if (++calls === 3) return new Response("", { status: 403 });
+      const response = completionResponse();
+      response.headers.set("x-ratelimit-remaining-requests", "0");
+      response.headers.set("x-ratelimit-remaining-tokens", calls === 1 ? "1024" : "2.3");
+      return response;
+    },
+  });
+  assert.equal(provider.inferenceCapacity().access, "unknown");
+  await provider.complete(completionRequest());
+  assert.equal(provider.inferenceModel, "example");
+  assert.deepEqual(provider.inferenceCapacity(), { access: "allowed", requests: 0, tokens: 1024 });
+  now += 60_000;
+  assert.equal(provider.inferenceCapacity().access, "unknown");
+  await provider.complete(completionRequest());
+  assert.equal(provider.inferenceCapacity().tokens, null);
+  await assert.rejects(provider.complete(completionRequest()));
+  assert.equal(provider.inferenceCapacity().access, "unknown");
+  assert.equal(calls, 3);
+});
+
+it("overlapping model requests cannot reinstate a stale sample", async () => {
+  let release;
+  const first = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  const provider = new OpenAICompatibleModelProvider({
+    model: "example", base_url: "http://127.0.0.1:8080/v1",
+    async fetch() {
+      if (++calls === 1) await first;
+      return completionResponse();
+    },
+  });
+  const pending = provider.complete(completionRequest());
+  await provider.complete(completionRequest());
+  release();
+  await pending;
+  assert.equal(provider.inferenceCapacity().access, "unknown");
+});

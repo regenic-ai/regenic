@@ -370,6 +370,8 @@ export interface DriverInstallCatalog {
    */
   channel_label?: CopyRef;
   singleton?: boolean;
+  /** Omitted when isolation is unknown. Independent of installation cardinality. */
+  identity?: { mode: "none" | "shared" | "isolated" };
   /** Version 2 uses typed field values and core validation. Omit for legacy catalogs. */
   form_version?: 2;
   fields?: DriverCatalogField[];
@@ -596,6 +598,21 @@ export interface ConnectorConnectionContext {
   };
 }
 
+/** Read-only provider data for the identity used by an installation. */
+export interface ConnectionObservation {
+  authorization: "authenticated" | "unauthenticated" | "unknown";
+  quotas?: Array<{
+    kind: string;
+    remaining_percent?: number | null;
+    /** Raw counts retain their provider-defined unit and are not converted into percentages. */
+    remaining?: number | null;
+    limit?: number | null;
+    unit?: string;
+    unlimited: boolean;
+    reset_at?: string;
+  }>;
+}
+
 export interface ChannelDriver
   extends ChannelDriverCore, ChannelSourcePort, Partial<ChannelSinkPort> {
   /**
@@ -682,6 +699,12 @@ export interface ChannelDriver
     context: PushReconcileContext,
   ): Promise<PushReconcileReport | void>;
   /**
+   * Pure local comparison key for an independently bound account. Return null for
+   * shared/legacy rows. Never include a secret or depend on token rotation.
+   * Only the connector verifies the signed-in principal at runtime.
+   */
+  accountBinding?(installation: NewConnectorInstallation): string | null;
+  /**
    * Install card. Absent means this driver does not appear in Engine.
    */
   installCatalog?(input?: { env?: NodeJS.ProcessEnv }): DriverInstallCatalog;
@@ -736,6 +759,8 @@ export interface ChannelDriver
   }): Promise<ConnectorFieldOptionsPage>;
   /** Only needed for credentials held in a connector-owned legacy store. */
   catalogCredentialStatus?(installation: ConnectorInstallation): Promise<Record<string, boolean>>;
+  /** Provider account status and quota, without credentials or user identifiers. */
+  observeConnection?(installation: ConnectorInstallation): Promise<ConnectionObservation>;
   clearCatalogCredential?(installation: ConnectorInstallation, field: string): Promise<void>;
   resolveConversationLabels?(
     installation: ConnectorInstallation,

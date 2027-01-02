@@ -4,7 +4,7 @@ const { DatabaseSync } = require("node:sqlite");
 const { describe, it } = require("node:test");
 const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
 const { FsBlobStore } = require("@regenic/blob-store");
-const { INGEST_SCHEMA_VERSION, IngestionService } = require("@regenic/domain");
+const { ChannelDriverRegistry, SendNotAcceptedError, INGEST_SCHEMA_VERSION, IngestionService } = require("@regenic/domain");
 const {
   createRoot,
   ingestActionable,
@@ -260,7 +260,7 @@ describe("personal writable addresses", { concurrency: 1 }, () => {
     }
   });
 
-  it("retries a definite rejection with the same client request id", async () => {
+  it("does not retry a legacy rejection without a recorded sender", async () => {
     const { app, origin, dsh, database } = await openApi();
     try {
       const db = new DatabaseSync(database);
@@ -289,7 +289,37 @@ describe("personal writable addresses", { concurrency: 1 }, () => {
       });
       const retryBody = await retry.json();
       assert.equal(retry.status, 200, JSON.stringify(retryBody));
-      assert.equal(retryBody.status, "accepted");
+      assert.equal(retryBody.status, "rejected");
+      assert.equal(dsh.prompts.length, promptsBefore);
+    } finally {
+      await app.close();
+      await dsh.close();
+    }
+  });
+
+  it("retries a definite rejection with its recorded sender and request id", async (t) => {
+    const { app, origin, dsh } = await openApi();
+    try {
+      const drivers = app.get(ChannelDriverRegistry);
+      const find = drivers.findForThread.bind(drivers);
+      const reject = t.mock.method(drivers, "findForThread", (...args) => {
+        const found = find(...args);
+        if (!found) return found;
+        const driver = Object.create(found.driver);
+        driver.bindEgress = async () => ({
+          async send() { throw new SendNotAcceptedError("throttled", "not queued"); },
+        });
+        return { ...found, driver };
+      });
+      const send = async () => (await fetch(origin + "/v1/me/addresses/messages", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address_id: "dsh:sess-a", client_request_id: "addr-retry", body: "retry" }),
+      })).json();
+      const promptsBefore = dsh.prompts.length;
+      assert.equal((await send()).status, "rejected");
+      assert.equal(dsh.prompts.length, promptsBefore);
+      reject.mock.restore();
+      assert.equal((await send()).status, "accepted");
       assert.equal(dsh.prompts.length > promptsBefore, true);
     } finally {
       await app.close();

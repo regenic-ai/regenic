@@ -7,6 +7,7 @@ import {
   BlobReservationConflictError,
   SendNotAcceptedError,
   driverCanReply,
+  messageInstallations,
   INGEST_SCHEMA_VERSION,
   channelRecord,
   parseConversationThread,
@@ -132,15 +133,14 @@ export class PersonalReplyService {
     clientRequestId: string,
   ): Promise<ReplyView> {
     const prior = await this.replayPriorAttempt(clientRequestId, input.thread_id);
-    if (prior) {
-      return prior;
-    }
-    return this.sendOnce(input, clientRequestId);
+    if (prior && "accepted" in prior) return prior;
+    return this.sendOnce(input, clientRequestId, prior?.retryOn);
   }
 
   private async sendOnce(
     input: ReplyInput,
     clientRequestId: string,
+    retryOn?: string,
   ): Promise<ReplyView> {
     const threadId = input.thread_id?.trim() ?? "";
     let thread;
@@ -170,7 +170,7 @@ export class PersonalReplyService {
     const installations = await host
       .get("authority")
       .listInstallations(this.runtime.orgId());
-    const found = this.drivers.findForThread(installations, thread);
+    const found = this.drivers.findForThread(messageInstallations(installations, retryOn), thread);
     if (!found) {
       throw new PersonalConnectorError(
         "no_sender",
@@ -191,6 +191,9 @@ export class PersonalReplyService {
         const quoted = input.reply_to_event_id
           ? await this.inbox.getInboxItem(input.reply_to_event_id)
           : null;
+        if (input.reply_to_event_id && quoted?.thread_id !== threadId) {
+          throw new PersonalConnectorError("invalid_reply", "Quoted message is not in this conversation", 400);
+        }
         const composed = composeReplyText(text, quoted);
         const content: ContentPart[] = [
           { role: "body", media_type: "text/markdown", text: composed },
@@ -257,7 +260,7 @@ export class PersonalReplyService {
         } catch (error) {
           if (!(error instanceof BlobReservationConflictError)) throw error;
           const prior = await this.replayPriorAttempt(clientRequestId, threadId);
-          if (prior) return prior;
+          if (prior && "accepted" in prior) return prior;
           throw new PersonalConnectorError(
             "send_in_progress",
             "Reply recovery is being prepared for this request. Retry with the same request id.",
@@ -281,7 +284,7 @@ export class PersonalReplyService {
         if (!claimed) {
           await authority.releaseBlobReservations([recovery.reservation]);
           const prior = await this.replayPriorAttempt(clientRequestId, threadId);
-          if (prior) {
+          if (prior && "accepted" in prior) {
             return prior;
           }
           throw new PersonalConnectorError("send_in_progress", "Reply is already claimed", 409);
@@ -444,7 +447,7 @@ export class PersonalReplyService {
   private async replayPriorAttempt(
     clientRequestId: string,
     threadId: string | undefined,
-  ): Promise<ReplyView | null> {
+  ): Promise<ReplyView | { retryOn: string } | null> {
     const host = this.runtime.requireHost();
     const prior = await host
       .get("authority")
@@ -452,7 +455,7 @@ export class PersonalReplyService {
     if (!prior) {
       return null;
     }
-    if (threadId?.trim() && prior.thread_id !== threadId.trim()) {
+    if (prior.thread_id !== threadId?.trim()) {
       throw new PersonalConnectorError(
         "invalid_reply",
         "client_request_id was already used for another conversation",
@@ -467,7 +470,12 @@ export class PersonalReplyService {
           409,
         );
       }
-      return null;
+      // The original durable claim also owns a safe retry. Never reselect a sibling.
+      if (!prior.recovery_hash) {
+        throw new PersonalConnectorError("send_recovery_unavailable", "Original sender is unknown", 409);
+      }
+      const batch = await loadReplyRecovery(host.get("blobs"), prior.recovery_hash, this.runtime.orgId());
+      return { retryOn: batch.connector_id };
     }
     if (prior.status === "failed" || prior.status === "pending") {
       throw new PersonalConnectorError(

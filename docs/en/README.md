@@ -24,3 +24,5 @@
 - [Accept checklists](rfcs/accept-checklists.md)
 - [Book schema map](rfcs/book-schema-map.md)
 - [简体中文](../zh/)
+
+- [App installations and accounts](ACCOUNT_INSTALLATION_DESIGN.md)

@@ -83,6 +83,7 @@ export interface ResolvedInstallCatalog {
   channel_label?: string;
   sync_unavailable_hint?: string;
   singleton?: boolean;
+  identity?: DriverInstallCatalog["identity"];
   form_version?: 2;
   fields?: ResolvedCatalogField[];
   prerequisites?: ResolvedCatalogPrerequisite[];
@@ -111,6 +112,7 @@ export function resolveInstallCatalog(
     ...(copyOptional(tables, locale, catalog.channel_label, "channel_label")),
     ...(copyOptional(tables, locale, catalog.sync_unavailable_hint, "sync_unavailable_hint")),
     ...(catalog.singleton ? { singleton: true } : {}),
+    ...(catalog.identity && ["none", "shared", "isolated"].includes(catalog.identity.mode) ? { identity: { mode: catalog.identity.mode } } : {}),
     ...(catalog.form_version ? { form_version: catalog.form_version } : {}),
     fields: (catalog.fields ?? []).map((field) => resolveField(field, tables, locale)),
     prerequisites: (catalog.prerequisites ?? []).map((item) =>

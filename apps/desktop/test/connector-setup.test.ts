@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cliPhase, connectionSetupPlan, setupTerminalScript, visibleSetupSteps } from "../src/renderer/src/connector-setup.ts";
+import { canAddConnectorInstallation, cliPhase, connectionSetupPlan, setupTerminalScript, visibleSetupSteps } from "../src/renderer/src/connector-setup.ts";
 import { appleDoScript } from "../src/shared/terminal-script.ts";
 import type { ConnectorCatalogItem } from "../src/renderer/src/types.ts";
 
@@ -237,4 +237,17 @@ describe("connection setup", () => {
     assert.match(line, /tell application "Terminal" to do script/);
     assert.match(line, /bash '\/tmp\/regenic setup\/setup\.sh'/);
   });
+});
+
+
+describe("installation cardinality", () => {
+  it("honors declared singleton without treating disabled rows as absent", () => {
+    assert.equal(canAddConnectorInstallation({ singleton: true }, 0), true);
+    assert.equal(canAddConnectorInstallation({ singleton: true }, 1), false);
+    assert.equal(canAddConnectorInstallation({ singleton: false }, 2), true);
+  });
+});
+
+it("offers the binding form before creating an isolated connection even with valid defaults", () => {
+  assert.equal(connectionSetupPlan(kind({ identity: { mode: "isolated" } })).action, "guide");
 });

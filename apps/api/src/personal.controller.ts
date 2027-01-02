@@ -1,3 +1,4 @@
+import { InferenceResourcesService } from "./inference-resources.service";
 import {
   Body,
   Controller,
@@ -94,6 +95,8 @@ export class PersonalController {
     private readonly clientTools: ClientToolService,
     @Inject(forwardRef(() => PersonalExecutorService))
     private readonly executors: PersonalExecutorService,
+    @Inject(InferenceResourcesService)
+    private readonly inference: InferenceResourcesService,
     @Inject(PersonalConnectorImportService)
     private readonly imports: PersonalConnectorImportService,
     @Inject(PersonalPluginService)
@@ -746,6 +749,17 @@ export class PersonalController {
     return this.guard(() => this.work.getRunAnswer(id, requestId));
   }
 
+  @Get("executors/inference-options")
+  inferenceOptions() {
+    return this.guard(() => this.inference.inferenceOptions());
+  }
+
+  @Post("executors/inference-preview")
+  @HttpCode(200)
+  previewInference(@Body() body: unknown) {
+    return this.guard(() => this.inference.previewInference(body));
+  }
+
   @Get("workspace")
   getWorkspace() {
     return this.guard(() => this.work.getWorkspace());
@@ -965,6 +979,11 @@ export class PersonalController {
       | undefined,
   ) {
     return this.guard(() => this.work.putPrefs(body ?? {}));
+  }
+
+  @Get("connectors/:id/observation")
+  connectionObservation(@Param("id") id: string) {
+    return this.guard(async () => ({ observation: await this.connectors.connectionObservation(id) }));
   }
 
   @Post("connectors")
