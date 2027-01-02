@@ -73,4 +73,6 @@ Core 仅在预览或选池时按需调用合格 Agent 的 `observeConnection`。
 
 本进程的健康写入失败时，该成员在本进程不可调度；后续调度会尝试与存储中的状态保守合并，成功后才重新评估。预览不会触发写入。尚未写入的健康状态只存在于本进程内，进程退出后不能恢复，其他进程也无法看到；工作运行和外部副作用仍按原有恢复流程处理。
 
+较早启动的任务延迟报告成功时，不能覆盖本进程尚未写入的故障隔离。手动重置会先等待正在进行的健康写入，并将失败的写入与存储保守合并；存储仍不可用时，重置失败并保留本地隔离。
+
 参考 [Envoy 被动故障隔离](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier)、[HAProxy 健康阈值](https://www.haproxy.com/documentation/haproxy-configuration-tutorials/reliability/health-checks/) 和 [scrapy-rotating-proxies 的独立并发与退避](https://github.com/TeamHG-Memex/scrapy-rotating-proxies)。Agent 可能产生外部副作用，因此只为新任务重新选路。

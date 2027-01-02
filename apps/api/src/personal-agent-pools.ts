@@ -98,7 +98,9 @@ export class PersonalAgentPools {
           const matched = agentHealthMatches(raw, before);
           if (!matched && !conservative) {
             const remote = raw ? JSON.parse(raw) as AgentHealth : { failures: 0, retryAt: 0 };
-            if (this.router.reload(org, installation, remote, revision)) this.failedWrites.delete(key);
+            // An earlier failed write may contain a newer local fault. A stale
+            // success must not replace that uncommitted isolation with storage.
+            if (!this.failedWrites.has(key) && this.router.reload(org, installation, remote, revision)) this.failedWrites.delete(key);
             else this.failedWrites.add(key);
             throw new PersonalConnectorError("agent_health_conflict", "Agent health changed concurrently. Refresh and retry.", 409);
           }
@@ -133,6 +135,14 @@ export class PersonalAgentPools {
     });
     this.writes.set(key, write);
     return write.finally(() => { if (this.writes.get(key) === write) this.writes.delete(key); });
+  }
+
+  private async reconcileHealth(org: string, installation: string) {
+    const key = JSON.stringify([org, installation]);
+    await this.writes.get(key)?.catch(() => undefined);
+    if (this.failedWrites.has(key)) {
+      await this.persist(org, installation, this.router.health(org, installation), true);
+    }
   }
 
   async list() {
@@ -280,6 +290,7 @@ export class PersonalAgentPools {
     const member = (await this.read(id)).members.find(m => m.executor_id === executor);
     if (!member) throw new PersonalConnectorError("not_found", "Unknown pool member", 404);
     await this.hydrate(member.installation_id);
+    await this.reconcileHealth(this.runtime.orgId(), member.installation_id);
     const before = this.router.health(this.runtime.orgId(), member.installation_id);
     if (!this.router.reset(this.runtime.orgId(), member.installation_id)) {
       throw new PersonalConnectorError("executor_busy", "An Agent start is pending", 409);
@@ -309,10 +320,8 @@ export class PersonalAgentPools {
     const org = this.runtime.orgId();
     const pool = await this.read(id);
     await Promise.all(pool.members.map(async member => {
-      const key = JSON.stringify([org, member.installation_id]);
-      if (!this.failedWrites.has(key)) return;
       try {
-        await this.persist(org, member.installation_id, this.router.health(org, member.installation_id), true);
+        await this.reconcileHealth(org, member.installation_id);
       } catch (error) {
         console.error("Agent health reconciliation failed", error);
       }

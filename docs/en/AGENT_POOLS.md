@@ -62,4 +62,6 @@ Configuration persists per organization. Failure counts, cooldown deadlines and 
 
 After a health write fails, the member is unavailable to that process. Later dispatch attempts conservatively reconcile the local state with storage before reassessing it; preview does not write. Uncommitted health exists only in that process and is lost on exit or invisible to other processes. Work and external side effects still follow the existing recovery flow.
 
+A late success from an earlier start cannot replace an uncommitted local isolation. Manual reset waits for pending health writes and reconciles failed writes before clearing health. If storage is still unavailable, reset fails and retains the local isolation.
+
 Design references include [Envoy outlier detection](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier), [HAProxy health thresholds](https://www.haproxy.com/documentation/haproxy-configuration-tutorials/reliability/health-checks/) and [scrapy-rotating-proxies backoff](https://github.com/TeamHG-Memex/scrapy-rotating-proxies).
