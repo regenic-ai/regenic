@@ -5,7 +5,7 @@
 
 ## In one sentence
 
-Regenic brings work messages from every channel into one place, decides what needs handling by your standards, hands it to you or an agent, and sends the result back to the original channel, with a source for every step.
+Regenic brings work messages from every channel into one place, decides what needs handling by your standards, hands it to you or an agent, and sends the result back to the original channel or to a chosen writable address, with a source for every step.
 
 ## The problem
 
@@ -15,12 +15,12 @@ Regenic doesn't replace those tools. Messages are still written and answered whe
 
 ## The capability: one message-handling chain
 
-Regenic offers a single capability: a traceable chain for handling messages. Messages come in from channels, get judged and handled, and the result goes back to a channel. Every way of using Regenic is a different configuration of this chain.
+Regenic offers a single capability: a traceable chain for handling messages. Messages come in from channels, get judged and handled, and the result goes back to a channel or to a chosen writable address. Every way of using Regenic is a different configuration of this chain.
 
 ```mermaid
 flowchart LR
   A[Source] --> B[Scope] --> C[Standard] --> D[Handler] --> E[Destination]
-  E -.reply / forward.-> A
+  E -.reply / forward / send by address.-> A
 ```
 
 The chain has five stages. Each one can be swapped and combined:
@@ -31,7 +31,7 @@ The chain has five stages. Each one can be swapped and combined:
 | **Scope** | Which messages matter this time | Specific conversations, a time window, newly arrived messages, keyword or semantic search results. |
 | **Standard** | What is worth handling, and how to judge it | Rules, versioned judgment standards, or a judgment from an executor. When unsure, defer to a person. |
 | **Handler** | Who handles it | You; a connected agent or model ([executor](EXECUTOR.md)); an external system over the API or MCP. |
-| **Destination** | Where the result goes | A reply or forward to a channel, a to-do or reminder, a digest, a cited answer, an external system. |
+| **Destination** | Where the result goes | A reply or forward to a channel, a send to a writable address, a to-do or reminder, a digest, a cited answer, an external system. |
 
 However the chain is configured, four things always hold:
 
@@ -53,6 +53,7 @@ Regenic doesn't design features for individual scenarios. Users compose scenario
 | Reply to customers | Customer conversations | New messages | Question type and citable evidence | Executor, confirmed by a person before sending | Reply to the customer |
 | Hand work to an agent | Chosen conversations | Messages matching a rule | Rule | Executor | Result written back to the conversation |
 | Move context between channels | One conversation | Selected messages | — | Me | Forward to another channel |
+| Send by address | Currently sendable conversations | Chosen address | — | External system or assistant | A new message sent by opaque address |
 | Let external AI search conversations | All sources | Search results | — | External AI (MCP) | External tool |
 
 The default view in the workbench is just one of these configurations. It has no special status.
@@ -69,7 +70,7 @@ The default view in the workbench is just one of these configurations. It has no
 | Recipes | How the five stages are combined and run on a condition or schedule |
 | Standards + Recipes | Can later compose follow-up scenarios such as "still waiting → remind" |
 | Scheduled Recipes + executors | Can later compose scenarios such as "today's messages → sourced digest" |
-| API, MCP, CLI | How external systems join as a handler or destination |
+| API, MCP, CLI | How external systems join as a handler or destination. The API can send to a writable address; see [RFC 0014](rfcs/0014-writable-addresses.md) |
 | Evidence Bundles | The destination format for handing context to external systems |
 
 The kernel, sync progress, and diagnostics are infrastructure, not part of the chain. They stay out of the user's way and only surface when they affect use.
@@ -127,5 +128,6 @@ See the [roadmap](ROADMAP.md) for phases and progress.
 | Work items and execution | [0009](rfcs/0009-work-orchestration.md) |
 | Cross-channel forwarding | [0010](rfcs/0010-cross-channel-forward.md) |
 | Conversation lifecycle and policy hooks | [0011](../zh/rfcs/0011-conversation-lifecycle.md) (Chinese only) |
+| Writable external addresses | [0014](rfcs/0014-writable-addresses.md) |
 
 Methodology: [regenic-ai/regenic-book](https://github.com/regenic-ai/regenic-book).

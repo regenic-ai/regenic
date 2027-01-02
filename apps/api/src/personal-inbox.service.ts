@@ -975,6 +975,7 @@ export class PersonalInboxService implements OnModuleDestroy {
     thread_id?: string;
     list?: "shown" | "hidden" | "all";
     limit?: number;
+    uncapped?: boolean;
   }): Promise<ConversationDirectoryView[]> {
     const host = this.runtime.requireHost();
     const authority = host.get("authority");

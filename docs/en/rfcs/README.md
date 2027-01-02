@@ -17,7 +17,11 @@ Methodology source: [regenic-ai/regenic-book](https://github.com/regenic-ai/rege
 | [0008](0008-thread-surface.md) | Thread Surface | Accepted |
 | [0009](0009-work-orchestration.md) | Record class, thread facet, hosted execution (L0–L6) | Accepted |
 | [0010](0010-cross-channel-forward.md) | Cross-channel forward | Draft |
-| [0011](0011-account-routing.md) | Account selection and shared quotas | Draft |
+| [0011](../../zh/rfcs/0011-conversation-lifecycle.md) | Conversation lifecycle and policy hooks | Accepted (phased implementation; Chinese only) |
+| [0012](../../zh/rfcs/0012-conversation-attributes.md) | Conversation attributes and run usage | Draft (Chinese only) |
+| [0013](../../zh/rfcs/0013-application-runs.md) | Application run chains | Draft (Chinese only) |
+| [0014](0014-writable-addresses.md) | Writable external addresses | Draft |
+| [0016](0016-account-routing.md) | Account selection and shared quotas | Draft |
 
 Phase 0 closeout + product path:
 
@@ -54,6 +58,7 @@ Milestone: [Phase 0 — RFC acceptance](https://github.com/regenic-ai/regenic/mi
 0008 Thread Surface (live prompts + attention)
 0009 Record class / thread facet / work items / executors (L0–L6)
 0010 Cross-channel forward (compile + send, do not move)
+0014 Writable external addresses (directory, idempotent send, receipt lookup)
 ```
 
 ## Review

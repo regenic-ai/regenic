@@ -17,10 +17,12 @@ Phase 0 先以已接纳的 RFC 定模型，再写业务代码。
 | [0008](0008-thread-surface.md) | Thread Surface | 已接纳 |
 | [0009](0009-work-orchestration.md) | 记录类、线程面与托管执行（L0–L6） | 已接纳 |
 | [0010](0010-cross-channel-forward.md) | 跨渠道转发 | Draft |
-| [0011](0011-account-routing.md) | 多账号选择与共享额度 | Draft |
 | [0011](0011-conversation-lifecycle.md) | 对话生命周期与策略钩子（含表结构与并发协议） | 已接纳（分阶段实现中） |
 | [0012](0012-conversation-attributes.md) | 会话属性与运行用量 | Draft |
 | [0013](0013-application-runs.md) | 应用运行链 | Draft |
+| [0014](0014-writable-addresses.md) | 可写外部地址 | Draft |
+| [0015](0015-version-management.md) | 版本管理 | Draft |
+| [0016](0016-account-routing.md) | 多账号选择与共享额度 | Draft |
 
 相关文档：
 
@@ -50,6 +52,7 @@ Phase 0 先以已接纳的 RFC 定模型，再写业务代码。
 → 0005 物理存储 → 0006 ACL → 0007 日蒸馏 → 0008 Thread Surface
 → 0009 记录类 / 线程面 / 工单 / 执行器（L0–L6）
 → 0010 跨渠道转发（编译 + 发送，不搬家）
+→ 0014 可写外部地址（目录、幂等发送、按编号查回执）
 ```
 
 ## 讨论

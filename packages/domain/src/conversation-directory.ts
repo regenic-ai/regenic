@@ -13,6 +13,11 @@ export interface ConversationDirectoryQuery {
   /** Default `all`. */
   list?: "shown" | "hidden" | "all";
   limit?: number;
+  /**
+   * Return every matching conversation. Name lookup still pages.
+   * Exact id lookups already ignore the page cap.
+   */
+  uncapped?: boolean;
 }
 
 export interface ConversationDirectoryEntry {
@@ -227,6 +232,9 @@ export function rankConversationDirectory(
     }
     return left.thread_id < right.thread_id ? 1 : -1;
   });
+  if (query?.uncapped && !exact) {
+    return matched;
+  }
   return matched.slice(0, conversationDirectoryLimit(query?.limit));
 }
 
@@ -296,9 +304,13 @@ export function conversationDirectoryStatement(
   if (like) {
     params.push(like.prefix, like.prefix, like.prefix, like.prefix);
   }
-  params.push(lookupIds.length > 0 && !like
-    ? lookupIds.length
-    : conversationDirectoryLimit(query?.limit));
+  const lookupPage = lookupIds.length > 0 && !like;
+  const uncapped = query?.uncapped === true && !exact && !lookupPage;
+  if (!uncapped) {
+    params.push(lookupPage
+      ? lookupIds.length
+      : conversationDirectoryLimit(query?.limit));
+  }
   return {
     sql: `
       SELECT
@@ -332,7 +344,7 @@ export function conversationDirectoryStatement(
         th.display_name, th.face_event_id, e.content_hash,
         ${hidden.column}, ${hidden.pinned}
       ${order}
-      LIMIT ?
+      ${uncapped ? "" : "LIMIT ?"}
     `,
     params,
   };

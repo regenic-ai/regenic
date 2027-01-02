@@ -147,9 +147,17 @@ import {
   parseAppRunCreate,
   replayedAppRun,
   selectAppExecutor,
+  withWorktreeConfig,
   type AppRunView,
   type ParsedAppRunCreate,
 } from "./personal-app-runs";
+import {
+  WORKSPACE_ROOT_PREF,
+  PersonalWorktreeStore,
+  configuredWorkspaceRoot,
+  parseWorkspaceRoot,
+  worktreeIsolationReady,
+} from "./personal-worktree";
 
 export type { RecipeInput } from "./personal-work-recipe";
 export type { WorkInboxFace } from "./personal-work-faces";
@@ -1517,6 +1525,20 @@ export class PersonalWorkService implements OnModuleDestroy {
         409,
       );
     }
+    if (input.continue && existing) {
+      const inherited = workspaceFromPrior(
+        await authority.listWorkRuns(orgId, existing.id),
+      );
+      if (inherited && !input.workspace) {
+        input.workspace = inherited;
+      } else if (inherited && input.workspace && input.workspace.name !== inherited.name) {
+        throw new PersonalConnectorError(
+          "worktree_conflict",
+          "Continue must reuse the same worktree.",
+          409,
+        );
+      }
+    }
     if (existing && input.clientRequestId) {
       const replay = await this.replayAppRun(existing, input);
       if (replay) {
@@ -1527,12 +1549,33 @@ export class PersonalWorkService implements OnModuleDestroy {
       await this.listExecutors(),
       boundExecutor ? { ...input, executorId: boundExecutor } : input,
     );
+    if (input.workspace && executor.capabilities?.worktree !== true) {
+      throw new PersonalConnectorError(
+        "worktree_unsupported",
+        "This executor cannot run in an isolated worktree.",
+        409,
+      );
+    }
     const prepared = await this.prepareAppRunChain({
       id: workItemId,
       threadId,
       chainId: input.chainId,
       executorType: executor.executor_type,
     });
+    if (input.continue) {
+      const inherited = workspaceFromPrior(
+        await authority.listWorkRuns(orgId, prepared.work_item.id),
+      );
+      if (inherited && !input.workspace) {
+        input.workspace = inherited;
+      } else if (inherited && input.workspace && input.workspace.name !== inherited.name) {
+        throw new PersonalConnectorError(
+          "worktree_conflict",
+          "Continue must reuse the same worktree.",
+          409,
+        );
+      }
+    }
     const replay = await this.replayAppRun(prepared.work_item, input);
     if (replay) {
       return replay;
@@ -1568,6 +1611,13 @@ export class PersonalWorkService implements OnModuleDestroy {
       priorRuns,
       executor.source,
     );
+    let executorConfig = appRunConfig(input, continueThreadId !== undefined);
+    if (input.workspace) {
+      const store = await this.worktrees();
+      const record = await store.ensure(input.workspace);
+      const snapshot = await store.snapshot(record.name);
+      executorConfig = withWorktreeConfig(executorConfig, { ...snapshot, name: record.name });
+    }
     try {
       const started = await this.dispatch.startItem(
         prepared.work_item,
@@ -1580,7 +1630,7 @@ export class PersonalWorkService implements OnModuleDestroy {
             ? { write_back_thread_id: input.deliver.thread_id }
             : {}),
           run_mode: input.mode,
-          executor_config: appRunConfig(input, continueThreadId !== undefined),
+          executor_config: executorConfig,
           ...(continueThreadId ? { continue_thread_id: continueThreadId } : {}),
           own_context: true,
         },
@@ -2281,7 +2331,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       return undefined;
     }
     const current = await this.runtime.requireHost().get("authority").getWorkItem(item.org_id, item.id);
-    return appRunView(current ?? item, prior);
+    return this.appRunSnapshot(current ?? item, prior);
   }
 
   /**
@@ -2411,6 +2461,16 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   private async appRunSnapshot(item: WorkItem, run: WorkRun): Promise<AppRunView> {
     const view = appRunView(item, run);
+    const name = typeof run.executor_config?.workspace_name === "string"
+      ? run.executor_config.workspace_name
+      : undefined;
+    if (name) {
+      try {
+        view.workspace = await (await this.worktrees()).snapshot(name);
+      } catch {
+        // Keep the frozen snapshot when the checkout is already gone.
+      }
+    }
     const pending = await this.clientTools.pending(run.id);
     if (pending.length === 0) return view;
     return {
@@ -2423,6 +2483,60 @@ export class PersonalWorkService implements OnModuleDestroy {
         created_at: call.created_at,
       })),
     };
+  }
+
+  async worktreeDiff(name: string, cursor?: string, limit?: string) {
+    return (await this.worktrees()).diff(name, cursor, limit);
+  }
+
+  async mergeWorktree(name: string, body: unknown) {
+    return (await this.worktrees()).merge(name, body);
+  }
+
+  async abandonWorktree(name: string, body: unknown) {
+    return (await this.worktrees()).abandon(name, body);
+  }
+
+  async getWorkspace(): Promise<{ root: string | null; ready: boolean }> {
+    const pref = await this.runtime.requireHost().get("authority")
+      .getUiPref(this.runtime.orgId(), WORKSPACE_ROOT_PREF);
+    const root = configuredWorkspaceRoot(process.env, pref) ?? null;
+    return { root, ready: await worktreeIsolationReady(root ?? undefined) };
+  }
+
+  async putWorkspace(body: unknown): Promise<{ root: string; ready: boolean }> {
+    const root = parseWorkspaceRoot(body);
+    if (!(await worktreeIsolationReady(root))) {
+      throw new PersonalConnectorError(
+        "invalid_config",
+        "root must be a git checkout",
+        400,
+      );
+    }
+    await this.runtime.requireHost().get("authority").putUiPref(
+      this.runtime.orgId(),
+      WORKSPACE_ROOT_PREF,
+      root,
+      new Date().toISOString(),
+    );
+    return this.getWorkspace().then((view) => ({
+      root: view.root ?? root,
+      ready: view.ready,
+    }));
+  }
+
+  private async worktrees(): Promise<PersonalWorktreeStore> {
+    const blobRoot = this.runtime.getOptions()?.blobRoot;
+    if (!blobRoot) {
+      throw new PersonalConnectorError(
+        "unavailable",
+        "Worktrees need a blob root",
+        503,
+      );
+    }
+    const pref = await this.runtime.requireHost().get("authority")
+      .getUiPref(this.runtime.orgId(), WORKSPACE_ROOT_PREF);
+    return new PersonalWorktreeStore(blobRoot, this.runtime.orgId(), process.env, pref);
   }
 
   private async answerClientCall(id: string, body: unknown) {
@@ -3996,4 +4110,32 @@ function parseRunItemCursor(value: string | undefined): number {
     throw new PersonalConnectorError("invalid_config", "after must be a non-negative integer", 400);
   }
   return after;
+}
+
+function workspaceFromPrior(
+  runs: WorkRun[],
+): ParsedAppRunCreate["workspace"] {
+  const prior = runs
+    .slice()
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+    .find((run) =>
+      run.executor_config?.workspace_kind === "git-worktree"
+      && typeof run.executor_config.workspace_repo === "string"
+      && typeof run.executor_config.workspace_base === "string"
+      && typeof run.executor_config.workspace_name === "string"
+    );
+  if (
+    !prior
+    || typeof prior.executor_config?.workspace_repo !== "string"
+    || typeof prior.executor_config.workspace_base !== "string"
+    || typeof prior.executor_config.workspace_name !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    kind: "git-worktree",
+    repo: prior.executor_config.workspace_repo,
+    base: prior.executor_config.workspace_base,
+    name: prior.executor_config.workspace_name,
+  };
 }

@@ -1,6 +1,6 @@
-# RFC 0011 — 多账号选择与共享额度
+# RFC 0016 — 多账号选择与共享额度
 
-Draft · [English](../../en/rfcs/0011-account-routing.md)
+Draft · [English](../../en/rfcs/0016-account-routing.md)
 
 同一个应用可以展示多个已授权连接。新建 Agent 任务或发起无状态 API 请求时，可以显式选择账号池。未加入账号池的安装实例保持现有行为。
 

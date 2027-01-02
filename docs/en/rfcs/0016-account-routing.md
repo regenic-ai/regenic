@@ -1,6 +1,6 @@
-# RFC 0011 — Account selection and shared quotas
+# RFC 0016 — Account selection and shared quotas
 
-Draft · [简体中文](../../zh/rfcs/0011-account-routing.md)
+Draft · [简体中文](../../zh/rfcs/0016-account-routing.md)
 
 An app can show several authorized connections under one package. A new Agent task or stateless API request can opt into a pool. Existing installations keep their current routing until explicitly enrolled.
 

@@ -1,6 +1,6 @@
 {
   "name": "@regenic/sync-perf",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "description": "Isolated measurements for sync planning, catalog refresh, progress/ETA, quick-start, archive backfill, steady ticks, throttled ingest, interactive refresh, injected source latency (fixed and log-normal), slot wait, SQLite persist, split-store connection wait, ConnectorRunner poll (ingest_ms/settle_ms) and poll deadline, lease recovery and renew, SQLite reopen after close, archive run pause/resume/cancel, work-queue lag, quarantine revise, retryable ingest, push ingest, freshness, inbox reads during ingest, stdio connector overhead, invocation-protocol checks, live-push poll timeout, WAL blocked by a reader, and push watermark reconcile. Not used by production code.",
   "main": "./dist/index.js",
