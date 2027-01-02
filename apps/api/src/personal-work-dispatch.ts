@@ -102,7 +102,7 @@ function persistedExecutorConfig(
 
 type RulePools = Pick<import("./personal-agent-pools").PersonalAgentPools, "acquireRule" | "poolForSource">;
 
-export type ExecutorStartObserver = (result: { accepted: true } | { accepted: false; error: unknown }) => void;
+export type ExecutorStartObserver = (result: { accepted: true } | { accepted: false; error: unknown }) => boolean | void | Promise<boolean | void>;
 
 interface RunStartOptions {
   write_back?: boolean;
@@ -1300,7 +1300,7 @@ export class PersonalWorkDispatch {
               }
             : undefined,
         },
-        this.startContext(run, executor, this.channel.contextFor(executor), startGuard),
+        this.startContext(run, executor, this.channel.contextFor(executor), startGuard, !!options?.expected_agent_pool),
       ), async () => {
         if (startGuard.sessionCreated) return false;
         const saved = await authority.getWorkRun(item.org_id, run.id);
@@ -1311,9 +1311,9 @@ export class PersonalWorkDispatch {
           && !saved.agent_thread_id,
         );
       });
-      options?.onExecutorStart?.({ accepted: true });
+      await options?.onExecutorStart?.({ accepted: true });
     } catch (error) {
-      options?.onExecutorStart?.({ accepted: false, error });
+      const healthSaved = await options?.onExecutorStart?.({ accepted: false, error }) !== false;
       const saved = await authority.getWorkRun(item.org_id, run.id);
       const latestItem = await authority.getWorkItem(item.org_id, item.id);
       const definite = startGuard.sessionCreated
@@ -1321,7 +1321,7 @@ export class PersonalWorkDispatch {
         : definiteLocalStartFailure(error)
           ?? preSubmitStartFailure(error, saved);
       if (
-        definite &&
+        definite && healthSaved &&
         saved?.start_state === "pending" &&
         !saved.external_run_id &&
         !saved.agent_thread_id &&
@@ -1354,7 +1354,9 @@ export class PersonalWorkDispatch {
         if (saved.start_state === "pending") {
           await this.checkpointStart({
             expected_item: latestItem, expected_run: saved, kind: "uncertain",
-            error: `Executor start could not be confirmed: ${deliveryErrorMessage(error)}. Check the executor before dismissing this attempt and starting a new one.`,
+            error: healthSaved
+              ? `Executor start could not be confirmed: ${deliveryErrorMessage(error)}. Check the executor before dismissing this attempt and starting a new one.`
+              : "Agent health could not be saved. Check the executor and account before closing this attempt.",
             now: new Date().toISOString(),
           });
           this.publishCommittedWorkUpdate(item.id);
@@ -1416,6 +1418,7 @@ export class PersonalWorkDispatch {
     executor: TaskExecutor,
     ctx: ExecutorContext,
     startGuard?: { sessionCreated: boolean },
+    deferPoolSubmission = false,
   ): ExecutorContext {
     const authority = this.runtime.requireHost().get("authority");
     const current = async (): Promise<{ expected_run: WorkRun; expected_item: WorkItem }> => {
@@ -1469,15 +1472,20 @@ export class PersonalWorkDispatch {
           text,
           requestId ? { idempotency_key: requestId } : undefined,
         );
-        await this.checkpointStart({
-          expected_item: bound.item,
-          expected_run: bound.run,
-          kind: "submitted",
-          external_run_id: sysoutId,
-          agent_thread_id: bound.run.agent_thread_id ?? sysoutId,
-          checkpoint: bound.run.checkpoint,
-          now: new Date().toISOString(),
-        });
+        // Keep the pool's durable start fence until the executor returns and
+        // its health result is saved. The bound identity and request id were
+        // already checkpointed before sending; a crash must never replay it.
+        if (!deferPoolSubmission) {
+          await this.checkpointStart({
+            expected_item: bound.item,
+            expected_run: bound.run,
+            kind: "submitted",
+            external_run_id: sysoutId,
+            agent_thread_id: bound.run.agent_thread_id ?? sysoutId,
+            checkpoint: bound.run.checkpoint,
+            now: new Date().toISOString(),
+          });
+        }
       },
     };
   }

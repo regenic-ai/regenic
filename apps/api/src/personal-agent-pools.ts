@@ -1,6 +1,6 @@
 import type { ConnectionObservation } from "@regenic/connector-contract";
 import {
-  ACTIVE_WORK_STATUSES, agentHealthMatches, AgentPoolRouter, agentPoolRetryDelay, agentPoolTarget, agentSourceTarget, pinnedAgent, ruleAgentIds,
+  agentHealthMatches, AgentPoolRouter, agentPoolRetryDelay, agentPoolTarget, agentSourceTarget, pinnedAgent, ruleAgentIds,
   type AgentCandidate, type AgentHealth, type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry, type Recipe, type WorkItem,
 } from "@regenic/domain";
 import type { ExecutorStartObserver } from "./personal-work-dispatch";
@@ -230,8 +230,16 @@ export class PersonalAgentPools {
     const host = this.runtime.requireHost();
     const store = host.get("authority");
     const org = this.runtime.orgId();
-    const items = await store.listWorkItems(org, { statuses: ACTIVE_WORK_STATUSES });
-    const runs = await store.listWorkRunsByIds(org, items.flatMap(i => i.current_run_id ? [i.current_run_id] : []));
+    const items = await store.listWorkItems(org, { statuses: ["running", "waiting_human"] });
+    const [active, dismissedActive] = await Promise.all([
+      store.listWorkRunsByIds(org, items.flatMap(i => i.current_run_id ? [i.current_run_id] : [])),
+      store.listDismissedActiveWorkRuns(org),
+    ]);
+    const dismissedIds = new Set(dismissedActive.map(run => run.id));
+    // An item can be dismissed between the two reads; count its run once.
+    const runs = [...new Map([...active, ...dismissedActive.filter(run => typeof run.executor_config?.agent_pool_id === "string")]
+      .filter(run => run.status === "running" || run.status === "waiting_human")
+      .map(run => [run.id, run])).values()];
     const byId = new Map(catalog.map(e => [e.executor_type, e]));
     const load = new Map<string, ActiveLoad>();
     for (const run of runs) {
@@ -240,10 +248,10 @@ export class PersonalAgentPools {
       if (pin) {
         const previous = load.get(pin);
         const blockingRuns = [...(previous?.blockingRuns ?? [])];
-        if ((run.executor_config?.agent_pool_probe === true && run.start_state === "pending") ||
-            (typeof run.executor_config?.agent_pool_id === "string" && run.start_state === "uncertain")) {
+        if (typeof run.executor_config?.agent_pool_id === "string" &&
+            (run.start_state === "pending" || run.start_state === "uncertain" || dismissedIds.has(run.id))) {
           blockingRuns.push({ run_id: run.id, work_item_id: run.work_item_id, run_version: run.version ?? 0,
-            start_state: run.start_state, can_resolve: run.start_state === "uncertain" && run.status === "waiting_human" &&
+            start_state: run.start_state ?? "running", can_resolve: !dismissedIds.has(run.id) && run.start_state === "uncertain" && run.status === "waiting_human" &&
               !run.external_run_id && !run.agent_thread_id });
         }
         load.set(pin, { active: (previous?.active ?? 0) + 1, blockingRuns });
@@ -417,7 +425,7 @@ export class PersonalAgentPools {
       return [{ ...member, observation: prior.observation }];
     }));
     if (!lease) throw new PersonalConnectorError("agent_pool_unavailable", "No available Agent in this pool", 409);
-    let saved: Promise<void> | undefined;
+    let saved: Promise<boolean> | undefined;
     const observe: ExecutorStartObserver = result => {
       const signal = result.accepted ? { kind: "accepted" } as const : startFailureSignal(result.error);
       const before = this.router.health(org, lease.member.installation_id);
@@ -425,8 +433,10 @@ export class PersonalAgentPools {
       if (signal && (signal.kind !== "accepted" || before.failures || before.blocked || before.retryAt)) {
         // Accounting for a start must never turn a delivered task into a retry.
         saved = this.persist(org, lease.member.installation_id, before, signal.kind !== "accepted", signal.kind === "accepted" ? undefined : signal)
-          .catch(error => console.error("Agent health persistence failed", error));
+          .then(() => true, error => { console.error("Agent health persistence failed", error); return false; });
+        return saved;
       }
+      return true;
     };
     return { member: lease.member, expectedPool: { key, value, installation_id: lease.member.installation_id, max_active: lease.member.max_active, health: this.router.health(org, lease.member.installation_id), recovery_probe: lease.member.status === "probe", executor_ids: catalog.filter(e => pinnedAgent(e) && e.installation_id === lease.member.installation_id).map(e => e.executor_type) }, observe, release: async () => { lease.finish(); await saved; } };
   }

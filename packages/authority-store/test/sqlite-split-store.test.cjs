@@ -766,7 +766,10 @@ describe("sqlite read/write split", () => {
     const reopened = await SqliteSplitAuthorityStore.open(path);
     try {
       assert.equal(await reopened.claimWorkRunStart(winner), false);
-      assert.equal((await reopened.getWorkItem(recipe.org_id, winner.run.work_item_id)).status, "running");
+      const item = await reopened.getWorkItem(recipe.org_id, winner.run.work_item_id);
+      assert.equal(item.status, "running");
+      assert.equal((await reopened.dismissWorkItem({ expected_item: item, now })).outcome, "applied");
+      assert.ok((await reopened.listDismissedActiveWorkRuns(recipe.org_id)).some(run => run.id === winner.run.id));
     } finally {
       await reopened.close();
     }

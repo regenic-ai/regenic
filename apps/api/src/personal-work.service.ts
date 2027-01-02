@@ -817,7 +817,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const executor = host.get("executors").get(run.executor_type);
     if (!executor) throw new Error("cancel_executor_unavailable");
-    if (!executor.cancel) {
+    if (!executor.cancel && typeof run.executor_config?.agent_pool_id !== "string") {
       await this.closeUnsupportedCancellation(authority, lease, run, item);
       return;
     }
@@ -827,13 +827,15 @@ export class PersonalWorkService implements OnModuleDestroy {
     const controller = new AbortController();
     const ctx = { ...this.channel.contextFor(executor), signal: controller.signal };
     let cancelHandle: ExecutorRunHandle | void = undefined;
-    try {
-      cancelHandle = await callWithCancellationTimeout(
-        () => executor.cancel!(run, ctx),
-        controller,
-      );
-    } catch {
-      // The cancellation response may be lost after the executor accepted it; verify status before retrying.
+    if (executor.cancel) {
+      try {
+        cancelHandle = await callWithCancellationTimeout(
+          () => executor.cancel!(run, ctx),
+          controller,
+        );
+      } catch {
+        // The cancellation response may be lost after the executor accepted it; verify status before retrying.
+      }
     }
     let terminal = cancelHandle && isTerminalRunStatus(cancelHandle.status)
       ? cancelHandle

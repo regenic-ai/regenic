@@ -71,7 +71,7 @@ export interface AgentCandidate extends AgentPoolMember {
   available: boolean;
   recovery_pending?: boolean;
   blocking_runs?: Array<{ run_id: string; work_item_id: string; run_version: number;
-    start_state: "pending" | "uncertain"; can_resolve: boolean }>;
+    start_state: "pending" | "uncertain" | "submitted" | "running"; can_resolve: boolean }>;
   observation?: ConnectionObservation;
 }
 

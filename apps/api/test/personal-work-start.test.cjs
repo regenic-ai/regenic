@@ -762,6 +762,29 @@ describe("durable executor start", () => {
     assert.equal(run.result.reason, run.result.summary);
   });
 
+  it("keeps a definite failed start unconfirmed when Agent health persistence fails", async (t) => {
+    const f = await fixture(t);
+    f.hooks.spawn = async () => { throw new PersonalConnectorError("no_sender", "Not started", 400); };
+    await assert.rejects(f.dispatch().startItem(f.item, f.recipe, "evidence", "manual", {
+      onExecutorStart: async () => false,
+    }), code("execution_start_uncertain"));
+    const item = await f.ports.authority.getWorkItem(ORG, f.item.id);
+    const run = await f.ports.authority.getWorkRun(ORG, item.current_run_id);
+    assert.equal(run.start_state, "uncertain");
+    assert.match(run.result.reason, /health could not be saved/i);
+    assert.equal(f.calls.spawn, 1);
+  });
+
+  it("does not retry a successful start when Agent health persistence fails", async (t) => {
+    const f = await fixture(t);
+    const run = await f.dispatch().startItem(f.item, f.recipe, "evidence", "manual", {
+      onExecutorStart: async () => false,
+    });
+    assert.ok(run.external_run_id);
+    assert.equal(f.calls.spawn, 1);
+    assert.equal(f.calls.stdin, 1);
+  });
+
   it("captures the source visibility version and rejects a preference change racing reservation", async (t) => {
     const f = await fixture(t);
     await f.ports.authority.setConversationVisibility({
@@ -3962,6 +3985,110 @@ it("automatic work stays open while its pool drains and starts exactly once afte
   assert.equal(runs[0].executor_type, entry.executor_type);
   assert.equal(runs[0].executor_config.agent_pool_installation_id, entry.installation_id);
   assert.equal(f.calls.stdin, 1);
+});
+
+it("a definite pooled start failure remains fenced across routers when health cannot be saved", async t => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const f = await fixture(t);
+  const entry = { executor_type: "agent-x", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-x", fields: [] };
+  const executor = createSessionTaskExecutor({ executor_type: entry.executor_type, source: entry.source });
+  executor.catalog = () => entry;
+  f.setExecutor(executor);
+  f.hooks.spawn = async () => { throw new PersonalConnectorError("unauthorized", "Not authorized", 401); };
+  const pools = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  await pools.save("build", { members: [{ executor_id: entry.executor_type, max_active: 4 }] });
+  await f.ports.authority.putRecipe({ ...f.recipe, executor_type: "agent-pool:build" });
+  const recipe = await f.ports.authority.getRecipe(ORG, f.recipe.id);
+  const dispatch = new PersonalWorkDispatch(f.runtime, f.channel, f.supervise(), { attach() {} },
+    undefined, undefined, undefined, pools);
+  const compare = f.ports.authority.compareAndSetUiPref.bind(f.ports.authority);
+  f.ports.authority.compareAndSetUiPref = async (...args) => {
+    if (args[1] === "agent_health_v1:install-x") throw new Error("health store unavailable");
+    return compare(...args);
+  };
+  try {
+    await assert.rejects(dispatch.startItem(f.item, recipe, "evidence", "manual"), code("execution_start_uncertain"));
+  } finally { f.ports.authority.compareAndSetUiPref = compare; }
+  const item = await f.ports.authority.getWorkItem(ORG, f.item.id);
+  const run = await f.ports.authority.getWorkRun(ORG, item.current_run_id);
+  assert.equal(run.start_state, "uncertain");
+  assert.equal(run.executor_config.agent_pool_installation_id, entry.installation_id);
+  const fresh = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  const preview = await fresh.preview("build");
+  assert.equal(preview.members[0].status, "busy");
+  assert.equal(preview.members[0].blocking_runs[0].run_id, run.id);
+  assert.equal(f.calls.spawn, 1);
+});
+
+it("a pooled prompt stays durably pending until the executor start is observed", async t => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const f = await fixture(t);
+  const entry = { executor_type: "agent-x", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-x", fields: [] };
+  const executor = createSessionTaskExecutor({ executor_type: entry.executor_type, source: entry.source });
+  executor.catalog = () => entry;
+  f.setExecutor(executor);
+  const pools = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  await pools.save("build", { members: [{ executor_id: entry.executor_type, max_active: 4 }] });
+  await f.ports.authority.putRecipe({ ...f.recipe, executor_type: "agent-pool:build" });
+  const recipe = await f.ports.authority.getRecipe(ORG, f.recipe.id);
+  let observed = false;
+  const acquire = pools.acquireRule.bind(pools);
+  pools.acquireRule = async (...args) => {
+    const lease = await acquire(...args);
+    const observe = lease.observe;
+    return { ...lease, observe: async result => {
+      const item = await f.ports.authority.getWorkItem(ORG, f.item.id);
+      const run = await f.ports.authority.getWorkRun(ORG, item.current_run_id);
+      assert.equal(run.start_state, "pending");
+      assert.ok(run.external_run_id);
+      assert.equal(f.calls.stdin, 1);
+      observed = true;
+      return observe(result);
+    } };
+  };
+  const dispatch = new PersonalWorkDispatch(f.runtime, f.channel, f.supervise(), { attach() {} },
+    undefined, undefined, undefined, pools);
+  const run = await dispatch.startItem(f.item, recipe, "evidence", "manual");
+  assert.equal(observed, true);
+  assert.ok(run.external_run_id);
+  assert.equal(f.calls.spawn, 1);
+  assert.equal(f.calls.stdin, 1);
+});
+
+it("a dismissed pool run without cancel support stays fenced until remote completion", async t => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const f = await fixture(t);
+  const entry = { executor_type: "agent-x", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-x", fields: [] };
+  let remote = "running";
+  const executor = { executor_type: entry.executor_type, catalog: () => entry, capabilities: () => ({ start: true }),
+    start: async () => ({ status: "running", external_run_id: "remote" }),
+    status: async () => ({ status: remote, external_run_id: "remote" }) };
+  f.setExecutor(executor);
+  const pools = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  await pools.save("build", { members: [{ executor_id: entry.executor_type, max_active: 4 }] });
+  await f.ports.authority.putRecipe({ ...f.recipe, executor_type: "agent-pool:build" });
+  const recipe = await f.ports.authority.getRecipe(ORG, f.recipe.id);
+  const dispatch = new PersonalWorkDispatch(f.runtime, f.channel, f.supervise(), { attach() {} },
+    undefined, undefined, undefined, pools);
+  const started = await dispatch.startItem(f.item, recipe, "evidence", "manual");
+  const service = f.service();
+  service.channel = f.channel;
+  service.supervise = f.supervise();
+  const current = await f.ports.authority.getWorkItem(ORG, f.item.id);
+  await submitDismissal(service, current.id, current.version);
+  const failed = await waitForCancellationJob(f.ports.authority, started.id);
+  assert.equal(failed.status, "failed");
+  assert.equal((await f.ports.authority.getWorkRun(ORG, started.id)).status, "running");
+  assert.equal((await pools.preview("build")).members[0].status, "busy");
+  remote = "cancelled";
+  const [retry] = await f.ports.authority.claimCancellationJobs({ org_id: ORG, owner: service.cancellationOwner,
+    now: new Date(Date.parse(failed.next_retry_at) + 1).toISOString(), lease_ms: 30000, limit: 1 });
+  await service.processCancellationJob(retry);
+  assert.equal((await waitForCancellationJob(f.ports.authority, started.id)).status, "succeeded");
+  assert.equal((await pools.preview("build")).members[0].status, "ready");
 });
 
 it("question auxiliary execution resolves an Agent source through the shared pool", async t => {

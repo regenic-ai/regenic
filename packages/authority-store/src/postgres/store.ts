@@ -458,6 +458,7 @@ import {
   listRecipeRuns,
   listWorkRuns,
   listWorkRunsByIds,
+  listDismissedActiveWorkRuns,
   listScheduleDeliveryLog,
   listScheduleDeliveryFacts,
   appendScheduleDeliveryLog,
@@ -1742,6 +1743,10 @@ export class PostgresAuthorityStore
 
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
     return listWorkRunsByIds(this.sql, orgId, runIds);
+  }
+
+  async listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]> {
+    return listDismissedActiveWorkRuns(this.sql, orgId);
   }
 
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {

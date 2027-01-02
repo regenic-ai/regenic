@@ -579,6 +579,8 @@ export interface WorkStore {
   listWorkItemsByThreads(orgId: string, threadIds: readonly string[]): Promise<WorkItem[]>;
   /** Runs with these ids. */
   listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]>;
+  /** Current executions still active after their work item was dismissed. */
+  listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]>;
   /** Newest run of each recipe, one row per recipe. */
   listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]>;
   /** Newest runs of one recipe. */

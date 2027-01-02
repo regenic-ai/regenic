@@ -764,6 +764,14 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       .map((run) => cloneRun(run));
   }
 
+  async listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]> {
+    return [...this.items.values()].flatMap(item => {
+      if (item.org_id !== orgId || item.status !== "skipped" || !item.current_run_id) return [];
+      const run = this.runs.get(item.current_run_id);
+      return run?.org_id === orgId && (run.status === "running" || run.status === "waiting_human") ? [cloneRun(run)] : [];
+    });
+  }
+
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
     const byRecipe = new Map<string, WorkRun>();
     for (const run of this.runs.values()) {

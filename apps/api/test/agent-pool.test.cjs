@@ -330,7 +330,7 @@ test("pool reads only eligible Agents and recovers after a fresh quota observati
       prefs.set(key, value);
       return true;
     },
-    listWorkItems: async () => [], listWorkRunsByIds: async () => [],
+    listWorkItems: async () => [], listWorkRunsByIds: async () => [], listDismissedActiveWorkRuns: async () => [],
   };
   const registry = { get: id => ({
     catalog: () => catalog.find(e => e.executor_type === id), capabilities: () => ({ start: true }),
@@ -474,22 +474,31 @@ test("preview and selection keep a pending recovery trial exclusive after reset"
   const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
   const pools = new PersonalAgentPools(runtime, { listCatalog: async () => catalog });
   let state = "pending";
-  let probe = true, pooled = true, bound = false;
-  store.listWorkItems = async () => [{ current_run_id: "probe" }];
-  store.listWorkRunsByIds = async () => [{ id: "probe", work_item_id: "app-chain:fixture:one", executor_type: "a", start_state: state,
+  let probe = true, pooled = true, bound = false, dismissed = false, overlap = false;
+  const activeRun = () => ({ id: "probe", work_item_id: "app-chain:fixture:one", executor_type: "a", start_state: state,
     status: state === "uncertain" ? "waiting_human" : "running",
     ...(bound ? { external_run_id: "remote" } : {}),
-    executor_config: { ...(pooled ? { agent_pool_id: "test" } : {}), agent_pool_installation_id: "install-a", agent_pool_probe: probe } }];
+    executor_config: { ...(pooled ? { agent_pool_id: "test" } : {}), agent_pool_installation_id: "install-a", agent_pool_probe: probe } });
+  store.listWorkItems = async () => dismissed ? [] : [{ current_run_id: "probe" }];
+  store.listWorkRunsByIds = async () => dismissed ? [] : [activeRun()];
+  store.listDismissedActiveWorkRuns = async () => dismissed || overlap ? [activeRun()] : [];
   try {
     await pools.save("test", { members: catalog.map(e => ({ executor_id: e.executor_type, max_active: 4 })) });
     const preview = await pools.preview("test");
     assert.equal(preview.members.find(m => m.executor_id === "a").status, "busy");
     assert.deepEqual(preview.members.find(m => m.executor_id === "a").blocking_runs,
       [{ run_id: "probe", work_item_id: "app-chain:fixture:one", run_version: 0, start_state: "pending", can_resolve: false }]);
+    overlap = true;
+    const raced = (await pools.preview("test")).members.find(m => m.executor_id === "a");
+    assert.equal(raced.active, 1);
+    assert.equal(raced.blocking_runs.length, 1);
+    overlap = false;
     assert.equal(preview.selected_executor_id, "b");
     const lease = await pools.acquire("test", catalog, {});
     assert.equal(lease.member.executor_id, "b");
     await lease.release();
+    probe = false;
+    assert.equal((await pools.preview("test")).members.find(m => m.executor_id === "a").status, "busy");
     state = "uncertain";
     const uncertain = (await pools.preview("test")).members.find(m => m.executor_id === "a");
     assert.equal(uncertain.status, "busy");
@@ -505,6 +514,11 @@ test("preview and selection keep a pending recovery trial exclusive after reset"
     pooled = true;
     state = "submitted";
     assert.equal((await pools.preview("test")).members.find(m => m.executor_id === "a").status, "ready");
+    dismissed = true;
+    const cancelling = (await pools.preview("test")).members.find(m => m.executor_id === "a");
+    assert.equal(cancelling.status, "busy");
+    assert.equal(cancelling.blocking_runs[0].start_state, "submitted");
+    assert.equal(cancelling.blocking_runs[0].can_resolve, false);
   } finally { store.close(); }
 });
 
@@ -520,7 +534,7 @@ test("a delayed account read cannot dispatch after a concurrent health reset", a
       prefs.set(key, value);
       return true;
     },
-    listWorkItems: async () => [], listWorkRunsByIds: async () => [],
+    listWorkItems: async () => [], listWorkRunsByIds: async () => [], listDismissedActiveWorkRuns: async () => [],
   };
   const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
   const host = { get: key => key === "authority" ? store : registry };

@@ -1710,19 +1710,52 @@ for (const driver of drivers) {
       await store.putUiPref(orgId, key, config, now);
       const normal = { ...claims[0], run: { ...claims[0].run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
         expected_agent_pool: { ...claims[0].expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
-      assert.equal(await store.claimWorkRunStart(normal), true);
+      const { fork } = require("node:child_process");
+      const wait = worker => new Promise((resolve, reject) => {
+        worker.once("message", message => message.error ? reject(Error(message.error)) : resolve(message));
+        worker.once("error", reject);
+      });
+      const starter = fork(join(__dirname, "pool-reservation-worker.cjs"), [], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
+      const starterReady = wait(starter);
+      starter.send({ kind: "open", driver: driver.name, config: binding.config });
+      await starterReady;
+      const started = wait(starter);
+      starter.send({ kind: "claim", claim: normal, keep: true });
+      assert.equal((await started).result, true);
+      const starterExited = new Promise(resolve => starter.once("exit", resolve));
+      starter.kill("SIGKILL");
+      await starterExited;
+      const parallel = { ...claims[1], run: { ...claims[1].run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
+        expected_agent_pool: { ...claims[1].expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
+      assert.equal(await store.claimWorkRunStart(parallel), false);
+      const originalItem = await store.getWorkItem(orgId, normal.run.work_item_id);
+      const dismissedPending = await store.dismissWorkItem({ expected_item: originalItem, now });
+      assert.equal(dismissedPending.outcome, "applied");
+      assert.equal(dismissedPending.run.start_state, "pending");
+      assert.ok((await store.listDismissedActiveWorkRuns(orgId)).some(run => run.id === normal.run.id));
+      assert.equal(await store.claimWorkRunStart(parallel), false);
+      const normalStarted = await store.checkpointWorkRunStart({
+        expected_item: originalItem,
+        expected_run: await store.getWorkRun(orgId, normal.run.id),
+        kind: "submitted", external_run_id: "first-confirmed", now,
+      });
+      assert.equal(normalStarted.outcome, "applied");
+      assert.equal(normalStarted.cancellation_requested, true);
+      assert.equal(await store.claimWorkRunStart(parallel), false);
+      const [cancellation] = await store.claimCancellationJobs({ org_id: orgId, owner: "pool-test", now, lease_ms: 30000, limit: 1 });
+      assert.equal(cancellation.run_id, normal.run.id);
+      const cancelled = await store.commitCancellationJobObservation({ org_id: orgId, id: cancellation.id,
+        owner: "pool-test", claim_token: cancellation.claim_token, expected_run: normalStarted.run,
+        handle: { status: "cancelled", external_run_id: "first-confirmed" }, now });
+      assert.equal(cancelled.outcome, "applied");
+      assert.equal((await store.listDismissedActiveWorkRuns(orgId)).some(run => run.id === normal.run.id), false);
       await store.putUiPref(orgId, "agent_health_v1:install-a", JSON.stringify({ failures: 2, retryAt: 1 }), now);
       const stale = { ...claims[1], expected_agent_pool: { ...claims[1].expected_agent_pool, health: { failures: 0, retryAt: 0 } } };
       assert.equal(await store.claimWorkRunStart(stale), false);
       const noProbe = { ...claims[1], run: { ...claims[1].run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } }, expected_agent_pool: { ...claims[1].expected_agent_pool, recovery_probe: false } };
       assert.equal(await store.claimWorkRunStart(noProbe), false);
-      const { fork } = require("node:child_process");
       const probeClaims = claims.slice(1);
       const workers = probeClaims.map(() => fork(join(__dirname, "pool-reservation-worker.cjs"), [], { stdio: ["ignore", "ignore", "ignore", "ipc"] }));
-      const wait = worker => new Promise((resolve, reject) => {
-        worker.once("message", message => message.error ? reject(Error(message.error)) : resolve(message));
-        worker.once("error", reject);
-      });
       const ready = workers.map(worker => wait(worker));
       workers.forEach(worker => worker.send({ kind: "open", driver: driver.name, config: binding.config }));
       await Promise.all(ready);
@@ -1764,8 +1797,8 @@ for (const driver of drivers) {
       // An ordinary pooled start with an unknown outcome also fences this
       // installation, including when its health observation was not saved.
       const ambiguous = await store.checkpointWorkRunStart({
-        expected_item: await store.getWorkItem(orgId, normal.run.work_item_id),
-        expected_run: await store.getWorkRun(orgId, normal.run.id),
+        expected_item: await store.getWorkItem(orgId, afterReset.run.work_item_id),
+        expected_run: await store.getWorkRun(orgId, afterReset.run.id),
         kind: "uncertain", error: "Start result unknown", now,
       });
       assert.equal(ambiguous.outcome, "applied");

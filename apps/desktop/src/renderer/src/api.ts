@@ -2589,7 +2589,7 @@ export interface PoolDirectory {
     id: string; target: string; source: string; source_target: string;
     members: (PoolMember & {
       installation_id: string; active: number; starting: number; failures: number; retry_at?: number; recovery_pending?: boolean;
-      blocking_runs?: Array<{ run_id: string; work_item_id: string; run_version: number; start_state: "pending" | "uncertain"; can_resolve: boolean }>;
+      blocking_runs?: Array<{ run_id: string; work_item_id: string; run_version: number; start_state: "pending" | "uncertain" | "submitted" | "running"; can_resolve: boolean }>;
       status: "ready" | "busy" | "probe" | "draining" | "configuration" | "credentials" | "unavailable" | "cooldown" | "exhausted" | "rate_limited";
       observation?: ConnectionObservation;
     })[];

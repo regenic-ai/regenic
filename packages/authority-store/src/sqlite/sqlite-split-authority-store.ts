@@ -1251,6 +1251,10 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listWorkRunsByIds", [orgId, runIds]);
   }
 
+  async listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]> {
+    return this.reader.call("listDismissedActiveWorkRuns", [orgId]);
+  }
+
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
     return this.reader.call("listLatestRecipeRuns", [orgId]);
   }

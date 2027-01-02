@@ -408,6 +408,7 @@ import {
   listRecipeRuns,
   listWorkRuns,
   listWorkRunsByIds,
+  listDismissedActiveWorkRuns,
   listScheduleDeliveryLog,
   listScheduleDeliveryFacts,
   appendScheduleDeliveryLog,
@@ -1777,6 +1778,10 @@ export class SqliteAuthorityStore
 
   async listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]> {
     return listWorkRunsByIds(this.database, orgId, runIds);
+  }
+
+  async listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]> {
+    return listDismissedActiveWorkRuns(this.database, orgId);
   }
 
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {

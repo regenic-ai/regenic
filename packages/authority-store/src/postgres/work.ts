@@ -630,6 +630,13 @@ export async function listWorkRunsByIds(
   return runs;
 }
 
+export async function listDismissedActiveWorkRuns(db: PgSql, orgId: string): Promise<WorkRun[]> {
+  const rows = await db.query<WorkRunRow>(`SELECT r.* FROM work_items w JOIN work_runs r
+    ON r.org_id = w.org_id AND r.id = w.current_run_id
+    WHERE w.org_id = $1 AND w.status = 'skipped' AND r.status IN ('running', 'waiting_human')`, [orgId]);
+  return rows.map(toWorkRun);
+}
+
 export async function getWorkItem(db: PgSql, orgId: string, id: string): Promise<WorkItem | null> {
     const row = await db.queryOne<WorkItemRow>(
       `SELECT * FROM work_items WHERE org_id = $1 AND id = $2`,
@@ -2369,11 +2376,12 @@ export async function claimWorkRunStart(db: PgSql, input: WorkRunStartClaim): Pr
       const health = await db.queryOne<{ value: string }>("SELECT value FROM ui_prefs WHERE org_id=$1 AND key=$2 FOR SHARE",
         [run.org_id, "agent_health_v1:" + installation_id], client);
       const occupied = await db.queryOne<{ count: string; probes: string }>(`SELECT COUNT(*) AS count,
-        COUNT(*) FILTER (WHERE (r.executor_config_json->>'agent_pool_probe' = 'true' AND r.start_state = 'pending') OR
-          (r.executor_config_json->>'agent_pool_id' IS NOT NULL AND r.start_state = 'uncertain')) AS probes
+        COUNT(*) FILTER (WHERE r.executor_config_json->>'agent_pool_id' IS NOT NULL AND
+          (r.start_state IN ('pending', 'uncertain') OR w.status = 'skipped')) AS probes
         FROM work_items w JOIN work_runs r
         ON r.org_id = w.org_id AND r.id = w.current_run_id
-        WHERE w.org_id = $1 AND w.status IN ('running', 'waiting_human') AND
+        WHERE w.org_id = $1 AND (w.status IN ('running', 'waiting_human') OR
+          (w.status = 'skipped' AND r.status IN ('running', 'waiting_human') AND r.executor_config_json->>'agent_pool_id' IS NOT NULL)) AND
           (r.executor_config_json->>'agent_pool_installation_id' = $2 OR
            (r.executor_config_json->>'agent_pool_installation_id' IS NULL AND r.executor_type = ANY($3::text[])))`,
         [run.org_id, installation_id, executor_ids], client);

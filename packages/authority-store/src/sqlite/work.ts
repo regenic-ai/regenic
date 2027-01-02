@@ -534,6 +534,13 @@ export async function listWorkRunsByIds(
   return runs;
 }
 
+export async function listDismissedActiveWorkRuns(db: Database.Database, orgId: string): Promise<WorkRun[]> {
+  const rows = db.prepare(`SELECT r.* FROM work_items w JOIN work_runs r
+    ON r.org_id = w.org_id AND r.id = w.current_run_id
+    WHERE w.org_id = ? AND w.status = 'skipped' AND r.status IN ('running', 'waiting_human')`).all(orgId) as WorkRunRow[];
+  return rows.map(toWorkRun);
+}
+
 export async function getWorkItem(db: Database.Database, orgId: string, id: string): Promise<WorkItem | null> {
     const row = db
       .prepare(`SELECT * FROM work_items WHERE org_id = ? AND id = ?`)
@@ -1912,11 +1919,12 @@ export async function claimWorkRunStart(db: Database.Database, input: WorkRunSta
       if (pool?.value !== input.expected_agent_pool.value) return false;
       const { installation_id, executor_ids, max_active } = input.expected_agent_pool;
       const count = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(CASE WHEN
-        (json_extract(r.executor_config_json, '$.agent_pool_probe') = 1 AND r.start_state = 'pending') OR
-        (json_extract(r.executor_config_json, '$.agent_pool_id') IS NOT NULL AND r.start_state = 'uncertain') THEN 1 ELSE 0 END), 0) AS probes
+        json_extract(r.executor_config_json, '$.agent_pool_id') IS NOT NULL AND
+        (r.start_state IN ('pending', 'uncertain') OR w.status = 'skipped') THEN 1 ELSE 0 END), 0) AS probes
         FROM work_items w JOIN work_runs r
         ON r.org_id = w.org_id AND r.id = w.current_run_id
-        WHERE w.org_id = ? AND w.status IN ('running', 'waiting_human') AND
+        WHERE w.org_id = ? AND (w.status IN ('running', 'waiting_human') OR
+          (w.status = 'skipped' AND r.status IN ('running', 'waiting_human') AND json_extract(r.executor_config_json, '$.agent_pool_id') IS NOT NULL)) AND
           (json_extract(r.executor_config_json, '$.agent_pool_installation_id') = ? OR
             (json_extract(r.executor_config_json, '$.agent_pool_installation_id') IS NULL AND
              r.executor_type IN (SELECT value FROM json_each(?))))`)

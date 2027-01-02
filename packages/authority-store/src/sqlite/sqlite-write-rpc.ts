@@ -93,6 +93,7 @@ export const AUTHORITY_READ_METHODS = [
   "getWorkItemByUnitKey",
   "listWorkRuns",
   "listWorkRunsByIds",
+  "listDismissedActiveWorkRuns",
   "listScheduleDeliveryLog",
   "listScheduleDeliveryFacts",
   "getScheduleToolOperation",
