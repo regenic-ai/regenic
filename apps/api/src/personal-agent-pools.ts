@@ -345,7 +345,15 @@ export class PersonalAgentPools {
       const before = this.router.health(org, member.installation_id);
       return this.router.observe(org, member) ? [{ member, before }] : [];
     });
-    await Promise.all(changed.map(({ member, before }) => this.persist(org, member.installation_id, before, true)));
+    await Promise.all(changed.map(async ({ member, before }) => {
+      try {
+        await this.persist(org, member.installation_id, before, true);
+      } catch (error) {
+        // The failed member remains fenced by failedWrites. Other installations
+        // can still be selected without accepting stale health for this one.
+        console.error("Agent health observation persistence failed", error);
+      }
+    }));
     // A member may have been drained or filled while reading an external account.
     const key = poolKey(id);
     const value = await this.runtime.requireHost().get("authority").getUiPref(org, key);

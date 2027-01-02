@@ -305,6 +305,36 @@ test("pool reads only eligible Agents and recovers after a fresh quota observati
   assert.equal(reads.includes("chat"), false);
 });
 
+test("an observation write failure fences its member without blocking healthy siblings", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const store = new SqliteAuthorityStore(join(await createRoot(), "member-write-failure.db"));
+  const catalog = ["a", "b"].map(id => ({ executor_type: id, kind: "local_connector", agent: true,
+    source: "fixture", installation_id: "install-" + id, fields: [], label: id }));
+  const registry = { get: id => ({ catalog: () => catalog.find(e => e.executor_type === id), capabilities: () => ({ start: true }) }) };
+  const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
+  const pools = new PersonalAgentPools(runtime, { listCatalog: async () => catalog }, async id => ({
+    authorization: id === "install-a" ? "unauthenticated" : "authenticated",
+  }));
+  try {
+    await pools.save("test", { members: catalog.map(e => ({ executor_id: e.executor_type })) });
+    const compare = store.compareAndSetUiPref.bind(store);
+    store.compareAndSetUiPref = async (...args) => {
+      if (args[1] === "agent_health_v1:install-a") throw new Error("member write unavailable");
+      return compare(...args);
+    };
+    const selected = await pools.acquire("test", catalog, {});
+    assert.equal(selected.member.executor_id, "b");
+    await selected.release();
+    assert.equal((await pools.inspect("test")).members.find(m => m.executor_id === "a").status, "unavailable");
+    store.compareAndSetUiPref = compare;
+    const next = await pools.acquire("test", catalog, {});
+    assert.equal(next.member.executor_id, "b");
+    await next.release();
+    assert.equal(JSON.parse(await store.getUiPref("org", "agent_health_v1:install-a")).blocked, "credentials");
+  } finally { store.close(); }
+});
+
 test("a delayed account read cannot dispatch after a concurrent health reset", async () => {
   const { PersonalAgentPools } = require("../dist/personal-agent-pools");
   const entry = { executor_type: "a", kind: "local_connector", agent: true, source: "fixture", installation_id: "i", fields: [] };

@@ -62,6 +62,8 @@ Configuration persists per organization. Failure counts, cooldown deadlines and 
 
 After a health write fails, the member is unavailable to that process. Later dispatch attempts conservatively reconcile the local state with storage before reassessing it; preview does not write. Uncommitted health exists only in that process and is lost on exit or invisible to other processes. Work and external side effects still follow the existing recovery flow.
 
+If an account observation cannot be written, its member remains fenced while other healthy, eligible members can still be selected. Work reservation continues to check the selected installation's health snapshot and concurrency limit.
+
 A late success from an earlier start cannot replace an uncommitted local isolation. Manual reset waits for pending health writes and reconciles failed writes before clearing health. If storage is still unavailable, reset fails and retains the local isolation.
 
 If the first transient failure's write outcome is unknown and storage already contains a failure count, that count may represent the same write or another process's failure. Reconciliation retains the count and adds a short cooldown before a recovery trial instead of guessing an extra failure.
