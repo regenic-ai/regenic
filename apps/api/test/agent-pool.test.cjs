@@ -370,6 +370,35 @@ test("an unreadable member is fenced while siblings continue and reads can recov
     assert.equal(corrupt.member.executor_id, "b");
     await corrupt.release();
     assert.equal(await read("org", "agent_health_v1:install-a"), "invalid");
+    const compare = store.compareAndSetUiPref.bind(store);
+    store.compareAndSetUiPref = async (...args) => {
+      if (args[1] === "agent_health_v1:install-a") {
+        await store.putUiPref("org", args[1], JSON.stringify({ failures: 0, retryAt: 0, blocked: "configuration" }), new Date().toISOString());
+        return false;
+      }
+      return compare(...args);
+    };
+    await assert.rejects(pools.reset("test", "a"), { code: "agent_health_conflict" });
+    store.compareAndSetUiPref = compare;
+    assert.equal((await pools.inspect("test")).members.find(m => m.executor_id === "a").status, "configuration");
+    await store.putUiPref("org", "agent_health_v1:install-a", "invalid", new Date().toISOString());
+    await pools.reset("test", "a");
+    assert.equal((await pools.inspect("test")).members.find(m => m.executor_id === "a").status, "ready");
+    const pending = await pools.acquire("test", catalog, {});
+    assert.equal(pending.member.executor_id, "a");
+    await store.putUiPref("org", "agent_health_v1:install-a", "invalid", new Date().toISOString());
+    await assert.rejects(pools.reset("test", "a"), { code: "executor_busy" });
+    await pending.release();
+    await pools.reset("test", "a");
+    await pools.save("only-a", { members: [{ executor_id: "a" }] });
+    const unsaved = await pools.acquire("only-a", catalog, {});
+    store.compareAndSetUiPref = async () => { throw new Error("write unavailable"); };
+    unsaved.observe({ accepted: false, error: { code: "unauthorized" } });
+    await unsaved.release();
+    store.compareAndSetUiPref = compare;
+    await store.putUiPref("org", "agent_health_v1:install-a", "invalid", new Date().toISOString());
+    await assert.rejects(pools.reset("only-a", "a"), { code: "agent_health_conflict" });
+    assert.equal(await read("org", "agent_health_v1:install-a"), "invalid");
   } finally { store.close(); }
 });
 

@@ -311,13 +311,41 @@ export class PersonalAgentPools {
   async reset(id: string, executor: string) {
     const member = (await this.read(id)).members.find(m => m.executor_id === executor);
     if (!member) throw new PersonalConnectorError("not_found", "Unknown pool member", 404);
+    const org = this.runtime.orgId();
+    const key = JSON.stringify([org, member.installation_id]);
+    const pref = "agent_health_v1:" + member.installation_id;
+    const store = this.runtime.requireHost().get("authority");
+    await this.writes.get(key)?.catch(() => undefined);
+    const raw = await store.getUiPref(org, pref);
+    let valid = true;
+    try {
+      const validator = new AgentPoolRouter();
+      validator.restore(org, member.installation_id, raw ? JSON.parse(raw) : { failures: 0, retryAt: 0 });
+    } catch { valid = false; }
+    if (!valid) {
+      if (this.failedWrites.has(key)) {
+        throw new PersonalConnectorError("agent_health_conflict", "Uncommitted Agent health must be reconciled before reset.", 409);
+      }
+      if (this.router.hasPendingStart(org, member.installation_id)) {
+        throw new PersonalConnectorError("executor_busy", "An Agent start is pending", 409);
+      }
+      const revision = this.router.revision(org, member.installation_id);
+      const healthy = { failures: 0, retryAt: 0 };
+      if (!await store.compareAndSetUiPref(org, pref, raw, JSON.stringify(healthy), new Date().toISOString())) {
+        throw new PersonalConnectorError("agent_health_conflict", "Agent health changed concurrently. Refresh and retry.", 409);
+      }
+      // A start or fault may have happened while the compare-and-set was in flight.
+      this.router.reload(org, member.installation_id, healthy, revision);
+      this.hydrated.delete(key);
+      return this.inspect(id);
+    }
     await this.hydrate(member.installation_id);
-    await this.reconcileHealth(this.runtime.orgId(), member.installation_id);
-    const before = this.router.health(this.runtime.orgId(), member.installation_id);
-    if (!this.router.reset(this.runtime.orgId(), member.installation_id)) {
+    await this.reconcileHealth(org, member.installation_id);
+    const before = this.router.health(org, member.installation_id);
+    if (!this.router.reset(org, member.installation_id)) {
       throw new PersonalConnectorError("executor_busy", "An Agent start is pending", 409);
     }
-    await this.persist(this.runtime.orgId(), member.installation_id, before, false);
+    await this.persist(org, member.installation_id, before, false);
     return this.inspect(id);
   }
 

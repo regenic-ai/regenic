@@ -150,6 +150,10 @@ export class AgentPoolRouter {
     return this.states.get(this.key(org, installation))?.revision ?? 0;
   }
 
+  hasPendingStart(org: string, installation: string) {
+    return (this.states.get(this.key(org, installation))?.starting ?? 0) > 0;
+  }
+
   reset(org: string, installation: string) {
     const state = this.states.get(this.key(org, installation));
     if (state && !state.starting) this.states.set(this.key(org, installation), {
