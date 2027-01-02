@@ -15,7 +15,7 @@ function invalid(message: string): never {
 
 const prefix = "agent_pool_v1:";
 type Requirements = Partial<Pick<ParsedAppRunCreate, "mode" | "clientTools">> & { requireTools?: boolean };
-type ActiveLoad = { active: number; recoveryPending: boolean };
+type ActiveLoad = { active: number; blockingRuns: NonNullable<AgentCandidate["blocking_runs"]> };
 function poolKey(id: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)) invalid("Invalid agent pool id");
   return prefix + id;
@@ -239,10 +239,14 @@ export class PersonalAgentPools {
       const pin = typeof saved === "string" ? saved : byId.get(run.executor_type)?.installation_id;
       if (pin) {
         const previous = load.get(pin);
-        load.set(pin, { active: (previous?.active ?? 0) + 1,
-          recoveryPending: !!previous?.recoveryPending ||
-            (run.executor_config?.agent_pool_probe === true &&
-              (run.start_state === "pending" || run.start_state === "uncertain")) });
+        const blockingRuns = [...(previous?.blockingRuns ?? [])];
+        if ((run.executor_config?.agent_pool_probe === true && run.start_state === "pending") ||
+            (typeof run.executor_config?.agent_pool_id === "string" && run.start_state === "uncertain")) {
+          blockingRuns.push({ run_id: run.id, work_item_id: run.work_item_id, run_version: run.version ?? 0,
+            start_state: run.start_state, can_resolve: run.start_state === "uncertain" && run.status === "waiting_human" &&
+              !run.external_run_id && !run.agent_thread_id });
+        }
+        load.set(pin, { active: (previous?.active ?? 0) + 1, blockingRuns });
       }
     }
     return load;
@@ -277,7 +281,9 @@ export class PersonalAgentPools {
       const uncommitted = this.failedWrites.has(JSON.stringify([this.runtime.orgId(), member.installation_id]));
       return {
         ...member, active: load.get(member.installation_id)?.active ?? 0,
-        ...(load.get(member.installation_id)?.recoveryPending ? { recovery_pending: true } : {}),
+        ...(load.get(member.installation_id)?.blockingRuns.length ? {
+          recovery_pending: true, blocking_runs: load.get(member.installation_id)!.blockingRuns,
+        } : {}),
         available: !!(!uncommitted && !unreadable.has(member.installation_id) && entry && pinnedAgent(entry) && entry.source === pool.source &&
           entry.installation_id === member.installation_id && live?.capabilities().start &&
           live.catalog().installation_id === member.installation_id &&

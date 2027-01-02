@@ -1445,6 +1445,7 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
               fold_visibility: input.fold_visibility === true,
               issued_at: input.issued_at,
               ...(input.expected_run_id ? { expected_run_id: input.expected_run_id } : {}),
+              ...(input.expected_run_version !== undefined ? { expected_run_version: input.expected_run_version } : {}),
             },
             before_status: input.expected_item.status,
             after_status: savedWorkItem.status,
@@ -1911,7 +1912,8 @@ export async function claimWorkRunStart(db: Database.Database, input: WorkRunSta
       if (pool?.value !== input.expected_agent_pool.value) return false;
       const { installation_id, executor_ids, max_active } = input.expected_agent_pool;
       const count = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(CASE WHEN
-        json_extract(r.executor_config_json, '$.agent_pool_probe') = 1 AND r.start_state IN ('pending', 'uncertain') THEN 1 ELSE 0 END), 0) AS probes
+        (json_extract(r.executor_config_json, '$.agent_pool_probe') = 1 AND r.start_state = 'pending') OR
+        (json_extract(r.executor_config_json, '$.agent_pool_id') IS NOT NULL AND r.start_state = 'uncertain') THEN 1 ELSE 0 END), 0) AS probes
         FROM work_items w JOIN work_runs r
         ON r.org_id = w.org_id AND r.id = w.current_run_id
         WHERE w.org_id = ? AND w.status IN ('running', 'waiting_human') AND

@@ -2589,6 +2589,7 @@ export interface PoolDirectory {
     id: string; target: string; source: string; source_target: string;
     members: (PoolMember & {
       installation_id: string; active: number; starting: number; failures: number; retry_at?: number; recovery_pending?: boolean;
+      blocking_runs?: Array<{ run_id: string; work_item_id: string; run_version: number; start_state: "pending" | "uncertain"; can_resolve: boolean }>;
       status: "ready" | "busy" | "probe" | "draining" | "configuration" | "credentials" | "unavailable" | "cooldown" | "exhausted" | "rate_limited";
       observation?: ConnectionObservation;
     })[];
@@ -2621,6 +2622,13 @@ export async function updateAgentPool(id: string, change: PoolMember[] | { reset
     body: JSON.stringify(reset ? {} : { members: change }),
   });
   if (!response.ok) throw new Error(t("pool.saveError"));
+}
+
+export async function resolveAgentPoolStart(id: string, executor: string, run: string, version: number) {
+  const path = `/v1/me/agent-pools/${encodeURIComponent(id)}/members/${encodeURIComponent(executor)}/starts/${encodeURIComponent(run)}/resolve`;
+  const response = await kernelFetch(path, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ expected_run_version: version, confirmed_not_started: true, confirmed_account_ready: true }) });
+  if (!response.ok) throw new Error(t("pool.resolveError"));
 }
 
 /** Logical targets belong to the rule picker only. Never advertise them as installed executors. */

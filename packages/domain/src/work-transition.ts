@@ -266,6 +266,8 @@ export interface WorkDismissal {
   expected_version?: number;
   /** When set, dismiss only if this run is still the work item's current attempt. */
   expected_run_id?: string;
+  /** Optional run snapshot guard for explicit resolution of an uncertain start. */
+  expected_run_version?: number;
   now: string;
   fold_visibility?: boolean;
   command_id?: string;
@@ -755,13 +757,15 @@ export function sameWorkDismissalCommand(
   if (typeof saved !== "object" || saved === null) return false;
   const command = saved as Record<string, unknown>;
   const savedRunId = typeof command.expected_run_id === "string" ? command.expected_run_id : undefined;
+  const savedRunVersion = typeof command.expected_run_version === "number" ? command.expected_run_version : undefined;
   return command.work_item_id === input.expected_item.id &&
     command.expected_version === (input.expected_version ?? input.expected_item.version ?? 0) &&
     command.fold_visibility === (input.fold_visibility === true) &&
     command.issued_at === input.issued_at &&
     savedRunId === input.expected_run_id &&
+    savedRunVersion === input.expected_run_version &&
     input.search_answer_timeout === undefined &&
-    (Object.keys(command).length === 4 || (Object.keys(command).length === 5 && savedRunId !== undefined));
+    Object.keys(command).length === 4 + (savedRunId !== undefined ? 1 : 0) + (savedRunVersion !== undefined ? 1 : 0);
 }
 
 export function prepareWorkDismissal(input: WorkDismissal, facts: {
@@ -773,6 +777,7 @@ export function prepareWorkDismissal(input: WorkDismissal, facts: {
   if (!Number.isFinite(Date.parse(input.now))) throw new Error("Work dismissal requires a valid timestamp");
   if (
     (input.fold_visibility !== undefined && typeof input.fold_visibility !== "boolean") ||
+    (input.expected_run_version !== undefined && (!input.expected_run_id || !Number.isSafeInteger(input.expected_run_version) || input.expected_run_version < 0)) ||
     (input.search_answer_outcome !== undefined && !input.search_answer_timeout) ||
     (input.command_id === undefined) !== (input.issued_at === undefined) ||
     (input.command_id !== undefined &&
@@ -795,6 +800,9 @@ export function prepareWorkDismissal(input: WorkDismissal, facts: {
     throw new Error("Work dismissal run must belong to the current work item");
   }
   if (input.expected_run_id && item.current_run_id !== input.expected_run_id) {
+    return { outcome: "conflict", reason: "stale_dismissal" };
+  }
+  if (input.expected_run_version !== undefined && (!run || (run.version ?? 0) !== input.expected_run_version)) {
     return { outcome: "conflict", reason: "stale_dismissal" };
   }
   let searchAnswer: SearchAnswerRecord | undefined;

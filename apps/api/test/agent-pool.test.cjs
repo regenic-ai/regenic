@@ -63,12 +63,21 @@ test("DSH wallet refill and a real HTTP 429 control the next start without repla
     const unresolved = await request(pool + "/preview?mode=interactive");
     assert.equal(unresolved.members[0].status, "busy");
     assert.equal(unresolved.selected_executor_id, y);
+    const blocked = unresolved.members[0].blocking_runs[0];
+    assert.equal(blocked.start_state, "uncertain");
+    assert.equal(blocked.can_resolve, true);
     // The controlled server rejected session creation and received no prompt.
     // Resolve this uncertain attempt explicitly before allowing another trial.
     const { PersonalRuntimeService } = require("../dist/personal-runtime.service");
     const runtime = app.get(PersonalRuntimeService);
     const item = await runtime.requireHost().get("authority").getWorkItem(runtime.orgId(), "app-chain:fixture:limited");
-    await request("runs/" + item.current_run_id + "/stop", {});
+    assert.equal(item.current_run_id, blocked.run_id);
+    const resolve = pool + "/members/" + x + "/starts/" + blocked.run_id + "/resolve";
+    await request(resolve, { expected_run_version: blocked.run_version }, 400);
+    await request(resolve, { expected_run_version: blocked.run_version, confirmed_not_started: true }, 400);
+    await request(resolve, { expected_run_version: blocked.run_version + 1, confirmed_not_started: true, confirmed_account_ready: true }, 409);
+    await request(pool + "/members/" + y + "/starts/" + blocked.run_id + "/resolve", { expected_run_version: blocked.run_version, confirmed_not_started: true, confirmed_account_ready: true }, 404);
+    await request(resolve, { expected_run_version: blocked.run_version, confirmed_not_started: true, confirmed_account_ready: true });
     assert.equal((await run("recovered")).executor_id, x);
     assert.equal((await request(pool)).members[0].status, "ready");
     assert.deepEqual([a.prompts.length, b.prompts.length], [1, 2]);
@@ -125,6 +134,12 @@ test("two DSH endpoints share new chains while replays and existing chains stay 
     assert.equal(trial.run.executor_config.agent_pool_installation_id, pools[0].members[1].installation_id);
     options.rejectCreate = false;
     await request(pool + "/members/" + x + "/reset", {});
+    const unresolved = (await request(pool)).members[0];
+    assert.equal(unresolved.status, "busy");
+    const blocking = unresolved.blocking_runs[0];
+    assert.equal(blocking.can_resolve, true);
+    await request(pool + "/members/" + x + "/starts/" + blocking.run_id + "/resolve",
+      { expected_run_version: blocking.run_version, confirmed_not_started: true, confirmed_account_ready: true });
     assert.equal((await request(pool)).members[0].status, "ready");
     await request(pool, { members: members.map(m => ({ ...m, draining: true })) });
     assert.deepEqual((await request(pool)).members.map(m => m.status), ["draining", "draining"]);
@@ -134,6 +149,44 @@ test("two DSH endpoints share new chains while replays and existing chains stay 
   } finally {
     await app.close();
   }
+});
+
+test("a shared uncertain run fences a different router when the health write fails", async () => {
+  const first = { retryAfter: "6" };
+  const { app, request, install, a, b } = await poolFixture(first);
+  try {
+    const x = await install(a);
+    const y = await install(b);
+    const pool = "agent-pools/failed-write";
+    await request(pool, { members: [x, y].map(executor_id => ({ executor_id, max_active: 4 })) });
+    const installation = (await request(pool)).members.find(m => m.executor_id === x).installation_id;
+    const { PersonalRuntimeService } = require("../dist/personal-runtime.service");
+    const { PersonalExecutorService } = require("../dist/personal-executor.service");
+    const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+    const runtime = app.get(PersonalRuntimeService);
+    const store = runtime.requireHost().get("authority");
+    const compare = store.compareAndSetUiPref.bind(store);
+    let injected = false;
+    store.compareAndSetUiPref = async (...args) => {
+      if (args[1] === "agent_health_v1:" + installation && JSON.parse(args[3]).failures > 0) {
+        injected = true;
+        throw new Error("simulated health write failure");
+      }
+      return compare(...args);
+    };
+    try {
+      await request("runs", { app_id: "fixture", chain_id: "failed", client_request_id: "failed",
+        mode: "interactive", agent_pool_id: "failed-write", task: "hello" }, 409);
+    } finally { store.compareAndSetUiPref = compare; }
+    assert.equal(injected, true);
+    const fresh = new PersonalAgentPools(runtime, app.get(PersonalExecutorService));
+    const view = await fresh.preview("failed-write", "interactive");
+    const blocked = view.members.find(m => m.executor_id === x);
+    assert.equal(blocked.status, "busy");
+    assert.equal(blocked.blocking_runs[0].start_state, "uncertain");
+    assert.equal(view.selected_executor_id, y);
+    assert.deepEqual([a.prompts.length, b.prompts.length], [0, 0]);
+  } finally { await app.close(); }
 });
 
 test("Agent source routes new chains through its pool while retaining existing bindings", async () => {
@@ -421,19 +474,35 @@ test("preview and selection keep a pending recovery trial exclusive after reset"
   const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
   const pools = new PersonalAgentPools(runtime, { listCatalog: async () => catalog });
   let state = "pending";
+  let probe = true, pooled = true, bound = false;
   store.listWorkItems = async () => [{ current_run_id: "probe" }];
-  store.listWorkRunsByIds = async () => [{ executor_type: "a", start_state: state,
-    executor_config: { agent_pool_installation_id: "install-a", agent_pool_probe: true } }];
+  store.listWorkRunsByIds = async () => [{ id: "probe", work_item_id: "app-chain:fixture:one", executor_type: "a", start_state: state,
+    status: state === "uncertain" ? "waiting_human" : "running",
+    ...(bound ? { external_run_id: "remote" } : {}),
+    executor_config: { ...(pooled ? { agent_pool_id: "test" } : {}), agent_pool_installation_id: "install-a", agent_pool_probe: probe } }];
   try {
     await pools.save("test", { members: catalog.map(e => ({ executor_id: e.executor_type, max_active: 4 })) });
     const preview = await pools.preview("test");
     assert.equal(preview.members.find(m => m.executor_id === "a").status, "busy");
+    assert.deepEqual(preview.members.find(m => m.executor_id === "a").blocking_runs,
+      [{ run_id: "probe", work_item_id: "app-chain:fixture:one", run_version: 0, start_state: "pending", can_resolve: false }]);
     assert.equal(preview.selected_executor_id, "b");
     const lease = await pools.acquire("test", catalog, {});
     assert.equal(lease.member.executor_id, "b");
     await lease.release();
     state = "uncertain";
-    assert.equal((await pools.preview("test")).members.find(m => m.executor_id === "a").status, "busy");
+    const uncertain = (await pools.preview("test")).members.find(m => m.executor_id === "a");
+    assert.equal(uncertain.status, "busy");
+    assert.equal(uncertain.blocking_runs[0].start_state, "uncertain");
+    assert.equal(uncertain.blocking_runs[0].can_resolve, true);
+    probe = false;
+    bound = true;
+    const boundRun = (await pools.preview("test")).members.find(m => m.executor_id === "a");
+    assert.equal(boundRun.status, "busy");
+    assert.equal(boundRun.blocking_runs[0].can_resolve, false);
+    pooled = false;
+    assert.equal((await pools.preview("test")).members.find(m => m.executor_id === "a").status, "ready");
+    pooled = true;
     state = "submitted";
     assert.equal((await pools.preview("test")).members.find(m => m.executor_id === "a").status, "ready");
   } finally { store.close(); }

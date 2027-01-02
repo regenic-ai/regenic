@@ -705,6 +705,13 @@ export class PersonalController {
     return this.guard(() => this.work.agentPools.reset(id, executor));
   }
 
+  @Post("agent-pools/:id/members/:executor/starts/:run/resolve")
+  resolveAgentPoolStart(@Param("id") id: string, @Param("executor") executor: string,
+    @Param("run") run: string, @Body() body?: { expected_run_version?: unknown; confirmed_not_started?: unknown; confirmed_account_ready?: unknown }) {
+    return this.guard(() => this.work.resolveAgentPoolStart(id, executor, run, body?.expected_run_version,
+      body?.confirmed_not_started, body?.confirmed_account_ready));
+  }
+
   @Post("runs")
   createRun(@Body() body: unknown) {
     return this.guard(() => this.work.createAppRun(body));

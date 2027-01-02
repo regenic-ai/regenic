@@ -1564,6 +1564,40 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
   }
 
+  /** Resolve an unbound uncertain pool start only after the user checks the executor. */
+  async resolveAgentPoolStart(poolId: string, executorId: string, runId: string, expectedVersion: unknown,
+    confirmedNotStarted: unknown, confirmedAccountReady: unknown) {
+    if (typeof expectedVersion !== "number" || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+      throw new PersonalConnectorError("invalid_work_version", "A valid run version is required. Refresh the pool.", 400);
+    }
+    if (confirmedNotStarted !== true || confirmedAccountReady !== true) {
+      throw new PersonalConnectorError("invalid_confirmation", "Confirm the attempt did not start and the account is ready for new work.", 400);
+    }
+    const member = (await this.agentPools.read(poolId)).members.find(m => m.executor_id === executorId);
+    if (!member) throw new PersonalConnectorError("not_found", "Unknown pool member", 404);
+    const orgId = this.runtime.orgId();
+    const authority = this.runtime.requireHost().get("authority");
+    const run = await authority.getWorkRun(orgId, runId);
+    const item = run ? await authority.getWorkItem(orgId, run.work_item_id) : null;
+    if (!run || !item || run.executor_config?.agent_pool_installation_id !== member.installation_id ||
+        typeof run.executor_config?.agent_pool_id !== "string") {
+      throw new PersonalConnectorError("not_found", "Pool start not found", 404);
+    }
+    if (run.start_state !== "uncertain" || run.status !== "waiting_human" || !isActiveWorkStatus(item.status) ||
+        run.external_run_id || run.agent_thread_id || item.current_run_id !== run.id || (run.version ?? 0) !== expectedVersion) {
+      throw new PersonalConnectorError("execution_start_conflict", "The start changed or has a bound remote execution. Refresh and inspect the original task.", 409);
+    }
+    const dismissed = await authority.dismissWorkItem({ expected_item: item, expected_run_id: run.id,
+      expected_run_version: expectedVersion, fold_visibility: false, now: new Date().toISOString() });
+    if (dismissed.outcome !== "applied") {
+      throw new PersonalConnectorError("execution_start_conflict", "The start changed. Refresh and inspect the original task.", 409);
+    }
+    this.waits.drop(run.id);
+    this.supervise.clearWriteBackOverride(item.id);
+    this.publishCommittedWorkUpdate(item.id);
+    return { work_item_id: item.id, run_id: run.id, status: "resolved" as const };
+  }
+
   private async startAppChain(
     input: ParsedAppRunCreate,
     workItemId: string,

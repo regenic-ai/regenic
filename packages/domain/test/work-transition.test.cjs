@@ -470,6 +470,13 @@ describe("work dismissal transitions", () => {
       { outcome: "conflict", reason: "stale_dismissal" },
     );
   });
+  it("rejects a stale run version even when the work item has not changed", () => {
+    const { input, facts } = dismissal();
+    facts.run.version = 4;
+    assert.deepEqual(prepareWorkDismissal({ ...input, expected_run_id: facts.run.id, expected_run_version: 3 }, facts),
+      { outcome: "conflict", reason: "stale_dismissal" });
+    assert.equal(prepareWorkDismissal({ ...input, expected_run_id: facts.run.id, expected_run_version: 4 }, facts).outcome, "applied");
+  });
   it("leaves an unbound pending start so a late spawn can still bind", () => {
     const { input, facts } = dismissal();
     facts.run = {

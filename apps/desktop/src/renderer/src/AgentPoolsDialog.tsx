@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "./Dialog";
 import { useLocale } from "./LocaleContext";
-import { previewAgentPool, type AgentPoolPreview, fetchAgentPools, installExecutor, updateAgentPool, type PoolDirectory, type PoolMember } from "./api";
+import { previewAgentPool, type AgentPoolPreview, fetchAgentPools, fetchWorkRunDetail, installExecutor, resolveAgentPoolStart, updateAgentPool, type PoolDirectory, type PoolMember } from "./api";
+import type { WorkRunDetail } from "./types";
 
 export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
   const { t } = useLocale();
@@ -15,6 +16,8 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
   const [interactive, setInteractive] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [review, setReview] = useState<{ id: string; detail: WorkRunDetail }>();
+  const [confirm, setConfirm] = useState<string>();
   const pool = data?.pools.find(p => p.id === selected);
   const id = selected || name.trim();
   const duplicate = !selected && data?.pools.some(p => p.id === id);
@@ -32,6 +35,8 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
     setName("");
     setSelected(value);
     setPreview(undefined);
+    setReview(undefined);
+    setConfirm(undefined);
     setDirty(false);
     setMembers((directory.pools.find(p => p.id === value)?.members ?? [])
       .map(({ executor_id, max_active, draining }) => ({ executor_id, max_active, draining })));
@@ -131,6 +136,29 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
             <strong>{t(`pool.${live.status}`)}</strong>
             <small>{t("pool.load", { active: live.active, starting: live.starting, failures: live.failures })}</small>
             {live.recovery_pending && <small>{t("pool.recoveryPending")}</small>}
+            {live.blocking_runs?.map(block => <div key={block.run_id}>
+              <small>{t("pool.blockingRun", { id: block.run_id })}</small>
+              <button type="button" className="ghost" onClick={() => {
+                setConfirm(undefined);
+                setBusy(true);
+                void fetchWorkRunDetail(block.run_id).then(detail => setReview({ id: block.run_id, detail }))
+                  .catch(() => setError(t("pool.runLoadError"))).finally(() => setBusy(false));
+              }}>{t("pool.viewRun")}</button>
+              {review?.id === block.run_id && <div>
+                <small>{t("pool.blockingWork", { id: block.work_item_id })}</small>
+                {review.detail.task && <p>{review.detail.task}</p>}
+                {review.detail.run.failure_reason && <p>{review.detail.run.failure_reason}</p>}
+                {block.can_resolve && (confirm === block.run_id ? <div>
+                  <p>{t("pool.resolveWarning")}</p>
+                  <button type="button" className="ghost" onClick={() => setConfirm(undefined)}>{t("plugins.cancel")}</button>
+                  <button type="button" onClick={() => {
+                    setConfirm(undefined);
+                    setReview(undefined);
+                    void run(() => resolveAgentPoolStart(selected, key, block.run_id, block.run_version));
+                  }}>{t("pool.resolveConfirmed")}</button>
+                </div> : <button type="button" className="ghost" onClick={() => setConfirm(block.run_id)}>{t("pool.resolve")}</button>)}
+              </div>}
+            </div>)}
             {live.retry_at && live.retry_at > Date.now() && <small>{t("pool.retry")} {new Date(live.retry_at).toLocaleString()}</small>}
             {live.observation?.quotas?.map((q, index) => <small key={index}>
               {q.kind} · {q.unlimited ? t("plugins.routingUnlimited") : (q.remaining_decimal ?? q.remaining) != null

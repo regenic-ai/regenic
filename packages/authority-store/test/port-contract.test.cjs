@@ -1758,7 +1758,35 @@ for (const driver of drivers) {
         kind: "submitted", external_run_id: "probe-confirmed", now,
       });
       assert.equal(submitted.outcome, "applied");
+      assert.deepEqual(await store.dismissWorkItem({ expected_item: uncertain.item, expected_run_id: winner.run.id,
+        expected_run_version: uncertain.run.version ?? 0, now }), { outcome: "conflict", reason: "stale_dismissal" });
       assert.equal(await store.claimWorkRunStart(afterReset), true);
+      // An ordinary pooled start with an unknown outcome also fences this
+      // installation, including when its health observation was not saved.
+      const ambiguous = await store.checkpointWorkRunStart({
+        expected_item: await store.getWorkItem(orgId, normal.run.work_item_id),
+        expected_run: await store.getWorkRun(orgId, normal.run.id),
+        kind: "uncertain", error: "Start result unknown", now,
+      });
+      assert.equal(ambiguous.outcome, "applied");
+      const remaining = probeClaims.find(claim => claim !== winner && claim !== loser);
+      const next = { ...remaining,
+        run: { ...remaining.run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
+        expected_agent_pool: { ...remaining.expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
+      assert.equal(await store.claimWorkRunStart(next), false);
+      assert.equal((await store.checkpointWorkRunStart({ expected_item: ambiguous.item, expected_run: ambiguous.run,
+        kind: "submitted", external_run_id: "normal-confirmed", now })).outcome, "applied");
+      assert.equal(await store.claimWorkRunStart(next), true);
+      const unresolved = await store.checkpointWorkRunStart({
+        expected_item: await store.getWorkItem(orgId, next.run.work_item_id),
+        expected_run: await store.getWorkRun(orgId, next.run.id),
+        kind: "uncertain", error: "Start result unknown", now,
+      });
+      const dismiss = { expected_item: unresolved.item, expected_run_id: unresolved.run.id,
+        expected_run_version: unresolved.run.version ?? 0, command_id: `resolve-${randomUUID()}`, issued_at: now, now };
+      assert.equal((await store.dismissWorkItem(dismiss)).outcome, "applied");
+      assert.equal((await store.dismissWorkItem(dismiss)).outcome, "replayed");
+      assert.equal((await store.dismissWorkItem({ ...dismiss, expected_run_version: dismiss.expected_run_version + 1 })).outcome, "conflict");
     });
 
     it("atomically reserves executor runs and recipe slots before external start", async () => {
