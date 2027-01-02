@@ -7,6 +7,8 @@ export class PersonalConnectorError extends Error {
     readonly httpStatus: number,
     /** Sent as `Retry-After` when the caller should back off. */
     readonly retryAfterMs?: number,
+    /** Machine-readable fields sent as `error.details`. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "PersonalConnectorError";

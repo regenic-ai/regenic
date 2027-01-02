@@ -37,6 +37,7 @@ One person can connect real channels on their own machine, read, search, and rep
 - [x] Desktop workbench: conversations, unread state, pinning, hiding, manual triage
 - [x] Replies go back to the original channel; read and send are granted separately
 - [x] Cross-channel forwarding — [RFC 0010](rfcs/0010-cross-channel-forward.md)
+- [x] Writable external addresses: directory, idempotent send, and receipt lookup — [RFC 0014](rfcs/0014-writable-addresses.md)
 - [x] Export as JSONL or Markdown
 - [x] Remote kernel: run on your own server and pair the desktop app securely
 - [ ] Optional remote history backup (off by default, turned on by the user)
