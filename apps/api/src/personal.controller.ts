@@ -55,6 +55,7 @@ import {
   PersonalReplyService,
   type ReplyInput,
 } from "./personal-reply.service";
+import { PersonalAddressService } from "./personal-address.service";
 import { PersonalPluginService } from "./personal-plugin.service";
 import { PersonalConnectorImportService } from "./personal-connector-import.service";
 import {
@@ -82,6 +83,8 @@ export class PersonalController {
     private readonly connectors: PersonalConnectorService,
     @Inject(PersonalReplyService)
     private readonly replies: PersonalReplyService,
+    @Inject(PersonalAddressService)
+    private readonly addresses: PersonalAddressService,
     @Inject(PersonalForwardService)
     private readonly forwards: PersonalForwardService,
     @Inject(forwardRef(() => PersonalWorkService))
@@ -470,6 +473,32 @@ export class PersonalController {
     return this.guard(() => this.replies.send(body ?? {}));
   }
 
+  @Get("addresses")
+  listAddresses() {
+    return this.guard(() => this.addresses.list());
+  }
+
+  @Post("addresses/messages")
+  @HttpCode(HttpStatus.OK)
+  sendAddressMessage(
+    @Body()
+    body:
+      | {
+          address_id?: string;
+          client_request_id?: string;
+          body?: string;
+          payload?: unknown;
+        }
+      | undefined,
+  ) {
+    return this.guard(() => this.addresses.send(body ?? {}));
+  }
+
+  @Get("addresses/messages/:clientRequestId")
+  addressReceipt(@Param("clientRequestId") clientRequestId: string) {
+    return this.guard(() => this.addresses.receipt(clientRequestId));
+  }
+
   @Post("forwards")
   sendForward(@Body() body: ForwardInput) {
     noteHumanActivity();
@@ -729,6 +758,35 @@ export class PersonalController {
   @HttpCode(200)
   previewInference(@Body() body: unknown) {
     return this.guard(() => this.inference.previewInference(body));
+  }
+
+  @Get("workspace")
+  getWorkspace() {
+    return this.guard(() => this.work.getWorkspace());
+  }
+
+  @Put("workspace")
+  putWorkspace(@Body() body: unknown) {
+    return this.guard(() => this.work.putWorkspace(body));
+  }
+
+  @Get("worktrees/:name/diff")
+  worktreeDiff(
+    @Param("name") name: string,
+    @Query("cursor") cursor?: string,
+    @Query("limit") limit?: string,
+  ) {
+    return this.guard(() => this.work.worktreeDiff(name, cursor, limit));
+  }
+
+  @Post("worktrees/:name/merge")
+  mergeWorktree(@Param("name") name: string, @Body() body: unknown) {
+    return this.guard(() => this.work.mergeWorktree(name, body));
+  }
+
+  @Post("worktrees/:name/abandon")
+  abandonWorktree(@Param("name") name: string, @Body() body: unknown) {
+    return this.guard(() => this.work.abandonWorktree(name, body));
   }
 
   @Get("executors")
@@ -1229,6 +1287,7 @@ export class PersonalController {
               code: error.code,
               message: error.message,
               ...(error.retryAfterMs === undefined ? {} : { retry_after_ms: error.retryAfterMs }),
+              ...(error.details === undefined ? {} : { details: error.details }),
             },
           },
           error.httpStatus,

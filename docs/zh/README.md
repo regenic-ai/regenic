@@ -1,6 +1,8 @@
 # 文档
 
 - [安装与 CLI 参考](SETUP_AND_CLI.md)
+- [发版](RELEASE.md)
+- [升级说明](upgrade-guide/)
 - [产品说明](PRODUCT.md)
 - [消息编排](MESSAGE_ORCHESTRATION.md)
 - [连接器目录](CONNECTOR_CATALOG.md)

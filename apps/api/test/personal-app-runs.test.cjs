@@ -24,6 +24,7 @@ describe("application runs", () => {
     assert.equal(silent.continue, false);
     assert.equal(session.mcp, false);
     assert.equal(session.client_tools, false);
+    assert.equal(session.worktree, false);
     assert.equal(projectExecutorCapabilities({
       capabilities: () => ({ start: true, resume: true, status: true, mcp: true }),
     }).client_tools, false);
@@ -114,6 +115,7 @@ describe("application runs", () => {
       assert.equal(listed.capabilities.prompts, true);
       assert.equal(listed.capabilities.continue, true);
       assert.equal(listed.capabilities.mcp, false);
+      assert.equal(listed.capabilities.worktree, false);
 
       const engine = await (await fetch(`${origin}/v1/me/engine`)).json();
       const engineRow = engine.executor_installations.find((item) => item.id === executorId);

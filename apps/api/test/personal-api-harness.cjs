@@ -172,6 +172,20 @@ async function startDshWebStub(options = {}) {
           text,
           time: Date.now(),
         });
+        if (options.dropPromptResponse) {
+          response.destroy();
+          return;
+        }
+        if (options.rejectPrompt) {
+          response.end(
+            JSON.stringify({
+              type: "server-response",
+              rpcId: body.rpcId,
+              result: { ok: false, error: { code: "rejected", message: "not accepted" } },
+            }),
+          );
+          return;
+        }
         response.end(
           JSON.stringify({
             type: "server-response",

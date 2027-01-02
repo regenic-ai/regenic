@@ -1,6 +1,6 @@
 # 桌面端
 
-- **相关：** [产品](PRODUCT.md) · [消息编排](MESSAGE_ORCHESTRATION.md) · [连接器](CONNECTOR.md) · [执行器](EXECUTOR.md) · [技术栈](TECH_STACK.md) · RFC 0004、0008、[0009](rfcs/0009-work-orchestration.md)、[0010](rfcs/0010-cross-channel-forward.md)
+- **相关：** [产品](PRODUCT.md) · [消息编排](MESSAGE_ORCHESTRATION.md) · [连接器](CONNECTOR.md) · [执行器](EXECUTOR.md) · [技术栈](TECH_STACK.md) · RFC 0004、0008、[0009](rfcs/0009-work-orchestration.md)、[0010](rfcs/0010-cross-channel-forward.md)、[0014](rfcs/0014-writable-addresses.md)
 - **状态：** Phase 1 v0（控制台 + 本机引擎）
 
 Regenic 个人阶段的主界面是本机 Electron 应用。它不是第二个飞书，也不是容器面板。
@@ -135,6 +135,7 @@ sidecar **就绪**只表示进程在、端口已听、`/health` 的 `mode=person
 | GET | `/v1/me/inbox` | 默认显示列表（桌上的活且未 hidden）；`list=hidden` 为不显示的会话。可选 `body_text`。`heads=1` 每个会话最后一条可见消息的短脸，不含附件；可加 `limit` / `before` / `before_id` 按会话脸分页（不传 `limit` 仍一次返回全部，兼容旧客户端）。`split=1` 时 heads 回 `{ pinned, live, active_work, next_before, has_older }`：置顶和进行中工单不进 `live`，翻页游标只从 `live` 出。`changed=1&since_digest=` 只回 digest 之后碰到的脸，并带 `patch` / `gone`。`thread_id` 只返回该会话全文；`since` / `since_id` 做增量。`live=1` 才走渠道 overlay（已读回执等慢路径）；heads 与打开线程的默认读法只查 SQLite。每项带 `prompts`、`unread`、`unread_count`、`record_class`、`thread_facet`、`attention`、`work`、`hidden`；打开的线程另带 `can_receipt` / `receipt`。见下节 **inbox 读请求的副作用** |
 | GET | `/v1/me/events` | **应用内 SSE**（不是渠道 webhook）。事件：`inbox.digest`（`{ digest }`，与 `/v1/me/engine` 的 `inbox_digest` 同形）、`thread.updated`（`{ thread_id }`，connector hydrate 或 ingest 后）。30s heartbeat。桌面连上后列表轮询退到 60s；断线指数退避重连 |
 | GET | `/v1/me/inbox/:event_id` | 单条 + 出处 + 正文 |
+| GET | `/v1/me/inbox/directory` | 按名字或会话编号找会话。可选 `q`、`thread_id`、`list`、`limit`。这是检索清单，不是可写地址目录 |
 | GET | `/v1/me/engine` | 内核、库路径、live pull 间隔/上次 tick、已安装连接器、未安装目录、已安装 Agent 与 Agent 种类目录。目录项带 `docs`。`inbox_count` 是显示列表里的会话数。本接口只读本机快照 + 上次 catalog 探测缓存，不候 CLI / 远端。`detail=0` 跳过 attempt 列表，仍带 `inbox_digest`（含最新 Event、conversation prefs；有 live surface 时追加 `&s=`）以及执行器安装 |
 | GET | `/v1/me/engine/catalog-options` | 安装/编辑弹层的下拉选项（如飞书 `chat_ids`）。`connector_type` + `locale`。动态字段走 POST，每次只取一页；8 秒是单次请求的上限，不是整份目录的预算。旧的整表加载在时限内返回已拿到的页 |
 | GET | `/v1/me/store` | 当前内核本机数据盘点：会话 / 消息 / 工单 / 附件 / 链路 / 连接器 / Agent 数量 |
@@ -165,6 +166,9 @@ sidecar **就绪**只表示进程在、端口已听、`/health` 的 `mode=person
 | POST | `/v1/me/work-items/:id/complete` | dismiss 的别名；不冒充 DSH 退出 |
 | GET/POST | `/v1/me/prefs` | `inbox_sort`：`attention` 或 `normal`；`inbox_list`：`shown` 或 `hidden` |
 | POST | `/v1/me/replies` | 把回复发回原渠道。API 按 installation + thread 找 `ChannelDriver`，再 `egress.send`。入库后 follow 该线程直到出现新的 inbound / `working` / `awaiting_user` 或短暂超时；驱动 `canReply: false` 时 501 |
+| GET | `/v1/me/addresses` | 列出当前可见、可发送的外部地址，最多 50 条。返回不透明编号、显示名和可接收格式。第一版只接收正文。和按名字找会话的目录不是同一份清单。见 [RFC 0014](rfcs/0014-writable-addresses.md) |
+| POST | `/v1/me/addresses/messages` | 向可写地址发送一条消息。必须带 `client_request_id`。回执区分已受理、明确拒绝和需要核对 |
+| GET | `/v1/me/addresses/messages/:client_request_id` | 按客户端请求编号查发送回执。未见过的编号返回 `missing` |
 | POST | `/v1/me/forwards` | 把源线程的 utterance 编译后发到**另一条** `can_send` 线程，或 `create: true` 在 `can_create` 安装上新建（DSH 先 `createThread` 再 send；Cursor `create_with_task` 把第一包当任务，只 ingest 出站）。可多选 `event_ids`。编译正文按句带 `[Attached: 文件名]`，bytes 仍走附件。目标气泡用 `forwarded_from.channel_label` 画出处 chip。不改 `thread_id`，不扩展 replies。不能建会话的安装仍 501。见 [RFC 0010](rfcs/0010-cross-channel-forward.md) |
 | POST | `/v1/me/imports` | 按 catalog `import_files` 导入用户自选文件。`{ connector_type, content, file_name }`。驱动 `parseImport` 译成 ingest batch，内核写 Event。不必先安装该连接器。 |
 | GET | `/v1/me/engine` | 含 `plugin_dir`（默认 `~/.regenic/plugins`）和 `plugins` 库存。 |

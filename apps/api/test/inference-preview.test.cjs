@@ -127,3 +127,19 @@ test("only the selected resource source is required, even when another source is
   Object.defineProperty(api.services, "authority", { get: unavailable });
   assert.equal((await api.service.previewInference({ ...scenario, pin: "api" })).decision.account_id, "api");
 });
+
+test("included accounts must cover the task in provider units even when pinned", async () => {
+  const { service, samples } = fixture();
+  const meter = samples.one.meter = { unit: "credits", rate: 2, per: "request", remaining: 4 };
+  const pin = { ...scenario, pin: "agent:one", allow_unknown: true, budget: 999 };
+  assert.equal((await service.previewInference(pin)).decision.account_id, pin.pin);
+  for (const remaining of [3, 0]) {
+    meter.remaining = remaining;
+    assert.equal((await service.previewInference(pin)).decision.reason, "pin_unavailable");
+    assert.equal((await service.previewInference(scenario)).decision.account_id, "api");
+  }
+  meter.rate = 0;
+  assert.equal((await service.previewInference(pin)).decision.account_id, pin.pin);
+  meter.rate = null;
+  assert.equal((await service.previewInference(pin)).decision.reason, "pin_unavailable");
+});

@@ -270,6 +270,8 @@ export interface PublicExecutorCapabilities {
   continue: boolean;
   mcp: boolean;
   client_tools: boolean;
+  /** Kernel creates an isolated git worktree for this executor's runs. */
+  worktree: boolean;
 }
 
 export function projectExecutorCapabilities(
@@ -288,6 +290,7 @@ export function projectExecutorCapabilities(
     continue: declared.continue === true,
     mcp: declared.mcp === true,
     client_tools: declared.client_tools === true,
+    worktree: false,
   };
 }
 

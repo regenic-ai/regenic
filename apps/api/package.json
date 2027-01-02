@@ -1,6 +1,6 @@
 {
   "name": "@regenic/api",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.json",

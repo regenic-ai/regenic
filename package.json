@@ -1,5 +1,6 @@
 {
   "name": "regenic",
+  "version": "0.1.0-alpha.1",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "packageManager": "pnpm@12.16.1",
@@ -16,6 +17,8 @@
     "start:api": "pnpm --filter @regenic/api start",
     "start:worker": "pnpm --filter @regenic/worker start",
     "check:boundaries": "node scripts/check-dependency-boundaries.mjs",
+    "release:verify": "node scripts/release/verify.mjs",
+    "release:bump": "node scripts/release/bump.mjs",
     "test": "pnpm -r --workspace-concurrency=1 --if-present run test",
     "typecheck": "pnpm -r run typecheck",
     "test:ci": "node scripts/testing/run.mjs pr",
@@ -26,6 +29,6 @@
     "test:desktop": "node scripts/testing/run.mjs desktop",
     "test:bench": "node scripts/testing/run.mjs bench",
     "test:report": "node scripts/testing/report.mjs",
-    "test:tooling": "node --test scripts/testing/test/*.test.mjs"
+    "test:tooling": "node --test scripts/testing/test/*.test.mjs scripts/release/test/*.test.mjs"
   }
 }
