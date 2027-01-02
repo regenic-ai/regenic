@@ -294,8 +294,10 @@ async function main() {
   let child;
   let exited;
   function launchElectron() {
+    // The smoke assertions use English accessibility labels.
+    const language = process.platform === "darwin" ? ["-AppleLanguages", "(en)"] : [];
     child = spawn(require("electron"), [".", `--user-data-dir=${profile}`,
-      `--remote-debugging-port=${debugPort}`], { cwd: desktop, env, stdio: ["ignore", "ignore", "pipe"] });
+      `--remote-debugging-port=${debugPort}`, ...language, "--lang=en-US"], { cwd: desktop, env, stdio: ["ignore", "ignore", "pipe"] });
     ownedElectron = observeChild(child);
     child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-6000); });
     exited = ownedElectron.exited;
@@ -733,20 +735,18 @@ async function main() {
       await waitFor(() => evaluate('Boolean(document.querySelector(".list-views button"))'),
         "recovered in-flight acknowledgment inbox tabs");
       await click(`.list-views button:nth-child(${recoveredSource.hidden ? 2 : 1})`);
-      const recoveredRow = `[...document.querySelectorAll(".item")].find(item => item.textContent.includes(${JSON.stringify(fixture.marker)}))`;
+      // Workbench can restore the open thread and acknowledge it on read
+      // before the current list renders. Only open it if it isn't already visible.
+      const marker = JSON.stringify(fixture.marker);
+      const pane = `document.querySelector(".thread-pane")?.textContent.includes(${marker})`;
       await waitFor(() => evaluate(`(() => {
-        const row = ${recoveredRow};
+        if (${pane}) return true;
+        const row = [...document.querySelectorAll(".item")].find(item => item.textContent.includes(${marker}));
         if (!row) return false;
         row.click();
         return true;
-      })()`), `${fixture.marker} row after desktop crash`);
-      await waitFor(() => evaluate(`(() => {
-        const action = document.querySelector(${JSON.stringify(button)});
-        if (!action || action.disabled) return false;
-        action.click();
-        return true;
-      })()`),
-        `${fixture.marker} acknowledgment action after desktop crash`);
+      })()`), `${fixture.marker} conversation after desktop crash`);
+      await waitFor(() => evaluate(`Boolean(${pane})`), `${fixture.marker} recovered result pane`);
       await waitFor(async () => (await readState()).item.acknowledged_run_id === fixture.run.id,
         `${fixture.marker} result acknowledged after desktop restart`);
       const recovered = await readState();
@@ -930,14 +930,12 @@ process.on("SIGTERM",() => server.close(() => process.exit(0)));
         return !runtime.busy && !runtime.healthy && runtime.canManage;
       }, "managed model stopped before full-process crash");
     }
-    // SIGKILL restart keeps timing out on the inbox row after the kernel is killed
-    // mid-write. Linux already skipped it. The smoke no longer runs either crash check
-    // unless REGENIC_ELECTRON_SMOKE_CRASH=1 is set and --skip-crash is absent.
-    if (process.env.REGENIC_ELECTRON_SMOKE_CRASH === "1" && !process.argv.includes("--skip-crash")) {
+    const crashChecks = process.env.REGENIC_ELECTRON_SMOKE_CRASH ?? (process.platform === "darwin" ? "1" : "0");
+    if (crashChecks === "1" && !process.argv.includes("--skip-crash")) {
       await checkElectronCrash();
       await checkElectronAcknowledgmentCrash();
     } else {
-      console.log("SKIP: full-process Electron crash recovery. Restarting after SIGKILL times out waiting for the inbox row.");
+      console.log("SKIP: full-process Electron crash recovery disabled for this run.");
     }
     const [retryFixture] = await seedLifecycleWork(installedExecutor.id, ["retryable_failure"]);
     executionStates.set(retryFixture.run.external_run_id, {
