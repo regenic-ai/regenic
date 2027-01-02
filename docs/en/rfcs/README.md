@@ -21,6 +21,7 @@ Methodology source: [regenic-ai/regenic-book](https://github.com/regenic-ai/rege
 | [0012](../../zh/rfcs/0012-conversation-attributes.md) | Conversation attributes and run usage | Draft (Chinese only) |
 | [0013](../../zh/rfcs/0013-application-runs.md) | Application run chains | Draft (Chinese only) |
 | [0014](0014-writable-addresses.md) | Writable external addresses | Draft |
+| [0016](0016-account-routing.md) | Account selection and shared quotas | Draft |
 
 Phase 0 closeout + product path:
 
