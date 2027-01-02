@@ -245,16 +245,24 @@ export class PersonalAgentPools {
     const host = this.runtime.requireHost();
     const byId = new Map(catalog.map(e => [e.executor_type, e]));
     const load = counts ?? await this.activeLoad(catalog);
+    const unreadable = new Set<string>();
     await Promise.all(pool.members.map(async m => {
-      await this.hydrate(m.installation_id);
-      const org = this.runtime.orgId();
-      const key = JSON.stringify([org, m.installation_id]);
-      await this.writes.get(key)?.catch(() => undefined);
-      // A failed local isolation write must not be replaced by older durable state.
-      if (this.failedWrites.has(key)) return;
-      const revision = this.router.revision(org, m.installation_id);
-      const raw = await host.get("authority").getUiPref(org, "agent_health_v1:" + m.installation_id);
-      this.router.reload(org, m.installation_id, raw ? JSON.parse(raw) : { failures: 0, retryAt: 0 }, revision);
+      try {
+        await this.hydrate(m.installation_id);
+        const org = this.runtime.orgId();
+        const key = JSON.stringify([org, m.installation_id]);
+        await this.writes.get(key)?.catch(() => undefined);
+        // A failed local isolation write must not be replaced by older durable state.
+        if (this.failedWrites.has(key)) return;
+        const revision = this.router.revision(org, m.installation_id);
+        const raw = await host.get("authority").getUiPref(org, "agent_health_v1:" + m.installation_id);
+        this.router.reload(org, m.installation_id, raw ? JSON.parse(raw) : { failures: 0, retryAt: 0 }, revision);
+      } catch (error) {
+        // Unknown health is not healthy. Fence only this installation and retry
+        // its read on the next preview or dispatch.
+        unreadable.add(m.installation_id);
+        console.error("Agent health read failed", error);
+      }
     }));
     return pool.members.map(member => {
       const entry = byId.get(member.executor_id);
@@ -262,7 +270,7 @@ export class PersonalAgentPools {
       const uncommitted = this.failedWrites.has(JSON.stringify([this.runtime.orgId(), member.installation_id]));
       return {
         ...member, active: load.get(member.installation_id) ?? 0,
-        available: !!(!uncommitted && entry && pinnedAgent(entry) && entry.source === pool.source &&
+        available: !!(!uncommitted && !unreadable.has(member.installation_id) && entry && pinnedAgent(entry) && entry.source === pool.source &&
           entry.installation_id === member.installation_id && live?.capabilities().start &&
           live.catalog().installation_id === member.installation_id &&
           (request?.mode !== "interactive" || entry.capabilities?.interactive) &&

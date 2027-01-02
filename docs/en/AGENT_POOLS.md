@@ -64,6 +64,8 @@ After a health write fails, the member is unavailable to that process. Later dis
 
 If an account observation cannot be written, its member remains fenced while other healthy, eligible members can still be selected. Work reservation continues to check the selected installation's health snapshot and concurrency limit.
 
+If one member's health record is unreadable or invalid, preview and dispatch treat that member as unavailable and retry the read on subsequent requests. Other members remain eligible, and invalid records are not automatically overwritten.
+
 A late success from an earlier start cannot replace an uncommitted local isolation. Manual reset waits for pending health writes and reconciles failed writes before clearing health. If storage is still unavailable, reset fails and retains the local isolation.
 
 If the first transient failure's write outcome is unknown and storage already contains a failure count, that count may represent the same write or another process's failure. Reconciliation retains the count and adds a short cooldown before a recovery trial instead of guessing an extra failure.

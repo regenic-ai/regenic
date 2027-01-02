@@ -335,6 +335,44 @@ test("an observation write failure fences its member without blocking healthy si
   } finally { store.close(); }
 });
 
+test("an unreadable member is fenced while siblings continue and reads can recover", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const store = new SqliteAuthorityStore(join(await createRoot(), "member-read-failure.db"));
+  const catalog = ["a", "b"].map(id => ({ executor_type: id, kind: "local_connector", agent: true,
+    source: "fixture", installation_id: "install-" + id, fields: [], label: id }));
+  const registry = { get: id => ({ catalog: () => catalog.find(e => e.executor_type === id), capabilities: () => ({ start: true }) }) };
+  const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
+  const pools = new PersonalAgentPools(runtime, { listCatalog: async () => catalog });
+  try {
+    await pools.save("test", { members: catalog.map(e => ({ executor_id: e.executor_type })) });
+    const read = store.getUiPref.bind(store);
+    let failed = true;
+    store.getUiPref = async (...args) => {
+      if (failed && args[1] === "agent_health_v1:install-a") throw new Error("member read unavailable");
+      return read(...args);
+    };
+    const selected = await pools.acquire("test", catalog, {});
+    assert.equal(selected.member.executor_id, "b");
+    await selected.release();
+    assert.equal((await pools.preview("test")).members.find(m => m.executor_id === "a").status, "unavailable");
+    failed = false;
+    const recovered = await pools.acquire("test", catalog, {});
+    assert.equal(recovered.member.executor_id, "a");
+    await recovered.release();
+    failed = true;
+    const cachedReadFailure = await pools.acquire("test", catalog, {});
+    assert.equal(cachedReadFailure.member.executor_id, "b");
+    await cachedReadFailure.release();
+    failed = false;
+    await store.putUiPref("org", "agent_health_v1:install-a", "invalid", new Date().toISOString());
+    const corrupt = await pools.acquire("test", catalog, {});
+    assert.equal(corrupt.member.executor_id, "b");
+    await corrupt.release();
+    assert.equal(await read("org", "agent_health_v1:install-a"), "invalid");
+  } finally { store.close(); }
+});
+
 test("a delayed account read cannot dispatch after a concurrent health reset", async () => {
   const { PersonalAgentPools } = require("../dist/personal-agent-pools");
   const entry = { executor_type: "a", kind: "local_connector", agent: true, source: "fixture", installation_id: "i", fields: [] };
