@@ -43,6 +43,8 @@ export * from "./connector-invoker";
 export * from "./deadline";
 export * from "./source-mode";
 export * from "./quota";
+export * from "./account-routing";
+export * from "./account-capacity";
 export * from "./push-ingest";
 export * from "./push-reconcile";
 export * from "./push-watermark";
