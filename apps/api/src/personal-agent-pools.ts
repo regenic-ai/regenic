@@ -15,6 +15,7 @@ function invalid(message: string): never {
 
 const prefix = "agent_pool_v1:";
 type Requirements = Partial<Pick<ParsedAppRunCreate, "mode" | "clientTools">> & { requireTools?: boolean };
+type ActiveLoad = { active: number; recoveryPending: boolean };
 function poolKey(id: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)) invalid("Invalid agent pool id");
   return prefix + id;
@@ -165,7 +166,7 @@ export class PersonalAgentPools {
     const agents = catalog.filter(pinnedAgent).map(entry => ({
       executor_id: entry.executor_type, installation_id: entry.installation_id, source: entry.source, label: entry.label,
     }));
-    const load = keys.length ? await this.activeLoad(catalog) : new Map<string, number>();
+    const load = keys.length ? await this.activeLoad(catalog) : new Map<string, ActiveLoad>();
     const pools = await Promise.all(keys.map(async key => {
       const id = key.slice(prefix.length);
       const pool = await this.read(id);
@@ -232,16 +233,21 @@ export class PersonalAgentPools {
     const items = await store.listWorkItems(org, { statuses: ACTIVE_WORK_STATUSES });
     const runs = await store.listWorkRunsByIds(org, items.flatMap(i => i.current_run_id ? [i.current_run_id] : []));
     const byId = new Map(catalog.map(e => [e.executor_type, e]));
-    const load = new Map<string, number>();
+    const load = new Map<string, ActiveLoad>();
     for (const run of runs) {
       const saved = run.executor_config?.agent_pool_installation_id;
       const pin = typeof saved === "string" ? saved : byId.get(run.executor_type)?.installation_id;
-      if (pin) load.set(pin, (load.get(pin) ?? 0) + 1);
+      if (pin) {
+        const previous = load.get(pin);
+        load.set(pin, { active: (previous?.active ?? 0) + 1,
+          recoveryPending: !!previous?.recoveryPending ||
+            (run.executor_config?.agent_pool_probe === true && run.start_state === "pending") });
+      }
     }
     return load;
   }
 
-  private async candidates(pool: AgentPool, catalog: ExecutorCatalogEntry[], request?: Requirements, counts?: Map<string, number>) {
+  private async candidates(pool: AgentPool, catalog: ExecutorCatalogEntry[], request?: Requirements, counts?: Map<string, ActiveLoad>) {
     const host = this.runtime.requireHost();
     const byId = new Map(catalog.map(e => [e.executor_type, e]));
     const load = counts ?? await this.activeLoad(catalog);
@@ -269,7 +275,8 @@ export class PersonalAgentPools {
       const live = host.get("executors").get(member.executor_id);
       const uncommitted = this.failedWrites.has(JSON.stringify([this.runtime.orgId(), member.installation_id]));
       return {
-        ...member, active: load.get(member.installation_id) ?? 0,
+        ...member, active: load.get(member.installation_id)?.active ?? 0,
+        ...(load.get(member.installation_id)?.recoveryPending ? { recovery_pending: true } : {}),
         available: !!(!uncommitted && !unreadable.has(member.installation_id) && entry && pinnedAgent(entry) && entry.source === pool.source &&
           entry.installation_id === member.installation_id && live?.capabilities().start &&
           live.catalog().installation_id === member.installation_id &&

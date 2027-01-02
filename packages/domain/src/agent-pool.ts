@@ -69,6 +69,7 @@ interface MemberState extends AgentHealth {
 export interface AgentCandidate extends AgentPoolMember {
   active: number;
   available: boolean;
+  recovery_pending?: boolean;
   observation?: ConnectionObservation;
 }
 
@@ -195,7 +196,7 @@ export class AgentPoolRouter {
         (state?.retryAt ?? 0) > now)) ? "credentials"
       : account.limited ? "rate_limited" : retry > now ? "cooldown"
       : account.exhausted.length ? "exhausted"
-      : load >= member.max_active || account.reserved || (trial && starting) ? "busy"
+      : member.recovery_pending || load >= member.max_active || account.reserved || (trial && starting) ? "busy"
       : trial ? "probe" : "ready";
     const deadline = status === "exhausted" ? account.reset : retry;
     return { ...member, starting, status, failures: state?.failures ?? 0,

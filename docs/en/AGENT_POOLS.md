@@ -68,6 +68,8 @@ If one member's health record is unreadable or invalid, preview and dispatch tre
 
 A late success from an earlier start cannot replace an uncommitted local isolation. Manual reset waits for pending health writes and reconciles failed writes before clearing health. If storage is still unavailable, reset fails and retains the local isolation.
 
+A reserved but unconfirmed recovery trial blocks new pooled work on the same installation, even if another process resets health. Preview marks the member busy. New reservations can proceed after the trial is confirmed; an unconfirmed trial after process exit follows the existing work recovery flow.
+
 If the first transient failure's write outcome is unknown and storage already contains a failure count, that count may represent the same write or another process's failure. Reconciliation retains the count and adds a short cooldown before a recovery trial instead of guessing an extra failure.
 
 Design references include [Envoy outlier detection](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier), [HAProxy health thresholds](https://www.haproxy.com/documentation/haproxy-configuration-tutorials/reliability/health-checks/) and [scrapy-rotating-proxies backoff](https://github.com/TeamHG-Memex/scrapy-rotating-proxies).

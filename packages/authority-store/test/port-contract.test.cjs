@@ -1738,6 +1738,20 @@ for (const driver of drivers) {
       assert.equal((await store.getActiveWorkRun(orgId, winner.run.work_item_id)).id, winner.run.id);
       const loser = probeClaims[results.indexOf(false)];
       assert.equal(await store.claimWorkRunStart(loser), false);
+      // A different process may reset health while this committed probe is
+      // still pending, even after its owner crashed. It must not open the gate.
+      await store.putUiPref(orgId, "agent_health_v1:install-a", JSON.stringify({ failures: 0, retryAt: 0 }), now);
+      const afterReset = { ...loser,
+        run: { ...loser.run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
+        expected_agent_pool: { ...loser.expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
+      assert.equal(await store.claimWorkRunStart(afterReset), false);
+      const submitted = await store.checkpointWorkRunStart({
+        expected_item: await store.getWorkItem(orgId, winner.run.work_item_id),
+        expected_run: await store.getWorkRun(orgId, winner.run.id),
+        kind: "submitted", external_run_id: "probe-confirmed", now,
+      });
+      assert.equal(submitted.outcome, "applied");
+      assert.equal(await store.claimWorkRunStart(afterReset), true);
     });
 
     it("atomically reserves executor runs and recipe slots before external start", async () => {

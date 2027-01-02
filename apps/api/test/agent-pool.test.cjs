@@ -402,6 +402,32 @@ test("an unreadable member is fenced while siblings continue and reads can recov
   } finally { store.close(); }
 });
 
+test("preview and selection keep a pending recovery trial exclusive after reset", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const store = new SqliteAuthorityStore(join(await createRoot(), "pending-probe-preview.db"));
+  const catalog = ["a", "b"].map(id => ({ executor_type: id, kind: "local_connector", agent: true,
+    source: "fixture", installation_id: "install-" + id, fields: [], label: id }));
+  const registry = { get: id => ({ catalog: () => catalog.find(e => e.executor_type === id), capabilities: () => ({ start: true }) }) };
+  const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
+  const pools = new PersonalAgentPools(runtime, { listCatalog: async () => catalog });
+  let state = "pending";
+  store.listWorkItems = async () => [{ current_run_id: "probe" }];
+  store.listWorkRunsByIds = async () => [{ executor_type: "a", start_state: state,
+    executor_config: { agent_pool_installation_id: "install-a", agent_pool_probe: true } }];
+  try {
+    await pools.save("test", { members: catalog.map(e => ({ executor_id: e.executor_type, max_active: 4 })) });
+    const preview = await pools.preview("test");
+    assert.equal(preview.members.find(m => m.executor_id === "a").status, "busy");
+    assert.equal(preview.selected_executor_id, "b");
+    const lease = await pools.acquire("test", catalog, {});
+    assert.equal(lease.member.executor_id, "b");
+    await lease.release();
+    state = "submitted";
+    assert.equal((await pools.preview("test")).members.find(m => m.executor_id === "a").status, "ready");
+  } finally { store.close(); }
+});
+
 test("a delayed account read cannot dispatch after a concurrent health reset", async () => {
   const { PersonalAgentPools } = require("../dist/personal-agent-pools");
   const entry = { executor_type: "a", kind: "local_connector", agent: true, source: "fixture", installation_id: "i", fields: [] };

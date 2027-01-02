@@ -1922,7 +1922,7 @@ export async function claimWorkRunStart(db: Database.Database, input: WorkRunSta
       const health = db.prepare("SELECT value FROM ui_prefs WHERE org_id = ? AND key = ?")
         .get(run.org_id, "agent_health_v1:" + installation_id) as { value: string } | undefined;
       if (!agentHealthMatches(health?.value ?? null, input.expected_agent_pool.health) || !agentHealthAllowsReservation(health?.value ?? null, input.expected_agent_pool.recovery_probe === true, Date.parse(run.created_at)) ||
-          count.count >= max_active || (input.expected_agent_pool.recovery_probe && count.probes > 0)) return false;
+          count.count >= max_active || count.probes > 0) return false;
     }
     const command = workRunStartCommand(input);
     if (command && db.prepare(

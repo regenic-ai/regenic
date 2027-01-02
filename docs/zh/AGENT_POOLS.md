@@ -79,6 +79,8 @@ Core 仅在预览或选池时按需调用合格 Agent 的 `observeConnection`。
 
 较早启动的任务延迟报告成功时，不能覆盖本进程尚未写入的故障隔离。手动重置会先等待正在进行的健康写入，并将失败的写入与存储保守合并；存储仍不可用时，重置失败并保留本地隔离。
 
+已预留但尚未确认的恢复试探会阻止同一安装的新池任务，即使其他进程手动重置了健康状态。预览会将该成员显示为忙碌；试探确认后再允许新的预留。进程退出后未确认的试探仍由既有运行恢复流程处理。
+
 如果首次短暂故障的写入结果不明，而存储中已有失败计数，系统无法判断它是本次写入还是其他进程的独立故障。协调时保留已有计数，并设置短暂冷却，之后通过恢复试探重新确认；不会凭猜测增加失败次数。
 
 参考 [Envoy 被动故障隔离](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier)、[HAProxy 健康阈值](https://www.haproxy.com/documentation/haproxy-configuration-tutorials/reliability/health-checks/) 和 [scrapy-rotating-proxies 的独立并发与退避](https://github.com/TeamHG-Memex/scrapy-rotating-proxies)。Agent 可能产生外部副作用，因此只为新任务重新选路。
