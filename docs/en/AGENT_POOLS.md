@@ -64,4 +64,6 @@ After a health write fails, the member is unavailable to that process. Later dis
 
 A late success from an earlier start cannot replace an uncommitted local isolation. Manual reset waits for pending health writes and reconciles failed writes before clearing health. If storage is still unavailable, reset fails and retains the local isolation.
 
+If the first transient failure's write outcome is unknown and storage already contains a failure count, that count may represent the same write or another process's failure. Reconciliation retains the count and adds a short cooldown before a recovery trial instead of guessing an extra failure.
+
 Design references include [Envoy outlier detection](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier), [HAProxy health thresholds](https://www.haproxy.com/documentation/haproxy-configuration-tutorials/reliability/health-checks/) and [scrapy-rotating-proxies backoff](https://github.com/TeamHG-Memex/scrapy-rotating-proxies).

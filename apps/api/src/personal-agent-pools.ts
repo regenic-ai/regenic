@@ -70,6 +70,7 @@ export class PersonalAgentPools {
   private readonly hydrated = new Map<string, Promise<void>>();
   private readonly writes = new Map<string, Promise<void>>();
   private readonly failedWrites = new Set<string>();
+  private readonly uncertainTransient = new Set<string>();
 
   private hydrate(installation: string) {
     const org = this.runtime.orgId();
@@ -121,15 +122,28 @@ export class PersonalAgentPools {
             desired = { failures, retryAt,
               ...(blocked ? { blocked } : {}), ...(exhausted.length ? { exhausted } : {}) };
           }
+          // A failed write may already have committed, so the stored count could
+          // represent either this fault or another process's fault. Do not invent
+          // a count; briefly cool down before admitting a recovery trial instead.
+          if (this.uncertainTransient.has(key) && raw && (JSON.parse(raw) as AgentHealth).failures > 0 &&
+              !desired.blocked && desired.retryAt <= Date.now()) {
+            desired = { ...desired, retryAt: Date.now() + agentPoolRetryDelay(Math.max(1, desired.failures), Math.random()) };
+          }
           if (await store.compareAndSetUiPref(org, pref, raw, JSON.stringify(desired), new Date().toISOString())) {
             this.router.reload(org, installation, desired, revision);
             this.failedWrites.delete(key);
+            this.uncertainTransient.delete(key);
             return;
           }
         }
         throw new Error("Agent health changed repeatedly");
       } catch (error) {
-        if (!(error instanceof PersonalConnectorError && error.code === "agent_health_conflict")) this.failedWrites.add(key);
+        if (!(error instanceof PersonalConnectorError && error.code === "agent_health_conflict")) {
+          this.failedWrites.add(key);
+          if (failure?.kind === "transient" && next.failures > before.failures && !next.retryAt) {
+            this.uncertainTransient.add(key);
+          }
+        }
         throw error;
       }
     });

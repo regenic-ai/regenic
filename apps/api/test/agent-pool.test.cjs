@@ -450,6 +450,53 @@ test("failed health persistence fences dispatch until conservative reconciliatio
   } finally { store.close(); }
 });
 
+test("uncertain transient write and another router's fault require a recovery trial", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const path = join(await createRoot(), "uncertain-health.db");
+  const firstStore = new SqliteAuthorityStore(path);
+  const secondStore = new SqliteAuthorityStore(path);
+  const entry = { executor_type: "agent-a", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-a", fields: [], label: "Agent" };
+  const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
+  const executors = { listCatalog: async () => [entry] };
+  const runtime = store => ({ requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" });
+  const first = new PersonalAgentPools(runtime(firstStore), executors);
+  const second = new PersonalAgentPools(runtime(secondStore), executors);
+  try {
+    await first.save("test", { members: [{ executor_id: entry.executor_type, max_active: 2 }] });
+    const a = await first.acquire("test", [entry], {});
+    const b = await second.acquire("test", [entry], {});
+    const compare = firstStore.compareAndSetUiPref.bind(firstStore);
+    firstStore.compareAndSetUiPref = async () => { throw new Error("write outcome unknown"); };
+    a.observe({ accepted: false, error: { code: "ETIMEDOUT" } });
+    await a.release();
+    b.observe({ accepted: false, error: { code: "ETIMEDOUT" } });
+    await b.release();
+    firstStore.compareAndSetUiPref = compare;
+    await assert.rejects(first.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+    const health = JSON.parse(await firstStore.getUiPref("org", "agent_health_v1:install-a"));
+    assert.equal(health.failures, 1);
+    assert.ok(health.retryAt > Date.now());
+    assert.equal((await second.inspect("test")).members[0].status, "cooldown");
+    const restarted = new PersonalAgentPools(runtime(secondStore), executors);
+    assert.equal((await restarted.inspect("test")).members[0].status, "cooldown");
+    await first.reset("test", entry.executor_type);
+    const committed = await first.acquire("test", [entry], {});
+    firstStore.compareAndSetUiPref = async (...args) => {
+      await compare(...args);
+      throw new Error("acknowledgement lost");
+    };
+    committed.observe({ accepted: false, error: { code: "ETIMEDOUT" } });
+    await committed.release();
+    firstStore.compareAndSetUiPref = compare;
+    await assert.rejects(first.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+    const ambiguous = JSON.parse(await firstStore.getUiPref("org", "agent_health_v1:install-a"));
+    assert.equal(ambiguous.failures, 1);
+    assert.ok(ambiguous.retryAt > Date.now());
+  } finally { firstStore.close(); secondStore.close(); }
+});
+
 test("concurrent health failures merge without clearing newer isolation", async () => {
   const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
   const { PersonalAgentPools } = require("../dist/personal-agent-pools");
