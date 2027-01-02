@@ -1745,9 +1745,16 @@ for (const driver of drivers) {
         run: { ...loser.run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
         expected_agent_pool: { ...loser.expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
       assert.equal(await store.claimWorkRunStart(afterReset), false);
-      const submitted = await store.checkpointWorkRunStart({
+      const uncertain = await store.checkpointWorkRunStart({
         expected_item: await store.getWorkItem(orgId, winner.run.work_item_id),
         expected_run: await store.getWorkRun(orgId, winner.run.id),
+        kind: "uncertain", error: "Start result unknown", now,
+      });
+      assert.equal(uncertain.outcome, "applied");
+      assert.equal(await store.claimWorkRunStart(afterReset), false);
+      const submitted = await store.checkpointWorkRunStart({
+        expected_item: uncertain.item,
+        expected_run: uncertain.run,
         kind: "submitted", external_run_id: "probe-confirmed", now,
       });
       assert.equal(submitted.outcome, "applied");

@@ -2588,7 +2588,7 @@ export interface PoolDirectory {
   pools: {
     id: string; target: string; source: string; source_target: string;
     members: (PoolMember & {
-      installation_id: string; active: number; starting: number; failures: number; retry_at?: number;
+      installation_id: string; active: number; starting: number; failures: number; retry_at?: number; recovery_pending?: boolean;
       status: "ready" | "busy" | "probe" | "draining" | "configuration" | "credentials" | "unavailable" | "cooldown" | "exhausted" | "rate_limited";
       observation?: ConnectionObservation;
     })[];

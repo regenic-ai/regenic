@@ -60,6 +60,15 @@ test("DSH wallet refill and a real HTTP 429 control the next start without repla
     assert.equal(first.wallet.reads, reads);
     first.retryAfter = undefined;
     await new Promise(resolve => setTimeout(resolve, Math.max(0, cooling.retry_at - Date.now() + 20)));
+    const unresolved = await request(pool + "/preview?mode=interactive");
+    assert.equal(unresolved.members[0].status, "busy");
+    assert.equal(unresolved.selected_executor_id, y);
+    // The controlled server rejected session creation and received no prompt.
+    // Resolve this uncertain attempt explicitly before allowing another trial.
+    const { PersonalRuntimeService } = require("../dist/personal-runtime.service");
+    const runtime = app.get(PersonalRuntimeService);
+    const item = await runtime.requireHost().get("authority").getWorkItem(runtime.orgId(), "app-chain:fixture:limited");
+    await request("runs/" + item.current_run_id + "/stop", {});
     assert.equal((await run("recovered")).executor_id, x);
     assert.equal((await request(pool)).members[0].status, "ready");
     assert.deepEqual([a.prompts.length, b.prompts.length], [1, 2]);
@@ -423,6 +432,8 @@ test("preview and selection keep a pending recovery trial exclusive after reset"
     const lease = await pools.acquire("test", catalog, {});
     assert.equal(lease.member.executor_id, "b");
     await lease.release();
+    state = "uncertain";
+    assert.equal((await pools.preview("test")).members.find(m => m.executor_id === "a").status, "busy");
     state = "submitted";
     assert.equal((await pools.preview("test")).members.find(m => m.executor_id === "a").status, "ready");
   } finally { store.close(); }

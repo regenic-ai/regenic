@@ -130,6 +130,7 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
           {live && <div className="pool-health" data-state={live.status}>
             <strong>{t(`pool.${live.status}`)}</strong>
             <small>{t("pool.load", { active: live.active, starting: live.starting, failures: live.failures })}</small>
+            {live.recovery_pending && <small>{t("pool.recoveryPending")}</small>}
             {live.retry_at && live.retry_at > Date.now() && <small>{t("pool.retry")} {new Date(live.retry_at).toLocaleString()}</small>}
             {live.observation?.quotas?.map((q, index) => <small key={index}>
               {q.kind} · {q.unlimited ? t("plugins.routingUnlimited") : (q.remaining_decimal ?? q.remaining) != null

@@ -68,8 +68,18 @@ If one member's health record is unreadable or invalid, preview and dispatch tre
 
 A late success from an earlier start cannot replace an uncommitted local isolation. Manual reset waits for pending health writes and reconciles failed writes before clearing health. If storage is still unavailable, reset fails and retains the local isolation.
 
-A reserved but unconfirmed recovery trial blocks new pooled work on the same installation, even if another process resets health. Preview marks the member busy. New reservations can proceed after the trial is confirmed; an unconfirmed trial after process exit follows the existing work recovery flow.
+A reserved but unconfirmed recovery trial blocks new pooled work on the same installation, even if another process resets health. The gate remains closed when the start outcome becomes uncertain, and preview marks the member busy. New reservations can proceed after the original run is confirmed or otherwise resolved; an unconfirmed trial after process exit follows the existing work recovery flow.
 
 If the first transient failure's write outcome is unknown and storage already contains a failure count, that count may represent the same write or another process's failure. Reconciliation retains the count and adds a short cooldown before a recovery trial instead of guessing an extra failure.
+
+## Remaining work
+
+- Verify independent real Agent accounts end to end, including authentication, quota, throttling, recovery and multi-turn binding. Real Feishu and DingTalk accounts are also needed to verify ordinary-app message routing and history isolation; current integration uses controlled services or CLI fixtures.
+- Address local isolation being lost if the process exits before a failed health write is saved, and invisible to other processes until storage recovers, without replaying submitted work.
+- Provide a direct way to locate and resolve an uncertain recovery trial from the pool. The UI currently asks the user to check the original task but does not link to its run.
+- Represent account health separately from evidence that a start was definitely rejected without external side effects, and have connectors supply that evidence only when guaranteed. A DSH 429 during a trial can currently leave the start uncertain; the original run must be checked and resolved even after cooldown, rather than assuming that a 429 makes retry safe.
+- Design and implement user-confirmed conversation migration. Today a multi-turn chain remains bound to its original account; switching requires a new chain and caller-supplied portable context.
+- If strict quota or budget allocation is required, design cross-process reservation, settlement and data freshness separately. Agent pools use connector observations and start feedback; the API quota path remains a read-only preview.
+- Complete checks, merge and release verification for the Core and assistant PRs. Source selection currently requires exactly one configured pool per source; no default policy exists for multiple pools.
 
 Design references include [Envoy outlier detection](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier), [HAProxy health thresholds](https://www.haproxy.com/documentation/haproxy-configuration-tutorials/reliability/health-checks/) and [scrapy-rotating-proxies backoff](https://github.com/TeamHG-Memex/scrapy-rotating-proxies).

@@ -2368,7 +2368,7 @@ export async function claimWorkRunStart(db: PgSql, input: WorkRunStartClaim): Pr
       const health = await db.queryOne<{ value: string }>("SELECT value FROM ui_prefs WHERE org_id=$1 AND key=$2 FOR SHARE",
         [run.org_id, "agent_health_v1:" + installation_id], client);
       const occupied = await db.queryOne<{ count: string; probes: string }>(`SELECT COUNT(*) AS count,
-        COUNT(*) FILTER (WHERE r.executor_config_json->>'agent_pool_probe' = 'true' AND r.start_state = 'pending') AS probes
+        COUNT(*) FILTER (WHERE r.executor_config_json->>'agent_pool_probe' = 'true' AND r.start_state IN ('pending', 'uncertain')) AS probes
         FROM work_items w JOIN work_runs r
         ON r.org_id = w.org_id AND r.id = w.current_run_id
         WHERE w.org_id = $1 AND w.status IN ('running', 'waiting_human') AND

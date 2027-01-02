@@ -241,7 +241,8 @@ export class PersonalAgentPools {
         const previous = load.get(pin);
         load.set(pin, { active: (previous?.active ?? 0) + 1,
           recoveryPending: !!previous?.recoveryPending ||
-            (run.executor_config?.agent_pool_probe === true && run.start_state === "pending") });
+            (run.executor_config?.agent_pool_probe === true &&
+              (run.start_state === "pending" || run.start_state === "uncertain")) });
       }
     }
     return load;
