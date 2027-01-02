@@ -26,6 +26,7 @@ import {
 import { initialConnectorValues } from "./connector-form";
 import type { ConnectorAlert } from "./connector-alerts";
 import { ConnectorSettingsForm, PrerequisiteList, visiblePrerequisites } from "./ConnectorSettings";
+import { AgentPoolsDialog } from "./AgentPoolsDialog";
 import { InferencePreviewDialog } from "./InferencePreviewDialog";
 import { Dialog } from "./Dialog";
 import { canAddConnectorInstallation, connectionSetupPlan } from "./connector-setup";
@@ -328,6 +329,7 @@ export function PluginsPage({
     () => new Set((engine?.installations ?? []).map((item) => item.connector_type)),
     [engine],
   );
+  const [showPools, setShowPools] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [agentTypes, setAgentTypes] = useState<Set<string>>(new Set());
   const installationsKey = (engine?.installations ?? [])
@@ -956,6 +958,9 @@ export function PluginsPage({
           </button>
         </div>
         <div className="plugins-toolbar-end">
+          {tab === "mine" && <button type="button" className="ghost" onClick={() => setShowPools(true)}>
+            {t("pool.title")}
+          </button>}
           {tab === "mine" && <button type="button" className="ghost" onClick={() => setShowPreview(true)}>
             {t("preview.title")}
           </button>}
@@ -989,6 +994,7 @@ export function PluginsPage({
         </div>
       </div>
 
+      {showPools && <AgentPoolsDialog onClose={() => setShowPools(false)} />}
       {showPreview && <InferencePreviewDialog onClose={() => setShowPreview(false)} />}
 
       {applyConfirmIds ? (
@@ -1718,6 +1724,7 @@ function ConnectionStatus({ id }: { id: string }) {
     {t(label)}
     {status.quotas?.map((quota, index) => {
       const value = quota.unlimited ? t("plugins.routingUnlimited")
+        : quota.remaining_decimal != null ? [quota.remaining_decimal, quota.unit].join(" ")
         : quota.remaining_percent != null ? `${quota.remaining_percent}%`
         : quota.remaining != null ? `${quota.remaining}${quota.limit != null ? ` / ${quota.limit}` : ""}${quota.unit ? ` ${quota.unit}` : ""}`
         : t("plugins.routingQuotaUnknown");

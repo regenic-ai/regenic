@@ -709,6 +709,51 @@ export class PersonalController {
     return this.guard(() => this.work.tryRecipe(id, body ?? {}));
   }
 
+  @Get("agent-pools")
+  agentPools() {
+    return this.guard(() => this.work.agentPools.list());
+  }
+
+  @Post("agent-pools/:id")
+  saveAgentPool(@Param("id") id: string, @Body() body: unknown) {
+    return this.guard(() => this.work.agentPools.save(id, body));
+  }
+
+  @Get("agent-pools/:id")
+  agentPool(@Param("id") id: string) {
+    return this.guard(() => this.work.agentPools.inspect(id));
+  }
+
+  @Get("agent-pools/:id/preview")
+  previewAgentPool(@Param("id") id: string, @Query("mode") mode?: string, @Query("client_tools") tools?: string) {
+    return this.guard(() => this.work.agentPools.preview(id, mode, tools));
+  }
+
+  @Post("agent-pools/:id/members/:executor/reset")
+  resetAgentMember(@Param("id") id: string, @Param("executor") executor: string) {
+    return this.guard(() => this.work.agentPools.reset(id, executor));
+  }
+
+  @Post("agent-pools/:id/members/:executor/observation/resolve")
+  resolveAgentObservation(@Param("id") id: string, @Param("executor") executor: string,
+    @Body() body?: { expected_guard?: unknown; confirmed_observers_stopped?: unknown; confirmed_account_ready?: unknown }) {
+    return this.guard(() => this.work.agentPools.resolveObservation(id, executor, body?.expected_guard,
+      body?.confirmed_observers_stopped, body?.confirmed_account_ready));
+  }
+
+  @Post("agent-pools/:id/members/:executor/starts/:run/resolve")
+  resolveAgentPoolStart(@Param("id") id: string, @Param("executor") executor: string,
+    @Param("run") run: string, @Body() body?: { expected_run_version?: unknown; confirmed_not_started?: unknown; confirmed_account_ready?: unknown }) {
+    return this.guard(() => this.work.resolveAgentPoolStart(id, executor, run, body?.expected_run_version,
+      body?.confirmed_not_started, body?.confirmed_account_ready));
+  }
+
+  @Post("agent-pools/:id/members/:executor/starts/:run/recover")
+  recoverAgentPoolStart(@Param("id") id: string, @Param("executor") executor: string,
+    @Param("run") run: string, @Body() body?: { expected_run_version?: unknown; confirmed_owners_stopped?: unknown }) {
+    return this.guard(() => this.work.recoverAgentPoolStart(id, executor, run, body?.expected_run_version, body?.confirmed_owners_stopped));
+  }
+
   @Post("runs")
   createRun(@Body() body: unknown) {
     return this.guard(() => this.work.createAppRun(body));

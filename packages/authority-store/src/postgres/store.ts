@@ -458,6 +458,7 @@ import {
   listRecipeRuns,
   listWorkRuns,
   listWorkRunsByIds,
+  listDismissedActiveWorkRuns,
   listScheduleDeliveryLog,
   listScheduleDeliveryFacts,
   appendScheduleDeliveryLog,
@@ -1744,6 +1745,10 @@ export class PostgresAuthorityStore
     return listWorkRunsByIds(this.sql, orgId, runIds);
   }
 
+  async listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]> {
+    return listDismissedActiveWorkRuns(this.sql, orgId);
+  }
+
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
     return listLatestRecipeRuns(this.sql, orgId);
   }
@@ -1981,11 +1986,25 @@ export class PostgresAuthorityStore
     return transitionWorkDelivery(this.sql, input);
   }
 
+  async listUiPrefKeys(orgId: string, prefix: string): Promise<string[]> {
+    const rows = await this.sql.query<{ key: string }>(
+      "SELECT key FROM ui_prefs WHERE org_id = $1 AND starts_with(key, $2) ORDER BY key", [orgId, prefix],
+    );
+    return rows.map(row => row.key);
+  }
+
   async getUiPref(orgId: string, key: string): Promise<string | null> {
     return getUiPref(this.sql, orgId, key);
   }
 
 
+
+  async compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, updatedAt: string): Promise<boolean> {
+    const row = expected === null
+      ? await this.sql.queryOne("INSERT INTO ui_prefs(org_id,key,value,updated_at) VALUES($1,$2,$3,$4) ON CONFLICT(org_id,key) DO NOTHING RETURNING key", [orgId, key, value, updatedAt])
+      : await this.sql.queryOne("UPDATE ui_prefs SET value=$3,updated_at=$4 WHERE org_id=$1 AND key=$2 AND value=$5 RETURNING key", [orgId, key, value, updatedAt, expected]);
+    return !!row;
+  }
 
   async putUiPref(
     orgId: string,

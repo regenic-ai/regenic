@@ -1,3 +1,4 @@
+import { agentHealthAllowsReservation, agentHealthMatches, validAgentPoolReservation } from "./agent-pool";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutorInstallation, ExecutorStore } from "./executor-installation";
@@ -763,6 +764,14 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
       .map((run) => cloneRun(run));
   }
 
+  async listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]> {
+    return [...this.items.values()].flatMap(item => {
+      if (item.org_id !== orgId || item.status !== "skipped" || !item.current_run_id) return [];
+      const run = this.runs.get(item.current_run_id);
+      return run?.org_id === orgId && (run.status === "running" || run.status === "waiting_human") ? [cloneRun(run)] : [];
+    });
+  }
+
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
     const byRecipe = new Map<string, WorkRun>();
     for (const run of this.runs.values()) {
@@ -1264,6 +1273,26 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
 
   async claimWorkRunStart(input: WorkRunStartClaim): Promise<boolean> {
     const { run, max_concurrent } = input;
+    if (!validAgentPoolReservation(input)) return false;
+    if (input.expected_agent_pool && this.uiPrefs.get(`${run.org_id}\0${input.expected_agent_pool.key}`) !== input.expected_agent_pool.value) return false;
+    if (input.expected_agent_pool) {
+      const pool = input.expected_agent_pool;
+      const occupied = [...this.items.values()].filter(item => item.org_id === run.org_id &&
+        (item.status === "running" || item.status === "waiting_human") && item.current_run_id && (() => {
+          const current = this.runs.get(item.current_run_id!);
+          return current && (current.executor_config?.agent_pool_installation_id === pool.installation_id ||
+            (current.executor_config?.agent_pool_installation_id == null && pool.executor_ids.includes(current.executor_type)));
+        })()).length;
+      const health = this.uiPrefs.get(`${run.org_id}\0agent_health_v1:${pool.installation_id}`) ?? null;
+      const pendingProbe = [...this.items.values()].some(item => item.org_id === run.org_id && item.current_run_id &&
+        (item.status === "running" || item.status === "waiting_human") && (() => {
+          const current = this.runs.get(item.current_run_id!);
+          return current?.executor_config?.agent_pool_installation_id === pool.installation_id &&
+            current.executor_config.agent_pool_probe === true && current.start_state === "pending";
+        })());
+      if (!agentHealthMatches(health, pool.health) || !agentHealthAllowsReservation(health, pool.recovery_probe === true, Date.parse(run.created_at)) ||
+          occupied >= pool.max_active || (pool.recovery_probe && pendingProbe)) return false;
+    }
     assertWorkRunSnapshot(run);
     const command = workRunStartCommand(input);
     const commandKey = command ? `${command.org_id}\0${command.command_id}` : undefined;
@@ -1512,8 +1541,20 @@ export class MemoryWorkStore implements WorkStore, ExecutorStore {
     return structuredClone(result);
   }
 
+  async listUiPrefKeys(orgId: string, prefix: string): Promise<string[]> {
+    const scope = orgId + "\0";
+    return [...this.uiPrefs.keys()].filter(k => k.startsWith(scope + prefix)).map(k => k.slice(scope.length)).sort();
+  }
+
   async getUiPref(orgId: string, key: string): Promise<string | null> {
     return this.uiPrefs.get(`${orgId}\0${key}`) ?? null;
+  }
+
+  async compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, _updatedAt: string): Promise<boolean> {
+    const id = `${orgId}\0${key}`;
+    if ((this.uiPrefs.get(id) ?? null) !== expected) return false;
+    this.uiPrefs.set(id, value);
+    return true;
   }
 
   async putUiPref(

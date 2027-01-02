@@ -470,6 +470,13 @@ describe("work dismissal transitions", () => {
       { outcome: "conflict", reason: "stale_dismissal" },
     );
   });
+  it("rejects a stale run version even when the work item has not changed", () => {
+    const { input, facts } = dismissal();
+    facts.run.version = 4;
+    assert.deepEqual(prepareWorkDismissal({ ...input, expected_run_id: facts.run.id, expected_run_version: 3 }, facts),
+      { outcome: "conflict", reason: "stale_dismissal" });
+    assert.equal(prepareWorkDismissal({ ...input, expected_run_id: facts.run.id, expected_run_version: 4 }, facts).outcome, "applied");
+  });
   it("leaves an unbound pending start so a late spawn can still bind", () => {
     const { input, facts } = dismissal();
     facts.run = {
@@ -750,6 +757,25 @@ describe("work start checkpoint planning", () => {
     assert.equal(result.item.version, 1);
     assert.deepEqual(current, original);
     assert.deepEqual(prepareWorkRunStartCheckpoint(input, current), result);
+  });
+
+  it("recovers a dismissed pending start only from its current dismissed snapshot", () => {
+    const { input, current } = checkpointFixture();
+    const activeSnapshot = structuredClone(input.expected_item);
+    current.item.status = "skipped";
+    current.item.version = (current.item.version ?? 0) + 1;
+    input.expected_item = structuredClone(current.item);
+    input.expected_run = structuredClone(current.run);
+
+    const recovered = prepareWorkRunStartCheckpoint(input, current);
+    assert.equal(recovered.outcome, "applied");
+    assert.equal(recovered.item.status, "skipped");
+    assert.equal(recovered.run.status, "waiting_human");
+    assert.equal(recovered.run.start_state, "uncertain");
+    assert.deepEqual(prepareWorkRunStartCheckpoint({ ...input, expected_item: activeSnapshot }, current),
+      { outcome: "conflict", reason: "work_skipped" });
+    assert.deepEqual(prepareWorkRunStartCheckpoint({ ...input, expected_run: { ...input.expected_run, version: 99 } }, current),
+      { outcome: "conflict", reason: "work_skipped" });
   });
 
   it("validates timestamps, errors and external identities without writes", () => {

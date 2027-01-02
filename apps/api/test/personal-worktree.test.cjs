@@ -327,6 +327,43 @@ describe("personal worktrees", { concurrency: 1 }, () => {
     }
   });
 
+  it("binds pooled worktree runs to both the installation and the requested checkout", async () => {
+    const root = await createRoot();
+    const repo = join(root, "repo");
+    await initRepo(repo);
+    const dsh = await startDshWebStub();
+    const { app, origin } = await startPersonalApi(join(root, "authority.db"), join(root, "blobs"),
+      { REGENIC_WORKSPACE_ROOT: repo });
+    try {
+      const installed = await post(origin, "/v1/me/connectors", {
+        connector_type: "dsh-session", config: { transport: "web", base_url: dsh.origin },
+      });
+      assert.equal(installed.status, 201);
+      const catalog = await (await fetch(origin + "/v1/me/executors")).json();
+      const mounted = catalog.find(entry => entry.installation_id === installed.body.id);
+      const executor = mounted?.executor_type ?? (await post(origin, "/v1/me/executors", {
+        kind: "local_connector", config: { installation_id: installed.body.id },
+      })).body.id;
+      const pool = await post(origin, "/v1/me/agent-pools/dev", { members: [{ executor_id: executor }] });
+      assert.equal(pool.status, 201, JSON.stringify(pool.body));
+      const input = { app_id: "fixture", chain_id: "pooled", client_request_id: "once",
+        agent_pool_id: "dev", mode: "interactive", task: "hello",
+        workspace: { kind: "git-worktree", repo: ".", base: "HEAD", name: "pooled" } };
+      const first = await post(origin, "/v1/me/runs", input);
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      assert.equal(first.body.installation_id, installed.body.id);
+      assert.equal(first.body.workspace.branch, "regenic/pooled");
+      assert.equal((await post(origin, "/v1/me/runs", input)).body.run_id, first.body.run_id);
+      for (const change of [{ workspace: { ...input.workspace, name: "other" } }, { agent_pool_id: "other" }]) {
+        assert.equal((await post(origin, "/v1/me/runs", { ...input, ...change })).status, 409);
+      }
+      assert.equal(dsh.prompts.length, 1);
+    } finally {
+      await app.close();
+      await dsh.close();
+    }
+  });
+
   it("keeps worktree off until a git workspace root is saved", async () => {
     const root = await createRoot();
     const repo = join(root, "repo");

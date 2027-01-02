@@ -1251,6 +1251,10 @@ export class SqliteSplitAuthorityStore
     return this.reader.call("listWorkRunsByIds", [orgId, runIds]);
   }
 
+  async listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]> {
+    return this.reader.call("listDismissedActiveWorkRuns", [orgId]);
+  }
+
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
     return this.reader.call("listLatestRecipeRuns", [orgId]);
   }
@@ -1489,11 +1493,19 @@ export class SqliteSplitAuthorityStore
     return this.writer.call("transitionWorkDelivery", [input]);
   }
 
+  async listUiPrefKeys(orgId: string, prefix: string): Promise<string[]> {
+    return this.reader.call("listUiPrefKeys", [orgId, prefix]);
+  }
+
   async getUiPref(orgId: string, key: string): Promise<string | null> {
     return this.reader.call("getUiPref", [orgId, key]);
   }
 
 
+
+  async compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, updatedAt: string): Promise<boolean> {
+    return this.writer.call("compareAndSetUiPref", [orgId, key, expected, value, updatedAt]);
+  }
 
   async putUiPref(
     orgId: string,

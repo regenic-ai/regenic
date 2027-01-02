@@ -36,6 +36,8 @@ export interface ParsedAppRunCreate {
   chainId: string;
   chainProvided: boolean;
   executorId?: string;
+  poolId?: string;
+  agentSource?: string;
   mode: ExecutorRunMode;
   task: string;
   context?: JsonValue;
@@ -52,6 +54,8 @@ export interface AppRunView {
   chain_id: string;
   app_id: string;
   executor_id: string;
+  agent_source?: string;
+  installation_id?: string;
   mode: ExecutorRunMode;
   status: WorkRunStatus;
   work_status: WorkItemStatus;
@@ -96,6 +100,11 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     ? requiredId(record.chain_id, "chain_id", CHAIN_ID)
     : randomUUID();
   const executorId = optionalId(record.executor_id, "executor_id");
+  const poolId = record.agent_pool_id === undefined ? undefined
+    : requiredId(record.agent_pool_id, "agent_pool_id", /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
+  const agentSource = optionalId(record.agent_source, "agent_source");
+  if ([poolId, executorId, agentSource].filter(Boolean).length > 1)
+    throw invalid("Choose one Agent source, pool or executor");
   if (record.mode !== "interactive" && record.mode !== "unattended") {
     throw invalid("mode must be interactive or unattended");
   }
@@ -121,6 +130,8 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     chainId,
     chainProvided,
     ...(executorId ? { executorId } : {}),
+    ...(poolId ? { poolId } : {}),
+    ...(agentSource ? { agentSource } : {}),
     mode: record.mode,
     task: record.task.trim(),
     ...(context !== undefined ? { context } : {}),
@@ -184,6 +195,8 @@ export function appRunConfig(
 ): Record<string, JsonValue> {
   return {
     prompt: input.task,
+    ...(input.poolId ? { agent_pool_id: input.poolId } : {}),
+    ...(input.agentSource ? { agent_source: input.agentSource } : {}),
     app_id: input.appId,
     chain_id: input.chainId,
     ...(input.clientRequestId ? { client_request_id: input.clientRequestId } : {}),
@@ -297,6 +310,8 @@ export function appRunView(
     chain_id: parsed.chainId,
     app_id: parsed.appId,
     executor_id: run.executor_type,
+    ...(typeof run.executor_config?.agent_source === "string" ? { agent_source: run.executor_config.agent_source } : {}),
+    ...(typeof run.executor_config?.agent_pool_installation_id === "string" ? { installation_id: run.executor_config.agent_pool_installation_id } : {}),
     mode,
     status: run.status,
     work_status: item.status,
@@ -356,6 +371,8 @@ function sameAppRunRequest(run: WorkRun, input: ParsedAppRunCreate): boolean {
     && config.deliver_thread_id === deliverThread
     && canonicalContextJson(config.context ?? null) === canonicalContextJson(input.context ?? null)
     && canonicalContextJson(config.client_tools ?? null) === canonicalContextJson(input.clientTools ?? null)
+    && (input.agentSource === undefined || config.agent_source === input.agentSource)
+    && (input.poolId === undefined || config.agent_pool_id === input.poolId)
     && canonicalContextJson(workspaceRequestOf(config) ?? null) === canonicalContextJson(input.workspace ?? null)
     && (input.executorId === undefined || run.executor_type === input.executorId);
 }

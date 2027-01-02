@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
+  agentHealthAllowsReservation, agentHealthMatches, validAgentPoolReservation,
   flowConfigFromRecipe,
   parseFlowConfig,
   recipeFieldsFromFlow,
@@ -531,6 +532,13 @@ export async function listWorkRunsByIds(
     runs.push(...rows.map(toWorkRun));
   }
   return runs;
+}
+
+export async function listDismissedActiveWorkRuns(db: Database.Database, orgId: string): Promise<WorkRun[]> {
+  const rows = db.prepare(`SELECT r.* FROM work_items w JOIN work_runs r
+    ON r.org_id = w.org_id AND r.id = w.current_run_id
+    WHERE w.org_id = ? AND w.status = 'skipped' AND r.status IN ('running', 'waiting_human')`).all(orgId) as WorkRunRow[];
+  return rows.map(toWorkRun);
 }
 
 export async function getWorkItem(db: Database.Database, orgId: string, id: string): Promise<WorkItem | null> {
@@ -1444,6 +1452,7 @@ export async function dismissWorkItem(db: Database.Database, input: WorkDismissa
               fold_visibility: input.fold_visibility === true,
               issued_at: input.issued_at,
               ...(input.expected_run_id ? { expected_run_id: input.expected_run_id } : {}),
+              ...(input.expected_run_version !== undefined ? { expected_run_version: input.expected_run_version } : {}),
             },
             before_status: input.expected_item.status,
             after_status: savedWorkItem.status,
@@ -1902,7 +1911,29 @@ export async function getWorkRunStartReplay(
 
 export async function claimWorkRunStart(db: Database.Database, input: WorkRunStartClaim): Promise<boolean> {
   const { run, max_concurrent } = input;
+  if (!validAgentPoolReservation(input)) return false;
   return db.transaction(() => {
+    if (input.expected_agent_pool) {
+      const pool = db.prepare("SELECT value FROM ui_prefs WHERE org_id = ? AND key = ?")
+        .get(run.org_id, input.expected_agent_pool.key) as { value: string } | undefined;
+      if (pool?.value !== input.expected_agent_pool.value) return false;
+      const { installation_id, executor_ids, max_active } = input.expected_agent_pool;
+      const count = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(CASE WHEN
+        json_extract(r.executor_config_json, '$.agent_pool_id') IS NOT NULL AND
+        (r.start_state IN ('pending', 'uncertain') OR w.status = 'skipped') THEN 1 ELSE 0 END), 0) AS probes
+        FROM work_items w JOIN work_runs r
+        ON r.org_id = w.org_id AND r.id = w.current_run_id
+        WHERE w.org_id = ? AND (w.status IN ('running', 'waiting_human') OR
+          (w.status = 'skipped' AND r.status IN ('running', 'waiting_human') AND json_extract(r.executor_config_json, '$.agent_pool_id') IS NOT NULL)) AND
+          (json_extract(r.executor_config_json, '$.agent_pool_installation_id') = ? OR
+            (json_extract(r.executor_config_json, '$.agent_pool_installation_id') IS NULL AND
+             r.executor_type IN (SELECT value FROM json_each(?))))`)
+        .get(run.org_id, installation_id, JSON.stringify(executor_ids)) as { count: number; probes: number };
+      const health = db.prepare("SELECT value FROM ui_prefs WHERE org_id = ? AND key = ?")
+        .get(run.org_id, "agent_health_v1:" + installation_id) as { value: string } | undefined;
+      if (!agentHealthMatches(health?.value ?? null, input.expected_agent_pool.health) || !agentHealthAllowsReservation(health?.value ?? null, input.expected_agent_pool.recovery_probe === true, Date.parse(run.created_at)) ||
+          count.count >= max_active || count.probes > 0) return false;
+    }
     const command = workRunStartCommand(input);
     if (command && db.prepare(
       "SELECT id FROM conversation_lifecycle_events WHERE org_id = ? AND command_id = ?",

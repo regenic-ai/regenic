@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { cancelSearchAnswer, fetchExecutors, fetchSearchAnswer, startSearchAnswer } from "./api";
+import { cancelSearchAnswer, fetchRuleExecutors, fetchSearchAnswer, startSearchAnswer } from "./api";
 import {
   searchAnswerConversations,
   searchAnswerSegments,
@@ -40,7 +40,7 @@ export function SearchAnswerCard({ query, conversations, intent, filters, onCite
 
   useEffect(() => {
     let live = true;
-    fetchExecutors()
+    fetchRuleExecutors()
       .then((list) => {
         if (!live) return;
         const agents = list.filter((entry) => entry.agent === true);

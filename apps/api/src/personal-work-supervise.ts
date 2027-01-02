@@ -36,6 +36,7 @@ import {
 } from "./personal-work-reap";
 import { isSystemRecipeId } from "./personal-system-work";
 import { PersonalConnectorError } from "./personal-errors";
+import { workExecutorMatchesInstallation } from "./personal-executor-binding";
 
 export class PersonalWorkSupervise {
   private waits?: PersonalWorkWait;
@@ -161,7 +162,7 @@ export class PersonalWorkSupervise {
     }
     const host = this.runtime.requireHost();
     const executor = host.get("executors").get(run.executor_type);
-    if (!executor) {
+    if (!executor || !workExecutorMatchesInstallation(run, executor)) {
       return;
     }
     const ctx = this.channel.contextFor(executor);
@@ -265,7 +266,7 @@ export class PersonalWorkSupervise {
     if (!run.external_run_id && !run.agent_thread_id) return;
     const host = this.runtime.requireHost();
     const executor = host.get("executors").get(run.executor_type);
-    if (!executor) return;
+    if (!executor || !workExecutorMatchesInstallation(run, executor)) return;
     const handle = await executor.status(run, this.channel.contextFor(executor));
     if (!hasPositiveStartEvidence(handle)
       || !handle.external_run_id?.trim()

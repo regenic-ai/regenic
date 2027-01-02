@@ -199,6 +199,7 @@ for (const driver of drivers) {
       teardowns.push(() => host.dispose());
       return {
         store: host.get("authority"),
+        binding,
         blobs: new FsBlobStore(binding.blobRoot),
         orgId: `org-${randomUUID()}`,
       };
@@ -1613,6 +1614,217 @@ for (const driver of drivers) {
         expected_item: created.item,
         expected_recipe: currentRecipe,
       }), true);
+    });
+
+    it("compares health versions across independent writers", async () => {
+      const { store, orgId, binding } = await openBoundStore();
+      const now = "2026-08-24T00:00:00.000Z";
+      const key = "agent_health_v1:install";
+      const initial = JSON.stringify({ failures: 0, retryAt: 0 });
+      assert.equal(await store.compareAndSetUiPref(orgId, key, null, initial, now), true);
+      assert.equal(await store.compareAndSetUiPref(orgId, key, null, "lost", now), false);
+      const { fork } = require("node:child_process");
+      const workers = Array.from({ length: 4 }, () => fork(join(__dirname, "pool-reservation-worker.cjs"), [], { stdio: ["ignore", "ignore", "ignore", "ipc"] }));
+      const wait = worker => new Promise((resolve, reject) => {
+        worker.once("message", message => message.error ? reject(Error(message.error)) : resolve(message));
+        worker.once("error", reject);
+      });
+      const ready = workers.map(wait);
+      workers.forEach(worker => worker.send({ kind: "open", driver: driver.name, config: binding.config }));
+      await Promise.all(ready);
+      const outcomes = workers.map(wait);
+      workers.forEach((worker, index) => worker.send({ kind: "cas", org: orgId, key, expected: initial, value: "winner-" + index, now }));
+      assert.equal((await Promise.all(outcomes)).filter(outcome => outcome.result).length, 1);
+      assert.match(await store.getUiPref(orgId, key), /^winner-/);
+      assert.equal(await store.compareAndSetUiPref(orgId, key, initial, "stale", now), false);
+    });
+
+    it("atomically checks Agent pool configuration and shared member capacity", async () => {
+      const { store, orgId, binding } = await openBoundStore();
+      const now = "2026-08-24T00:00:00.000Z";
+      const key = "agent_pool_v1:test";
+      const config = JSON.stringify({ source: "agent", members: [{ executor_id: "agent-a", installation_id: "install-a", max_active: 1, draining: false }] });
+      await store.putUiPref(orgId, key, config, now);
+      const claims = [];
+      for (let index = 0; index < 4; index++) {
+        const recipeId = `recipe-${randomUUID()}`;
+        await store.putRecipe({ id: recipeId, org_id: orgId, name: "pool", match: { record_class: "task" },
+          trigger: { kind: "push" }, executor_type: "agent-a", executor_config: {}, include_context: false,
+          can_write_back: false, enabled: true, created_at: now, updated_at: now });
+        const { item } = await createTestWorkItem(store, { id: `work-${randomUUID()}`, org_id: orgId,
+          recipe_id: recipeId, thread_id: `feishu:pool-${index}`, unit_key: `task-${index}`,
+          record_class: "task", thread_facet: "ticket", status: "open", created_at: now, updated_at: now });
+        claims.push({ run: { id: `run-${randomUUID()}`, org_id: orgId, work_item_id: item.id,
+          recipe_id: recipeId, executor_type: "agent-a", executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" },
+          status: "running", start_state: "pending", created_at: now, updated_at: now }, expected_item: item,
+          expected_agent_pool: { key, value: config, installation_id: "install-a", max_active: 1, executor_ids: ["agent-a"] } });
+      }
+      await store.putUiPref(orgId, key, config + " ", now);
+      assert.equal(await store.claimWorkRunStart(claims[0]), false);
+      await store.putUiPref(orgId, key, config, now);
+      const { fork } = require("node:child_process");
+      const workers = claims.map(() => fork(join(__dirname, "pool-reservation-worker.cjs"), [], { stdio: ["ignore", "ignore", "ignore", "ipc"] }));
+      const wait = worker => new Promise((resolve, reject) => {
+        worker.once("message", message => message.error ? reject(Error(message.error)) : resolve(message));
+        worker.once("error", reject);
+      });
+      const ready = workers.map(worker => wait(worker));
+      workers.forEach(worker => worker.send({ kind: "open", driver: driver.name, config: binding.config }));
+      await Promise.all(ready);
+      const outcomes = workers.map(worker => wait(worker));
+      workers.forEach((worker, index) => worker.send({ kind: "claim", claim: claims[index], keep: true }));
+      const results = (await Promise.all(outcomes)).map(outcome => outcome.result);
+      assert.equal(results.filter(Boolean).length, 1);
+      const winningIndex = results.indexOf(true);
+      const winner = claims[winningIndex];
+      const exited = new Promise(resolve => workers[winningIndex].once("exit", resolve));
+      workers[winningIndex].kill("SIGKILL");
+      await exited;
+      assert.equal((await store.getActiveWorkRun(orgId, winner.run.work_item_id)).id, winner.run.id);
+      const loser = claims[results.indexOf(false)];
+      assert.equal(await store.claimWorkRunStart(loser), false);
+    });
+
+    it("admits one recovery trial across independent processes", async () => {
+      const { store, orgId, binding } = await openBoundStore();
+      const now = "2026-08-24T00:00:00.000Z";
+      const key = "agent_pool_v1:test";
+      const config = JSON.stringify({ source: "agent", members: [{ executor_id: "agent-a", installation_id: "install-a", max_active: 4, draining: false }] });
+      await store.putUiPref(orgId, key, config, now);
+      const claims = [];
+      for (let index = 0; index < 4; index++) {
+        const recipeId = `recipe-${randomUUID()}`;
+        await store.putRecipe({ id: recipeId, org_id: orgId, name: "pool", match: { record_class: "task" },
+          trigger: { kind: "push" }, executor_type: "agent-a", executor_config: {}, include_context: false,
+          can_write_back: false, enabled: true, created_at: now, updated_at: now });
+        const { item } = await createTestWorkItem(store, { id: `work-${randomUUID()}`, org_id: orgId,
+          recipe_id: recipeId, thread_id: `feishu:pool-${index}`, unit_key: `task-${index}`,
+          record_class: "task", thread_facet: "ticket", status: "open", created_at: now, updated_at: now });
+        claims.push({ run: { id: `run-${randomUUID()}`, org_id: orgId, work_item_id: item.id,
+          recipe_id: recipeId, executor_type: "agent-a", executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a", agent_pool_probe: true },
+          status: "running", start_state: "pending", created_at: now, updated_at: now }, expected_item: item,
+          expected_agent_pool: { key, value: config, installation_id: "install-a", max_active: 4, executor_ids: ["agent-a"], recovery_probe: true, health: { failures: 2, retryAt: 1 } } });
+      }
+      await store.putUiPref(orgId, key, config + " ", now);
+      assert.equal(await store.claimWorkRunStart(claims[0]), false);
+      await store.putUiPref(orgId, key, config, now);
+      const normal = { ...claims[0], run: { ...claims[0].run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
+        expected_agent_pool: { ...claims[0].expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
+      const checking = { failures: 0, retryAt: 0, checking: randomUUID() };
+      await store.putUiPref(orgId, "agent_health_v1:install-a", JSON.stringify(checking), now);
+      assert.equal(await store.claimWorkRunStart(normal), false);
+      assert.equal(await store.claimWorkRunStart({ ...normal, expected_agent_pool: { ...normal.expected_agent_pool, health: checking } }), false);
+      await store.putUiPref(orgId, "agent_health_v1:install-a", JSON.stringify({ failures: 0, retryAt: 0 }), now);
+      const { fork } = require("node:child_process");
+      const wait = worker => new Promise((resolve, reject) => {
+        worker.once("message", message => message.error ? reject(Error(message.error)) : resolve(message));
+        worker.once("error", reject);
+      });
+      const starter = fork(join(__dirname, "pool-reservation-worker.cjs"), [], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
+      const starterReady = wait(starter);
+      starter.send({ kind: "open", driver: driver.name, config: binding.config });
+      await starterReady;
+      const started = wait(starter);
+      starter.send({ kind: "claim", claim: normal, keep: true });
+      assert.equal((await started).result, true);
+      const starterExited = new Promise(resolve => starter.once("exit", resolve));
+      starter.kill("SIGKILL");
+      await starterExited;
+      const parallel = { ...claims[1], run: { ...claims[1].run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
+        expected_agent_pool: { ...claims[1].expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
+      assert.equal(await store.claimWorkRunStart(parallel), false);
+      const originalItem = await store.getWorkItem(orgId, normal.run.work_item_id);
+      const dismissedPending = await store.dismissWorkItem({ expected_item: originalItem, now });
+      assert.equal(dismissedPending.outcome, "applied");
+      assert.equal(dismissedPending.run.start_state, "pending");
+      assert.ok((await store.listDismissedActiveWorkRuns(orgId)).some(run => run.id === normal.run.id));
+      assert.equal(await store.claimWorkRunStart(parallel), false);
+      const normalStarted = await store.checkpointWorkRunStart({
+        expected_item: originalItem,
+        expected_run: await store.getWorkRun(orgId, normal.run.id),
+        kind: "submitted", external_run_id: "first-confirmed", now,
+      });
+      assert.equal(normalStarted.outcome, "applied");
+      assert.equal(normalStarted.cancellation_requested, true);
+      assert.equal(await store.claimWorkRunStart(parallel), false);
+      const [cancellation] = await store.claimCancellationJobs({ org_id: orgId, owner: "pool-test", now, lease_ms: 30000, limit: 1 });
+      assert.equal(cancellation.run_id, normal.run.id);
+      const cancelled = await store.commitCancellationJobObservation({ org_id: orgId, id: cancellation.id,
+        owner: "pool-test", claim_token: cancellation.claim_token, expected_run: normalStarted.run,
+        handle: { status: "cancelled", external_run_id: "first-confirmed" }, now });
+      assert.equal(cancelled.outcome, "applied");
+      assert.equal((await store.listDismissedActiveWorkRuns(orgId)).some(run => run.id === normal.run.id), false);
+      await store.putUiPref(orgId, "agent_health_v1:install-a", JSON.stringify({ failures: 2, retryAt: 1 }), now);
+      const stale = { ...claims[1], expected_agent_pool: { ...claims[1].expected_agent_pool, health: { failures: 0, retryAt: 0 } } };
+      assert.equal(await store.claimWorkRunStart(stale), false);
+      const noProbe = { ...claims[1], run: { ...claims[1].run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } }, expected_agent_pool: { ...claims[1].expected_agent_pool, recovery_probe: false } };
+      assert.equal(await store.claimWorkRunStart(noProbe), false);
+      const probeClaims = claims.slice(1);
+      const workers = probeClaims.map(() => fork(join(__dirname, "pool-reservation-worker.cjs"), [], { stdio: ["ignore", "ignore", "ignore", "ipc"] }));
+      const ready = workers.map(worker => wait(worker));
+      workers.forEach(worker => worker.send({ kind: "open", driver: driver.name, config: binding.config }));
+      await Promise.all(ready);
+      const outcomes = workers.map(worker => wait(worker));
+      workers.forEach((worker, index) => worker.send({ kind: "claim", claim: probeClaims[index], keep: true }));
+      const results = (await Promise.all(outcomes)).map(outcome => outcome.result);
+      assert.equal(results.filter(Boolean).length, 1);
+      const winningIndex = results.indexOf(true);
+      const winner = probeClaims[winningIndex];
+      const exited = new Promise(resolve => workers[winningIndex].once("exit", resolve));
+      workers[winningIndex].kill("SIGKILL");
+      await exited;
+      assert.equal((await store.getActiveWorkRun(orgId, winner.run.work_item_id)).id, winner.run.id);
+      const loser = probeClaims[results.indexOf(false)];
+      assert.equal(await store.claimWorkRunStart(loser), false);
+      // A different process may reset health while this committed probe is
+      // still pending, even after its owner crashed. It must not open the gate.
+      await store.putUiPref(orgId, "agent_health_v1:install-a", JSON.stringify({ failures: 0, retryAt: 0 }), now);
+      const afterReset = { ...loser,
+        run: { ...loser.run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
+        expected_agent_pool: { ...loser.expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
+      assert.equal(await store.claimWorkRunStart(afterReset), false);
+      const uncertain = await store.checkpointWorkRunStart({
+        expected_item: await store.getWorkItem(orgId, winner.run.work_item_id),
+        expected_run: await store.getWorkRun(orgId, winner.run.id),
+        kind: "uncertain", error: "Start result unknown", now,
+      });
+      assert.equal(uncertain.outcome, "applied");
+      assert.equal(await store.claimWorkRunStart(afterReset), false);
+      const submitted = await store.checkpointWorkRunStart({
+        expected_item: uncertain.item,
+        expected_run: uncertain.run,
+        kind: "submitted", external_run_id: "probe-confirmed", now,
+      });
+      assert.equal(submitted.outcome, "applied");
+      assert.deepEqual(await store.dismissWorkItem({ expected_item: uncertain.item, expected_run_id: winner.run.id,
+        expected_run_version: uncertain.run.version ?? 0, now }), { outcome: "conflict", reason: "stale_dismissal" });
+      assert.equal(await store.claimWorkRunStart(afterReset), true);
+      // An ordinary pooled start with an unknown outcome also fences this
+      // installation, including when its health observation was not saved.
+      const ambiguous = await store.checkpointWorkRunStart({
+        expected_item: await store.getWorkItem(orgId, afterReset.run.work_item_id),
+        expected_run: await store.getWorkRun(orgId, afterReset.run.id),
+        kind: "uncertain", error: "Start result unknown", now,
+      });
+      assert.equal(ambiguous.outcome, "applied");
+      const remaining = probeClaims.find(claim => claim !== winner && claim !== loser);
+      const next = { ...remaining,
+        run: { ...remaining.run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
+        expected_agent_pool: { ...remaining.expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
+      assert.equal(await store.claimWorkRunStart(next), false);
+      assert.equal((await store.checkpointWorkRunStart({ expected_item: ambiguous.item, expected_run: ambiguous.run,
+        kind: "submitted", external_run_id: "normal-confirmed", now })).outcome, "applied");
+      assert.equal(await store.claimWorkRunStart(next), true);
+      const unresolved = await store.checkpointWorkRunStart({
+        expected_item: await store.getWorkItem(orgId, next.run.work_item_id),
+        expected_run: await store.getWorkRun(orgId, next.run.id),
+        kind: "uncertain", error: "Start result unknown", now,
+      });
+      const dismiss = { expected_item: unresolved.item, expected_run_id: unresolved.run.id,
+        expected_run_version: unresolved.run.version ?? 0, command_id: `resolve-${randomUUID()}`, issued_at: now, now };
+      assert.equal((await store.dismissWorkItem(dismiss)).outcome, "applied");
+      assert.equal((await store.dismissWorkItem(dismiss)).outcome, "replayed");
+      assert.equal((await store.dismissWorkItem({ ...dismiss, expected_run_version: dismiss.expected_run_version + 1 })).outcome, "conflict");
     });
 
     it("atomically reserves executor runs and recipe slots before external start", async () => {

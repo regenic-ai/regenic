@@ -744,6 +744,8 @@ The install catalog may declare `identity: { mode: "none" | "shared" | "isolated
 
 Optional `observeConnection(installation)` returns `authorization` and optional `quotas`. Read one connection through `GET /v1/me/connectors/:id/observation`. Disabled, missing-plugin, identity-free and unsupported connections return a null observation. Probe failures yield `unknown`. Exclude credentials and user identifiers. See [App installations and identity](ACCOUNT_INSTALLATION_DESIGN.md).
 
+For [Agent pool](AGENT_POOLS.md) members, use `scope: "agent_start"` and a stable `kind` only on windows that gate every new start. Set `agent_retry_at` to an ISO timestamp for account throttling. Keep model-specific balances unscoped. Supply `remaining_decimal` with `unit` to display an exact amount. Core does not infer a task count from money.
+
 Drivers supporting independent accounts implement the optional pure `accountBinding(installation)` hook. Return the same nonempty comparison key for an installation draft and its persisted row, or `null` for shared logins. Throw on malformed bindings. Keep secrets out of the key, keep it stable through token rotation and never use it to group quota. Older `isolated` drivers without the hook retain the `credentials_ref` change check.
 
 Drivers scope stored identifiers, implement explicit `ownsThread` checks and verify authorization before provider operations. The host projects only `account_mode` from the hook. Create another installation to change accounts and preserve historical routes.

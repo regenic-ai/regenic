@@ -16,6 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@regenic-ai/dsh-connector": "^0.1.13",
     "@regenic/authority-store": "workspace:*",
     "@regenic/blob-store": "workspace:*",
     "@regenic/config": "workspace:*",
@@ -23,11 +24,10 @@
     "@regenic/domain": "workspace:*",
     "@regenic/embedding-provider": "workspace:*",
     "@regenic/lexical-index": "workspace:*",
+    "@regenic/model-provider": "workspace:*",
     "@regenic/plugin-host": "workspace:*",
     "@regenic/plugin-manager": "workspace:*",
-    "@regenic/vector-index": "workspace:*",
-    "@regenic-ai/dsh-connector": "^0.1.12",
-    "@regenic/model-provider": "workspace:*"
+    "@regenic/vector-index": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

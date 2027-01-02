@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   fetchEngine,
+  fetchAgentPools,
   fetchInbox,
   fetchSearchQuestion,
   sendReply,
@@ -280,12 +281,17 @@ export function SearchAsk({ scope, scopeNonce = 0, onClearScope }: {
     const controller = new AbortController();
     void (async () => {
       try {
-        const engine = await fetchEngine();
+        const [engine, directory] = await Promise.all([fetchEngine(), fetchAgentPools().catch(() => undefined)]);
         if (controller.signal.aborted) return;
-        const next = engine.executor_installations
-          .filter((item) => item.status !== "disabled" && item.context_self_serve === true)
+        const supported = engine.executor_installations.filter((item) => item.status !== "disabled" && item.context_self_serve === true);
+        const pools = directory?.pools ?? [];
+        const sources = pools.filter(pool => pool.source && pool.source_target &&
+          pools.filter(other => other.source === pool.source).length === 1 &&
+          pool.members.some(member => supported.some(item => item.id === member.executor_id)))
+          .map(pool => ({ value: pool.source_target, label: t("pool.sourceOption", { source: pool.source }) }));
+        const next = [...sources, ...supported
           .map((item) => ({ value: item.id, label: item.label || item.name }))
-          .sort((left, right) => left.label.localeCompare(right.label, locale));
+          .sort((left, right) => left.label.localeCompare(right.label, locale))];
         setAgents(next);
         setAgent((current) => {
           const chosen = next.some((item) => item.value === current) ? current : (next[0]?.value ?? "");

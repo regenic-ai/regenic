@@ -401,6 +401,8 @@ export interface WorkFace {
 }
 
 export interface WorkRunStartClaim {
+  /** Optional configuration snapshot checked atomically with the run reservation. */
+  expected_agent_pool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[]; recovery_probe?: boolean; health?: import("./agent-pool").AgentHealth };
   run: WorkRun & { status: "running"; start_state: "pending" };
   /** Recipe configuration used to prepare the execution; validated in the reservation transaction. */
   expected_recipe?: Recipe;
@@ -577,6 +579,8 @@ export interface WorkStore {
   listWorkItemsByThreads(orgId: string, threadIds: readonly string[]): Promise<WorkItem[]>;
   /** Runs with these ids. */
   listWorkRunsByIds(orgId: string, runIds: readonly string[]): Promise<WorkRun[]>;
+  /** Current executions still active after their work item was dismissed. */
+  listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]>;
   /** Newest run of each recipe, one row per recipe. */
   listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]>;
   /** Newest runs of one recipe. */
@@ -647,7 +651,9 @@ export interface WorkStore {
   ): Promise<WorkDelivery | null>;
   /** Atomic claim, fenced settlement, expiry recovery or cancellation of one delivery. */
   transitionWorkDelivery(input: WorkDeliveryCommand): Promise<WorkDeliveryCommandResult>;
+  listUiPrefKeys(orgId: string, prefix: string): Promise<string[]>;
   getUiPref(orgId: string, key: string): Promise<string | null>;
+  compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, updatedAt: string): Promise<boolean>;
   putUiPref(
     orgId: string,
     key: string,

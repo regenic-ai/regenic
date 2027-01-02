@@ -278,6 +278,22 @@ export class PersonalExecutorService {
     ];
   }
 
+  /** Offer a fixed executor only for Agent installations currently covered by a floating alias. */
+  async unpinnedAgents(catalog: ExecutorCatalogEntry[]) {
+    const store = this.runtime.requireHost().get("authority");
+    const org = this.runtime.orgId();
+    const [rows, installations] = await Promise.all([
+      store.listExecutorInstallations(org), store.listInstallations(org),
+    ]);
+    const covered = this.unpinnedCoveredInstallationIds(rows, installations);
+    return installations.flatMap(row => {
+      if (!covered.has(row.id) || catalog.some(e => e.installation_id === row.id)) return [];
+      const binding = this.localBinding(row);
+      if (!binding || !connectorIsAgent(binding.driver.capabilities(row))) return [];
+      return [{ installation_id: row.id, source: binding.driver.source, label: this.agentName(row, installations) }];
+    });
+  }
+
   async creatableConnectorOptions(
     locale: CopyLocale = DEFAULT_COPY_LOCALE,
   ): Promise<Array<{ value: string; label: string }>> {

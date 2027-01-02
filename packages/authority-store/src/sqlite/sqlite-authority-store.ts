@@ -408,6 +408,7 @@ import {
   listRecipeRuns,
   listWorkRuns,
   listWorkRunsByIds,
+  listDismissedActiveWorkRuns,
   listScheduleDeliveryLog,
   listScheduleDeliveryFacts,
   appendScheduleDeliveryLog,
@@ -1779,6 +1780,10 @@ export class SqliteAuthorityStore
     return listWorkRunsByIds(this.database, orgId, runIds);
   }
 
+  async listDismissedActiveWorkRuns(orgId: string): Promise<WorkRun[]> {
+    return listDismissedActiveWorkRuns(this.database, orgId);
+  }
+
   async listLatestRecipeRuns(orgId: string): Promise<RecipeRunHead[]> {
     return listLatestRecipeRuns(this.database, orgId);
   }
@@ -2041,11 +2046,22 @@ export class SqliteAuthorityStore
     return transitionWorkDelivery(this.database, input);
   }
 
+  async listUiPrefKeys(orgId: string, prefix: string): Promise<string[]> {
+    return this.database.prepare("SELECT key FROM ui_prefs WHERE org_id = ? AND instr(key, ?) = 1 ORDER BY key")
+      .pluck().all(orgId, prefix) as string[];
+  }
+
   async getUiPref(orgId: string, key: string): Promise<string | null> {
     return getUiPref(this.database, orgId, key);
   }
 
 
+
+  async compareAndSetUiPref(orgId: string, key: string, expected: string | null, value: string, updatedAt: string): Promise<boolean> {
+    this.assertWritable();
+    if (expected === null) return this.database.prepare("INSERT INTO ui_prefs(org_id,key,value,updated_at) VALUES(?,?,?,?) ON CONFLICT(org_id,key) DO NOTHING").run(orgId, key, value, updatedAt).changes === 1;
+    return this.database.prepare("UPDATE ui_prefs SET value=?,updated_at=? WHERE org_id=? AND key=? AND value=?").run(value, updatedAt, orgId, key, expected).changes === 1;
+  }
 
   async putUiPref(
     orgId: string,

@@ -1,6 +1,9 @@
+import { PersonalAgentPools } from "./personal-agent-pools";
+import { workExecutorMatchesInstallation } from "./personal-executor-binding";
 import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  agentPoolId, agentSourceId,
   ChannelDriverError,
   ChannelDriverRegistry,
   resolveExecutorCatalog,
@@ -44,6 +47,7 @@ import {
   type CancellationJob,
   type RetryCancellationJobResult,
   type ExecutorRunHandle,
+  type ExecutorCatalogEntry,
   type InboxListView,
   type InboxSortMode,
   type FlowConfig,
@@ -93,7 +97,7 @@ import { PersonalConnectorService } from "./personal-connector.service";
 import { PersonalRuntimeService } from "./personal-runtime.service";
 import { backgroundSyncReleased } from "./personal-interactive-gate";
 import { PersonalWorkChannel } from "./personal-work-channel";
-import { PersonalWorkDispatch } from "./personal-work-dispatch";
+import { PersonalWorkDispatch, type ExecutorStartObserver } from "./personal-work-dispatch";
 import { workInboxFaces, type WorkInboxFace } from "./personal-work-faces";
 import { PersonalWorkFlush } from "./personal-work-flush";
 import { normalizeMatch, normalizeRecipe, type RecipeInput } from "./personal-work-recipe";
@@ -327,6 +331,7 @@ export class PersonalWorkService implements OnModuleDestroy {
   /** Per sealed run: the last event page already scanned, and whether it ended. */
   private evidenceScan = new Map<string, { afterId?: string; done: boolean }>();
   private readonly steerChains = new Map<string, Promise<unknown>>();
+  readonly agentPools: PersonalAgentPools;
   private readonly channel: PersonalWorkChannel;
   private readonly dispatch: PersonalWorkDispatch;
   private readonly supervise: PersonalWorkSupervise;
@@ -351,6 +356,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     @Inject(ClientToolService)
     private readonly clientTools: ClientToolService,
   ) {
+    this.agentPools = new PersonalAgentPools(runtime, executors, id => connectors.connectionObservation(id));
     this.channel = new PersonalWorkChannel(runtime, drivers);
     this.supervise = new PersonalWorkSupervise(runtime, this.channel, () => {
       this.inbox.touchInboxDigest();
@@ -366,6 +372,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       contextAccess,
       (workItemId) => this.publishCommittedWorkUpdate(workItemId),
       () => runtime.getOptions()?.database ? 1 : undefined,
+      this.agentPools,
     );
     this.flush = new PersonalWorkFlush(
       runtime,
@@ -819,7 +826,8 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const executor = host.get("executors").get(run.executor_type);
     if (!executor) throw new Error("cancel_executor_unavailable");
-    if (!executor.cancel) {
+    if (!workExecutorMatchesInstallation(run, executor)) throw new Error("cancel_executor_binding_changed");
+    if (!executor.cancel && typeof run.executor_config?.agent_pool_id !== "string") {
       await this.closeUnsupportedCancellation(authority, lease, run, item);
       return;
     }
@@ -829,13 +837,15 @@ export class PersonalWorkService implements OnModuleDestroy {
     const controller = new AbortController();
     const ctx = { ...this.channel.contextFor(executor), signal: controller.signal };
     let cancelHandle: ExecutorRunHandle | void = undefined;
-    try {
-      cancelHandle = await callWithCancellationTimeout(
-        () => executor.cancel!(run, ctx),
-        controller,
-      );
-    } catch {
-      // The cancellation response may be lost after the executor accepted it; verify status before retrying.
+    if (executor.cancel) {
+      try {
+        cancelHandle = await callWithCancellationTimeout(
+          () => executor.cancel!(run, ctx),
+          controller,
+        );
+      } catch {
+        // The cancellation response may be lost after the executor accepted it; verify status before retrying.
+      }
     }
     let terminal = cancelHandle && isTerminalRunStatus(cancelHandle.status)
       ? cancelHandle
@@ -1278,7 +1288,9 @@ export class PersonalWorkService implements OnModuleDestroy {
       executor = createSessionTaskExecutor({ executor_type: "session", source: "dsh" });
       executorType = executor.executor_type;
     }
-    if (!executorType || !(executor ?? host.get("executors").get(executorType))) {
+    const source = executorType ? agentSourceId(executorType) : undefined;
+    if (source !== undefined) await this.agentPools.poolForSource(source);
+    if (!executorType || (source === undefined && !(executor ?? host.get("executors").get(executorType)))) {
       throw new PersonalConnectorError(
         "invalid_config",
         input.executor_type
@@ -1353,6 +1365,8 @@ export class PersonalWorkService implements OnModuleDestroy {
   async startPreparedAuxiliaryExecution(
     prepared: PreparedAuxiliaryExecution,
     evidenceText: string,
+    eligibleExecutorIds?: ReadonlySet<string>,
+    validateExecutor?: (executor: TaskExecutor) => Promise<boolean>,
   ): Promise<{ work_item: WorkItem; run: WorkRun }> {
     const host = this.runtime.requireHost();
     const run = await this.dispatch.startItem(
@@ -1360,7 +1374,9 @@ export class PersonalWorkService implements OnModuleDestroy {
       prepared.recipe,
       evidenceText,
       "auxiliary",
-      prepared.executor ? { executor: prepared.executor } : undefined,
+      { ...(prepared.executor ? { executor: prepared.executor } : {}),
+        ...(eligibleExecutorIds ? { eligible_executor_ids: eligibleExecutorIds } : {}),
+        ...(validateExecutor ? { validate_executor: validateExecutor } : {}) },
     );
     if (!run) {
       throw new PersonalConnectorError(
@@ -1398,11 +1414,22 @@ export class PersonalWorkService implements OnModuleDestroy {
       throw new PersonalConnectorError("invalid_config", "executor_type is empty", 400);
     }
     const agents = mounted.filter((entry) => entry.catalog().agent === true);
-    let executor = requested ? mounted.find((entry) => entry.executor_type === requested) : undefined;
-    if (requested && !executor) {
+    const source = requested ? agentSourceId(requested) : undefined;
+    const eligible = source === undefined ? undefined : new Set((await Promise.all(
+      agents.filter(entry => entry.catalog().source === source).map(async entry => ({
+        id: entry.executor_type,
+        supported: (await entry.contextSelfServe?.(this.channel.contextFor(entry)).catch(() => false)) === true,
+      })),
+    )).filter(entry => entry.supported).map(entry => entry.id));
+    if (source !== undefined) {
+      await this.agentPools.poolForSource(source);
+      if (!eligible?.size) throw new PersonalConnectorError("executor_session_unavailable", "No Agent in this source has context tools", 409);
+    }
+    let executor = requested && source === undefined ? mounted.find((entry) => entry.executor_type === requested) : undefined;
+    if (requested && source === undefined && !executor) {
       throw new PersonalConnectorError("executor_unavailable", "That agent is not installed", 409);
     }
-    if (!executor) {
+    if (!executor && source === undefined) {
       executor = agents[0] ?? mounted[0];
       for (const entry of agents) {
         const selfServe = await entry.contextSelfServe?.(this.channel.contextFor(entry)).catch(() => false);
@@ -1412,10 +1439,10 @@ export class PersonalWorkService implements OnModuleDestroy {
         }
       }
     }
-    if (!executor) {
+    if (!executor && source === undefined) {
       throw new PersonalConnectorError("executor_unavailable", "No executor is installed", 409);
     }
-    if (requested && executor.catalog().agent !== true) {
+    if (requested && executor && executor.catalog().agent !== true) {
       throw new PersonalConnectorError(
         "executor_session_unavailable",
         "This executor cannot open a session with context tools",
@@ -1424,7 +1451,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     // Cursor attaches the tools when the session is created. DSH mounts the
     // same server from its local profile. Either path is contextSelfServe.
-    const supports = (await executor.contextSelfServe?.(this.channel.contextFor(executor)).catch(() => false)) === true;
+    const supports = source !== undefined || (executor && (await executor.contextSelfServe?.(this.channel.contextFor(executor)).catch(() => false)) === true);
     if (!supports) {
       throw new PersonalConnectorError(
         "executor_session_unavailable",
@@ -1436,7 +1463,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     const prepared = await this.prepareAuxiliaryExecution({
       id,
       purpose: "search-question",
-      executor_type: executor.executor_type,
+      executor_type: source !== undefined ? requested : executor!.executor_type,
       prompt: [
         "Answer QUESTION in the same language as QUESTION. Use only the regenic-context tools.",
         "Search, then read the conversations that matter. Choose search_conversations arguments from the question: newest or oldest when it asks for the latest or earliest message that shares the query words (a paraphrase is missing), and relevance when the wording may differ. Put a time span, source, sender, or conversation in filters instead of leaving those only in the query. Each call is one page; if has_more is true, continue with the returned next_cursor before answering. newest and oldest can keep paging until exhausted. relevance stops at the top 100. When a result is truncated and the missing part could change the answer, keep reading with read_conversation_window and the same read_epoch before answering.",
@@ -1455,7 +1482,9 @@ export class PersonalWorkService implements OnModuleDestroy {
       },
     });
     try {
-      const started = await this.startPreparedAuxiliaryExecution(prepared, query);
+      const started = await this.startPreparedAuxiliaryExecution(prepared, query, eligible,
+        source === undefined ? undefined : async executor =>
+          (await executor.contextSelfServe?.(this.channel.contextFor(executor)).catch(() => false)) === true);
       return contextQuestionView(started.work_item, started.run);
     } catch (error) {
       await this.abortPreparedAuxiliaryExecution(prepared).catch(() => undefined);
@@ -1501,7 +1530,6 @@ export class PersonalWorkService implements OnModuleDestroy {
 
   async createAppRun(body: unknown): Promise<AppRunView> {
     const input = parseAppRunCreate(body);
-    await this.executors.ensureMounted();
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const authority = host.get("authority");
@@ -1541,14 +1569,108 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     if (existing && input.clientRequestId) {
       const replay = await this.replayAppRun(existing, input);
-      if (replay) {
-        return replay;
-      }
+      if (replay) return replay;
     }
-    const executor = selectAppExecutor(
-      await this.listExecutors(),
-      boundExecutor ? { ...input, executorId: boundExecutor } : input,
-    );
+    await this.executors.ensureMounted();
+    const catalog = await this.listExecutors();
+    if (boundExecutor && input.agentSource &&
+        !catalog.some(entry => entry.executor_type === boundExecutor && entry.agent === true && entry.source === input.agentSource)) {
+      throw new PersonalConnectorError("executor_mismatch", "This chain belongs to a different Agent source", 409);
+    }
+    if (!boundExecutor && input.agentSource) input.poolId = await this.agentPools.poolForSource(input.agentSource);
+    const lease = !boundExecutor && input.poolId
+      ? await this.agentPools.acquire(input.poolId, catalog, input)
+      : undefined;
+    try {
+      const executorId = boundExecutor ?? lease?.member.executor_id ?? input.executorId;
+      const executor = selectAppExecutor(catalog, { ...input, executorId });
+      return await this.startAppChain(input, workItemId, threadId, executor, lease?.observe, lease?.expectedPool);
+    } finally {
+      await lease?.release();
+    }
+  }
+
+  /** Resolve an unbound uncertain pool start only after the user checks the executor. */
+  async resolveAgentPoolStart(poolId: string, executorId: string, runId: string, expectedVersion: unknown,
+    confirmedNotStarted: unknown, confirmedAccountReady: unknown) {
+    if (typeof expectedVersion !== "number" || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+      throw new PersonalConnectorError("invalid_work_version", "A valid run version is required. Refresh the pool.", 400);
+    }
+    if (confirmedNotStarted !== true || confirmedAccountReady !== true) {
+      throw new PersonalConnectorError("invalid_confirmation", "Confirm the attempt did not start and the account is ready for new work.", 400);
+    }
+    const member = (await this.agentPools.read(poolId)).members.find(m => m.executor_id === executorId);
+    if (!member) throw new PersonalConnectorError("not_found", "Unknown pool member", 404);
+    const orgId = this.runtime.orgId();
+    const authority = this.runtime.requireHost().get("authority");
+    const run = await authority.getWorkRun(orgId, runId);
+    const item = run ? await authority.getWorkItem(orgId, run.work_item_id) : null;
+    if (!run || !item || run.executor_config?.agent_pool_installation_id !== member.installation_id ||
+        typeof run.executor_config?.agent_pool_id !== "string") {
+      throw new PersonalConnectorError("not_found", "Pool start not found", 404);
+    }
+    if (run.start_state !== "uncertain" || run.status !== "waiting_human" || (!isActiveWorkStatus(item.status) && item.status !== "skipped") ||
+        run.external_run_id || run.agent_thread_id || item.current_run_id !== run.id || (run.version ?? 0) !== expectedVersion) {
+      throw new PersonalConnectorError("execution_start_conflict", "The start changed or has a bound remote execution. Refresh and inspect the original task.", 409);
+    }
+    const dismissed = await authority.dismissWorkItem({ expected_item: item, expected_run_id: run.id,
+      expected_run_version: expectedVersion, fold_visibility: false, now: new Date().toISOString() });
+    if (dismissed.outcome !== "applied") {
+      throw new PersonalConnectorError("execution_start_conflict", "The start changed. Refresh and inspect the original task.", 409);
+    }
+    this.waits.drop(run.id);
+    this.supervise.clearWriteBackOverride(item.id);
+    this.publishCommittedWorkUpdate(item.id);
+    return { work_item_id: item.id, run_id: run.id, status: "resolved" as const };
+  }
+
+  /** Preserve the fence while moving an abandoned pending start into the existing recovery flow. */
+  async recoverAgentPoolStart(poolId: string, executorId: string, runId: string, expectedVersion: unknown, ownersStopped: unknown) {
+    if (typeof expectedVersion !== "number" || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || ownersStopped !== true) {
+      throw new PersonalConnectorError("invalid_confirmation", "Confirm the previous start owners are stopped and provide the run version.", 400);
+    }
+    const member = await this.agentPools.memberForRecovery(poolId, executorId);
+    const orgId = this.runtime.orgId();
+    const authority = this.runtime.requireHost().get("authority");
+    const run = await authority.getWorkRun(orgId, runId);
+    const item = run ? await authority.getWorkItem(orgId, run.work_item_id) : null;
+    if (!run || !item || run.executor_config?.agent_pool_installation_id !== member.installation_id ||
+        typeof run.executor_config?.agent_pool_id !== "string") {
+      throw new PersonalConnectorError("not_found", "Pool start not found", 404);
+    }
+    if (run.start_state !== "pending" || run.status !== "running" || (!isActiveWorkStatus(item.status) && item.status !== "skipped") ||
+        item.current_run_id !== run.id || (run.version ?? 0) !== expectedVersion) {
+      throw new PersonalConnectorError("execution_start_conflict", "The start changed. Refresh and inspect the original task.", 409);
+    }
+    const checked = await this.agentPools.memberForRecovery(poolId, executorId);
+    if (checked.installation_id !== member.installation_id) {
+      throw new PersonalConnectorError("execution_start_conflict", "The installation changed. Refresh the pool.", 409);
+    }
+    const result = await authority.checkpointWorkRunStart({ expected_item: item, expected_run: run, kind: "uncertain",
+      error: "Start owner stopped before confirmation. Inspect the original execution before resolving it.", now: new Date().toISOString() });
+    if (result.outcome !== "applied") {
+      throw new PersonalConnectorError("execution_start_conflict", "The start changed. Refresh and inspect the original task.", 409);
+    }
+    this.publishCommittedWorkUpdate(item.id);
+    if (result.run.external_run_id || result.run.agent_thread_id) {
+      void (async () => {
+        const recipe = result.run.recipe_id ? await authority.getRecipe(orgId, result.run.recipe_id) : null;
+        await this.supervise.refreshOne(result.item, recipe, result.run);
+      })().catch(error => console.error("Agent start recovery observation failed", error));
+    }
+    return { work_item_id: item.id, run_id: run.id, status: "uncertain" as const };
+  }
+
+  private async startAppChain(
+    input: ParsedAppRunCreate,
+    workItemId: string,
+    threadId: string,
+    executor: ExecutorCatalogEntry,
+    onExecutorStart?: ExecutorStartObserver,
+    expectedAgentPool?: { key: string; value: string; installation_id: string; max_active: number; executor_ids: string[]; recovery_probe?: boolean; health?: import("@regenic/domain").AgentHealth },
+  ): Promise<AppRunView> {
+    const authority = this.runtime.requireHost().get("authority");
+    const orgId = this.runtime.orgId();
     if (input.workspace && executor.capabilities?.worktree !== true) {
       throw new PersonalConnectorError(
         "worktree_unsupported",
@@ -1589,6 +1711,13 @@ export class PersonalWorkService implements OnModuleDestroy {
       );
     }
     const priorRuns = await authority.listWorkRuns(orgId, prepared.work_item.id);
+    const pinned = priorRuns.find(run => run.executor_config?.agent_pool_installation_id)?.executor_config;
+    if (pinned && pinned.agent_pool_installation_id !== executor.installation_id) {
+      throw new PersonalConnectorError("executor_mismatch", "The original Agent installation is unavailable", 409);
+    }
+    if (input.poolId && priorRuns.length && pinned?.agent_pool_id !== input.poolId) {
+      throw new PersonalConnectorError("executor_mismatch", "This chain belongs to a different Agent selection", 409);
+    }
     if (!input.clientTools && input.continue) {
       const prior = priorRuns
         .slice()
@@ -1605,6 +1734,13 @@ export class PersonalWorkService implements OnModuleDestroy {
       JSON.stringify(input.clientTools ?? []),
       new Date().toISOString(),
     );
+    // A remount during chain preparation must not redirect the selected installation.
+    const bound = onExecutorStart || pinned
+      ? this.runtime.requireHost().get("executors").get(executor.executor_type)
+      : undefined;
+    if ((onExecutorStart || pinned) && (!bound || bound.catalog().installation_id !== executor.installation_id)) {
+      throw new PersonalConnectorError("executor_mismatch", "The selected Agent installation changed", 409);
+    }
     const continueThreadId = continueAgentThread(
       input.continue,
       executor.capabilities?.continue === true,
@@ -1630,7 +1766,17 @@ export class PersonalWorkService implements OnModuleDestroy {
             ? { write_back_thread_id: input.deliver.thread_id }
             : {}),
           run_mode: input.mode,
-          executor_config: executorConfig,
+          onExecutorStart,
+          expected_agent_pool: expectedAgentPool,
+          ...(bound ? { executor: bound } : {}),
+          executor_config: {
+            ...executorConfig,
+            ...(onExecutorStart || pinned ? {
+              agent_pool_id: input.poolId ?? pinned?.agent_pool_id,
+              agent_pool_installation_id: executor.installation_id,
+              ...(expectedAgentPool?.recovery_probe ? { agent_pool_probe: true } : {}),
+            } : {}),
+          },
           ...(continueThreadId ? { continue_thread_id: continueThreadId } : {}),
           own_context: true,
         },
@@ -2019,6 +2165,11 @@ export class PersonalWorkService implements OnModuleDestroy {
     );
   }
 
+  private resumeExecutor(run: WorkRun): TaskExecutor | undefined {
+    const executor = this.runtime.requireHost().get("executors").get(run.executor_type);
+    return executor && workExecutorMatchesInstallation(run, executor) ? executor : undefined;
+  }
+
   async answerRun(id: string, body: unknown): Promise<RunAnswerView | {
     run_id: string;
     call_id: string;
@@ -2072,7 +2223,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     assertAnswerFitsPrompt(question.prompt, input.answers);
     await this.executors.ensureMounted();
-    const executor = this.runtime.requireHost().get("executors").get(loaded.run.executor_type);
+    const executor = this.resumeExecutor(loaded.run);
     if (!executor?.resume) {
       throw new PersonalConnectorError(
         "unavailable",
@@ -2193,7 +2344,7 @@ export class PersonalWorkService implements OnModuleDestroy {
       );
     }
     await this.executors.ensureMounted();
-    const executor = this.runtime.requireHost().get("executors").get(loaded.run.executor_type);
+    const executor = this.resumeExecutor(loaded.run);
     if (!executor?.resume || projectExecutorCapabilities(executor).steer !== true) {
       throw new PersonalConnectorError(
         "steer_unsupported",
@@ -2556,6 +2707,10 @@ export class PersonalWorkService implements OnModuleDestroy {
   private async resumeClientTools(
     loaded: { item: WorkItem; run: WorkRun; recipe?: Recipe },
   ): Promise<void> {
+    if (loaded.run.executor_config?.agent_pool_installation_id) {
+      await this.executors.ensureMounted();
+      if (!this.resumeExecutor(loaded.run)?.resume) return;
+    }
     const follow = await this.clientTools.claimResume(loaded.run.id);
     if (!follow) return;
     const recipe = loaded.recipe ?? await this.runtime.requireHost().get("authority").getRecipe(
@@ -2567,13 +2722,14 @@ export class PersonalWorkService implements OnModuleDestroy {
       return;
     }
     await this.executors.ensureMounted();
-    const executor = this.runtime.requireHost().get("executors").get(loaded.run.executor_type);
+    const executor = this.resumeExecutor(loaded.run);
     if (!executor?.resume) {
       await this.clientTools.releaseResume(loaded.run.id);
       return;
     }
     const latest = await this.runtime.requireHost().get("authority").getWorkRun(loaded.run.org_id, loaded.run.id);
-    if (!latest || (latest.status !== "running" && latest.status !== "waiting_human")) {
+    if (!latest || !workExecutorMatchesInstallation(latest, executor) ||
+        (latest.status !== "running" && latest.status !== "waiting_human")) {
       await this.clientTools.releaseResume(loaded.run.id);
       return;
     }
@@ -2927,8 +3083,12 @@ export class PersonalWorkService implements OnModuleDestroy {
       throw new PersonalConnectorError("recipe_conflict", "Recipe identity changed.", 409);
     }
     const recipe = normalizeRecipe(input, orgId, now, expected ?? undefined);
-    const executor = host.get("executors").get(recipe.executor_type);
-    if (!executor) {
+    const pool = agentPoolId(recipe.executor_type);
+    const source = agentSourceId(recipe.executor_type);
+    if (pool !== undefined) await this.agentPools.read(pool);
+    if (source !== undefined) await this.agentPools.poolForSource(source);
+    const executor = pool === undefined && source === undefined ? host.get("executors").get(recipe.executor_type) : undefined;
+    if (!executor && pool === undefined && source === undefined) {
       throw new PersonalConnectorError(
         "invalid_config",
         `Unknown executor: ${recipe.executor_type}`,
@@ -2945,7 +3105,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         400,
       );
     }
-    const missing = missingCatalogFields(
+    const missing = executor && missingCatalogFields(
       resolveExecutorCatalog(executor.catalog(), executor.locales?.() ?? [])
         .fields.filter(
           (field) => field.key !== "prompt" && field.key !== "instruction",
@@ -3371,7 +3531,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     const recipe = item.recipe_id
       ? await host.get("authority").getRecipe(orgId, item.recipe_id)
       : null;
-    const executor = host.get("executors").get(run.executor_type);
+    const executor = this.resumeExecutor(run);
     if (!recipe || !executor) {
       if (answer) {
         throw new PersonalConnectorError(

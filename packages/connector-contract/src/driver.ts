@@ -601,8 +601,14 @@ export interface ConnectorConnectionContext {
 /** Read-only provider data for the identity used by an installation. */
 export interface ConnectionObservation {
   authorization: "authenticated" | "unauthenticated" | "unknown";
+  /** Earliest permitted Agent start (ISO timestamp). No effect on message delivery. */
+  agent_retry_at?: string;
   quotas?: Array<{
     kind: string;
+    /** Only explicit Agent start windows constrain admission. */
+    scope?: "agent_start";
+    /** Exact display amount in the reported unit. No implicit conversion to requests. */
+    remaining_decimal?: string;
     remaining_percent?: number | null;
     /** Raw counts retain their provider-defined unit and are not converted into percentages. */
     remaining?: number | null;

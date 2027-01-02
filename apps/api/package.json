@@ -33,7 +33,7 @@
     "tar": "^7.4.3"
   },
   "optionalDependencies": {
-    "@regenic-ai/dsh-connector": "^0.1.12"
+    "@regenic-ai/dsh-connector": "^0.1.13"
   },
   "devDependencies": {
     "@regenic-ai/cursor-connector": "^0.1.9",

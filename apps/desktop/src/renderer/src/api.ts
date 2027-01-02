@@ -951,8 +951,14 @@ export async function fetchCatalogOptionsPage(
 
 export interface ConnectionObservation {
   authorization: "authenticated" | "unauthenticated" | "unknown";
+  /** Earliest permitted Agent start (ISO timestamp). No effect on message delivery. */
+  agent_retry_at?: string;
   quotas?: Array<{
     kind: string;
+    /** Only explicit Agent start windows constrain admission. */
+    scope?: "agent_start";
+    /** Exact display amount in the reported unit. No implicit conversion to requests. */
+    remaining_decimal?: string;
     remaining_percent?: number | null;
     remaining?: number | null;
     limit?: number | null;
@@ -2561,4 +2567,95 @@ export async function previewInference(input: {
   });
   if (!response.ok) throw new Error("Inference preview unavailable");
   return response.json();
+}
+
+export interface PoolAgent {
+  installation_id: string;
+  executor_id: string;
+  label: string;
+  source: string;
+}
+
+export interface PoolMember {
+  executor_id: string;
+  max_active: number;
+  draining: boolean;
+}
+
+export interface PoolDirectory {
+  agents: PoolAgent[];
+  unpinned: Omit<PoolAgent, "executor_id">[];
+  pools: {
+    id: string; target: string; source: string; source_target: string;
+    members: (PoolMember & {
+      installation_id: string; active: number; starting: number; failures: number; retry_at?: number; recovery_pending?: boolean; observation_pending?: boolean; observation_guard?: string;
+      blocking_runs?: Array<{ run_id: string; work_item_id: string; run_version: number; start_state: "pending" | "uncertain" | "submitted" | "running"; can_resolve: boolean; can_recover: boolean }>;
+      status: "ready" | "busy" | "probe" | "draining" | "configuration" | "credentials" | "unavailable" | "cooldown" | "exhausted" | "rate_limited";
+      observation?: ConnectionObservation;
+    })[];
+  }[];
+}
+
+export async function fetchAgentPools(): Promise<PoolDirectory> {
+  const response = await kernelFetch("/v1/me/agent-pools");
+  if (!response.ok) throw new Error(t("pool.loadError"));
+  return response.json();
+}
+
+export interface AgentPoolPreview {
+  selected_executor_id: string | null;
+  members: PoolDirectory["pools"][number]["members"];
+}
+
+export async function previewAgentPool(id: string, interactive: boolean): Promise<AgentPoolPreview> {
+  const mode = interactive ? "interactive" : "unattended";
+  const response = await kernelFetch(`/v1/me/agent-pools/${encodeURIComponent(id)}/preview?mode=${mode}`);
+  if (!response.ok) throw new Error(t("pool.loadError"));
+  return response.json();
+}
+
+export async function updateAgentPool(id: string, change: PoolMember[] | { reset: string }) {
+  const reset = "reset" in change;
+  const suffix = reset ? "/members/" + encodeURIComponent(change.reset) + "/reset" : "";
+  const response = await kernelFetch("/v1/me/agent-pools/" + encodeURIComponent(id) + suffix, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(reset ? {} : { members: change }),
+  });
+  if (!response.ok) throw new Error(t("pool.saveError"));
+}
+
+export async function resolveAgentPoolStart(id: string, executor: string, run: string, version: number) {
+  const path = `/v1/me/agent-pools/${encodeURIComponent(id)}/members/${encodeURIComponent(executor)}/starts/${encodeURIComponent(run)}/resolve`;
+  const response = await kernelFetch(path, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ expected_run_version: version, confirmed_not_started: true, confirmed_account_ready: true }) });
+  if (!response.ok) throw new Error(t("pool.resolveError"));
+}
+
+export async function resolveAgentObservation(id: string, executor: string, guard: string) {
+  const path = `/v1/me/agent-pools/${encodeURIComponent(id)}/members/${encodeURIComponent(executor)}/observation/resolve`;
+  const response = await kernelFetch(path, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ expected_guard: guard, confirmed_observers_stopped: true, confirmed_account_ready: true }) });
+  if (!response.ok) throw new Error(t("pool.observationResolveError"));
+}
+
+export async function recoverAgentPoolStart(id: string, executor: string, run: string, version: number) {
+  const path = `/v1/me/agent-pools/${encodeURIComponent(id)}/members/${encodeURIComponent(executor)}/starts/${encodeURIComponent(run)}/recover`;
+  const response = await kernelFetch(path, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ expected_run_version: version, confirmed_owners_stopped: true }) });
+  if (!response.ok) throw new Error(t("pool.pendingRecoverError"));
+}
+
+/** Logical targets belong to the rule picker only. Never advertise them as installed executors. */
+export async function fetchRuleExecutors(): Promise<ExecutorCatalogEntry[]> {
+  const [executors, directory] = await Promise.all([fetchExecutors(), fetchAgentPools().catch(() => undefined)]);
+  const pools = directory?.pools.map(pool => ({
+    executor_type: pool.target, label: t("pool.option", { id: pool.id }),
+    description: t("pool.rule"), fields: [],
+  })) ?? [];
+  const uniqueSources = [...new Set(directory?.pools.map(pool => pool.source).filter(Boolean) ?? [])];
+  const sources = uniqueSources.filter(source => directory!.pools.filter(pool => pool.source === source).length === 1 &&
+    Boolean(directory!.pools.find(pool => pool.source === source)?.source_target))
+    .map(source => ({ executor_type: directory!.pools.find(pool => pool.source === source)!.source_target, label: t("pool.sourceOption", { source }),
+      description: t("pool.rule"), fields: [], agent: true }));
+  return [...sources, ...executors, ...pools];
 }
