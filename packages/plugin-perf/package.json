@@ -1,6 +1,6 @@
 {
   "name": "@regenic/plugin-perf",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "description": "Isolated measurements for plugin-host mount, dispose, churn (RSS/heap/resources/listeners), in-process hot reload, metadata-only cold load (RSS per plugin), tarball unpack, directory watch, and inventory listing. Not used by production code.",
   "main": "./dist/index.js",

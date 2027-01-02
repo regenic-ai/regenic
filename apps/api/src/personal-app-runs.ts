@@ -12,6 +12,7 @@ import type {
 } from "@regenic/domain";
 import { PersonalConnectorError } from "./personal-errors";
 import { parseClientTools, type ClientToolDefinition } from "./client-tools";
+import { parseWorktreeRequest, type WorktreeRequest, type WorktreeSnapshot } from "./personal-worktree";
 
 const APP_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const CHAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -44,6 +45,7 @@ export interface ParsedAppRunCreate {
   clientRequestId?: string;
   continue: boolean;
   clientTools?: ClientToolDefinition[];
+  workspace?: WorktreeRequest;
   origin?: { app_id: string; session_id: string; request_id?: string; schedule_ref?: string };
 }
 
@@ -74,6 +76,7 @@ export interface AppRunView {
     arguments: Record<string, unknown>;
     created_at: string;
   }>;
+  workspace?: WorktreeSnapshot;
   created_at: string;
   updated_at: string;
 }
@@ -121,6 +124,7 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     throw invalid("continue must be a boolean");
   }
   const clientTools = parseClientTools(record.client_tools);
+  const workspace = parseWorktreeRequest(record.workspace);
   return {
     appId,
     chainId,
@@ -135,6 +139,7 @@ export function parseAppRunCreate(body: unknown): ParsedAppRunCreate {
     ...(clientRequestId ? { clientRequestId } : {}),
     continue: record.continue === true,
     ...(clientTools ? { clientTools } : {}),
+    ...(workspace ? { workspace } : {}),
     ...(origin ? { origin } : {}),
   };
 }
@@ -204,6 +209,45 @@ export function appRunConfig(
     ...(input.deliver.kind === "thread" ? { deliver_thread_id: input.deliver.thread_id } : {}),
     ...(input.context !== undefined ? { context: input.context } : {}),
     ...(input.clientTools ? { client_tools: input.clientTools as unknown as JsonValue } : {}),
+    ...(input.workspace ? {
+      workspace_kind: input.workspace.kind,
+      workspace_repo: input.workspace.repo,
+      workspace_base: input.workspace.base,
+      workspace_name: input.workspace.name,
+    } : {}),
+  };
+}
+
+export function withWorktreeConfig(
+  config: Record<string, JsonValue>,
+  snapshot: WorktreeSnapshot & { name: string },
+): Record<string, JsonValue> {
+  return {
+    ...config,
+    workspace_name: snapshot.name,
+    workspace_path: snapshot.path,
+    workspace_branch: snapshot.branch,
+    workspace_base_commit: snapshot.base,
+    workspace_head: snapshot.head,
+    workspace_target: snapshot.target,
+  };
+}
+
+export function workspaceFromRun(run: WorkRun): WorktreeSnapshot | undefined {
+  const config = run.executor_config ?? {};
+  if (
+    typeof config.workspace_path !== "string"
+    || typeof config.workspace_branch !== "string"
+    || typeof config.workspace_base_commit !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    path: config.workspace_path,
+    branch: config.workspace_branch,
+    base: config.workspace_base_commit,
+    head: typeof config.workspace_head === "string" ? config.workspace_head : config.workspace_base_commit,
+    target: typeof config.workspace_target === "string" ? config.workspace_target : "HEAD",
   };
 }
 
@@ -283,6 +327,7 @@ export function appRunView(
     ...(run.agent_thread_id ? { source: { thread_id: run.agent_thread_id } } : {}),
     ...(run.prompts?.length ? { prompts: run.prompts } : {}),
     ...(run.prompts?.length ? { questions: openRunQuestions(run) } : {}),
+    ...(workspaceFromRun(run) ? { workspace: workspaceFromRun(run) } : {}),
     created_at: run.created_at,
     updated_at: run.updated_at,
   };
@@ -328,7 +373,25 @@ function sameAppRunRequest(run: WorkRun, input: ParsedAppRunCreate): boolean {
     && canonicalContextJson(config.client_tools ?? null) === canonicalContextJson(input.clientTools ?? null)
     && (input.agentSource === undefined || config.agent_source === input.agentSource)
     && (input.poolId === undefined || config.agent_pool_id === input.poolId)
+    && canonicalContextJson(workspaceRequestOf(config) ?? null) === canonicalContextJson(input.workspace ?? null)
     && (input.executorId === undefined || run.executor_type === input.executorId);
+}
+
+function workspaceRequestOf(config: Record<string, JsonValue>): WorktreeRequest | undefined {
+  if (
+    config.workspace_kind !== "git-worktree"
+    || typeof config.workspace_repo !== "string"
+    || typeof config.workspace_base !== "string"
+    || typeof config.workspace_name !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    kind: "git-worktree",
+    repo: config.workspace_repo,
+    base: config.workspace_base,
+    name: config.workspace_name,
+  };
 }
 
 function parseAppThread(threadId: string): { appId: string; chainId: string } | undefined {

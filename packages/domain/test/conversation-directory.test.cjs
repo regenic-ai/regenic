@@ -133,4 +133,13 @@ describe("conversation directory names", () => {
     assert.equal(statement.params[1], "crm:a");
     assert.equal(statement.params[2], "crm:b");
   });
+
+  it("scans every shown conversation when the caller asks for the full set", () => {
+    const statement = conversationDirectoryStatement("org", {
+      list: "shown",
+      uncapped: true,
+    }, "1 = 1");
+    assert.doesNotMatch(statement.sql, /LIMIT \?/);
+    assert.equal(statement.params.includes(50), false);
+  });
 });

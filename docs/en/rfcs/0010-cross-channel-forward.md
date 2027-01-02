@@ -3,16 +3,16 @@
 - **Status:** Draft
 - **简体中文:** [../../zh/rfcs/0010-cross-channel-forward.md](../../zh/rfcs/0010-cross-channel-forward.md)
 - **Depends on:** RFC 0004, RFC 0008, RFC 0009, connector contract
-- **Related:** [MESSAGE_ORCHESTRATION](../MESSAGE_ORCHESTRATION.md) · [CONNECTOR](../CONNECTOR.md) · [Desktop](../../zh/DESKTOP.md)
+- **Related:** [MESSAGE_ORCHESTRATION](../MESSAGE_ORCHESTRATION.md) · [CONNECTOR](../CONNECTOR.md) · [Desktop](../../zh/DESKTOP.md) · [RFC 0014](0014-writable-addresses.md)
 
 ## 1. Problem
 
-The console already folds Feishu, Slack, DSH, and Cursor into one message shape. When a person wants to hand a conversation to another writable place (especially a new agent session), today there are only two paths:
+The console already folds Feishu, Slack, DSH, and Cursor into one message shape. When a person wants to hand an existing conversation to another writable place (especially a new agent session), replies and work-item write-back cannot do it:
 
 - `POST /v1/me/replies` writes back to **this** `thread_id`'s original channel.
 - A Recipe / Handle now opens a WorkItem on the **same** thread; the result still writes back there.
 
-Neither is a forward. Extending replies with `target_thread_id` dirties “replies go back to the original channel.” Letting connectors translate each other (Feishu wire → DSH wire) forks the kernel and desktop by source name.
+Neither is a forward. Extending replies with `target_thread_id` dirties “replies go back to the original channel.” Letting connectors translate each other (Feishu wire → DSH wire) forks the kernel and desktop by source name. Sending a new message to another currently writable conversation by opaque address is [RFC 0014](0014-writable-addresses.md); that path does not compile existing messages or create a conversation.
 
 Copy-to-clipboard is a desktop-surface gap. It is not this RFC.
 

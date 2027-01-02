@@ -36,6 +36,11 @@ import { EXECUTOR_INSTALL_DOCS, type CatalogDocRef } from "./install-docs";
 import { PersonalConnectorError } from "./personal-errors";
 import { toInstallationView } from "./personal-connector-view";
 import { PersonalRuntimeService } from "./personal-runtime.service";
+import {
+  WORKSPACE_ROOT_PREF,
+  configuredWorkspaceRoot,
+  worktreeIsolationReady,
+} from "./personal-worktree";
 
 export interface ExecutorInput {
   kind?: string;
@@ -149,9 +154,10 @@ export class PersonalExecutorService {
     const host = this.runtime.requireHost();
     const orgId = this.runtime.orgId();
     const authority = host.get("authority");
-    const [rows, installations] = await Promise.all([
+    const [rows, installations, isolationReady] = await Promise.all([
       authority.listExecutorInstallations(orgId),
       authority.listInstallations(orgId),
+      this.isolationReady(authority, orgId),
     ]);
     const entries: ExecutorCatalogEntry[] = [];
     for (const row of rows) {
@@ -175,7 +181,7 @@ export class PersonalExecutorService {
       entries.push({
         ...entry,
         ...(installDescription ? { description: installDescription } : {}),
-        capabilities: this.projectedCapabilities(row, installations, executor),
+        capabilities: this.projectedCapabilities(row, installations, executor, isolationReady),
       });
     }
     return entries;
@@ -187,13 +193,14 @@ export class PersonalExecutorService {
     await this.ensureMounted();
     const orgId = this.runtime.orgId();
     const host = this.runtime.requireHost();
-    const [rows, connectors] = await Promise.all([
+    const [rows, connectors, isolationReady] = await Promise.all([
       host.get("authority").listExecutorInstallations(orgId),
       host.get("authority").listInstallations(orgId),
+      this.isolationReady(host.get("authority"), orgId),
     ]);
     const views = rows
       .filter((row) => this.installationVisible(row, connectors))
-      .map((row) => this.toView(row, connectors, locale));
+      .map((row) => this.toView(row, connectors, locale, isolationReady));
     const executors = host.get("executors");
     const channel = new PersonalWorkChannel(this.runtime, this.drivers);
     await Promise.all(views.map(async (view) => {
@@ -765,10 +772,19 @@ export class PersonalExecutorService {
     return `${executors}\n--\n${connectors}`;
   }
 
+  private async isolationReady(
+    authority: { getUiPref(orgId: string, key: string): Promise<string | null | undefined> },
+    orgId: string,
+  ): Promise<boolean> {
+    const pref = await authority.getUiPref(orgId, WORKSPACE_ROOT_PREF);
+    return worktreeIsolationReady(configuredWorkspaceRoot(process.env, pref));
+  }
+
   private projectedCapabilities(
     row: ExecutorInstallation,
     connectors: ConnectorInstallation[],
     executor: TaskExecutor | undefined,
+    isolationReady: boolean,
   ): PublicExecutorCapabilities {
     if (!executor) {
       return {
@@ -779,6 +795,7 @@ export class PersonalExecutorService {
         continue: false,
         mcp: false,
         client_tools: false,
+        worktree: false,
       };
     }
     const pin = executorConfigText(row.config, "installation_id");
@@ -792,7 +809,10 @@ export class PersonalExecutorService {
       || this.localBinding(selected)?.plugin?.catalog().attach !== "absentee"
       || this.drivers.get(selected.connector_type)?.capabilities(selected).prompts === true
     );
-    return projectExecutorCapabilities(executor, { prompts });
+    return {
+      ...projectExecutorCapabilities(executor, { prompts }),
+      worktree: isolationReady && row.kind === "local_connector",
+    };
   }
 
   private catalogExecutor(
@@ -1010,17 +1030,21 @@ export class PersonalExecutorService {
   private async viewOf(
     row: ExecutorInstallation,
   ): Promise<EngineExecutorView> {
-    const connectors = await this.runtime
-      .requireHost()
-      .get("authority")
-      .listInstallations(this.runtime.orgId());
-    return this.toView(row, connectors);
+    const authority = this.runtime.requireHost().get("authority");
+    const connectors = await authority.listInstallations(this.runtime.orgId());
+    return this.toView(
+      row,
+      connectors,
+      DEFAULT_COPY_LOCALE,
+      await this.isolationReady(authority, this.runtime.orgId()),
+    );
   }
 
   private toView(
     row: ExecutorInstallation,
     connectors: ConnectorInstallation[],
     locale: CopyLocale = DEFAULT_COPY_LOCALE,
+    isolationReady = false,
   ): EngineExecutorView {
     const pin = executorConfigText(row.config, "installation_id");
     const connector = pin
@@ -1046,7 +1070,7 @@ export class PersonalExecutorService {
       label: row.name,
       detail,
       connector_id: pin || undefined,
-      capabilities: this.projectedCapabilities(row, connectors, executor),
+      capabilities: this.projectedCapabilities(row, connectors, executor, isolationReady),
       runs_on: runsOn,
       base_url:
         row.kind === "http"

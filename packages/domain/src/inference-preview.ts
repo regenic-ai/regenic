@@ -60,7 +60,9 @@ export function previewInference(
     }
     const availability = requirements.size ? projectAccountCapacity(requirements, snapshots) : "available";
     const estimateRow = capacity.access === "allowed" ? estimate(capacity, demand, billing === "paid") : undefined;
-    const budget = billing === "paid" ? paidBudget(estimateRow) : undefined;
+    const budget = billing === "paid" || capacity.meter
+      ? meterBudget(estimateRow, billing === "included" && capacity.meter?.rate === 0)
+      : undefined;
     if (capacity.access === "allowed") {
       candidates.push({ org_id: request.org_id, account_id: id, enabled: true, priority, billing, availability, budget });
     }
@@ -69,7 +71,9 @@ export function previewInference(
   return { rows, decision: selectAccount(request, candidates) };
 }
 
-function paidBudget(row: ReturnType<typeof estimate>) {
+function meterBudget(row: ReturnType<typeof estimate>, free: boolean) {
+  if (free) return "available";
+  if (row?.remaining === 0) return "blocked";
   if (!row || row.remaining === null || !row.cost) return "unknown";
   // Keep fractional prices out of the integer P1 ledger.
   // Remove floating-point noise at exact micro-unit boundaries before

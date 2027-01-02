@@ -1,6 +1,8 @@
 # Docs
 
 - [Setup and CLI reference](SETUP_AND_CLI.md)
+- [Release](RELEASE.md)
+- [Upgrade guides](upgrade-guide/)
 - [Product overview](PRODUCT.md)
 - [Message orchestration](MESSAGE_ORCHESTRATION.md)
 - [Assistant message delivery implementation plan](ASSISTANT_DELIVERY_PLAN.md)

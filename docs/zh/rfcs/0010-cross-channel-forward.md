@@ -3,16 +3,16 @@
 - **状态：** Draft
 - **English:** [../../en/rfcs/0010-cross-channel-forward.md](../../en/rfcs/0010-cross-channel-forward.md)
 - **依赖：** RFC 0004、RFC 0008、RFC 0009、连接器协议
-- **相关：** [消息编排](../MESSAGE_ORCHESTRATION.md) · [连接器](../CONNECTOR.md) · [桌面端](../DESKTOP.md)
+- **相关：** [消息编排](../MESSAGE_ORCHESTRATION.md) · [连接器](../CONNECTOR.md) · [桌面端](../DESKTOP.md) · [RFC 0014](0014-writable-addresses.md)
 
 ## 1. 问题
 
-控制台已经把飞书、Slack、DSH、Cursor 收成同一种消息。人要把一段对话交给另一个能写的地方（尤其是新建一条 Agent 会话）时，今天只有两条路：
+控制台已经把飞书、Slack、DSH、Cursor 收成同一种消息。人要把一段已有对话交给另一个能写的地方（尤其是新建一条 Agent 会话）时，回复和工单回写都做不到：
 
 - `POST /v1/me/replies`：只能写回**本** `thread_id` 的原渠道。
 - Recipe / Handle now：在**同一条**线程上开 WorkItem，结果仍写回原渠道。
 
-两者都不是转发。若把 `replies` 加上 `target_thread_id`，会把「回复发回原渠道」写脏。若让连接器互译（飞书 wire → DSH wire），桌面和内核会重新按渠道名分支。
+两者都不是转发。若把 `replies` 加上 `target_thread_id`，会把「回复发回原渠道」写脏。若让连接器互译（飞书 wire → DSH wire），桌面和内核会重新按渠道名分支。按不透明地址向当前可发送会话发一条新消息，见 [RFC 0014](0014-writable-addresses.md)；那条路不编译已有消息，也不新建会话。
 
 复制正文是桌面表面问题，不在本 RFC。
 

@@ -15,7 +15,7 @@ function invalid(message: string): never {
 }
 
 const prefix = "agent_pool_v1:";
-type Requirements = Partial<Pick<ParsedAppRunCreate, "mode" | "clientTools">> & { requireTools?: boolean };
+type Requirements = Partial<Pick<ParsedAppRunCreate, "mode" | "clientTools" | "workspace">> & { requireTools?: boolean };
 type ActiveLoad = { active: number; blockingRuns: NonNullable<AgentCandidate["blocking_runs"]> };
 // Separate service instances in one process must not recover each other's live work.
 const processActivity = new Map<string, number>();
@@ -328,6 +328,7 @@ export class PersonalAgentPools {
         available: !!(!uncommitted && !unreadable.has(member.installation_id) && entry && pinnedAgent(entry) && entry.source === pool.source &&
           entry.installation_id === member.installation_id && live?.capabilities().start &&
           live.catalog().installation_id === member.installation_id &&
+          (!request?.workspace || entry.capabilities?.worktree === true) &&
           (request?.mode !== "interactive" || entry.capabilities?.interactive) &&
           (!(request?.requireTools || request?.clientTools?.length) || entry.capabilities?.client_tools)),
       };
