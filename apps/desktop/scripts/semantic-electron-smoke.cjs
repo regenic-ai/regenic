@@ -978,7 +978,9 @@ process.on("SIGTERM",() => server.close(() => process.exit(0)));
         retryState = { item, runs, current: await authority.getWorkRun("smoke-owner", item.current_run_id) };
         return item.current_run_id !== retryFixture.run.id && item.status === "running"
           && item.acknowledged_run_id === undefined && runs.length === 2
-          && retryState.current.external_run_id === manualRetryRequests[0]?.external_run_id;
+          // The pending run can be visible before the executor receives the request.
+          && manualRetryRequests.length > 0
+          && retryState.current?.external_run_id === manualRetryRequests[0].external_run_id;
       } finally { authority.close(); }
     }, "manual retry creates a new run and clears the old acknowledgment").catch(async (error) => {
       console.error("Manual retry diagnostics", retryState, manualRetryRequests,
@@ -989,8 +991,8 @@ process.on("SIGTERM",() => server.close(() => process.exit(0)));
       throw error;
     });
     assert.equal(retryState.runs.find((run) => run.id === retryFixture.run.id).status, "failed");
-    assert.equal(retryState.current.external_run_id, manualRetryRequests[0]?.external_run_id);
     assert.equal(manualRetryRequests.length, 1, "The renderer must start exactly one new execution");
+    assert.equal(retryState.current.external_run_id, manualRetryRequests[0].external_run_id);
     assert.equal(manualRetryRequests[0].body.work_item_id, retryFixture.item.id);
     executionStates.set(retryState.current.external_run_id, {
       status: "completed", result: { summary: "The explicitly retried run completed." },
