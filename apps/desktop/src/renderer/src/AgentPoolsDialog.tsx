@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "./Dialog";
 import { useLocale } from "./LocaleContext";
-import { previewAgentPool, type AgentPoolPreview, fetchAgentPools, fetchWorkRunDetail, installExecutor, resolveAgentPoolStart, updateAgentPool, type PoolDirectory, type PoolMember } from "./api";
+import { previewAgentPool, type AgentPoolPreview, fetchAgentPools, fetchWorkRunDetail, installExecutor, recoverAgentPoolStart, resolveAgentObservation, resolveAgentPoolStart, updateAgentPool, type PoolDirectory, type PoolMember } from "./api";
 import type { WorkRunDetail } from "./types";
 
 export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
@@ -18,6 +18,8 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
   const [saved, setSaved] = useState(false);
   const [review, setReview] = useState<{ id: string; detail: WorkRunDetail }>();
   const [confirm, setConfirm] = useState<string>();
+  const [confirmObservation, setConfirmObservation] = useState<string>();
+  const [confirmPending, setConfirmPending] = useState<string>();
   const pool = data?.pools.find(p => p.id === selected);
   const id = selected || name.trim();
   const duplicate = !selected && data?.pools.some(p => p.id === id);
@@ -37,6 +39,8 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
     setPreview(undefined);
     setReview(undefined);
     setConfirm(undefined);
+    setConfirmObservation(undefined);
+    setConfirmPending(undefined);
     setDirty(false);
     setMembers((directory.pools.find(p => p.id === value)?.members ?? [])
       .map(({ executor_id, max_active, draining }) => ({ executor_id, max_active, draining })));
@@ -135,6 +139,15 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
           {live && <div className="pool-health" data-state={live.status}>
             <strong>{t(`pool.${live.status}`)}</strong>
             <small>{t("pool.load", { active: live.active, starting: live.starting, failures: live.failures })}</small>
+            {live.observation_pending && <small>{t("pool.observationPending")}</small>}
+            {live.observation_guard && (confirmObservation === key ? <div>
+              <p>{t("pool.observationWarning")}</p>
+              <button type="button" className="ghost" onClick={() => setConfirmObservation(undefined)}>{t("plugins.cancel")}</button>
+              <button type="button" onClick={() => {
+                setConfirmObservation(undefined);
+                void run(() => resolveAgentObservation(selected, key, live.observation_guard!));
+              }}>{t("pool.observationConfirmed")}</button>
+            </div> : <button type="button" className="ghost" onClick={() => setConfirmObservation(key)}>{t("pool.observationResolve")}</button>)}
             {live.recovery_pending && <small>{t("pool.recoveryPending")}</small>}
             {live.blocking_runs?.map(block => <div key={block.run_id}>
               <small>{t("pool.blockingRun", { id: block.run_id })}</small>
@@ -148,6 +161,15 @@ export function AgentPoolsDialog({ onClose }: { onClose: () => void }) {
                 <small>{t("pool.blockingWork", { id: block.work_item_id })}</small>
                 {review.detail.task && <p>{review.detail.task}</p>}
                 {review.detail.run.failure_reason && <p>{review.detail.run.failure_reason}</p>}
+                {block.can_recover && (confirmPending === block.run_id ? <div>
+                  <p>{t("pool.pendingRecoverWarning")}</p>
+                  <button type="button" className="ghost" onClick={() => setConfirmPending(undefined)}>{t("plugins.cancel")}</button>
+                  <button type="button" onClick={() => {
+                    setConfirmPending(undefined);
+                    setReview(undefined);
+                    void run(() => recoverAgentPoolStart(selected, key, block.run_id, block.run_version));
+                  }}>{t("pool.pendingRecoverConfirmed")}</button>
+                </div> : <button type="button" className="ghost" onClick={() => setConfirmPending(block.run_id)}>{t("pool.pendingRecover")}</button>)}
                 {block.can_resolve && (confirm === block.run_id ? <div>
                   <p>{t("pool.resolveWarning")}</p>
                   <button type="button" className="ghost" onClick={() => setConfirm(undefined)}>{t("plugins.cancel")}</button>

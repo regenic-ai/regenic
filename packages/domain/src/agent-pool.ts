@@ -58,6 +58,8 @@ export interface AgentHealth {
   retryAt: number;
   exhausted?: string[];
   blocked?: "credentials" | "configuration";
+  /** Durable owner token for an account observation in progress. */
+  checking?: string;
 }
 
 interface MemberState extends AgentHealth {
@@ -71,7 +73,7 @@ export interface AgentCandidate extends AgentPoolMember {
   available: boolean;
   recovery_pending?: boolean;
   blocking_runs?: Array<{ run_id: string; work_item_id: string; run_version: number;
-    start_state: "pending" | "uncertain" | "submitted" | "running"; can_resolve: boolean }>;
+    start_state: "pending" | "uncertain" | "submitted" | "running"; can_resolve: boolean; can_recover: boolean }>;
   observation?: ConnectionObservation;
 }
 
@@ -119,16 +121,17 @@ export class AgentPoolRouter {
   restore(org: string, installation: string, health: AgentHealth) {
     const key = this.key(org, installation);
     if (this.states.has(key)) return;
-    const { failures, retryAt, blocked } = health;
+    const { failures, retryAt, blocked, checking } = health;
     if (health.exhausted !== undefined && (!Array.isArray(health.exhausted) ||
         !health.exhausted.every(k => typeof k === "string" && /^[a-zA-Z0-9_.-]{1,80}$/.test(k)))) {
       throw new Error("Invalid Agent quota snapshot");
     }
     if (!Number.isSafeInteger(failures) || failures < 0 || !Number.isSafeInteger(retryAt) ||
-        retryAt < 0 || (blocked !== undefined && blocked !== "configuration" && blocked !== "credentials")) {
+        retryAt < 0 || (blocked !== undefined && blocked !== "configuration" && blocked !== "credentials") ||
+        (checking !== undefined && (typeof checking !== "string" || !/^[a-f0-9-]{36}$/.test(checking)))) {
       throw new Error("Invalid Agent health snapshot");
     }
-    this.states.set(key, { failures, retryAt, blocked, exhausted: health.exhausted, last: 0, starting: 0, revision: 0 });
+    this.states.set(key, { failures, retryAt, blocked, checking, exhausted: health.exhausted, last: 0, starting: 0, revision: 0 });
   }
 
   /** Refresh persisted state only when no local start is in flight. */
@@ -146,7 +149,8 @@ export class AgentPoolRouter {
 
   health(org: string, installation: string): AgentHealth {
     const state = this.states.get(this.key(org, installation));
-    return { failures: state?.failures ?? 0, retryAt: state?.retryAt ?? 0, blocked: state?.blocked, ...(state?.exhausted?.length ? { exhausted: [...state.exhausted] } : {}) };
+    return { failures: state?.failures ?? 0, retryAt: state?.retryAt ?? 0, blocked: state?.blocked,
+      ...(state?.checking ? { checking: state.checking } : {}), ...(state?.exhausted?.length ? { exhausted: [...state.exhausted] } : {}) };
   }
 
   revision(org: string, installation: string) {
@@ -159,10 +163,10 @@ export class AgentPoolRouter {
 
   reset(org: string, installation: string) {
     const state = this.states.get(this.key(org, installation));
-    if (state && !state.starting) this.states.set(this.key(org, installation), {
+    if (state && !state.starting && !state.checking) this.states.set(this.key(org, installation), {
       starting: 0, failures: 0, retryAt: 0, last: 0, revision: state.revision + 1,
     });
-    return !state?.starting;
+    return !state?.starting && !state?.checking;
   }
 
   /** Retain explicit denials across an inconclusive read. A preview never commits evidence. */
@@ -192,7 +196,7 @@ export class AgentPoolRouter {
     const retry = Math.max(state?.retryAt ?? 0, account.limited);
     const credentials = state?.blocked === "credentials";
     const trial = !!(retry || credentials || state?.exhausted?.length);
-    const status = !member.available ? "unavailable" : member.draining ? "draining"
+    const status = !member.available ? "unavailable" : member.draining ? "draining" : state?.checking ? "busy"
       : state?.blocked === "configuration" ? "configuration"
       : account.unauthorized || (credentials && (member.observation?.authorization !== "authenticated" ||
         (state?.retryAt ?? 0) > now)) ? "credentials"
@@ -202,6 +206,7 @@ export class AgentPoolRouter {
       : trial ? "probe" : "ready";
     const deadline = status === "exhausted" ? account.reset : retry;
     return { ...member, starting, status, failures: state?.failures ?? 0,
+      ...(state?.checking ? { observation_pending: true, observation_guard: state.checking } : {}),
       ...(account.fraction !== undefined ? { remaining_fraction: account.fraction } : {}),
       ...(deadline ? { retry_at: deadline } : {}) };
   }
@@ -296,7 +301,7 @@ export function agentHealthAllowsReservation(raw: string | null, probe: boolean,
     const router = new AgentPoolRouter();
     router.restore("org", "installation", JSON.parse(raw));
     const health = router.health("org", "installation");
-    if (health.blocked === "configuration" || health.exhausted?.length) return false;
+    if (health.checking || health.blocked === "configuration" || health.exhausted?.length) return false;
     if (health.retryAt > now) return false;
     return !health.blocked && !health.retryAt || probe;
   } catch { return false; }

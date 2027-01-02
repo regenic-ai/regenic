@@ -987,6 +987,21 @@ export function prepareWorkRunStartCheckpoint(
     throw new Error("Stored start checkpoint does not match the requested identities");
   }
   if (item.status === "skipped") {
+    // Explicit recovery of a dismissed pending start keeps it fenced. A live
+    // starter uses the earlier active snapshot and cannot take this path.
+    if (expectedItem.status === "skipped" && input.kind === "uncertain" &&
+        item.current_run_id === run.id && run.start_state === "pending" && !isTerminalWorkRun(run) &&
+        sameSnapshot(item, expectedItem) && sameSnapshot(run, expectedRun)) {
+      if (typeof input.error !== "string" || !input.error.trim()) {
+        throw new Error("Start checkpoint failure requires an error");
+      }
+      const nextRun: WorkRun = { ...run, status: "waiting_human", start_state: "uncertain",
+        version: (run.version ?? 0) + 1, updated_at: input.now,
+        result: { summary: input.error, kind: "error", reason: input.error } };
+      assertWorkRunWrite(nextRun, run);
+      assertWorkRunExecutionIdentityWrite(nextRun, run);
+      return { outcome: "applied", item: structuredClone(item), run: nextRun };
+    }
     if (expectedItem.status === "skipped"
       || item.current_run_id !== run.id
       || run.start_state !== "pending"

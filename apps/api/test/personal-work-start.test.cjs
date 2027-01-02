@@ -4021,6 +4021,71 @@ it("a definite pooled start failure remains fenced across routers when health ca
   assert.equal(f.calls.spawn, 1);
 });
 
+it("an abandoned pooled start moves to review only after its local owner is gone", async t => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const f = await fixture(t);
+  const entry = { executor_type: "agent-x", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-x", fields: [] };
+  const executor = createSessionTaskExecutor({ executor_type: entry.executor_type, source: entry.source });
+  executor.catalog = () => entry;
+  f.setExecutor(executor);
+  const pools = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  await pools.save("build", { members: [{ executor_id: entry.executor_type, max_active: 4 }] });
+  await f.ports.authority.putRecipe({ ...f.recipe, executor_type: "agent-pool:build" });
+  const lease = await pools.acquire("build", [entry], {});
+  const now = new Date().toISOString();
+  const pending = { id: "abandoned-run", org_id: ORG, work_item_id: f.item.id, recipe_id: f.recipe.id,
+    executor_type: entry.executor_type, executor_config: { agent_pool_id: "build", agent_pool_installation_id: "install-x" },
+    status: "running", start_state: "pending", created_at: now, updated_at: now };
+  assert.equal(await f.ports.authority.claimWorkRunStart({ run: pending, expected_item: f.item, expected_agent_pool: lease.expectedPool }), true);
+  const service = f.service();
+  service.agentPools = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  await assert.rejects(service.recoverAgentPoolStart("build", entry.executor_type, pending.id, 0, false), code("invalid_confirmation"));
+  await assert.rejects(service.recoverAgentPoolStart("build", entry.executor_type, pending.id, 0, true), code("executor_busy"));
+  await lease.release();
+  await assert.rejects(service.recoverAgentPoolStart("build", entry.executor_type, pending.id, 1, true), code("execution_start_conflict"));
+  const recovered = await service.recoverAgentPoolStart("build", entry.executor_type, pending.id, 0, true);
+  assert.equal(recovered.status, "uncertain");
+  const saved = await f.ports.authority.getWorkRun(ORG, pending.id);
+  assert.equal(saved.start_state, "uncertain");
+  assert.equal((await pools.preview("build")).members[0].status, "busy");
+  await service.resolveAgentPoolStart("build", entry.executor_type, pending.id, saved.version ?? 0, true, true);
+  assert.equal((await pools.preview("build")).members[0].status, "ready");
+  assert.equal(f.calls.spawn, 0);
+});
+
+it("a dismissed abandoned pooled start stays fenced through review until explicit resolution", async t => {
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const f = await fixture(t);
+  const entry = { executor_type: "agent-x", kind: "local_connector", agent: true, source: "fixture",
+    installation_id: "install-x", fields: [] };
+  const executor = createSessionTaskExecutor({ executor_type: entry.executor_type, source: entry.source });
+  executor.catalog = () => entry;
+  f.setExecutor(executor);
+  const pools = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  await pools.save("build", { members: [{ executor_id: entry.executor_type, max_active: 4 }] });
+  await f.ports.authority.putRecipe({ ...f.recipe, executor_type: "agent-pool:build" });
+  const lease = await pools.acquire("build", [entry], {});
+  const now = new Date().toISOString();
+  const pending = { id: "dismissed-abandoned", org_id: ORG, work_item_id: f.item.id, recipe_id: f.recipe.id,
+    executor_type: entry.executor_type, executor_config: { agent_pool_id: "build", agent_pool_installation_id: "install-x" },
+    status: "running", start_state: "pending", created_at: now, updated_at: now };
+  assert.equal(await f.ports.authority.claimWorkRunStart({ run: pending, expected_item: f.item, expected_agent_pool: lease.expectedPool }), true);
+  const current = await f.ports.authority.getWorkItem(ORG, f.item.id);
+  assert.equal((await f.ports.authority.dismissWorkItem({ expected_item: current, now })).outcome, "applied");
+  await lease.release();
+  const service = f.service();
+  service.agentPools = new PersonalAgentPools(f.runtime, { listCatalog: async () => [entry] });
+  assert.equal((await service.recoverAgentPoolStart("build", entry.executor_type, pending.id, 0, true)).status, "uncertain");
+  const saved = await f.ports.authority.getWorkRun(ORG, pending.id);
+  const preview = await pools.preview("build");
+  assert.equal(preview.members[0].status, "busy");
+  assert.equal(preview.members[0].blocking_runs[0].can_resolve, true);
+  await service.resolveAgentPoolStart("build", entry.executor_type, pending.id, saved.version ?? 0, true, true);
+  assert.equal((await pools.preview("build")).members[0].status, "ready");
+  assert.equal(f.calls.spawn, 0);
+});
+
 it("a pooled prompt stays durably pending until the executor start is observed", async t => {
   const { PersonalAgentPools } = require("../dist/personal-agent-pools");
   const f = await fixture(t);

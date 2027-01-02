@@ -759,6 +759,25 @@ describe("work start checkpoint planning", () => {
     assert.deepEqual(prepareWorkRunStartCheckpoint(input, current), result);
   });
 
+  it("recovers a dismissed pending start only from its current dismissed snapshot", () => {
+    const { input, current } = checkpointFixture();
+    const activeSnapshot = structuredClone(input.expected_item);
+    current.item.status = "skipped";
+    current.item.version = (current.item.version ?? 0) + 1;
+    input.expected_item = structuredClone(current.item);
+    input.expected_run = structuredClone(current.run);
+
+    const recovered = prepareWorkRunStartCheckpoint(input, current);
+    assert.equal(recovered.outcome, "applied");
+    assert.equal(recovered.item.status, "skipped");
+    assert.equal(recovered.run.status, "waiting_human");
+    assert.equal(recovered.run.start_state, "uncertain");
+    assert.deepEqual(prepareWorkRunStartCheckpoint({ ...input, expected_item: activeSnapshot }, current),
+      { outcome: "conflict", reason: "work_skipped" });
+    assert.deepEqual(prepareWorkRunStartCheckpoint({ ...input, expected_run: { ...input.expected_run, version: 99 } }, current),
+      { outcome: "conflict", reason: "work_skipped" });
+  });
+
   it("validates timestamps, errors and external identities without writes", () => {
     const { input, current } = checkpointFixture();
     for (const change of [

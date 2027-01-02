@@ -1,4 +1,5 @@
 import type { ConnectionObservation } from "@regenic/connector-contract";
+import { randomUUID } from "node:crypto";
 import {
   agentHealthMatches, AgentPoolRouter, agentPoolRetryDelay, agentPoolTarget, agentSourceTarget, pinnedAgent, ruleAgentIds,
   type AgentCandidate, type AgentHealth, type AgentPool, type AgentStartFailure, type ExecutorCatalogEntry, type Recipe, type WorkItem,
@@ -16,6 +17,19 @@ function invalid(message: string): never {
 const prefix = "agent_pool_v1:";
 type Requirements = Partial<Pick<ParsedAppRunCreate, "mode" | "clientTools">> & { requireTools?: boolean };
 type ActiveLoad = { active: number; blockingRuns: NonNullable<AgentCandidate["blocking_runs"]> };
+// Separate service instances in one process must not recover each other's live work.
+const processActivity = new Map<string, number>();
+function trackActivity(key: string) {
+  processActivity.set(key, (processActivity.get(key) ?? 0) + 1);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    const remaining = (processActivity.get(key) ?? 1) - 1;
+    if (remaining) processActivity.set(key, remaining);
+    else processActivity.delete(key);
+  };
+}
 function poolKey(id: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)) invalid("Invalid agent pool id");
   return prefix + id;
@@ -56,8 +70,9 @@ export class PersonalAgentPools {
     const unknown = { authorization: "unknown" as const };
     let read = this.reads.get(key);
     if (!read) {
-      read = this.observeConnection(installation).then(value => value ?? undefined, () => unknown)
-        .finally(() => this.reads.delete(key));
+      const end = trackActivity(key);
+      read = Promise.resolve().then(() => this.observeConnection!(installation)).then(value => value ?? undefined, () => unknown)
+        .finally(() => { this.reads.delete(key); end(); });
       this.reads.set(key, read);
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -72,6 +87,21 @@ export class PersonalAgentPools {
   private readonly writes = new Map<string, Promise<void>>();
   private readonly failedWrites = new Set<string>();
   private readonly uncertainTransient = new Set<string>();
+  private readonly observationGuards = new Set<string>();
+
+  private locallyActive(org: string, installation: string) {
+    const key = JSON.stringify([org, installation]);
+    return (processActivity.get(key) ?? 0) > 0 || this.writes.has(key) || this.router.hasPendingStart(org, installation);
+  }
+
+  async memberForRecovery(id: string, executor: string) {
+    const member = (await this.read(id)).members.find(m => m.executor_id === executor);
+    if (!member) throw new PersonalConnectorError("not_found", "Unknown pool member", 404);
+    if (this.locallyActive(this.runtime.orgId(), member.installation_id)) {
+      throw new PersonalConnectorError("executor_busy", "This process still has an active observation or start.", 409);
+    }
+    return member;
+  }
 
   private hydrate(installation: string) {
     const org = this.runtime.orgId();
@@ -112,6 +142,8 @@ export class PersonalAgentPools {
             if (!agentHealthMatches(raw, remote)) throw new Error("Invalid Agent health snapshot");
             const blocked = remote.blocked === "configuration" || next.blocked === "configuration" ? "configuration"
               : remote.blocked || next.blocked ? "credentials" : undefined;
+            if (remote.checking && next.checking && remote.checking !== next.checking) throw new Error("Conflicting Agent observation owners");
+            const checking = remote.checking ?? next.checking;
             const exhausted = [...new Set([...(remote.exhausted ?? []), ...(next.exhausted ?? [])])].sort();
             // Each failed start is a separate event, even when two processes started
             // from the same snapshot. Preserve both increments on a CAS conflict.
@@ -121,7 +153,7 @@ export class PersonalAgentPools {
               failure?.kind === "transient" && increment && failures >= 2
                 ? Date.now() + agentPoolRetryDelay(failures, Math.random()) : 0);
             desired = { failures, retryAt,
-              ...(blocked ? { blocked } : {}), ...(exhausted.length ? { exhausted } : {}) };
+              ...(blocked ? { blocked } : {}), ...(checking ? { checking } : {}), ...(exhausted.length ? { exhausted } : {}) };
           }
           // A failed write may already have committed, so the stored count could
           // represent either this fault or another process's fault. Do not invent
@@ -251,8 +283,9 @@ export class PersonalAgentPools {
         if (typeof run.executor_config?.agent_pool_id === "string" &&
             (run.start_state === "pending" || run.start_state === "uncertain" || dismissedIds.has(run.id))) {
           blockingRuns.push({ run_id: run.id, work_item_id: run.work_item_id, run_version: run.version ?? 0,
-            start_state: run.start_state ?? "running", can_resolve: !dismissedIds.has(run.id) && run.start_state === "uncertain" && run.status === "waiting_human" &&
-              !run.external_run_id && !run.agent_thread_id });
+            start_state: run.start_state ?? "running", can_resolve: run.start_state === "uncertain" && run.status === "waiting_human" &&
+              !run.external_run_id && !run.agent_thread_id,
+            can_recover: run.start_state === "pending" && run.status === "running" });
         }
         load.set(pin, { active: (previous?.active ?? 0) + 1, blockingRuns });
       }
@@ -301,13 +334,91 @@ export class PersonalAgentPools {
     });
   }
 
-  private async assessed(id: string, catalog: ExecutorCatalogEntry[], input: Requirements, eligible?: Set<string>) {
+  private async guardedObservation(org: string, member: AgentCandidate, revision: number): Promise<AgentCandidate> {
+    const store = this.runtime.requireHost().get("authority");
+    const pref = "agent_health_v1:" + member.installation_id;
+    const key = JSON.stringify([org, member.installation_id]);
+    let endGuard: (() => void) | undefined;
+    try {
+      const raw = await store.getUiPref(org, pref);
+      const before = this.router.health(org, member.installation_id);
+      if (before.checking || !agentHealthMatches(raw, before)) return { ...member, available: false };
+      const marked = JSON.stringify({ ...before, checking: randomUUID() });
+      if (this.observationGuards.has(key)) return { ...member, available: false };
+      this.observationGuards.add(key);
+      endGuard = trackActivity(key);
+      if (!await store.compareAndSetUiPref(org, pref, raw, marked, new Date().toISOString())) {
+        return { ...member, available: false };
+      }
+      const observation = await this.observation(member.installation_id);
+      // A timed-out connector call is still running and may later report a
+      // denial. Keep the durable fence until the old observer is stopped.
+      if (this.reads.has(key)) return { ...member, available: false };
+      const evaluated = new AgentPoolRouter();
+      evaluated.restore(org, member.installation_id, before);
+      evaluated.observe(org, { ...member, observation });
+      const after = evaluated.health(org, member.installation_id);
+      // Only the owner may release this exact snapshot. A conflicting fault or
+      // an ambiguous write leaves the durable marker in place, never stale data.
+      if (!await store.compareAndSetUiPref(org, pref, marked, JSON.stringify(after), new Date().toISOString())) {
+        return { ...member, available: false };
+      }
+      if (!this.router.reload(org, member.installation_id, after, revision)) return { ...member, available: false };
+      return { ...member, observation };
+    } catch (error) {
+      this.failedWrites.add(key);
+      console.error("Agent observation guard failed", error);
+      return { ...member, available: false };
+    } finally {
+      if (endGuard) { this.observationGuards.delete(key); endGuard(); }
+    }
+  }
+
+  async resolveObservation(id: string, executor: string, guard: unknown, stopped: unknown, ready: unknown) {
+    if (typeof guard !== "string" || !/^[a-f0-9-]{36}$/.test(guard) || stopped !== true || ready !== true) {
+      throw new PersonalConnectorError("invalid_confirmation", "Confirm the previous observers are stopped and the account is ready.", 400);
+    }
+    const member = (await this.read(id)).members.find(m => m.executor_id === executor);
+    if (!member) throw new PersonalConnectorError("not_found", "Unknown pool member", 404);
+    const org = this.runtime.orgId();
+    const key = JSON.stringify([org, member.installation_id]);
+    if (this.locallyActive(org, member.installation_id)) {
+      throw new PersonalConnectorError("executor_busy", "This process still has an active observation or start.", 409);
+    }
+    await this.reconcileHealth(org, member.installation_id);
+    if (this.locallyActive(org, member.installation_id)) {
+      throw new PersonalConnectorError("executor_busy", "This process still has an active observation or start.", 409);
+    }
+    const store = this.runtime.requireHost().get("authority");
+    const pref = "agent_health_v1:" + member.installation_id;
+    const raw = await store.getUiPref(org, pref);
+    let health: AgentHealth;
+    try {
+      health = raw ? JSON.parse(raw) as AgentHealth : { failures: 0, retryAt: 0 };
+      if (!agentHealthMatches(raw, health)) throw new Error("Invalid Agent health snapshot");
+    } catch {
+      throw new PersonalConnectorError("agent_health_conflict", "Agent health is invalid. Refresh and inspect it.", 409);
+    }
+    if (health.checking !== guard) {
+      throw new PersonalConnectorError("agent_health_conflict", "Agent observation changed. Refresh and inspect it.", 409);
+    }
+    const { checking: _checking, ...remaining } = health;
+    const revision = this.router.revision(org, member.installation_id);
+    if (!await store.compareAndSetUiPref(org, pref, raw, JSON.stringify(remaining), new Date().toISOString())) {
+      throw new PersonalConnectorError("agent_health_conflict", "Agent observation changed. Refresh and inspect it.", 409);
+    }
+    this.router.reload(org, member.installation_id, remaining, revision);
+    return this.inspect(id);
+  }
+
+  private async assessed(id: string, catalog: ExecutorCatalogEntry[], input: Requirements, eligible?: Set<string>, guarded = false) {
     const pool = await this.read(id);
     const all = await this.candidates(pool, catalog, input);
     return Promise.all(all.filter(m => !eligible || eligible.has(m.executor_id)).map(async member => {
       if (!this.router.shouldObserve(this.runtime.orgId(), member)) return member;
       const org = this.runtime.orgId();
       const revision = this.router.revision(org, member.installation_id);
+      if (guarded && this.observeConnection) return this.guardedObservation(org, member, revision);
       const observation = await this.observation(member.installation_id);
       // A slow read cannot reopen a member that changed while the request was in flight.
       if (revision !== this.router.revision(org, member.installation_id)) return { ...member, available: false };
@@ -398,7 +509,7 @@ export class PersonalAgentPools {
         console.error("Agent health reconciliation failed", error);
       }
     }));
-    const candidates = await this.assessed(id, catalog, input, eligible);
+    const candidates = await this.assessed(id, catalog, input, eligible, true);
     const changed = candidates.flatMap(member => {
       const before = this.router.health(org, member.installation_id);
       return this.router.observe(org, member) ? [{ member, before }] : [];
@@ -425,6 +536,8 @@ export class PersonalAgentPools {
       return [{ ...member, observation: prior.observation }];
     }));
     if (!lease) throw new PersonalConnectorError("agent_pool_unavailable", "No available Agent in this pool", 409);
+    const leaseKey = JSON.stringify([org, lease.member.installation_id]);
+    const endLease = trackActivity(leaseKey);
     let saved: Promise<boolean> | undefined;
     const observe: ExecutorStartObserver = result => {
       const signal = result.accepted ? { kind: "accepted" } as const : startFailureSignal(result.error);
@@ -438,6 +551,10 @@ export class PersonalAgentPools {
       }
       return true;
     };
-    return { member: lease.member, expectedPool: { key, value, installation_id: lease.member.installation_id, max_active: lease.member.max_active, health: this.router.health(org, lease.member.installation_id), recovery_probe: lease.member.status === "probe", executor_ids: catalog.filter(e => pinnedAgent(e) && e.installation_id === lease.member.installation_id).map(e => e.executor_type) }, observe, release: async () => { lease.finish(); await saved; } };
+    let released: Promise<void> | undefined;
+    return { member: lease.member, expectedPool: { key, value, installation_id: lease.member.installation_id, max_active: lease.member.max_active, health: this.router.health(org, lease.member.installation_id), recovery_probe: lease.member.status === "probe", executor_ids: catalog.filter(e => pinnedAgent(e) && e.installation_id === lease.member.installation_id).map(e => e.executor_type) }, observe, release: () => released ??= (async () => {
+      try { lease.finish(); await saved; }
+      finally { endLease(); }
+    })() };
   }
 }

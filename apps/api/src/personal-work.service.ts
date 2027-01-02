@@ -1,4 +1,5 @@
 import { PersonalAgentPools } from "./personal-agent-pools";
+import { workExecutorMatchesInstallation } from "./personal-executor-binding";
 import { Inject, Injectable, OnModuleDestroy, forwardRef } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -817,6 +818,7 @@ export class PersonalWorkService implements OnModuleDestroy {
     }
     const executor = host.get("executors").get(run.executor_type);
     if (!executor) throw new Error("cancel_executor_unavailable");
+    if (!workExecutorMatchesInstallation(run, executor)) throw new Error("cancel_executor_binding_changed");
     if (!executor.cancel && typeof run.executor_config?.agent_pool_id !== "string") {
       await this.closeUnsupportedCancellation(authority, lease, run, item);
       return;
@@ -1585,7 +1587,7 @@ export class PersonalWorkService implements OnModuleDestroy {
         typeof run.executor_config?.agent_pool_id !== "string") {
       throw new PersonalConnectorError("not_found", "Pool start not found", 404);
     }
-    if (run.start_state !== "uncertain" || run.status !== "waiting_human" || !isActiveWorkStatus(item.status) ||
+    if (run.start_state !== "uncertain" || run.status !== "waiting_human" || (!isActiveWorkStatus(item.status) && item.status !== "skipped") ||
         run.external_run_id || run.agent_thread_id || item.current_run_id !== run.id || (run.version ?? 0) !== expectedVersion) {
       throw new PersonalConnectorError("execution_start_conflict", "The start changed or has a bound remote execution. Refresh and inspect the original task.", 409);
     }
@@ -1598,6 +1600,43 @@ export class PersonalWorkService implements OnModuleDestroy {
     this.supervise.clearWriteBackOverride(item.id);
     this.publishCommittedWorkUpdate(item.id);
     return { work_item_id: item.id, run_id: run.id, status: "resolved" as const };
+  }
+
+  /** Preserve the fence while moving an abandoned pending start into the existing recovery flow. */
+  async recoverAgentPoolStart(poolId: string, executorId: string, runId: string, expectedVersion: unknown, ownersStopped: unknown) {
+    if (typeof expectedVersion !== "number" || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || ownersStopped !== true) {
+      throw new PersonalConnectorError("invalid_confirmation", "Confirm the previous start owners are stopped and provide the run version.", 400);
+    }
+    const member = await this.agentPools.memberForRecovery(poolId, executorId);
+    const orgId = this.runtime.orgId();
+    const authority = this.runtime.requireHost().get("authority");
+    const run = await authority.getWorkRun(orgId, runId);
+    const item = run ? await authority.getWorkItem(orgId, run.work_item_id) : null;
+    if (!run || !item || run.executor_config?.agent_pool_installation_id !== member.installation_id ||
+        typeof run.executor_config?.agent_pool_id !== "string") {
+      throw new PersonalConnectorError("not_found", "Pool start not found", 404);
+    }
+    if (run.start_state !== "pending" || run.status !== "running" || (!isActiveWorkStatus(item.status) && item.status !== "skipped") ||
+        item.current_run_id !== run.id || (run.version ?? 0) !== expectedVersion) {
+      throw new PersonalConnectorError("execution_start_conflict", "The start changed. Refresh and inspect the original task.", 409);
+    }
+    const checked = await this.agentPools.memberForRecovery(poolId, executorId);
+    if (checked.installation_id !== member.installation_id) {
+      throw new PersonalConnectorError("execution_start_conflict", "The installation changed. Refresh the pool.", 409);
+    }
+    const result = await authority.checkpointWorkRunStart({ expected_item: item, expected_run: run, kind: "uncertain",
+      error: "Start owner stopped before confirmation. Inspect the original execution before resolving it.", now: new Date().toISOString() });
+    if (result.outcome !== "applied") {
+      throw new PersonalConnectorError("execution_start_conflict", "The start changed. Refresh and inspect the original task.", 409);
+    }
+    this.publishCommittedWorkUpdate(item.id);
+    if (result.run.external_run_id || result.run.agent_thread_id) {
+      void (async () => {
+        const recipe = result.run.recipe_id ? await authority.getRecipe(orgId, result.run.recipe_id) : null;
+        await this.supervise.refreshOne(result.item, recipe, result.run);
+      })().catch(error => console.error("Agent start recovery observation failed", error));
+    }
+    return { work_item_id: item.id, run_id: run.id, status: "uncertain" as const };
   }
 
   private async startAppChain(

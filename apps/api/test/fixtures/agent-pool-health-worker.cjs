@@ -3,12 +3,20 @@ const { PersonalAgentPools } = require("../../dist/personal-agent-pools");
 
 // Keep cooldown assertions independent of CI scheduling delays.
 Date.now = () => 1700000000000;
+if (process.argv[3] === "hold-observation") {
+  const schedule = global.setTimeout;
+  global.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 3000 ? 60000 : ms, ...args);
+}
 const store = new SqliteAuthorityStore(process.argv[2]);
 const entry = { executor_type: "agent-a", kind: "local_connector", agent: true, source: "fixture",
   installation_id: "install-a", fields: [], label: "Agent" };
 const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
 const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
-const pools = new PersonalAgentPools(runtime, { listCatalog: async () => [entry] });
+const observe = process.argv[3] === "hold-observation" ? async () => {
+  process.send({ kind: "observing" });
+  return new Promise(() => {});
+} : undefined;
+const pools = new PersonalAgentPools(runtime, { listCatalog: async () => [entry] }, observe);
 let lease, resume;
 
 process.on("message", async message => {

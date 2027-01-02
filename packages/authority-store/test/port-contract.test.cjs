@@ -1710,6 +1710,11 @@ for (const driver of drivers) {
       await store.putUiPref(orgId, key, config, now);
       const normal = { ...claims[0], run: { ...claims[0].run, executor_config: { agent_pool_id: "test", agent_pool_installation_id: "install-a" } },
         expected_agent_pool: { ...claims[0].expected_agent_pool, recovery_probe: false, health: { failures: 0, retryAt: 0 } } };
+      const checking = { failures: 0, retryAt: 0, checking: randomUUID() };
+      await store.putUiPref(orgId, "agent_health_v1:install-a", JSON.stringify(checking), now);
+      assert.equal(await store.claimWorkRunStart(normal), false);
+      assert.equal(await store.claimWorkRunStart({ ...normal, expected_agent_pool: { ...normal.expected_agent_pool, health: checking } }), false);
+      await store.putUiPref(orgId, "agent_health_v1:install-a", JSON.stringify({ failures: 0, retryAt: 0 }), now);
       const { fork } = require("node:child_process");
       const wait = worker => new Promise((resolve, reject) => {
         worker.once("message", message => message.error ? reject(Error(message.error)) : resolve(message));

@@ -189,6 +189,60 @@ test("a shared uncertain run fences a different router when the health write fai
   } finally { await app.close(); }
 });
 
+test("pool API recovers an abandoned pending start without replaying work", async () => {
+  const { app, request, install, a, b } = await poolFixture({});
+  try {
+    const x = await install(a);
+    const y = await install(b);
+    const pool = "agent-pools/recovery";
+    await request(pool, { members: [x, y].map(executor_id => ({ executor_id, max_active: 4 })) });
+    const { PersonalRuntimeService } = require("../dist/personal-runtime.service");
+    const { PersonalExecutorService } = require("../dist/personal-executor.service");
+    const { PersonalWorkService } = require("../dist/personal-work.service");
+    const runtime = app.get(PersonalRuntimeService);
+    const service = app.get(PersonalWorkService);
+    const authority = runtime.requireHost().get("authority");
+    const org = runtime.orgId();
+    const lease = await service.agentPools.acquire("recovery", await app.get(PersonalExecutorService).listCatalog(), { mode: "interactive" });
+    const now = new Date().toISOString();
+    const recipe = { id: "recovery-recipe", org_id: org, name: "recovery", match: { record_class: "task" },
+      trigger: { kind: "manual" }, executor_type: lease.member.executor_id, executor_config: {}, include_context: false,
+      can_write_back: false, enabled: true, created_at: now, updated_at: now };
+    const item = { id: "recovery-work", org_id: org, recipe_id: recipe.id, thread_id: "fixture:recovery",
+      unit_key: "recovery", record_class: "task", thread_facet: "ticket", status: "open", created_at: now, updated_at: now };
+    const created = await authority.createWorkItem({ item, recipe, expected_recipe: null });
+    assert.equal(created.outcome, "applied");
+    const run = { id: "recovery-run", org_id: org, work_item_id: item.id, recipe_id: recipe.id,
+      executor_type: lease.member.executor_id, executor_config: { agent_pool_id: "recovery", agent_pool_installation_id: lease.member.installation_id },
+      status: "running", start_state: "pending", created_at: now, updated_at: now };
+    assert.equal(await authority.claimWorkRunStart({ run, expected_item: created.item, expected_agent_pool: lease.expectedPool }), true);
+    const path = pool + "/members/" + lease.member.executor_id + "/starts/" + run.id + "/recover";
+    await request(path, { expected_run_version: 0 }, 400);
+    await request(path, { expected_run_version: 0, confirmed_owners_stopped: true }, 409);
+    await lease.release();
+    await request(path, { expected_run_version: 1, confirmed_owners_stopped: true }, 409);
+    await request(path, { expected_run_version: 0, confirmed_owners_stopped: true });
+    const member = (await request(pool)).members.find(m => m.executor_id === lease.member.executor_id);
+    assert.equal(member.blocking_runs[0].start_state, "uncertain");
+    assert.equal(member.status, "busy");
+    await request(pool + "/members/" + lease.member.executor_id + "/starts/" + run.id + "/resolve", {
+      expected_run_version: member.blocking_runs[0].run_version, confirmed_not_started: true, confirmed_account_ready: true,
+    });
+    assert.equal((await request(pool)).members.find(m => m.executor_id === lease.member.executor_id).status, "ready");
+    const guard = require("node:crypto").randomUUID();
+    await authority.putUiPref(org, "agent_health_v1:" + lease.member.installation_id,
+      JSON.stringify({ failures: 0, retryAt: 0, checking: guard }), new Date().toISOString());
+    const guarded = (await request(pool)).members.find(m => m.executor_id === lease.member.executor_id);
+    assert.equal(guarded.observation_guard, guard);
+    const observationPath = pool + "/members/" + lease.member.executor_id + "/observation/resolve";
+    await request(observationPath, { expected_guard: guard }, 400);
+    await request(observationPath, { expected_guard: require("node:crypto").randomUUID(), confirmed_observers_stopped: true, confirmed_account_ready: true }, 409);
+    await request(observationPath, { expected_guard: guard, confirmed_observers_stopped: true, confirmed_account_ready: true });
+    assert.equal((await request(pool)).members.find(m => m.executor_id === lease.member.executor_id).status, "ready");
+    assert.deepEqual([a.prompts.length, b.prompts.length], [0, 0]);
+  } finally { await app.close(); }
+});
+
 test("Agent source routes new chains through its pool while retaining existing bindings", async () => {
   const { app, request, install, a, b } = await poolFixture({});
   try {
@@ -397,6 +451,57 @@ test("an observation write failure fences its member without blocking healthy si
   } finally { store.close(); }
 });
 
+test("failed persistence after a negative observation keeps the shared guard", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const store = new SqliteAuthorityStore(join(await createRoot(), "negative-observation.db"));
+  const entry = { executor_type: "a", kind: "local_connector", agent: true, source: "fixture", installation_id: "install-a", fields: [] };
+  const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
+  const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
+  const executors = { listCatalog: async () => [entry] };
+  const pools = new PersonalAgentPools(runtime, executors, async () => ({ authorization: "unauthenticated" }));
+  try {
+    await pools.save("test", { members: [{ executor_id: "a" }] });
+    const compare = store.compareAndSetUiPref.bind(store);
+    store.compareAndSetUiPref = async (...args) => {
+      if (args[1] === "agent_health_v1:install-a" && JSON.parse(args[2] ?? "null")?.checking) {
+        throw new Error("observation result could not be saved");
+      }
+      return compare(...args);
+    };
+    await assert.rejects(pools.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+    store.compareAndSetUiPref = compare;
+    const raw = await store.getUiPref("org", "agent_health_v1:install-a");
+    assert.ok(JSON.parse(raw).checking);
+    const fresh = new PersonalAgentPools(runtime, executors, async () => ({ authorization: "authenticated" }));
+    assert.equal((await fresh.preview("test")).members[0].status, "busy");
+    await assert.rejects(fresh.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+  } finally { store.close(); }
+});
+
+test("a timed-out observer keeps its guard until explicitly recovered", async () => {
+  const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
+  const { PersonalAgentPools } = require("../dist/personal-agent-pools");
+  const store = new SqliteAuthorityStore(join(await createRoot(), "timed-out-observation.db"));
+  const entry = { executor_type: "a", kind: "local_connector", agent: true, source: "fixture", installation_id: "install-a", fields: [] };
+  const registry = { get: () => ({ catalog: () => entry, capabilities: () => ({ start: true }) }) };
+  const runtime = { requireHost: () => ({ get: key => key === "authority" ? store : registry }), orgId: () => "org" };
+  let complete;
+  const pools = new PersonalAgentPools(runtime, { listCatalog: async () => [entry] }, () => new Promise(resolve => { complete = resolve; }));
+  const schedule = global.setTimeout;
+  try {
+    await pools.save("test", { members: [{ executor_id: "a" }] });
+    global.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 3000 ? 1 : ms, ...args);
+    await assert.rejects(pools.acquire("test", [entry], {}), { code: "agent_pool_unavailable" });
+    const guard = JSON.parse(await store.getUiPref("org", "agent_health_v1:install-a")).checking;
+    assert.ok(guard);
+    await assert.rejects(pools.resolveObservation("test", "a", guard, true, true), { code: "executor_busy" });
+    complete({ authorization: "unauthenticated" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await pools.inspect("test")).members[0].observation_pending, true);
+  } finally { global.setTimeout = schedule; store.close(); }
+});
+
 test("an unreadable member is fenced while siblings continue and reads can recover", async () => {
   const { SqliteAuthorityStore } = require("@regenic/authority-store/sqlite");
   const { PersonalAgentPools } = require("../dist/personal-agent-pools");
@@ -487,7 +592,7 @@ test("preview and selection keep a pending recovery trial exclusive after reset"
     const preview = await pools.preview("test");
     assert.equal(preview.members.find(m => m.executor_id === "a").status, "busy");
     assert.deepEqual(preview.members.find(m => m.executor_id === "a").blocking_runs,
-      [{ run_id: "probe", work_item_id: "app-chain:fixture:one", run_version: 0, start_state: "pending", can_resolve: false }]);
+      [{ run_id: "probe", work_item_id: "app-chain:fixture:one", run_version: 0, start_state: "pending", can_resolve: false, can_recover: true }]);
     overlap = true;
     const raced = (await pools.preview("test")).members.find(m => m.executor_id === "a");
     assert.equal(raced.active, 1);
@@ -546,7 +651,11 @@ test("a delayed account read cannot dispatch after a concurrent health reset", a
   prefs.set("agent_health_v1:i", JSON.stringify({ failures: 0, retryAt: 1, blocked: "credentials" }));
   const pending = pools.acquire("test", [entry], {});
   await requested;
-  await pools.reset("test", "a");
+  const guard = JSON.parse(prefs.get("agent_health_v1:i")).checking;
+  await assert.rejects(pools.resolveObservation("test", "a", guard, true, true), { code: "executor_busy" });
+  const peer = new PersonalAgentPools({ requireHost: () => host, orgId: () => "org" }, { listCatalog: async () => [entry] });
+  await assert.rejects(peer.resolveObservation("test", "a", guard, true, true), { code: "executor_busy" });
+  await assert.rejects(pools.reset("test", "a"), { code: "agent_health_conflict" });
   complete({ authorization: "authenticated" });
   await assert.rejects(pending, { code: "agent_pool_unavailable" });
 });
